@@ -1,0 +1,1756 @@
+# Piclib design specification
+
+Status: proposed design, not an implemented application  
+Date: 2026-11-11
+
+## 1. Product intent
+
+Piclib is a local-first personal photo library built with Go and Wails v3.
+It brings scattered collections into a searchable catalog, helps identify
+redundancy, and optionally consolidates files into a predictable directory
+structure without sacrificing originals.
+
+The same application core and frontend run in:
+
+- **Desktop mode:** a native Wails window with local folder access, operating
+  system file dialogs, and native drag/drop.
+- **Server mode:** a headless process serving the interface to a browser.
+  Photos and the catalog reside on the server; clients can upload photos or
+  browse folders explicitly made available by the administrator.
+- **Combined mode:** the desktop window and authenticated browser access run
+  together in the same process, sharing one catalog and job scheduler.
+
+Distribute one mode-capable `piclib` executable per supported OS/architecture.
+Choose desktop, server-only, or combined operation at runtime, with Linux
+headless autodetection. Native libraries and helper tools may still accompany
+the executable; "one binary" does not mean a statically linked dependency-free
+package. Runtime headless compatibility is a milestone-0 release gate.
+
+The experience should feel familiar to users of Apple Photos, Google Photos,
+Lightroom, and digiKam: a photo-first grid, a clear sidebar, fast full-screen
+viewing, and an optional information panel. Use familiar interaction patterns,
+not copied branding, icons, or proprietary assets.
+
+### Success criteria
+
+1. A user can catalog existing folders without moving or changing any photo.
+2. Olympus ORF and JPEG files can be viewed together and paired when they
+   represent the same capture.
+3. Exact copies, lower-resolution derivatives, and merely similar pictures
+   are clearly distinguished.
+4. The user can preview and approve a clean physical organization plan.
+5. Albums, timeline, places, and people offer complementary views over the
+   same photos without requiring additional file copies.
+6. File writes, moves, and duplicate cleanup are explicit, recoverable, and
+   auditable.
+7. Desktop and browser users share the same library features, with honest
+   differences in filesystem access and native integration.
+8. Users can write searchable plain-text or Markdown comments on a photo or
+   a particular version without modifying image pixels.
+9. Users can retain multiple versions and group previously imported pictures
+   as v1, v2, and later versions without losing files or annotations.
+10. Linux and macOS are required, tested platforms for desktop and server use.
+11. Every discovered/imported photo receives a durable compact ID, independent
+    of its path. Managed filenames contain capture date, the full photo ID,
+    and a readable description.
+12. Aperture and Apple Photos library imports recover available catalog
+    metadata and organization, not just files, with an explicit preservation
+    and loss report.
+
+### Proposed defaults and boundaries
+
+- One owner and one library per backend process initially; multiple browser
+  sessions are supported. Shared multi-user libraries are a later feature.
+- Linux and macOS are required desktop and native server targets; Linux is
+  the container target. Windows is an optional later target, not a release
+  prerequisite.
+- SQLite is embedded. No external database, cloud account, or internet
+  connection is required for basic use.
+- Expected library size is 10,000-20,000 logical photos. Optimize for that
+  workload; larger catalogs are a stretch-test case, not a reason to lengthen
+  picture IDs or complicate the initial architecture.
+- UTC is the default timezone for timeline grouping, managed directories,
+  and filenames. Preserve original timestamps, offsets, and assumptions.
+- AI is optional and local by default. Manual people labeling always works.
+- Existing photos remain in place unless the user approves an import or
+  organization operation.
+- These are design recommendations; dependency versions and native packaging
+  are confirmed by the feasibility milestone before implementation.
+
+### Non-goals for the first release
+
+Full RAW development, destructive image editing, cloud synchronization,
+automatic deletion, public sharing links, video management, and simultaneous
+independent writers to the same catalog are out of scope. Piclib can export
+rendered RAW previews, but is not a replacement for a color-managed RAW editor.
+
+## 2. Core concepts
+
+The domain must not confuse a path, a file, and a photograph.
+
+| Concept | Meaning |
+| --- | --- |
+| Library | Catalog, configured roots, preferences, and managed storage |
+| Source root | Authorized existing folder to scan and reference |
+| Managed root | Destination where Piclib may create an organized collection |
+| Photo | A logical picture with one or more versions, displayed as one item unless expanded |
+| Photo version | An explicit edition such as v1 or v2, with stable identity and its own representations |
+| Representation | An ORF, camera JPEG, or other format of a particular version |
+| File instance | A particular file at a particular filesystem location |
+| Content blob | Identity of a byte sequence, described by size and SHA-256 |
+| Sidecar | Associated metadata such as an XMP file |
+| Derivative | Rebuildable thumbnail, preview, or analysis image |
+| Album | An ordered virtual collection of photos |
+| Comment | Plain-text or Markdown annotation scoped to a photo or one version |
+| Person | A user-managed identity associated with confirmed face regions |
+| Operation | A durable, reviewable job that may affect files or catalog state |
+
+Two byte-identical copies are separate file instances pointing to the same
+content blob. A RAW and its camera JPEG normally belong to the same version
+as different representations, not exact duplicates or automatically v1/v2.
+An edited edition can be v2 with its own JPEG/TIFF representations. A resized
+JPEG may be a derivative relationship, not proof that its source can be
+discarded or that a new version should be created automatically.
+
+Photo, version, and representation IDs remain stable when files move or
+metadata writes change their bytes. Blob identities do not: a successful
+file modification creates a new blob association and retains the prior
+revision in the operation history. A comment or metadata revision is not a
+new picture version.
+
+### 2.1 Durable, compact picture IDs
+
+- Assign an ID when a photo is first committed to the catalog, including
+  reference-only discovery; managed import is not a prerequisite.
+- Allocate monotonically increasing positive integer IDs, starting at 1.
+  Store them as SQLite signed 64-bit integers; expose them in lowercase
+  Crockford Base32 using `0123456789abcdefghjkmnpqrstvwxyz`, without leading
+  zeros, padding, a checksum, or a fixed width.
+- IDs 1-31 take one character, 32-1,023 take two, and 1,024-32,767 take three.
+  Photo 10,000 is `9rg`; photo 20,000 is `kh0`. Most IDs in the expected
+  10,000-20,000-photo library therefore fit in **three characters**, not 26.
+  Automatically grow the encoding as the counter increases: `z` -> `10`,
+  `zz` -> `100`, `zzz` -> `1000`, and so on. Photo 32,768 receives `1000`;
+  there is no three-character cap or manual migration. Only newly allocated
+  IDs gain characters: existing IDs and filenames are never padded,
+  renumbered, or renamed because the library grows. All API validation,
+  filename parsing, search, exports, and UI controls accept variable-length
+  IDs within the stored integer range.
+- Base32 avoids ambiguous `i`, `l`, `o`, and `u`, punctuation, and
+  case-dependent distinctions. These short tokens are safe on Windows,
+  Linux, and macOS. Randomness, cryptographic strength, and globally unique
+  filenames are not requirements.
+- Use the **full ID**, never a shortened display prefix, in managed filenames,
+  exports, relationships, and APIs. The token encodes allocation order, not
+  capture order, date, path, description, or a content hash. Clients treat it
+  as an opaque string, never as a JavaScript number.
+- Allocate and persist IDs transactionally through SQLite, using
+  `INTEGER PRIMARY KEY AUTOINCREMENT` or an equivalent durable high-water
+  counter. Concurrent jobs cannot allocate the same ID. Publish only after
+  commit, never recycle published IDs after deletion/grouping, and allow gaps.
+  Preserve tombstones/aliases and counters in backups and recovery.
+  Reject zero, leading-zero/noncanonical tokens, and integer overflow.
+- Versions, representations, and file instances use independent per-entity
+  counters with the same encoding, so assigning these does not consume photo
+  numbers. Entity type determines the ID namespace. None is a content hash.
+- Rename, relocation, description/date edits, metadata synchronization,
+  rescanning, and restart retain the assigned identities. Grouping preserves
+  retired photo IDs as durable aliases, never reuses them, and keeps existing
+  filenames resolvable until an explicit reorganization is approved.
+
+Short IDs are unique **within a library**, not across unrelated libraries.
+Keep a library UUID in manifests and portable metadata, but not in normal
+managed filenames. Restoring the same library preserves IDs and advances
+counters past all restored/reconciled IDs before writes resume. Importing
+another library allocates local IDs and records `(source-library UUID,
+source ID) -> local ID` mappings; it must not confuse two unrelated `(9rg)`
+filenames or alter the source library's identities. Surface those remappings
+in the import preview. Predictable IDs are not access tokens; all API/media
+access still requires authorization.
+
+The catalog is the primary identity authority. Preserve IDs and relationships
+in backups and portable manifests; optionally synchronize them to documented
+XMP identifier/relationship fields when metadata writes are enabled. Do not
+modify referenced originals merely to assign an ID.
+
+Reconcile external renames using filesystem identity on the same volume
+where reliable, supported by current file signatures/content verification.
+Across volumes or after missed watcher events, a unique compatible full-hash
+match to a missing instance can reconnect the existing representation.
+Filesystem IDs/inodes are hints, not durable public IDs, and can be reused.
+Multiple identical candidates require copy/rename review rather than
+arbitrarily stealing a file's identity.
+
+A matching path, filename ID token, or partial hash alone never proves
+identity. Validate managed filename IDs against catalog/manifest/sidecar
+relationships and content evidence. External copies retain separate
+file-instance identities. A replacement at the same path must not silently
+inherit the old picture's comments or versions.
+
+For an external rename combined with a content edit and no trustworthy
+remaining linkage, offer explicit relinking and keep the old photo missing;
+do not invent certainty. With the catalog lost and all identifiers stripped,
+identity recovery cannot be guaranteed. Explain that limit in recovery UX.
+
+## 3. Main user workflows
+
+### 3.1 First run
+
+1. Create a library and choose catalog storage.
+2. Add existing photo folders.
+3. Choose **Reference in place** or **Copy into managed library**.
+4. Explain that scanning does not move, edit, or delete originals.
+5. Start scanning; allow browsing as results arrive.
+6. Offer duplicate review and organization only after the initial inventory.
+
+Server setup additionally establishes the owner account and authorized server
+roots. A first-run bootstrap secret is generated locally and is not exposed
+through an unauthenticated remote setup page.
+
+### 3.2 Scan existing folders
+
+- Recursively discover supported images and related sidecars.
+- Detect Apple library packages before ordinary recursion and offer the
+  dedicated library importer. Do not silently flatten their originals,
+  previews, thumbnails, and edits into unrelated duplicate photos.
+- Default to ignoring symlinks, application storage, and Piclib recovery/cache
+  directories. Detect traversal loops if following symlinks is later enabled.
+- Inventory paths before expensive processing. Extract metadata, quick
+  previews, full hashes, and similarity features in resumable stages.
+- Assign durable IDs to new catalog entries and reconcile renamed/moved
+  instances before inserting replacements. A provisional discovery record
+  retains its ID as hashing/metadata work finishes; confirmed existing
+  identity is linked without losing already-published IDs or annotations.
+- Show per-root availability, progress, unsupported files, unreadable files,
+  and changed-during-read warnings.
+- Never infer deletion from a disconnected drive or incomplete scan.
+- A file is eligible to become "missing" only after a successful scan of its
+  available root; preserve its catalog entry and memberships.
+- Filesystem watchers improve responsiveness but are advisory. Periodic
+  reconciliation remains authoritative.
+
+### 3.3 Add photos explicitly
+
+- Desktop: drop files/folders, use a file picker, or choose a source folder.
+  A drop opens an import sheet rather than silently moving anything.
+- Browser: drop or select files for upload. Folder upload is progressive
+  enhancement where supported; ordinary multi-file upload always works.
+- Browser clients cannot supply arbitrary local paths for server access.
+  A separate server-folder picker is confined to configured roots.
+- Import options: reference where possible, copy into managed storage, add to
+  an album, apply tags, or request organization.
+- Browser uploads always enter server staging first, then managed storage;
+  "reference browser files in place" is not offered.
+- Show expected bytes and available destination space before copying.
+- Exact duplicate imports offer **Skip copy**, **Keep another copy**, or
+  **Attach existing photo to album**. Skipped files are explicitly reported.
+- Read-only or disconnected originals remain catalogable and viewable through
+  cached previews where available.
+- Offer **Import Apple library** for Aperture and Photos packages, including
+  library directories copied from a Mac to a Linux host.
+
+### 3.4 Organize a collection
+
+Choose a destination and naming policy, inspect a dry-run plan, then approve
+the operation. The plan lists every copy/move, collision, sidecar action,
+unresolved date, required bytes, and source deletion.
+
+The first release defaults to **copy and verify**. An explicit **move after
+verification** option is available only through the same recoverable
+operation engine.
+
+### 3.5 Review redundancy
+
+Present separate review queues for:
+
+- Exact copies.
+- Likely resized/recompressed versions.
+- Suggested RAW/JPEG pairs.
+- Similar photographs, such as a burst.
+
+Comparison supports synchronized zoom, dimensions, format, file size,
+metadata, source location, and a "best available" suggestion with reasons.
+No category triggers automatic source deletion.
+
+### 3.6 Enrich and browse
+
+Users can correct dates, add a location, name a person, set a rating, tag
+photos, and create albums. Changes immediately affect the catalog. A visible
+metadata status shows whether each change is catalog-only, written to a
+sidecar, pending file synchronization, or in conflict.
+
+### 3.7 Write comments
+
+- Add multiple comments to a photo, or select a specific version as the target.
+- Choose **Plain text** or **Markdown** per comment. Provide an editor and a
+  rendered preview; plain text is displayed literally.
+- Support creating, editing, and deleting comments, with timestamps and an
+  author label. Keep revision history and a recoverable deletion record.
+- Save explicitly with a visible saved/error state; retain an unsaved draft
+  on a failed request and warn before navigating away from it.
+- Concurrent edits use expected revisions and show a conflict rather than
+  silently replacing another browser session's change.
+- Comments are distinct from the single caption/description metadata field.
+  Store their original source, format, scope, and history in the catalog.
+  Include them in backups, global search, and portable exports.
+- Do not embed a conversation or Markdown source in EXIF automatically.
+  Export comments as documented JSON plus optional `.txt`/`.md` files keyed
+  by stable photo/version IDs. Copying a selected comment to an XMP
+  description is a separate explicit action.
+- Render Markdown with raw HTML disabled and sanitized output. Disallow
+  scripts, unsafe URL schemes, embedded frames, and automatic remote image
+  loading. External links require explicit user activation; comments must
+  not cause hidden network requests or execute native commands.
+
+### 3.8 Manage versions and group pictures later
+
+- A new independent photo starts with v1. Users can import a file using
+  **Add as version** or select already-cataloged pictures and choose
+  **Group as versions** later.
+- The grouping preview lets the user choose the retained photo identity,
+  order editions, assign labels such as v1/v2 and optional titles such as
+  "Original" or "Color corrected", and choose a preferred version.
+- Each version has a stable compact ID and a unique sequential number within its
+  photo. Reordering affects presentation, not stable IDs or existing vN
+  labels. Removing v2 does not renumber v3 or reuse v2's number.
+- Support comparing versions, changing the preferred display/export version,
+  and detaching a version into an independent photo. File deletion is a
+  separate operation; grouping and ungrouping never move, rewrite, or delete
+  source files.
+- Grouping existing multi-version photos preserves their versions and format
+  representations. The preview resolves number collisions and distinguishes
+  creating a version from pairing RAW/JPEG formats within the same version.
+- Preserve album memberships, tags, comments, face regions, provenance, and
+  source IDs. Show conflicting photo-level fields and annotation scopes in
+  the preview; require explicit choices rather than discarding or overwriting
+  values. Preserve original memberships and mappings for undo.
+- Retired source photo IDs redirect to the retained photo. Undo/detach uses
+  recorded mappings to restore identity and annotations, with conflict review
+  if subsequent edits prevent a lossless reversal.
+- Similarity can suggest version relationships, but only the user confirms
+  grouping. A version relationship never authorizes duplicate cleanup.
+
+### 3.9 Import legacy Aperture and Apple Photos libraries
+
+Treat these as structured migration sources, not ordinary image folders.
+The source application's catalog often contains information absent from EXIF.
+Implement version-aware, read-only adapters for Aperture and Photos, with a
+shared normalized import plan and provenance model.
+
+#### Discovery and source selection
+
+- Accept Aperture `.aplibrary` and migrated library packages and Photos
+  `.photoslibrary` packages. Detect actual package/database signatures rather
+  than trusting extensions; copied directories may have been renamed.
+- Recognize related iPhoto-era/migrated structures where identified, but
+  explicitly report whether their schema has a tested adapter. Do not claim
+  complete iPhoto support merely because media folders are readable.
+- Inspect version/schema information, SQLite catalogs, XML/binary property
+  lists, sidecars, and resource relationships as appropriate to that library.
+  Directory names such as `Masters`, `Originals`/`originals`, `Versions`, or
+  preview/resource folders are discovery hints, not a universal schema.
+- Display source type/version, library identity, expected asset counts,
+  original availability, metadata coverage, and required import space.
+- Support multiple source libraries with overlapping images. Source library
+  identity plus source object ID determines migration identity; filenames and
+  album names alone do not.
+
+#### Source safety and platform behavior
+
+- Never write into, repair, upgrade, reorganize, or delete from an Apple
+  library. Copy into Piclib-managed storage by default. Reference-only
+  cataloging is optional and warns that Apple may relocate/remove resources.
+  In reference mode, physical organization and metadata writes into the
+  package remain disabled.
+- Prefer a closed library or consistent filesystem snapshot. Ask the user
+  to quit Photos/Aperture before taking a package copy. Snapshot necessary
+  databases into Piclib staging using a valid read-only SQLite backup path
+  that accounts for WAL, or read a verified closed snapshot. Do not copy only
+  a live main database file and ignore its WAL.
+- Opening an adapter must not checkpoint or migrate a source database.
+  Check resource signatures against the snapshot when copying media; if
+  the package changes or consistency cannot be established, stop/retry with
+  an actionable instruction, not a misleading complete import.
+- Required offline parsing runs on both Linux and macOS using versioned
+  Go adapters for SQLite/plist/resources, without launching Apple apps or
+  requiring Python. Keep SQLite queries read-only and parameterized.
+- On macOS, explain necessary filesystem/privacy permissions. An optional
+  macOS-assisted export/download path can use permitted system integrations,
+  but is not a dependency for importing an already-complete copied library
+  on Linux.
+- Prefer desktop/server-folder selection for packages. Browser imports may
+  accept a complete staged folder/archive only when supported, preserving
+  relative paths and validating completeness; do not assume dragging a
+  Finder package uploads all of its contents.
+- External referenced originals require explicit authorized-root mappings.
+  Resolve old volume paths/aliases conservatively; never follow an embedded
+  reference outside authorized roots or guess another file with the same
+  basename. Show unresolved references and offer manual relinking.
+
+#### Preservation mapping
+
+Recover each item only where supported by the source schema, retaining the
+raw value/source object reference when conversion is incomplete:
+
+| Source information | Piclib mapping |
+| --- | --- |
+| Managed and referenced originals, original names/paths | Representations/file instances, verified source provenance |
+| Aperture masters and versions; Photos original/edited relationships | One logical photo with explicit versions and format representations |
+| Aperture projects/folders/albums; Photos folders/albums | Source-scoped album hierarchy, memberships, and recoverable ordering |
+| Smart album rules and evaluated membership | Equivalent smart album only if semantics match; otherwise static membership plus preserved rule |
+| Titles, captions/descriptions, keywords | Description/caption and tags, preserving original text and field identity |
+| Explicit source notes/comments, where present | Plain-text comments with imported provenance; do not fabricate authors or dates |
+| Ratings, favorites, flags, rejected/hidden states | Native compatible fields or source attributes; do not equate favorite with a star rating |
+| Capture dates, source date corrections, timezone/offsets, import dates | Provenance-aware fields, effective UTC values, separate import timestamps |
+| GPS, assigned locations, place labels | Coordinates and source place metadata, distinguishing manual/source/inferred values |
+| People labels and face regions | People/face annotations with source confidence, review state, and geometry transform |
+| Stacks, picks, burst relationships, RAW/JPEG pairing | Typed grouping/representation links; preserve distinctions from versions |
+| Adjustment recipes, crops, rotation, resources without a native equivalent | Preserved source artifacts and loss-report entries |
+
+Use source relationships before filename/perceptual guesses. Assign stable
+local Piclib IDs and map every source asset/version to them. Do not collapse
+multiple Aperture versions solely because they share one master. Do not
+reinterpret every thumbnail or Photos derivative as a new version.
+
+Show original and available edited renderings separately. Preserve edit
+recipes, but do not promise Piclib can replay proprietary Apple adjustments.
+Use a full-quality source/exported rendering when available. If only a
+preview of an edited version survives, label it **Apple preview only** with
+its actual dimensions/quality; never substitute it silently for an original.
+Preserve such a preview as a non-rebuildable imported representation, not an
+evictable Piclib cache entry. If no rendering exists, keep the source version
+record with an unavailable-rendering status and preserve its recipe.
+
+Preserve face names and source review semantics without claiming recognition
+has been rerun. Transform regions only when orientation/crop coordinate
+conventions are verified; otherwise retain source geometry for review.
+Do not silently treat an Apple machine-generated suggestion as user-confirmed.
+
+#### Availability and unsupported resources
+
+- iCloud-optimized Photos libraries may lack full-resolution local originals.
+  Report cloud-only/missing assets distinctly from unreadable/corrupt files.
+  Piclib never assumes an Apple thumbnail is the full original.
+- Offer a metadata-only placeholder and optional available preview for a
+  missing original; retain source identity so a later download/reimport fills
+  the existing photo rather than creating a duplicate.
+- Explain how to download originals or export unmodified originals on a Mac
+  before retrying. Any assisted download requires explicit user consent,
+  available macOS facilities, and progress/failure reporting. Linux cannot
+  rely on Apple Photos/iCloud APIs to fill missing resources.
+- HEIC/other undecodable originals are still inventoried and may be copied
+  byte-for-byte as archival representations, marked **Unsupported decoder**.
+  Use available supported previews without losing the source file; do not
+  silently convert or claim native decoding support.
+- Preserve Live Photo still/motion associations and other companion files
+  as linked source resources when available. Still images participate in the
+  photo library; video playback/management remains out of scope initially.
+  Report standalone videos and unsupported media instead of silently
+  omitting them, with an option to archive their original bytes.
+- Exclude trashed/recently deleted assets from normal import by default.
+  Count them separately; recovery is an explicit option and never empties
+  the source trash.
+
+#### Review, repeat imports, and completeness
+
+Before commit, show photos, originals, edited renderings, previews,
+unavailable items, albums, keywords, people, and unsupported fields/resources.
+Let users choose photo-only versus metadata-rich import, originals/edits,
+referenced-root mappings, and explicit handling of hidden/rejected items.
+
+Persist source-library and source-object mappings, source snapshot revision,
+adapter version, and import checkpoints. Repeating an import is idempotent:
+reuse assigned local IDs and memberships, fill missing originals, and detect
+new source edits without duplicating comments or replacing Piclib user edits.
+Deleting something in Apple is not permission to delete it from Piclib.
+Source changes that conflict with local corrections open metadata review.
+Exact byte reuse must preserve distinct source relationships and annotations.
+
+Produce a saved, exportable migration report with counts and itemized
+statuses: imported, linked/reused, metadata-only, preview-only, missing,
+unsupported, skipped by choice, and failed. Keep metadata-field coverage and
+unsupported proprietary artifacts in a preservation ledger with provenance.
+Do not report "complete" when assets or required fields were silently skipped.
+Unknown schemas stop metadata migration with an explicit explanation; users
+may choose a separately labeled file-only salvage scan, never a success-shaped
+automatic fallback.
+
+## 4. Architecture and deployment
+
+### 4.1 Shared application
+
+```text
+Shared Svelte 5 + TypeScript frontend (React fallback after grid spike)
+        |
+        +-- typed application commands and queries
+        +-- protected media/upload/export HTTP endpoints
+        +-- progress and invalidation events
+        |
+Optional Wails desktop host       Piclib Go HTTP server
+  native dialogs/drop              embedded UI / API / media / events
+        |                          |
+        +---- shared HTTP API -----+
+                                   |
+         Shared Go application services
+           library / import / search / organization
+           metadata / duplicates / people / jobs
+                        |
+               Domain and policy layer
+                        |
+       SQLite | filesystem | ExifTool | native workers
+                                          |
+                                   LibRaw / optional AI
+```
+
+Initial frontend choice: Svelte 5, TypeScript, Vite, accessible component
+primitives, a virtualized grid/list, and a query cache. Use a static frontend
+served by Go; SvelteKit, server-side rendering, and a Node.js production
+server are not required. Keep library state on the backend; the frontend
+owns navigation, selection, and temporary editing state. Use original styling
+with light/dark themes and restrained chrome.
+
+Validate Svelte with an early photo-grid prototype before implementing the
+broader interface. React with TypeScript/Vite is the fallback if the prototype
+reveals unresolved framework/component limitations against the milestone-0
+criteria. Keep API contracts, generated clients, and domain rules independent
+of either framework, and prefer maintained framework-independent imaging,
+Markdown, and map libraries where practical. Do not build a generic UI
+abstraction layer or maintain two production frontends.
+
+The Go domain layer must not import native window APIs or require Wails for
+unit tests. Desktop-specific operations sit behind a small host-capabilities
+adapter. Domain logic is not duplicated between modes. The desktop webview
+and browser use the same typed HTTP API; Wails bindings are limited to
+desktop-only host capabilities.
+
+### 4.2 Single executable, runtime modes, and Wails integration
+
+Wails v3's documented built-in server mode uses a compile-time `server` build
+tag. It does not by itself provide a runtime desktop/server switch or
+simultaneous native windows and its headless server implementation. Therefore
+Piclib uses its own `net/http` server instead of depending on that build tag
+for the primary distribution.
+
+- Embed one frontend asset bundle and expose a versioned, typed API for
+  commands/queries, media, upload, export, and progress/invalidation events.
+  Generate the TypeScript API client from the backend API contract.
+- Resolve startup mode before creating a Wails application, initializing
+  GTK/AppKit/WebKit, opening a window, or invoking native dialog APIs.
+- Server-only mode starts the application services and HTTP server without
+  initializing the Wails GUI. Desktop mode additionally initializes Wails on
+  its required OS thread and loads the shared frontend into its webview.
+- Desktop uses a loopback-only listener on an OS-assigned port, with an
+  authenticated, short-lived bootstrap exchange for its webview session.
+  Never place reusable credentials in URLs, logs, or embedded frontend code.
+  Validate Host and Origin; do not rely on loopback alone for trust.
+- An optional browser-access listener serves the same application handlers,
+  using independent owner sessions. It can start/stop without restarting
+  the catalog or desktop UI. Do not expose the desktop bootstrap mechanism
+  or native host bindings through that listener.
+- Isolate native dialogs, menus, reveal-in-folder, and filesystem drag/drop
+  behind feature detection. Browser mode must never call unavailable native
+  APIs.
+- Treat events as change notifications, not the sole record of state.
+  Clients requery jobs and library revisions after reconnecting.
+- Both listeners share one service container, writer lock, scheduler, and
+  authenticated event hub. Starting browser access never opens a second
+  SQLite writer process.
+- The unified executable can still link GUI libraries even in server-only
+  mode. On Linux this may require installing WebKitGTK/GTK libraries, but
+  must not require a running X11/Wayland display server. A small dependency
+  footprint is not guaranteed by the one-binary requirement.
+
+Pin a tested Wails v3 release or commit. Milestone 0 must prove that imported
+native libraries do not require a display before mode selection and that the
+webview can use the protected shared HTTP origin with native integration.
+Do not present the runtime switch as verified before these tests pass. If a
+pinned version performs unavoidable eager GUI initialization, resolve that
+integration or explicitly revisit the one-binary requirement; a separately
+compiled server is not an equivalent implementation of this requirement.
+
+#### Startup controls
+
+```text
+piclib                                  # auto: desktop when a GUI is available
+piclib --server                         # alias for --mode=server
+piclib --mode=desktop                    # require a desktop session
+piclib --mode=desktop --serve            # desktop plus browser access
+piclib --server --listen=127.0.0.1:8080   # explicit server-only listener
+```
+
+`--mode=auto|desktop|server` defaults to `auto`. `--serve` requests browser
+access alongside the desktop; when auto resolves to server-only it starts
+only the server listener. `--server` conflicts with an explicit non-server
+mode. Reject contradictory flags and malformed listen addresses with clear
+CLI errors. Also support `--library` and `--config`.
+
+Explicit CLI values override saved configuration, which overrides defaults.
+The browser-access listener defaults to loopback port 8080; a bind failure
+reports the address and exits nonzero in server-only mode. In combined mode
+it reports a visible server-start error while preserving the desktop session.
+Do not silently choose another browser port or broaden the bind address.
+
+#### Linux headless autodetection
+
+| Requested mode / environment | Behavior |
+| --- | --- |
+| Explicit server | Start server only, regardless of display variables |
+| Explicit desktop | Attempt GUI startup; fail clearly if unavailable |
+| Auto, both `DISPLAY` and `WAYLAND_DISPLAY` empty/unset | Start server only before GUI initialization |
+| Auto, either display variable set | Attempt desktop startup |
+
+Do not use missing `DISPLAY` alone: native Wayland sessions may only set
+`WAYLAND_DISPLAY`. Environment variables are hints, not proof that a display
+is reachable. If a configured display is stale or inaccessible, report the
+GUI failure and suggest `--server`; do not turn an unexpected GUI crash into
+a silently running service.
+
+Automatic headless startup reports the chosen mode and URL and binds only to
+loopback unless browser exposure was explicitly requested by CLI or a
+headless-specific server configuration. It never inherits a broad desktop
+listener setting accidentally. Do not open a browser automatically when
+headless; setup/authentication requirements still apply.
+
+On macOS, ignore Linux display-variable heuristics. Auto normally opens the
+desktop; LaunchDaemon/SSH deployments use explicit `--server`.
+
+#### Desktop server controls and lifecycle
+
+- Settings provides **Browser access / Server** with Start/Stop, listen
+  address, authentication/TLS status, URL, and active connections.
+- Starting browser access from the desktop requires explicit confirmation
+  before a non-loopback bind; changing bind/TLS settings restarts only that
+  listener. The current running/error state is visible in the main UI.
+- Stopping browser access closes its active event connections and sessions
+  and rejects new requests without interrupting desktop jobs or its local
+  transport. In-flight mutations finish or checkpoint safely.
+- With browser access active, closing the last desktop window offers
+  **Keep server running** or **Quit everything**. Keep-running behavior must
+  be tested on both desktop platforms; the process and catalog remain alive.
+  Explicit Quit and server `SIGINT`/`SIGTERM` initiate graceful shutdown.
+- Starting a second process for the same library fails clearly or attaches
+  through an explicitly supported existing-instance mechanism; it never
+  silently opens another catalog writer.
+
+### 4.3 Server access boundary
+
+Server mode is private by default, not an automatically public photo site.
+
+- Bind to loopback by default. Remote use requires explicit configuration and
+  HTTPS, directly or through a documented reverse proxy.
+- Serve frontend and backend on one origin.
+- Require owner authentication for remote access, including media,
+  downloads, uploads, events, and every application API invocation.
+- Use an established Go authentication/session implementation, Argon2id
+  password hashing, and secure, HTTP-only, same-site session cookies.
+- Verify origins and CSRF protection for state-changing HTTP calls.
+  Enforce WebSocket origin checks, session expiry, and logout revocation.
+- Never assume Wails' origin checks or a loopback bind provide authentication.
+- Do not allow direct network access to an unprotected backend listener when
+  authentication is supplied by a proxy.
+- Health endpoints disclose no library details. Logs omit credentials and
+  image/face payloads.
+- The feasibility spike must prove that authentication and authorization cover
+  every API, media, upload, and event route, including connection lifetime
+  and both listeners. Native Wails bindings must remain desktop-only.
+  Incomplete coverage is a remote-release blocker; do not expose an
+  unprotected runtime endpoint as a workaround.
+
+The initial single-owner model allows library-wide notifications after
+authentication. A browser window ID is not a user identity. Future multi-user
+support requires per-user authorization and event isolation before release.
+
+### 4.4 Backend layout
+
+Suggested implementation boundaries, not a requirement to create every
+package immediately:
+
+```text
+cmd/piclib/                 Mode selection, process lifecycle, optional Wails host
+internal/app/              Commands, queries, DTOs, authorization
+internal/server/           Shared HTTP API, assets, sessions, events, listeners
+internal/library/          Photo, representation, album, search rules
+internal/catalog/          SQLite repositories and migrations
+internal/jobs/             Persistent scheduling and cancellation
+internal/storage/          Roots, staging, organization, recovery
+internal/metadata/         Extraction, provenance, XMP/file synchronization
+internal/importers/apple/  Aperture/Photos adapters and normalized migration plans
+internal/imaging/          Preview pipeline and LibRaw worker protocol
+internal/similarity/       Exact and perceptual matching
+internal/people/           Face regions, suggestions, identity management
+frontend/                  Shared web interface
+```
+
+Start with one backend process and a durable job queue, not microservices.
+Use supervised subprocesses for untrusted native image decoding, ExifTool,
+and optional inference where isolation or cancellation requires it.
+
+### 4.5 Required platform support
+
+| Target | Required release coverage |
+| --- | --- |
+| macOS desktop | Apple Silicon and Intel native packages; signing/notarization for distribution |
+| Linux desktop | x86-64 on a documented supported Ubuntu LTS baseline; X11 and Wayland smoke tests |
+| macOS server | Same executable as desktop on Apple Silicon and Intel; no window or display session required |
+| Linux server | Same x86-64 executable as desktop, native and container; no running X11/Wayland server required |
+
+Select and document exact minimum OS versions and Linux WebKitGTK/system
+dependencies during milestone 0. Package LibRaw, ExifTool, and any enabled
+inference dependencies for each required target. Do not equate successful
+cross-compilation with runtime compatibility. Document GUI shared libraries
+required by the unified executable even on headless installs; the container
+may include those libraries without running a display server.
+
+CI must build and run native integration/smoke tests on Linux and macOS,
+including scanning, ORF/JPEG viewing, comments, version grouping, and file
+recovery. Exercise the desktop under an appropriate graphical test session
+and test server mode separately without one. Linux ARM64 and other
+distributions can be added after this required matrix passes.
+
+## 5. Catalog and persistence
+
+### 5.1 Storage
+
+SQLite with foreign keys, schema migrations, WAL mode, a bounded busy
+timeout, and short transactions is the default. Use FTS5 for textual search;
+test the chosen Go SQLite driver/build for required extensions.
+
+Serialize catalog writes through a controlled writer path. Store the database
+on a local filesystem with reliable locking, not a NAS/SMB-mounted database.
+Photos may reside on external drives or network shares. A single backend
+owns the library writer lock; multiple UIs connect to that backend.
+
+```text
+library-state/
+  catalog.sqlite
+  config/
+  cache/thumbnails/
+  cache/previews/
+  staging/
+  recovery/
+  models/
+```
+
+Managed photos live in a separately configured root. Keep models and caches
+out of scans. The database, configuration, face data, operation history, and
+non-exportable user annotations require backup; thumbnails and previews are
+rebuildable.
+
+### 5.2 Principal records
+
+| Record | Important fields and relationships |
+| --- | --- |
+| `libraries` | UUID, schema version, settings, default timezone policy |
+| `roots` | ID, library, kind, path, volume identity, permissions, availability |
+| `photos` | Monotonic integer ID exposed as short Base32, description, preferred version, effective date/location, revision |
+| `photo_versions` | Independent monotonic ID, photo, version number, title, display order, preferred representation, revision |
+| `representations` | Independent monotonic ID, version, role, format, dimensions, derivation links |
+| `blobs` | ID, byte size, full SHA-256, hash state |
+| `file_instances` | Independent monotonic ID, representation, root, relative path, blob, stat signature, status |
+| `photo_id_aliases` | Retained ID, current photo, origin/grouping history; no ID reuse |
+| `external_id_mappings` | Source library UUID, entity type, source ID, local ID |
+| `import_sources` / `source_objects` | Source kind/identity/schema, snapshot and adapter version, external object IDs, local mappings and source attributes |
+| `import_reports` / `source_artifacts` | Coverage/status ledger, preserved proprietary metadata/recipes/companions, availability and integrity |
+| `sidecars` | File association, schema, revision, path, synchronization status |
+| `metadata_values` | Subject, field, value, source, confidence, extraction/edit revision |
+| `albums` / `album_photos` | Name, description, parent folder, source identity, membership, position |
+| `tags` / `photo_tags` | Normalized tags and membership |
+| `comments` / `comment_revisions` | UUID, photo, optional version, source, plain-text/Markdown format, author, timestamps, revision/deletion history |
+| `photo_group_history` | Retained/source IDs, version and annotation mappings, conflict decisions, undo state |
+| `people` / `faces` | Person label, photo/representation, region, review state |
+| `face_embeddings` | Face, model/version, protected vector data |
+| `match_candidates` | Kind, photo/representation pair, score, algorithm/version, decision |
+| `jobs` / `job_items` | Kind, idempotency key, state, progress, retry/cancel data |
+| `operations` / `operation_items` | Planned paths, expected hashes, checkpoints, recovery refs |
+| `audit_events` | Actor/session, action, affected IDs, outcome, timestamp |
+
+Enforce unique root-relative paths according to that root's actual
+case-sensitivity and normalization behavior. Reject multiple active instances
+at the same location. A completed blob hash is unique by algorithm, digest,
+and size; uncomputed hashes do not create false equality.
+
+Store common filter fields in indexed typed columns or projections rather
+than requiring full scans of arbitrary metadata. Index capture time and ID,
+album membership, person membership, root/status, hash/size, and rating.
+Use an SQLite R-tree or indexed bounding-box strategy for map queries.
+
+Enforce unique version numbers per photo and ensure a version-scoped comment
+belongs to that photo. Preferred version/representation pointers must resolve
+within their owning photo/version. Grouping and detaching update ownership,
+memberships, redirects, comments, and search projections in one catalog
+transaction, guarded by expected revisions.
+
+Index comment source and normalized readable Markdown text in FTS5, together
+with version labels/titles and existing photo text. Update the index on
+edit, deletion, grouping, and detach; deleted comments are excluded from
+normal search while remaining recoverable in history.
+
+### 5.3 Metadata authority and dates
+
+Preserve extracted values and provenance separately from effective values:
+
+1. Explicit Piclib user override.
+2. Accepted sidecar value, with conflict review for competing external edits.
+3. Accepted source-library catalog value, preserving Apple user corrections
+   and reporting disagreements with sidecars/embedded metadata.
+4. Embedded EXIF/IPTC/XMP.
+5. Inferred value, clearly labeled.
+6. Filesystem timestamp as a visible fallback, never silently "capture time."
+
+Keep timestamp precision, original text, known offset, and source. Convert
+timestamps with known offsets to UTC for default ordering, timeline grouping,
+managed directories, and filenames; a conversion can change the calendar day.
+Never use the machine's local timezone implicitly.
+
+Many camera dates have no timezone. Preserve their original floating values
+and apply a configurable source/camera timezone, defaulting to **assumed UTC**
+when none has been supplied. Label that assumption in the inspector and
+organization preview; do not pretend the source contained an offset. Users
+can correct the timezone or resolve ambiguous daylight-saving transitions
+explicitly. Recompute effective UTC values without overwriting original
+metadata or silently renaming files. Capture-local browsing is an optional,
+explicit alternative to the UTC default.
+
+Day-only/partial dates remain calendar dates with their original precision,
+not invented midnight instants. Put undated photos in an **Unknown date**
+group and show partial dates as such.
+
+Metadata conflicts must not silently overwrite user edits. Detect external
+changes by revision/signature checks and show both values for resolution.
+
+## 6. Imaging, Olympus RAW, and metadata
+
+### 6.1 Format support
+
+First-class formats: JPEG and Olympus ORF. Also support PNG and TIFF where
+the selected decoder safely handles them. Detect format from content, not
+extension alone. Report unsupported HEIC/AVIF and other formats explicitly;
+add them only when their codec packaging and licenses are validated.
+
+Do not implement an ORF decoder in Go. **Use LibRaw** through a narrow C API
+wrapper in a supervised native worker.
+
+### 6.2 ORF pipeline
+
+1. Read file identification and metadata.
+2. Ask LibRaw for the embedded preview/thumbnail first.
+3. If suitable preview data is unavailable or too small, decode with LibRaw
+   using a documented default rendering recipe.
+4. Generate orientation-corrected, sRGB derivatives at standard sizes.
+5. Preserve source bit depth, camera details, dimensions, and rendering
+   provenance in the catalog.
+6. Label the result **RAW preview**, not a faithful developed master.
+
+Embedded previews and full sensor data can have different crops, aspect
+ratios, color rendering, and dimensions. Show those differences rather than
+claiming a preview demonstrates all RAW detail.
+
+Use the reentrant LibRaw build where appropriate, with one processing context
+per active decode, bounded concurrency, memory/pixel limits, and worker
+timeouts. Support cancellation by terminating the specific worker when
+cooperative cancellation is insufficient. A decoder failure marks that item
+as failed; it must not crash the application or make a failed import look
+successful.
+
+Pin LibRaw and ship native artifacts for each supported OS/architecture.
+Validate Olympus camera/model samples, including older ORF variants and
+corrupt/truncated inputs. Unsupported variants retain their originals and
+show an actionable status.
+
+### 6.3 RAW/JPEG association
+
+Rank candidates using:
+
+- Same source directory and filename stem.
+- Compatible camera identity, capture timestamp/subseconds, and burst/image
+  sequence information.
+- Compatible aspect ratio and visual similarity when needed.
+
+Filename alone is insufficient; cameras reuse names. Automatically stack only
+high-confidence compatible pairs. Show ambiguous suggestions for review.
+Allow manual pairing, unpairing, and correcting inferred pairings without
+changing files.
+
+RAW/JPEG pairs belong to a version; they do not consume separate vN numbers.
+Stacked photos count once in normal views. Show **RAW + JPEG** and version
+count badges with an expand control. Prefer camera JPEG for initial display
+within a version when available, while
+retaining RAW as the highest-fidelity source. Export explicitly offers
+original RAW, original JPEG, both, or a rendered image. "Best" depends on the
+task and is never equated with the largest byte size.
+
+### 6.4 Metadata reading and writing
+
+Use ExifTool as the common EXIF/IPTC/XMP extraction and writing adapter.
+LibRaw provides RAW decoding and relevant RAW metadata, not general metadata
+editing. Execute external tools with argument arrays, not shell interpolation;
+use structured output, timeouts, bounded workers, and per-file errors.
+
+Default write policy:
+
+| Information | Default destination |
+| --- | --- |
+| Extracted camera metadata | Catalog projection; leave source unchanged |
+| User captions, dates, ratings, tags, location | Catalog; XMP export/sync when enabled |
+| Plain-text/Markdown comments and history | Catalog; explicit JSON/text/Markdown export, no automatic embedding |
+| Version grouping, labels, and preferred version | Catalog; portable export manifest |
+| Album membership and order | Catalog |
+| Face regions and confirmed names | Catalog; optional compatible XMP export |
+| Embeddings, similarity scores, jobs | Catalog only |
+| RAW source edits | Never rewrite ORF in the first release; use sidecars |
+| JPEG embedded metadata | Explicit opt-in synchronization with backup |
+
+Use standard XMP namespaces wherever possible. Face regions may use MWG
+Region metadata where supported; interoperability must be tested rather than
+assumed. Do not write inferred names or locations without confirmation.
+
+Sidecar policy:
+
+- Reference-only scans never create sidecars as a side effect.
+- Optional metadata synchronization writes only to explicitly writable roots.
+- Prefer a full-filename association such as `IMG_0123.ORF.xmp` to avoid a RAW
+  and JPEG sharing an ambiguous filename. Offer conventional stem-based XMP
+  export for tools that require it, with explicit conflict handling.
+- Import existing stem-based sidecars conservatively; record whether they
+  apply to one representation or an accepted RAW/JPEG group.
+- Read-modify-write existing XMP, preserving unknown namespaces and fields.
+  Never replace an unrelated sidecar silently.
+- Write to a same-directory temporary file, validate, then atomically replace
+  where supported. Apply the operation journal and conflict checks.
+
+For opted-in JPEG writes, preserve maker notes, ICC profiles, unknown tags,
+orientation semantics, and compressed pixel content. Back up the pre-edit
+file, validate the result, compute its new hash, and update the catalog only
+through the recoverable operation engine. A metadata edit must not cause an
+extra rotation or recompression. Test these invariants using real fixtures.
+
+Users can export metadata and albums in documented JSON/XMP formats so
+catalog-only information is not locked into Piclib. Privacy-aware exports can
+strip GPS and person names without changing originals.
+
+## 7. Duplicate and related-image detection
+
+### 7.1 Match levels
+
+| Level | Evidence | Allowed behavior |
+| --- | --- | --- |
+| Exact bytes | Equal size and full SHA-256 | Group file copies; user-approved cleanup |
+| Same decoded pixels | Equal canonical pixel digest under a versioned decode policy | Suggest metadata/container variants |
+| Likely derivative | Perceptual match plus aspect/geometry and size evidence | Suggest original/resized/recompressed relation |
+| Same capture | RAW/JPEG metadata and preview evidence | Stack representations |
+| Visually similar | Perceptual hash or optional embedding proximity | Compare only; never treat as safe to delete |
+
+Index sizes and cheap partial fingerprints to prioritize hashing, but hash
+all eligible files eventually. Partial hashes never prove equality.
+Before destructive exact-copy cleanup, reread and verify the current
+retained and removed files; offer byte-for-byte confirmation for that
+operation. Do not trust a stale cached hash.
+
+For large libraries, avoid all-pairs comparisons. Use indexed perceptual-hash
+candidate retrieval and bounded reranking. Version every descriptor,
+decoder recipe, and model so reindexing does not silently reuse incompatible
+features.
+
+### 7.2 Similarity and lower-resolution copies
+
+- Normalize EXIF orientation and analysis color space.
+- Use a small canonical analysis image, perceptual hashes, and aspect ratio
+  to retrieve candidates. Optionally add local feature/geometric verification
+  for crops and edited variants.
+- Record confidence and the evidence used.
+- Retain distinct review states: suggested, accepted relationship, rejected,
+  and stale after a source change.
+- A relationship is not transitively safe: if A resembles B and B resembles C,
+  do not infer that A and C are interchangeable.
+- Never mark a camera burst as redundant solely because its frames resemble
+  each other.
+- Do not treat accepted versions as disposable duplicates. Show version
+  membership during cleanup and require a separate explicit file-removal
+  decision; retaining v2 does not imply v1 can be discarded.
+
+Recommend a keeper using resolution, RAW availability, corruption state,
+metadata completeness, and user preference. Explain the ranking. Preserve
+unique metadata and offer an explicit merge before removing any file copy.
+
+## 8. Physical organization and recovery
+
+### 8.1 Default layout
+
+```text
+Photos/
+  2024/
+    2024-07/
+      2024-07-21 - 15-30-22 - Beach at sunset (9rg).orf
+      2024-07-21 - 15-30-22 - Beach at sunset (9rg).jpg
+      2024-07-21 - 15-30-22 - Beach at sunset (9rg).orf.xmp
+      2024-07-21 - 15-30-22 - Beach at sunset - v2 (9rg).jpg
+  UnknownDate/
+    undated - Family portrait (9rh).jpg
+```
+
+Default filename grammar, followed by the format extension:
+
+```text
+YYYY-MM-DD - hh-mm-ss - <description> (<ID>).<extension>
+```
+
+Use UTC by default and always include seconds whenever a time is present.
+The format does not depend on other photos or filename collisions. IDs
+distinguish photos taken in the same second.
+
+For example:
+
+```text
+2024-07-21 - 15-30-22 - Beach at sunset (9rg).jpg
+2024-07-21 - 15-30-47 - Walking home (9rh).jpg
+```
+
+- The ID is the full unpadded counter encoding; do not abbreviate it further.
+  Preserve literal ` - ` separators, spaces in readable descriptions, and
+  parentheses around the final ID.
+- Always format known times as `hh-mm-ss`. For minute-precision timestamps,
+  use `00` as a filename formatting placeholder while retaining the original
+  minute precision and labeling it in the inspector/organization preview;
+  never write the placeholder back as measured second-precision metadata.
+  Do not append subsecond timestamps merely to make names unique.
+- Importing more photos does not change existing filename formatting.
+- Use `YYYY-MM-DD - <description> (<ID>)` when only the day is known,
+  `YYYY-MM`/`YYYY` for partial dates, and `undated` if unknown. Preserve finer
+  precision and source offset in the catalog/metadata. Partial dates use the
+  best known directory level; never invent missing calendar components.
+- The editable description is a short human-readable photo description,
+  distinct from comments. Import asks for an optional description and defaults
+  to a sanitized original filename stem, then `photo` if no useful text
+  remains. Never infer people or locations without approval.
+- Retain readable spaces and letter case in the filename description.
+  Normalize whitespace and replace filesystem-unsafe characters, including
+  path separators, Windows-reserved punctuation, and control characters.
+  Reject reserved device names and trailing spaces/dots. Limit the filename
+  description to 60 characters and shorten further for the destination path
+  budget. Preserve the full original description in the catalog and show any
+  normalization or fallback in the preview.
+- The full ID/date/version tokens are never truncated to satisfy a path
+  limit. Fail with an actionable plan error if no safe filename fits.
+- The initial version uses the unqualified description; later versions add
+  ` - v2`, ` - v3`, etc. to the description, before ` (<ID>)`. RAW/JPEG formats
+  within a version share its basename and differ by extension. Explicitly
+  labeling the original ` - v1` is available through reorganization, not
+  required when a later version arrives.
+- If same-format representations or extra physical copies would collide,
+  add a short ` - r<representation-ID>` or ` - copy<file-instance-ID>` qualifier
+  to the description before ` (<ID>)`. Reserve room for these structural
+  qualifiers when truncating human text. Never overwrite or shorten the ID.
+- Grouping later does not rename existing files or invalidate their original
+  IDs/aliases; a new organization plan is required to adopt the current
+  canonical photo ID and version label in filenames.
+- Preserve original names and paths in the catalog and export manifest.
+- Sanitize reserved names and characters for the destination filesystem.
+- Check case-insensitive collisions, Unicode normalization, path length,
+  existing files, and sidecars before approval.
+- Never overwrite a destination, even when it appears to be a duplicate.
+- Albums remain virtual; changing an album does not relocate files.
+- Date/description corrections update the catalog immediately but do not
+  silently rename files. Offer a separate reorganization plan; the stable
+  photo ID remains unchanged.
+
+Expose a small validated template editor for date, description, version,
+and original-name tokens after the default workflow works. For Piclib-managed
+filenames, date, full photo ID, and a nonempty description remain mandatory;
+templates cannot remove or abbreviate the identity token. Keep standard
+export filenames a separate user-selected policy. Avoid an unrestricted scripting language.
+Do not move a reference-only source without a separate approved operation.
+
+### 8.2 Operation protocol
+
+Filesystem operations and SQLite are not one atomic transaction. Use a
+durable intent journal with replayable checkpoints:
+
+1. Build a deterministic plan using stable IDs and current file signatures.
+2. Validate permissions, free space, source availability, and destination
+   constraints; show the user the complete impact.
+3. Acquire per-file operation locks and persist intent.
+4. Revalidate source identity immediately before mutation.
+5. Copy to a unique temporary destination; flush, hash, and verify against
+   the source. If the source changes while read, stop and rescan.
+6. Publish without replacing an existing target. Use no-replace atomic
+   primitives where supported; otherwise fail safely rather than clobber.
+7. Commit the new file association and checkpoint in SQLite.
+8. For an approved move, retire the source only after verification and a
+   durable destination/catalog checkpoint. Preserve recovery information.
+9. Mark completion and expose an itemized result.
+
+Same-filesystem renames can optimize this only if they preserve the same
+verification, journaling, no-overwrite, and recovery guarantees. Cross-volume
+moves use copy/verify/retire, never an assumed atomic rename. Detect storage
+that cannot provide required durability and warn or disallow affected
+destructive operations.
+
+An interrupted job resumes from checkpoints after comparing actual files
+with expected hashes; it never blindly repeats a delete. Cancellation takes
+effect at safe checkpoints and reports partially completed work.
+
+Cleanup defaults to a visible **Piclib recovery area**, using a root-local
+area when needed to preserve filesystem semantics. Permanent deletion is a
+separate confirmed action. Default retention is 30 days, but expiration only
+marks files eligible for purge; no unattended permanent deletion in the first
+release. Capacity use and restore availability are visible.
+
+Undo is conditional, not magical: restore only if target paths remain safe.
+Conflicting external changes produce a recovery task, not silent overwrites.
+Removing a catalog entry, removing one redundant copy, and deleting every
+representation of a photo are distinct commands and confirmation screens.
+
+## 9. Albums, timeline, places, and people
+
+### Albums
+
+- Manual albums support drag/drop membership and custom ordering.
+- Album folders/hierarchy preserve Aperture projects and Photos folder
+  organization. Keep source identity to distinguish equally named albums.
+- A photo can appear in many albums without duplicating files.
+- Smart albums store filter expressions, such as "Olympus + rating >= 4 +
+  captured in 2024."
+- Removing a photo from an album does not delete it from disk.
+- Folder view reflects physical storage separately from album organization.
+
+### Timeline / time-stream
+
+- Continuous virtualized timeline with year/month/day grouping, jump controls,
+  and adjustable thumbnail size.
+- Optional density rail provides quick navigation through large collections.
+- Group by capture date by default; offer import date and modification date
+  as explicitly labeled alternatives.
+- Support batch date/offset corrections with before/after previews.
+- Never infer precision or timezone that is not known.
+
+### Places
+
+- Map and photo grid remain linked; selecting a cluster filters the grid.
+- Search by named place and geographic bounding box.
+- Manual coordinate placement works without a geocoding service.
+- Treat reverse geocoding as optional enrichment. Cached place names preserve
+  provider attribution and provenance.
+- Default browsing remains offline-capable without map tiles. Tiles and
+  geocoding require an explicitly configured provider or local data.
+- Explain that online tile requests reveal viewed areas and geocoding may
+  disclose coordinates. Never transmit photos or GPS without informed opt-in.
+- Show **No location** rather than inventing coordinates from filenames.
+
+### People and face detection
+
+Manual mode:
+
+- Draw, adjust, or remove a face rectangle and assign/create a person.
+- Merge and split person identities; undo mistaken assignments.
+- Offer **Not a face**, **Unknown person**, and **Ignore** separately.
+
+Optional AI mode:
+
+1. User explicitly enables local face detection and downloads a licensed,
+   versioned model.
+2. Run detection on bounded-size, orientation-normalized previews.
+3. Compute embeddings using a separate optional recognition model.
+4. Cluster unknown faces and suggest matches to user-confirmed people.
+5. Require confirmation before assigning a name or exporting identity data.
+
+Use an inference adapter, initially a packaged ONNX Runtime worker if the
+packaging spike validates it. Do not depend on an external face-recognition
+service for core functionality. CPU inference must work; GPU acceleration is
+an optional capability.
+
+Store face coordinates normalized to the upright full-image coordinate
+space, with source dimensions and transform/version. Embedded RAW-preview
+crops require explicit mapping; otherwise attach the region to that
+representation and flag it for review rather than projecting it incorrectly.
+
+Store model version, confidence, and review state for every detection.
+Recognition thresholds are model-specific and calibrated against a
+consented fixture set. Low-confidence results remain suggestions.
+Photos with no detection can still be manually labeled.
+
+Face data is sensitive. Support disabling analysis, deleting embeddings,
+deleting all person annotations, and separately removing exported face
+metadata. Deleting a person identity must not delete photos. Explain that
+ordinary catalog backups may retain deleted biometric data until those
+backups expire; keep face data out of logs and crash reports.
+
+## 10. Interface specification
+
+### 10.1 Main layout
+
+```text
++-----------------------------------------------------------------------+
+| Piclib   [ Global search: photos, comments, versions... ] [Add] [Jobs]  |
++-----------------------------------------------------------------------+
+| Views: [Grid] [Timeline] [List] [Map] [People] [Folders] [Compare]       |
++------------+---------------------------------------------+------------+
+| Library    | All Photos                    [Sort] [Size] | Info       |
+| Albums     | [active filter chips and optional scope]    | preview    |
+| Smart      |   photo grid / timeline / list / map         | date/place |
+| albums     |                                             | versions   |
+| Sources    |                                             | comments   |
+| Duplicates |                                             | metadata   |
+| Recovery   |                                             | actions    |
++------------+---------------------------------------------+------------+
+| [selection actions, only when selected]          [scan/job status]     |
++-----------------------------------------------------------------------+
+```
+
+- Top application bar: persistent, prominently labeled **global search**.
+  It stays available in every view, including the viewer, with a
+  platform-appropriate Cmd/Ctrl+K shortcut that focuses the field.
+- View navigation bar: a dedicated visible horizontal row directly below
+  global search, with labeled Grid, Timeline, List, Map, People, Folders, and
+  Compare destinations. Highlight the active view and provide accessible
+  navigation semantics. Do not hide all view types inside a dropdown or rely
+  on the sidebar alone.
+- At narrow widths, the view bar scrolls horizontally while keeping the
+  active item visible; labels and keyboard access remain available.
+- Compare remains visible and explains the required selection when there are
+  not at least two comparable pictures/versions. Viewer is a contextual
+  drill-down opened from a view, not a disabled empty navigation destination.
+- Sidebar: library scopes, sources, albums, duplicates, and recovery;
+  collapsible on small screens, separate from view selection.
+- Content toolbar: active scope, filter chips, sort, and thumbnail size.
+- Main area: photo-first content with sparse badges.
+- Inspector: collapsible details, metadata, versions, and comments panels.
+  Comments provide format selection, edit/preview, save status, and explicit
+  photo-wide versus version-specific scope.
+- Job center: progress, warnings, failures, retries, and cancellation.
+- Selection bar: explicit batch actions, separate from ordinary navigation.
+
+### 10.2 View types
+
+| View | Purpose |
+| --- | --- |
+| Grid | Default responsive square or aspect-preserving thumbnails |
+| Timeline | Date-grouped photo stream and temporal navigation |
+| List/details | Sortable filenames, formats, dates, dimensions, roots, status |
+| Map | Geographic clusters and linked photo strip |
+| People | Person cards, unknown clusters, review queue |
+| Compare | Side-by-side/overlay comparison and synchronized zoom |
+| Viewer | Large photo, filmstrip, zoom/pan, metadata, version picker, RAW/JPEG switch, comments |
+| Folder tree | Physical locations, disconnected roots, scan state |
+
+Keep filter and selection semantics consistent across views. Selection is by
+stable photo ID, not visible row index. When a stack is collapsed, batch
+actions explain whether they affect the photo, all representations, or
+selected versions, or selected file copies. The version picker shows v1,
+v2, and later editions with labels and the preferred-version marker. Version
+expansion is separate from RAW/JPEG format expansion.
+
+Switching the view navigation bar preserves the current search, explicit
+scope, compatible filters, and stable-ID selection. Incompatible filters are
+explained rather than silently removed. Exiting viewer/compare restores the
+previous view, scroll position, and selection.
+
+### 10.3 Drag/drop behavior
+
+| Source and target | Result |
+| --- | --- |
+| Desktop files/folders -> library | Open import sheet |
+| Browser files -> library | Open upload/import sheet |
+| Photos -> album | Add membership, never move files |
+| Photos within ordered album | Reorder |
+| Photos -> person | Open person-assignment confirmation; choose face if ambiguous |
+| Photos -> folder | Open physical organization preview, never immediate move |
+| Photos -> version panel | Open Group as versions preview; never merge files silently |
+| Photos -> external desktop app | Export only if native support is validated; otherwise use Export |
+
+Every drop action has a keyboard/menu alternative. Highlight legal targets
+and show the intended action before release. Browser drag/drop does not
+promise native filesystem integration.
+
+### 10.4 Familiar, simple interaction
+
+- Double-click opens viewer; Escape closes it; arrow keys navigate.
+- Platform-standard modifier selection, Shift range selection, and select all
+  operate predictably. Selecting all search results is explicit and shows
+  the total, not just loaded thumbnails.
+- Space opens preview where supported; provide a visible equivalent.
+- Support rating shortcuts and accessible action menus without hijacking
+  typing in text fields.
+- Display source counts separately from photo counts, e.g.
+  "12,430 photos / 18,902 files."
+- Hide advanced metadata by default; show useful camera/date/location info
+  first, then expandable technical fields.
+- Empty states explain the next action. Error states offer retry/details.
+- Thumbnail failures use a clear placeholder and status, never a misleading
+  successful preview from an unrelated representation.
+- Target WCAG 2.2 AA: keyboard access, visible focus, screen-reader labels,
+  sufficient contrast, reduced motion, and non-color status indicators.
+
+### 10.5 Search and filtering
+
+The persistent top search is global across the entire library by default,
+even when opened from an album or folder. It searches filenames, captions,
+tags, person/place names, comment text, and version labels/titles. A clearly
+visible optional scope chip limits results to the current album/folder;
+never apply a hidden scope. Distinguish matching comment/version snippets and
+open their exact target from a result.
+
+Combine free text with structured filters:
+
+- Date range and date source.
+- Album, tag, person, place, root, and folder.
+- Format, camera/lens, dimensions, rating, and metadata status.
+- RAW/JPEG availability, exact duplicates, missing files, unreviewed faces.
+- Has comments, comment format, has multiple versions, and version label/title.
+
+Group ordinary search results by logical photo while identifying matching
+versions and comments; allow expanding to version-level results. Avoid
+counting one photo repeatedly because several comments match.
+
+Use structured backend filter DTOs and parameterized SQL, not frontend SQL.
+Persist useful searches as smart albums. Use cursor pagination with stable
+sort keys and an ID tie-breaker; define refresh behavior when results change
+during a long browse.
+
+## 11. Commands, media access, and background work
+
+### 11.1 Application surface
+
+Representative typed commands and queries:
+
+```text
+Library.GetCapabilities() -> host features and supported formats
+Library.AddRoot(request) -> root
+Library.StartScan(rootID) -> jobID
+Library.ListPhotos(filter, cursor, limit) -> page + revision
+Library.GetPhoto(photoID) -> detail + versions + representations + file availability
+Comments.List(photoID, versionID?, cursor) -> page + revision
+Comments.Create(target, format, source) -> comment
+Comments.Update(commentID, format, source, expectedRevision) -> comment/conflict
+Comments.Delete(commentID, expectedRevision) -> recoverable deletion
+Comments.Restore(commentID, expectedRevision) -> comment/conflict
+Versions.Add(photoID, importSessionID, options, expectedRevision) -> version/jobID
+Versions.PreviewGrouping(selection, options) -> planID + conflicts + annotation mappings
+Versions.ApplyGrouping(planID, expectedRevisions) -> photo + versions
+Versions.Update(versionID, title, displayOrder, expectedRevision) -> version
+Versions.SetPreferred(photoID, versionID, expectedRevision) -> result
+Versions.Detach(versionID, expectedRevision) -> independent photo
+Versions.UndoGrouping(groupingID, expectedRevisions) -> result/conflict
+Import.CreateSession(request) -> upload/import session
+Import.CommitSession(sessionID, options) -> jobID
+Import.InspectAppleLibrary(source) -> type/schema + availability + coverage
+Import.PreviewAppleLibrary(sourceSnapshotID, options) -> planID + preservation report
+Import.ApplyAppleLibrary(planID, expectedSourceRevision) -> jobID
+Import.GetMigrationReport(jobID) -> counts + item/field outcomes
+Albums.AddPhotos(albumID, selection) -> result
+Metadata.Update(selection, edits, expectedRevision) -> result/jobID
+Organization.Preview(selection, policy) -> planID + itemized effects
+Organization.Apply(planID, expectedRevision) -> jobID
+Duplicates.List(kind, cursor) -> candidate page
+People.ConfirmFace(faceID, personID, expectedRevision) -> result
+Jobs.Get(jobID) -> state + progress + item errors
+Jobs.Cancel(jobID) -> cancellation requested
+Recovery.Restore(operationItemID) -> jobID
+```
+
+Bulk selections use explicit IDs or a server-issued snapshot of a filter,
+with an approved count. Destructive work must not silently include new
+matches that arrived after approval. Revalidate plans when paths, source
+signatures, permissions, or relevant catalog revisions change.
+
+Media endpoints use opaque file/derivative IDs, not user-supplied paths.
+Support conditional requests, private caching, bounded concurrent decoding,
+and HTTP range requests for large originals where appropriate.
+An original is a specific authorized representation/file instance, not a
+fallback to any nearby path.
+
+Uploads use bounded chunks or resumable sessions, quotas, checksums, and
+expiration cleanup. Stream to staging, never buffer an entire ORF in memory.
+Validate decoded dimensions and actual format before commit. Treat uploaded
+folder names as untrusted display/path hints; normalize and prevent traversal.
+Apple-library archival imports may preserve recognized but undecodable
+resources with an explicit unsupported-decoder status instead of requiring a
+successful image decode. Archive/folder uploads need bounded extraction,
+path/symlink validation, and a complete manifest before library inspection.
+
+Export runs as an explicit job with a manifest. Include originals, sidecars,
+or rendered versions as selected; report missing files. Do not silently
+substitute previews for originals. Versioned-photo export explicitly offers
+the preferred version, selected versions, or all versions; include stable
+IDs, labels, relationships, and optionally comments in the manifest. Default
+exports omit comments unless requested, so private notes are not accidentally
+shared.
+
+### 11.2 Durable jobs
+
+Job states: `queued`, `running`, `cancel_requested`, `cancelled`,
+`completed`, `completed_with_errors`, `failed`, and `interrupted`.
+
+- Persist work items and checkpoints before execution.
+- Jobs are idempotent under retry and crash recovery.
+- Separate I/O, RAW decoding, metadata extraction, and inference pools.
+- Default RAW decode concurrency is one until a memory budget is established;
+  inference is low priority and pauses while interactive work needs resources.
+- Deduplicate work by file revision and pipeline/model version.
+- Prioritize visible thumbnails over background analysis.
+- Retry transient I/O/tool failures with bounded backoff; require intervention
+  for permission errors, unsupported files, and conflicting mutations.
+- Emit bounded-rate progress and invalidation events. Reconnect retrieves
+  authoritative job state; missed events do not lose work.
+- Graceful shutdown stops intake, checkpoints work, terminates workers safely,
+  and closes the catalog.
+
+Per-item errors are visible even when the rest of a scan succeeds. Report
+"cataloged, preview failed" and "copy verified, metadata sync failed" as
+distinct partial outcomes.
+
+## 12. Safety, privacy, and operational requirements
+
+- Filesystem access is scoped to configured roots. Reject traversal and
+  symlink escapes, revalidate at open/mutation time, and use race-resistant
+  descriptor-relative APIs where the platform supports them.
+- Do not permit a backend RPC to execute arbitrary paths, shell commands, or
+  ExifTool arguments from the browser.
+- Run server/container deployments as a non-root user. Mount referenced
+  collections read-only unless writes were explicitly enabled.
+- Bound file size, decompressed pixel count, dimensions, metadata output,
+  subprocess time, upload volume, and derivative-cache size.
+- Treat decoder input as untrusted; keep native dependencies patched.
+  Avoid privileged worker processes.
+- Cache keys include file revision, derivative recipe, orientation policy,
+  and relevant decoder version. Never expose stale previews across replaced
+  file identities.
+- Provide configurable cache eviction; catalog data is never a cache.
+- Credentials and signing keys live outside version control and logs.
+  Recommend OS keychain integration on desktop and protected secret storage
+  on servers.
+- Core behavior makes no third-party calls. Map services, model downloads,
+  or future remote AI are separately disclosed and configurable.
+- Use SQLite's supported live-backup mechanism or a quiesced checkpointed
+  snapshot, not an arbitrary copy of only the main file during WAL writes.
+- Back up metadata/user state and photo originals separately. A database
+  backup does not imply the originals are protected.
+- Include a restore verifier that checks schema compatibility, roots,
+  operation checkpoints, and a sample of file hashes.
+- Log structured operation IDs and actionable failures with configurable path
+  redaction. Avoid collecting usage telemetry by default.
+- Ship dependency notices and an SBOM. Review LibRaw's LGPL/CDDL licensing,
+  ExifTool redistribution, model/weight licenses, ONNX Runtime dependencies,
+  and any codec restrictions before distribution.
+
+## 13. Performance and quality targets
+
+These are proposed acceptance targets, not claims about existing code.
+
+Reference benchmark: 8-core CPU, 16 GB RAM, local NVMe storage, a 20,000-photo
+catalog with 30,000 file instances, and a documented mixture of JPEG and
+Olympus ORF fixtures. Also run a 100,000-photo/150,000-file stretch test to
+identify scaling limits without making that the primary product workload.
+Remote tests use a LAN with 20 ms or lower round-trip latency. Record OS,
+codec/model versions, cache state, sample sizes, and percentiles with each run.
+
+| Measurement | Acceptance target |
+| --- | --- |
+| Open existing catalog to usable navigation | <= 3 s, excluding first scan/migration |
+| Indexed filter first page of 200 photo DTOs | p95 <= 300 ms backend time |
+| Warm visible grid of 100 cached thumbnails | p95 <= 1 s desktop; <= 2 s reference LAN |
+| Timeline scrolling with analysis running | p95 frame time <= 33 ms on reference client |
+| Idle backend RSS, excluding external workers | <= 250 MiB on reference catalog |
+| Default aggregate active decoder-worker RSS | <= 1 GiB; over-budget files fail explicitly |
+| Cancellation acknowledgement | <= 1 s; worker termination/checkpoint <= 10 s |
+| Organization correctness | Zero overwrites or unverified source retirements |
+| Recovery | No committed file associations lost in injected checkpoint crashes |
+
+Do not promise a universal photos-per-second scan rate: RAW sizes, network
+storage, camera models, and AI configuration dominate. Benchmark inventory,
+hashing, metadata extraction, preview generation, and face analysis separately
+in files/s and bytes/s, with cold/warm runs. Keep browsing interactive while
+background work runs.
+
+Bound request page size, event rate, queue depth, and in-memory image count.
+Use persistent indexed candidate retrieval for large similarity/face datasets;
+do not load the complete library's pixels or embeddings into the UI.
+
+## 14. Validation and acceptance scenarios
+
+### Automated testing
+
+- Unit tests: pairing rules, date precedence, path templates, filter queries,
+  selection snapshots, match classification, face transforms, and job states.
+- Identity tests: integer/Base32 round trips, automatic growth across
+  `z`/`10`, `zz`/`100`, and `zzz`/`1000` boundaries with unchanged existing
+  IDs/filenames, canonical encoding/overflow rejection, transactional concurrent
+  allocation, no reuse of published IDs, alias resolution, backup counter
+  recovery, cross-library remapping, restart persistence, and consistent IDs
+  across rename/move/metadata edit. Test ambiguous hash matches, reused
+  filesystem IDs, and replacements at an existing path without annotation
+  leakage.
+- Managed naming tests: mandatory full ID/date/description, partial/unknown
+  dates, empty/non-ASCII descriptions, readable spaces/case and path limits,
+  Windows-reserved names, case-insensitive collisions, version/format/copy
+  qualifiers, UTC day rollover, assumed/source timezones, daylight-saving
+  ambiguity, unconditional seconds and minute-precision formatting, and unchanged IDs
+  when descriptions or dates are corrected.
+- Comment tests: literal plain text, safe Markdown preview, no remote image
+  requests, unsafe links/HTML rejection, revision conflicts, deletion/restore,
+  search index updates, and source-preserving export/import.
+- Version tests: later grouping, multi-version group collisions, preserved
+  RAW/JPEG pairs, annotations and memberships, preferred-version ownership,
+  stable numbering, detach/undo conflicts, and zero file mutations.
+- SQLite integration tests: migrations, constraints, interrupted writes,
+  library locking, backup/restore, and cursor pagination under updates.
+- Filesystem tests: read-only sources, full disks, disconnects, case
+  collisions, Unicode paths, long paths, symlink escapes, concurrent external
+  edits, and cross-volume copy/move behavior.
+- Native fixture tests: consented/licensed Olympus ORF samples from several
+  camera generations; portrait orientation; embedded-preview crops; camera
+  JPEG pairs; corrupt files; metadata-only variations.
+- Apple migration fixtures: versioned Aperture and Photos packages with known
+  source counts/metadata, originals plus edits, project/album hierarchies,
+  captions/keywords/ratings, people/face transforms, RAW/JPEG pairs,
+  referenced paths, iCloud-only originals, preview-only edits, Live Photo
+  companions, trash, unsupported formats, and unknown schema detection.
+  Test closed/live-WAL snapshot handling, interrupted/repeated imports,
+  overlapping libraries, user-edit conflicts, and source package hashes
+  unchanged. Run offline copied-library import on both Linux and macOS.
+- Metadata tests: round-trip XMP and opted-in JPEG edits, unknown namespace
+  preservation, maker-note/ICC retention, unchanged compressed pixels,
+  external-edit conflicts, and changed content hashes.
+- Fault injection after every file-operation checkpoint, including the
+  destination-published/catalog-not-yet-committed boundary.
+- Frontend tests: selection, stack expansion, keyboard alternatives,
+  drag/drop intent, accessibility, browser upload limitations, visible view
+  navigation, persistent global search, and state preservation across views.
+- Native build and runtime tests on the required Linux/macOS platform matrix;
+  run the exact same executable artifact in desktop, server-only, and combined
+  modes, with no display server for headless tests on both operating systems.
+- Mode tests: explicit CLI precedence, contradictory flags, absent/empty
+  display variables, Wayland-only sessions, stale displays, bind errors,
+  no eager GUI initialization in server mode, runtime listener start/stop,
+  keep-server-running after window closure, and graceful process shutdown.
+- Server access tests: unauthenticated API/media/event/upload rejection,
+  CSRF/origin enforcement, expired sessions, path traversal, upload limits,
+  denial of direct unprotected listener access, and isolation of desktop
+  bootstrap credentials/native capabilities from browser sessions.
+- Performance regression runs against the reference catalog.
+
+### End-to-end release gates
+
+1. **Non-destructive scan:** scan a mixed source tree; hashes and paths of all
+   originals remain unchanged.
+2. **Exact copies:** three byte-identical files appear as one content group
+   with all locations; cleanup retains the approved keeper and is restorable.
+3. **Lower-resolution copies:** resized and recompressed JPEGs appear as
+   candidates, not automatically deleted or merged with similar burst shots.
+4. **ORF + JPEG:** confirmed pairs display as one photo, expand to both
+   representations, and export the selected originals without conversion.
+5. **Organization:** dry-run and applied results agree; sidecars follow;
+   collisions never overwrite; changed sources invalidate the plan.
+6. **Interruption:** terminate during copy, publication, catalog commit, and
+   source retirement; restart produces either verified completion or an
+   actionable recovery state, without unverified data loss.
+7. **Metadata enrichment:** corrected dates/location work in timeline/map;
+   ORF bytes stay unchanged; sidecar errors remain visible; JPEG writes occur
+   only after opt-in and retain a backup.
+8. **People:** manual labeling works without models/network; AI suggestions
+   require confirmation; biometric deletion and its backup limitations are
+   accurately represented.
+9. **Deployment parity:** the same catalog workflows work in desktop and
+   authenticated server mode; browser uploads never assume client paths are
+   server paths.
+10. **Unavailable originals:** unplug a source drive; albums and cached
+    browsing survive, exports clearly report unavailable files, and no
+    missing-file cleanup is triggered by the disconnected root.
+11. **Comments:** create plain-text and Markdown comments on a photo and v2;
+    restart and search for their text globally. Edit/conflict/delete/restore
+    and export preserve source and scope; Markdown executes no content or
+    automatic remote fetches, and image hashes remain unchanged.
+12. **Later version grouping:** import pictures independently, group as
+    v1/v2/v3, choose a preferred edition, compare, and detach/undo. Preserve
+    files, RAW/JPEG associations, comments, albums, and stable IDs; label
+    collisions and metadata conflicts require explicit resolution.
+13. **Navigation and search:** labeled view destinations remain visible on
+    desktop and accessible on narrow screens. Global search is available at
+    the top in every view, includes comments and versions, and remains
+    library-wide unless the user explicitly selects a scope.
+14. **Linux/macOS:** install and run the required native packages; complete
+    scan, ORF viewing, comments, version grouping, and recovery in desktop and
+    headless server mode using the same executable on each operating system.
+15. **Runtime modes:** the same artifact supports `--server`, explicit desktop,
+    and combined use. On Linux with both display variables absent, auto
+    selects loopback-only server before native GUI initialization; a
+    Wayland-only session still selects desktop.
+16. **Desktop-activated server:** start authenticated browser access from the
+    UI, change a photo from either client, and observe consistent updates.
+    Stop browser access without losing desktop work; close the window and
+    deliberately keep serving; explicit Quit checkpoints and stops all work.
+17. **Durable picture identity:** discover/reference and import pictures,
+    rename/move them inside and outside Piclib, restart, and rescan.
+    Unambiguous reconnections retain IDs, comments, albums, and versions;
+    ambiguous cases request relinking rather than silently reassigning IDs.
+    A content-changing edit with preserved trusted linkage retains the ID.
+18. **Managed names:** organize an ORF/JPEG pair and another edition using
+    `YYYY-MM-DD - hh-mm-ss - <description> (<ID>)` in UTC with short counter
+    IDs. Seconds are always present when time is known, independent of other
+    photos. Correct the description/date and approve a
+    rename; stable identities and sidecar associations remain intact.
+19. **Apple library preservation:** migrate fixture-backed Aperture and Photos
+    libraries on Linux/macOS, reconciling source totals and field coverage.
+    Preserve supported albums, corrected metadata, versions, people, and
+    original bytes; identify unsupported/missing resources and recipes.
+    Reimport and fill a formerly missing original without changing Piclib
+    IDs or duplicating annotations. Source packages remain untouched.
+
+## 15. Delivery sequence
+
+### Milestone 0: feasibility and native packaging
+
+#### Early Svelte photo-grid decision gate
+
+Build a small Svelte 5/TypeScript/Vite prototype first, integrated into both
+the Wails webview and browser HTTP host. Use paged data representing the
+20,000-photo reference catalog, with real thumbnails covering portrait,
+landscape, and panoramic aspect ratios. Synthetic catalog records are
+acceptable for layout scaling, but do not use placeholder rectangles alone
+as evidence of image-loading performance. Run the 100,000-photo stretch
+dataset separately and report its limits.
+
+The prototype must demonstrate:
+
+- Virtualized square and aspect-preserving grids with bounded mounted items.
+  At a fixed viewport, mounted photo cells remain limited to the visible
+  rows plus a documented fixed overscan, independent of total catalog size.
+- Thumbnail-size changes and responsive resizing without losing the visible
+  anchor, stable-ID selection, or producing persistent overlaps/gaps.
+- Modifier/range selection across unloaded pages, keyboard navigation, and
+  correct focus restoration after opening and closing a viewer.
+- Photo/version stack badges, expansion, and mixed thumbnail aspect ratios.
+- Internal drag/drop to an album, external file drops, and menu/keyboard
+  alternatives, respecting desktop versus browser capabilities.
+- Persistent global search and visible view navigation with preserved query,
+  scope, selection, and scroll state.
+- Loading/error placeholders and cancellable bounded image requests during
+  rapid scrolling; full-size originals are not loaded for grid thumbnails.
+- The section-13 warm-grid latency targets and p95 scrolling frame time
+  <= 33 ms on the reference client, including while background progress and
+  catalog invalidation events arrive. Measure the grid in Linux/macOS Wails
+  webviews and supported browser configurations, not just a Vite dev server.
+
+Record measurements, component compatibility/maintenance concerns, and
+accessibility findings in the milestone result. Proceed with Svelte if the
+gate passes. For failures, isolate layout, decoding, transport, or backend
+bottlenecks before blaming the framework; changing frameworks does not fix
+those automatically.
+
+If a blocking Svelte-specific grid/component issue remains after a focused
+fix attempt, evaluate a small React grid against the same dataset,
+interactions, and measurements. Switch the frontend only if that comparison
+resolves the blocker and passes the gate; otherwise report the unresolved
+constraint rather than assuming React succeeds. Settle this decision before
+building the remaining production screens and remove the unused prototype
+implementation after the decision.
+
+#### Runtime and native integration gate
+
+Prove one executable per OS/architecture running as Wails desktop, headless
+HTTP server, and both together, using the same frontend and HTTP API.
+Validate deferred GUI initialization, display autodetection, runtime listener
+controls, authenticated API/events/media, filesystem drop versus browser
+upload, streaming an ORF upload, LibRaw worker previews on each
+target, ExifTool round trips, and SQLite extensions/backups.
+Probe representative user-consented Aperture and Photos package snapshots,
+identify schemas/resources, and establish an adapter compatibility matrix
+and field-coverage baseline before promising metadata-complete migration.
+Exercise the required Linux/macOS architecture and display/headless matrix
+and document minimum OS versions and native dependency packaging.
+
+Exit gate: documented pinned versions, redistribution approach, sample
+fixtures, reproducible builds, proven same-artifact mode switching on
+Linux/macOS, an evidence-based Svelte-or-React frontend decision with the
+photo-grid gate passing, and no unresolved remote-access boundary.
+Do not build the rest of the product on an unproven transport or RAW pipeline.
+
+### Milestone 1: safe library foundation
+
+Catalog, reference-only scans, explicit copy imports, thumbnail generation,
+durable compact photo/version/representation/file-instance IDs and rename
+reconciliation,
+ORF/JPEG viewing, manual pairing, grid/list/viewer, visible view navigation,
+persistent global search, plain-text/Markdown comments, explicit version
+creation and later grouping, persistent jobs, missing-root handling, and
+protected server access on Linux and macOS, including CLI mode selection,
+Linux auto-headless behavior, and desktop Start/Stop server controls.
+Include read-only Aperture/Photos package inspection, source identity
+mappings, original/preview availability, and a migration preservation report.
+Expose later views in navigation
+with a clearly labeled unavailable state until their milestones ship.
+
+### Milestone 2: organization and redundancy
+
+Full hashes, exact-copy review, suggested resized/related images,
+organization dry runs with date/ID/description filenames, journaled copy/move
+operations, recovery area, and
+fault-injection validation.
+
+### Milestone 3: enrichment and alternate views
+
+Albums/smart albums, timeline, manual locations/map integration, metadata
+provenance and sidecars, optional JPEG synchronization, manual people
+labeling, compare view, and portable exports.
+Deliver metadata-rich Aperture/Photos adapters with versions, hierarchy,
+source corrections, supported face metadata, repeat-import reconciliation,
+and explicit preservation of unsupported recipes/resources. This is a
+first-release requirement, not merely an optional future importer.
+Extend global search across all enrichment data and validate version-aware
+comparison and comment/version exports.
+
+### Milestone 4: optional intelligence and polish
+
+Local face detection/recognition, calibrated suggestion queues, improved
+similarity matching, accessibility and performance gates, installer signing,
+container packaging, backup/restore UX, and operational documentation.
+
+Multi-user sharing, cloud storage, remote AI, and image editing require
+separate designs rather than being hidden additions to these milestones.
+
+## 16. Main risks and decisions to validate
+
+| Risk | Design response / decision gate |
+| --- | --- |
+| Svelte grid/component suitability | Prototype early against explicit interaction/performance gates; compare React only for unresolved Svelte-specific blockers |
+| Wails v3 API evolution / eager native initialization | Pin a tested version; prove one artifact in all runtime modes and authentication first |
+| Native packaging complexity | Narrow worker protocol; per-platform artifacts and smoke tests |
+| Undocumented Apple schemas and absent originals | Versioned fixture-tested adapters, read-only snapshots, explicit coverage/loss ledger, no silent salvage fallback |
+| Imperfect RAW previews | Embedded preview first; explicit rendering provenance; no editor claims |
+| False duplicate or face matches | Separate evidence levels; reversible review; no automatic deletion/naming |
+| Filesystem/database inconsistency | Durable journal, verification, no-overwrite publication, crash tests |
+| Sidecar interoperability | Preserve unknown fields; explicit association; fixture-tested export profiles |
+| External tools changing originals | Revalidation, revision tracking, conflict states, no silent overwrites |
+| Large libraries starving UI | Bounded pools, priority queues, virtualized views, measurable budgets |
+| Biometric/location privacy | Offline defaults, consent, deletion controls, protected backups |
+| Network shares and removable media | Local catalog; root availability checks; conservative missing-file rules |
+
+## 17. Source notes
+
+External capability references checked for this design on 2026-11-11.
+These establish capabilities and constraints, not a locked dependency matrix:
+
+- [Wails v3: Server Build](https://v3.wails.io/guides/server-build/) documents
+  the `server` build tag, shared bindings, WebSocket events, unavailable native
+  features, and origin/security considerations. This is a compile-time
+  facility, not evidence of runtime switching. Piclib's proposed single-binary
+  design instead uses an independent Go HTTP host with optional Wails GUI
+  initialization, subject to milestone-0 runtime verification.
+- [LibRaw API overview](https://www.libraw.org/docs/API-overview.html)
+  documents per-processor image handling, concurrent processor instances,
+  memory considerations, and RAW processing scope.
+- [LibRaw project and licensing](https://github.com/LibRaw/LibRaw)
+  describes RAW support and the LGPL/CDDL licensing options.
+- [ExifTool XMP tags](https://exiftool.org/TagNames/XMP.html) documents XMP
+  metadata types, structured tags, and supported metadata handling.
+- [OSXPhotos documentation](https://rhettbull.github.io/osxphotos/) and
+  [project overview](https://github.com/RhetTbull/osxphotos) provide prior art
+  for Photos catalog metadata, export, edited assets, and missing originals.
+  They are compatibility research references, not a mandatory Python
+  dependency or proof that every Apple schema is supported.
+- [Aperture Help: What is the library?](https://aperture.skydocu.com/en/aperture-basics/basic-components-of-aperture/what-is-the-library/)
+  describes originals/versions, project/album/folder organization, and managed
+  versus referenced media. This is a legacy help mirror, not a stable database
+  format specification; actual parsing must be validated against fixtures.
+
+Camera-specific compatibility, model quality, packaging, and file-write
+preservation remain test obligations; documentation alone is not proof.
