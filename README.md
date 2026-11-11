@@ -6,14 +6,15 @@ phases.
 
 ## Current scope
 
-Phase 00 supplies a reproducible CGO-free desktop bootstrap, compiled/embedded web
-assets, a test harness, and Linux/macOS CI. The disabled search/view controls
-show the intended layout, not implemented photo-management functionality.
+Phases 00-01 supply a reproducible CGO-free Wails application, embedded Svelte
+UI, one shared Go HTTP service, runtime desktop/server/combined selection,
+protected browser sessions, and a test harness. The disabled search/view
+controls show the intended layout, not implemented photo-management features.
 
-There is **no scanning, import, catalog, file mutation, face recognition, or
-server mode yet**. Runtime desktop/server selection is phase 01. The
-bootstrap uses Wails' native asset handling; it does not claim that the
-single-binary headless architecture has been proven.
+There is **no scanning, import, photo catalog, photo mutation, or face
+recognition yet**. The explicitly labeled runtime-only counter is a small
+in-memory service probe, not a catalog. The desktop and browser use the same
+HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
 ## Development priority
 
@@ -51,7 +52,9 @@ Linux GUI tests also need a real graphical session or Xvfb:
 sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11
 ```
 
-Wails is pinned to **v3.1.0**, with matching `@wailsio/runtime` **3.1.0**.
+Wails is pinned to **v3.1.0**. The frontend does not load Wails runtime bindings:
+native lifecycle capabilities are restricted to authenticated desktop HTTP
+sessions on a separate private listener.
 The Wails CLI is not required: Make directly builds the module. Svelte,
 Vite, test tooling, and all direct npm versions are exact, with transitive
 versions/integrities in `frontend/package-lock.json`. Go dependencies and
@@ -88,8 +91,97 @@ than embedding placeholder HTML. Use `make test`; direct Go commands must also
 select `CGO_ENABLED=0` and `-tags=purego,production`.
 
 For frontend-only iteration, run `make dev`; this starts a loopback-only
-Vite server and does not provide native capabilities. Native changes require
-`make run` again. Hot reload for the Wails host belongs to later work.
+Vite server without a backend, so runtime connection/pairing requires the
+actual Go-served UI. Rebuild with `make run` for working native capabilities.
+Hot reload for the Wails host belongs to later work.
+
+## Runtime modes and configuration
+
+The **same** `bin/piclib` executable supports:
+
+```sh
+./bin/piclib                                 # auto: desktop on macOS
+./bin/piclib --mode=desktop
+./bin/piclib --mode=desktop --serve
+./bin/piclib --server --listen=127.0.0.1:8080
+./bin/piclib --mode=server --library=/absolute/private/state
+```
+
+Mode selection happens before creating a Wails application. Server-only mode
+never initializes the native GUI or opens a window. On macOS, use `--server`
+explicitly for SSH/daemon operation; missing Linux display variables do not
+change macOS auto mode. Pure mode-resolution tests cover both X11 and
+Wayland-only environments, but further Linux feature work remains deferred.
+
+`--config=/path/settings.json` reads an explicit saved-settings file:
+
+```json
+{
+  "mode": "desktop",
+  "serve": false,
+  "listen": "127.0.0.1:8080",
+  "library": "/absolute/private/piclib-state"
+}
+```
+
+Explicit CLI values (including `--serve=false`) override that file, which
+overrides defaults. Unknown settings, invalid JSON, contradictory mode flags,
+and malformed/non-loopback addresses fail explicitly. `--server` overrides
+a saved mode but conflicts with an explicit non-server `--mode`. No config
+file is loaded implicitly and UI changes are not persisted to it.
+Relative library paths resolve against the process working directory.
+
+The default library state directory is the OS user configuration directory
+plus `piclib/library` (on macOS, `~/Library/Application Support/piclib/library`).
+`--library` names **application state, not a folder of photos**. It is created
+with mode 0700; an existing group/world-accessible state directory is rejected.
+An OS-held advisory lock prevents a second Piclib process from opening the
+same library. There is no photo database yet. Help/version do not create state.
+
+### Browser access and authentication
+
+Browser access defaults to `127.0.0.1:8080`. Only literal loopback IPs are
+accepted until phase 06. Port `0` explicitly requests an OS-assigned port;
+ordinary bind failures never silently select another address/port. A
+server-only bind failure exits nonzero. A combined-mode failure is reported
+in the UI while the desktop remains usable.
+
+Start/Stop browser access from the desktop's **Browser access / Server**
+section. It shows the URL, listener state/error, authenticated event-connection
+count, and authentication/TLS status. Stop access before editing the address,
+then restart it; desktop transport and shared service state remain intact.
+Closing the native window with browser access active offers **Keep server
+running**, **Quit everything**, or **Cancel**. Keep hides the window but
+retains the process; reopen it from the Dock. Without browser access, closing
+the window quits. Explicit Quit or SIGINT/SIGTERM gracefully closes listeners,
+event streams, sessions, and the library lock.
+
+Open the reported browser URL and enter the one-time `code` from
+`browser-access.json` in the private library state directory. This mode-0600
+file also records the URL. Each successful pairing consumes its code and
+atomically publishes a fresh one for another browser. Codes are never printed
+in application logs or included in browser URLs. Stop/shutdown removes the
+file and revokes sessions; the next library owner removes stale codes left
+by an ungraceful exit. Session cookies expire after eight hours. Browser
+sessions can pair again using the current private file; an expired desktop
+session explicitly requests quitting/reopening Piclib, not browser pairing.
+Pairing is rate-limited and sessions bounded.
+
+The desktop instead receives a single-use 60-second bootstrap code in a URL
+fragment, removes the fragment immediately, and exchanges it for its own
+HttpOnly/SameSite=Strict cookie. Desktop and browser listeners have independent
+session stores. Mutations require the exact Origin, JSON content type, and
+a session-bound CSRF token. Host checks block DNS rebinding; events require
+authentication. Browser listeners do not expose desktop bootstrap, native
+window commands, or `/wails` bindings.
+
+Both listeners use **HTTP on loopback only**, not TLS. This is not a remote
+access deployment: do not expose it through a reverse proxy or port forward.
+Remote authentication/TLS and production hardening remain phase 06 work.
+
+`make generate` regenerates TypeScript response contracts from the Go DTOs.
+Builds fail if those contracts are stale; the frontend client also validates
+received session/state shapes at runtime.
 
 ## Validation suites
 
@@ -97,8 +189,8 @@ Vite server and does not provide native capabilities. Native changes require
 | --- | --- | --- |
 | `make check` | Go formatting, Svelte diagnostics, TypeScript, unit tests, vet, CGO-free executable build | Locked dependencies; no C compiler or display |
 | `make test` | Go unit tests and actual Svelte component rendering tests | Locked dependencies; no display |
-| `make test-native` | Actual CGO-free artifact settings and Wails handler serving compiled HTML/JS/CSS | Locked dependencies; no display |
-| `make test-gui` | A real Wails window mounts the embedded Svelte UI, acknowledges readiness, and shuts down | Working graphical session |
+| `make test-native` | Actual CGO-free artifact, shared HTTP assets, same-executable server-only API/events, process lock and signal shutdown | Locked dependencies; no display |
+| `make test-gui` | Actual desktop/combined Svelte rendering, shared browser state after hiding the native window, listener restart, explicit quit, and bind-error survival | Working graphical session |
 | `make test-performance` | Named allocation/throughput benchmark for reading the embedded index | No display |
 
 The native, GUI, and performance suites use separate Go build tags
@@ -115,15 +207,17 @@ On headless Linux with a normal non-root user:
 dbus-run-session -- xvfb-run -a make test-gui
 ```
 
-`--smoke-test` is a bootstrap test option, not server mode. A rendered
-frontend readiness event causes the native application to exit. If it does
-not arrive within 20 seconds, the application fails; the external GUI test
-also enforces a 45-second process deadline. `--help` and `--version` do not
-open a window. Unknown options such as `--server` currently fail explicitly.
+`--smoke-test` is harness-only and requires an explicit disposable `--library`.
+It drives the rendered native client through browser Start, shared-service
+probe, native Close/Keep, listener Stop/Start, and explicit Quit. The parent
+test independently pairs a browser and probes the same service while the
+native window is hidden. Native completion has a 35-second deadline; a
+zero-exit process without all acknowledgements is not a pass. `--help` and
+`--version` do not open a window or create library state.
 
 The bootstrap benchmark is **not** a photo-grid performance claim. The
 20,000-photo grid, actual ORF decoding, Apple schema compatibility,
-single-artifact runtime modes, and release performance budgets are later
+and release performance budgets are later
 phase gates.
 
 ## Safe test data
@@ -193,6 +287,26 @@ sandbox and system-wide namespace restrictions remain enabled. The earlier
 container GUI limitation remains recorded, not misreported as a pass.
 An additional isolated guest execution attempt was unavailable locally and
 was cleaned up.
+
+### Phase 01 validation record
+
+Re-evaluated on 2026-11-11:
+
+| Environment/check | Result |
+| --- | --- |
+| Local macOS Apple Silicon, check/native/GUI/performance | Passed; same CGO-free binary in desktop, server-only, and combined modes |
+| Local Intel macOS artifact under Rosetta, native/GUI suites | Passed; translated execution, not native Intel hardware certification |
+| Configuration and concurrent HTTP host race tests | Passed, five repetitions; only the race-instrumented test harness uses CGO, not production artifacts |
+| Listener/session lifecycle stress tests | Passed, twenty repetitions after fixing incomplete-connection shutdown deadlines |
+| Real browser at 375px | Pairing, shared probe, authenticated reload, no horizontal overflow, and no native controls verified |
+| Negative boundary tests | Bootstrap replay/expiry, anonymous events, Host/Origin/CSRF, strict/oversized JSON, session transplantation, bind conflicts, second library process rejected |
+| Dependency/workflow checks | Go module verification and actionlint passed; production npm audit reports no vulnerabilities |
+
+Re-evaluation fixed shutdown deadlines for incomplete requests, unexpected
+listener-failure reporting/cleanup, stale access files after crashes, ordered
+frontend event handling, and distinct desktop-expiry/browser-pairing UX.
+Native CI results for this phase are recorded after the validation branch runs;
+the Phase 00 run above does not certify these new runtime features.
 
 ## Dependency advisory
 

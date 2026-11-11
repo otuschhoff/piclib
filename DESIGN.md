@@ -1802,7 +1802,8 @@ including real rendered-frontend GUI tests on each platform. Ubuntu CI grants
 user namespaces only to the exact test executable through AppArmor, retaining
 WebKit's sandbox and system-wide restrictions. The Phase 00 exit gate is met.
 See the validation record in [README.md](README.md).
-No Phase 01 runtime-server capability is claimed by this implementation.
+That Phase 00 handoff did not claim runtime-server capability; Phase 01 below
+adds it.
 
 #### Phase 01: Prove one executable and safe runtime hosting
 
@@ -1827,6 +1828,27 @@ that architecture decision; do not quietly produce separate mode binaries.
 For the current macOS-first execution, prove desktop, server-only, and
 combined behavior on macOS; defer Linux display autodetection and native
 Linux runtime validation until the Linux workstream resumes.
+
+Implementation notes (2026-11-11): the CGO-free executable selects its mode
+before Wails initialization and serves the embedded UI, typed HTTP API, and
+authenticated SSE events from shared Go services. Desktop uses an ephemeral
+loopback listener and a single-use 60-second fragment bootstrap exchanged
+for an independent desktop session; the fragment is removed immediately.
+Browser access uses a separate loopback listener with one-time owner codes
+in a private, atomically rotated state file. Host/Origin checks, strict JSON,
+session-bound CSRF, session expiry, and listener-specific capability checks
+apply before commands. Browser clients never receive native window APIs.
+
+CLI values override an explicitly selected JSON config and defaults.
+Only literal loopback binds are accepted until phase 06. A private library
+state directory and OS-held process lock establish single ownership without
+introducing a speculative photo catalog. The desktop provides listener
+Start/Stop, visible bind errors, and native Close/Keep-running/Quit controls.
+Tests exercise the same compiled artifact in all three modes, shared state
+after hiding the native window, authenticated events, listener/session
+revocation and restart, and graceful signal shutdown. The in-memory runtime
+probe is explicitly not photo data. See [README.md](README.md) for commands,
+operational boundaries, and the validation record.
 
 #### Phase 02: Prove native imaging and metadata tooling
 

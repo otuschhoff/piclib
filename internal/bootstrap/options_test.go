@@ -4,40 +4,105 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
 func TestParse(t *testing.T) {
 	for _, test := range []struct {
-		name string
 		args []string
-		want Options
+		mode string
 		fail bool
 	}{
-		{name: "desktop"},
-		{name: "version", args: []string{"--version"}, want: Options{Version: true}},
-		{name: "smoke", args: []string{"--smoke-test"}, want: Options{SmokeTest: true}},
-		{name: "conflicting flags", args: []string{"--version", "--smoke-test"}, fail: true},
-		{name: "unknown flag", args: []string{"--server"}, fail: true},
-		{name: "positional argument", args: []string{"library"}, fail: true},
+		{mode: "auto"},
+		{args: []string{"--server"}, mode: "server"},
+		{args: []string{"--mode=server", "--serve"}, mode: "server"},
+		{args: []string{"--server", "--mode=auto"}, fail: true},
+		{args: []string{"--mode=bad"}, fail: true},
+		{args: []string{"--listen=0.0.0.0:8080"}, fail: true},
+		{args: []string{"--listen=localhost:8080"}, fail: true},
+		{args: []string{"--listen=127.0.0.1:-1"}, fail: true},
+		{args: []string{"--listen=[::1]:65536"}, fail: true},
+		{args: []string{"--listen=[::1]:0"}, mode: "auto"},
+		{args: []string{"--version", "--smoke-test"}, fail: true},
+		{args: []string{"--smoke-test"}, fail: true},
+		{args: []string{"--unknown"}, fail: true},
+		{args: []string{"library"}, fail: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			var output bytes.Buffer
-			got, err := Parse(test.args, &output)
+		t.Run(stringJoin(test.args), func(t *testing.T) {
+			got, err := Parse(test.args, new(bytes.Buffer))
 			if (err != nil) != test.fail {
-				t.Fatalf("Parse() error = %v, want failure %v", err, test.fail)
+				t.Fatalf("Parse(%v): %v", test.args, err)
 			}
-			if !test.fail && got != test.want {
-				t.Fatalf("Parse() = %+v, want %+v", got, test.want)
+			if !test.fail && got.Mode != test.mode {
+				t.Fatalf("mode = %q, want %q", got.Mode, test.mode)
 			}
 		})
 	}
 }
 
-func TestHelp(t *testing.T) {
+func stringJoin(args []string) string {
+	if len(args) == 0 {
+		return "default"
+	}
+	return args[0]
+}
+
+func TestConfigPrecedence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"mode":"server","serve":true,"listen":"127.0.0.1:9000","library":"saved"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Parse([]string{"--config", path, "--mode=desktop", "--serve=false", "--listen=127.0.0.1:0", "--library=chosen"}, new(bytes.Buffer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "desktop" || got.Serve || got.Listen != "127.0.0.1:0" || filepath.Base(got.Library) != "chosen" {
+		t.Fatalf("CLI did not override saved settings: %+v", got)
+	}
+	got, err = Parse([]string{"--config", path}, new(bytes.Buffer))
+	if err != nil || got.Mode != "server" || !got.Serve || got.Listen != "127.0.0.1:9000" {
+		t.Fatalf("saved settings not loaded: %+v, %v", got, err)
+	}
+	for _, data := range []string{`{"typo":1}`, `{"mode":4}`, `{} {}`, `null`, `{"listen":""}`} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Parse([]string{"--config", path}, new(bytes.Buffer))
+		if err == nil {
+			t.Fatalf("accepted invalid config %s", data)
+		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	for _, os := range []string{"darwin", "linux"} {
+		for _, mode := range []string{"auto", "desktop", "server"} {
+			for _, display := range []string{"", ":0"} {
+				for _, wayland := range []string{"", "wayland-0"} {
+					want := mode
+					if mode == "auto" {
+						want = "desktop"
+						if os == "linux" && display == "" && wayland == "" {
+							want = "server"
+						}
+					}
+					if got := Resolve(mode, os, display, wayland); got != want {
+						t.Errorf("%s %s DISPLAY=%q WAYLAND_DISPLAY=%q: %s != %s", os, mode, display, wayland, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestHelpAndVersion(t *testing.T) {
 	var output bytes.Buffer
-	_, err := Parse([]string{"--help"}, &output)
-	if !errors.Is(err, flag.ErrHelp) || output.Len() == 0 {
-		t.Fatalf("help: output %q, error %v", output.String(), err)
+	if _, err := Parse([]string{"--help"}, &output); !errors.Is(err, flag.ErrHelp) || output.Len() == 0 {
+		t.Fatalf("help: %q, %v", output.String(), err)
+	}
+	if got, err := Parse([]string{"--version"}, &output); err != nil || !got.Version {
+		t.Fatalf("version: %+v, %v", got, err)
 	}
 }

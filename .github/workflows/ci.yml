@@ -1,4 +1,4 @@
-name: Phase 00 checks
+name: Runtime checks
 
 on:
   push:
@@ -12,7 +12,7 @@ env:
   CGO_ENABLED: '0'
 
 concurrency:
-  group: phase00-${{ github.workflow }}-${{ github.ref }}
+  group: runtime-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

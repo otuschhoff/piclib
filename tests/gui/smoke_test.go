@@ -3,39 +3,58 @@
 package gui_test
 
 import (
-	"context"
+	"net"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
+
+	"piclib/internal/testutil"
 )
 
 func TestRenderedFrontend(t *testing.T) {
-	binary := os.Getenv("PICLIB_TEST_BINARY")
-	if !filepath.IsAbs(binary) {
-		t.Fatal("PICLIB_TEST_BINARY must name the absolute path to the freshly built application; use make test-gui")
+	for _, mode := range []string{"desktop", "combined"} {
+		t.Run(mode, func(t *testing.T) {
+			args := []string{"--mode=desktop", "--smoke-test"}
+			if mode == "combined" {
+				args = append(args, "--serve")
+			}
+			process := testutil.StartRuntime(t, args...)
+			process.WaitFor(t, "PICLIB_GUI_READY\n")
+			process.WaitFor(t, "PICLIB_GUI_KEEP_RUNNING\n")
+			client := testutil.PairRuntime(t, process.Access(t))
+			if client.State(t).Checks != 1 {
+				t.Fatalf("browser did not observe the native client's shared-service check\n%s", process.Output())
+			}
+			client.Request(t, "POST", "/api/v1/desktop/quit", `{}`, 404).Body.Close()
+			client.Probe(t)
+			process.Wait(t)
+			if !strings.Contains(process.Output(), "PICLIB_GUI_COMPLETE\n") {
+				t.Fatalf("native client did not finish listener restart and explicit quit\n%s", process.Output())
+			}
+			if strings.Contains(process.Output(), "ERROR") {
+				t.Fatalf("GUI smoke reported an error\n%s", process.Output())
+			}
+		})
 	}
-	info, err := os.Stat(binary)
-	if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
-		t.Fatalf("GUI test binary is unavailable or not executable: %q (%v)", binary, err)
+}
+
+func TestMissingArtifactIsNotSuccess(t *testing.T) {
+	if os.Getenv("PICLIB_TEST_BINARY") == "" {
+		t.Fatal("GUI suite requires PICLIB_TEST_BINARY, never silently skips a missing artifact")
 	}
-	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-		t.Fatal("GUI smoke requires a display; run under Xvfb or an actual desktop, not a skipped test")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	output, err := exec.CommandContext(ctx, binary, "--smoke-test").CombinedOutput()
-	if ctx.Err() != nil {
-		t.Fatalf("GUI startup/shutdown exceeded deadline: %v\n%s", ctx.Err(), output)
-	}
+}
+
+func TestCombinedBindFailureKeepsDesktopAndHandlesSignal(t *testing.T) {
+	socket, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("GUI process failed: %v\n%s", err, output)
+		t.Fatal(err)
 	}
-	if !strings.Contains("\n"+string(output), "\nPICLIB_GUI_READY\n") {
-		t.Fatalf("native window did not acknowledge a rendered Svelte frontend:\n%s", output)
+	defer socket.Close()
+	process := testutil.StartRuntime(t, "--mode=desktop", "--serve", "--listen="+socket.Addr().String())
+	process.WaitFor(t, "desktop frontend ready")
+	if !strings.Contains(process.Output(), "desktop will continue") {
+		t.Fatalf("combined bind error was not surfaced\n%s", process.Output())
 	}
-	t.Log("Native window rendered embedded Svelte assets, acknowledged readiness, and exited")
+	process.Signal(t, os.Interrupt)
+	process.Wait(t)
 }
