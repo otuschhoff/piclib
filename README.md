@@ -6,9 +6,10 @@ phases.
 
 ## Current scope
 
-Phases 00-01 supply a reproducible CGO-free Wails application, embedded Svelte
+Phases 00-02 supply a reproducible CGO-free Wails application, embedded Svelte
 UI, one shared Go HTTP service, runtime desktop/server/combined selection,
-protected browser sessions, and a test harness. The disabled search/view
+protected browser sessions, isolated LibRaw imaging, read-only ExifTool
+inspection, verified pure-Go SQLite capabilities, and a test harness. The disabled search/view
 controls show the intended layout, not implemented photo-management features.
 
 There is **no scanning, import, photo catalog, photo mutation, or face
@@ -18,39 +19,29 @@ HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
 ## Development priority
 
-**macOS first; Linux later.** Upcoming features and initial release acceptance
-target macOS Apple Silicon and Intel. Linux remains an intended platform, but
-further Linux-specific integration, GUI certification, and packaging are
-deferred. Keep core services and storage portable.
+**Only macOS ARM64 (Apple Silicon) builds for now.** Features, CI, and initial
+release acceptance target macOS 15+ ARM64. Intel macOS and Linux remain
+intended platforms, but their builds, integration, GUI certification, and
+packaging are deferred. Keep core services and storage portable.
 
-Existing Linux bootstrap CI remains enabled as regression coverage; its
-success does not certify future photo-management features on Linux. See the
+Previous Intel/Linux bootstrap results remain historical evidence, not an
+active build matrix or certification of new photo-management features. See the
 execution policy in [the design](DESIGN.md#45-required-platform-support).
 
 ## Prerequisites
 
 - Go **1.27.3**. Builds and tests use `CGO_ENABLED=0` with the experimental
-  Wails `purego` backend and `production` tag; a C compiler is not required.
+  Wails `purego` backend and `production` tag; building the Go host does not
+  require a C compiler.
 - Node.js **26.13.0**, recorded in `.node-version`, and npm **11.x**.
 - GNU/POSIX-compatible Make.
-- macOS: native AppKit/WebKit system frameworks. The validated bootstrap
-  target baseline is macOS 15; CI covers Apple Silicon/Intel. This is a
+- macOS ARM64: native AppKit/WebKit system frameworks. The validated
+  target baseline is macOS 15; CI covers Apple Silicon only. This is a
   runtime support baseline, not a claim about a CGO linker deployment flag.
   Packaging/signing prerequisites are separate and belong to later phases.
-- Linux: the supported bootstrap baseline is Ubuntu 24.04 with GTK4 and
-  WebKitGTK 6.0 runtime libraries, dynamically loaded by purego:
-
-  ```sh
-  sudo apt-get update
-  sudo apt-get install -y --no-install-recommends \
-    libgtk-4-1 libwebkitgtk-6.0-4
-  ```
-
-Linux GUI tests also need a real graphical session or Xvfb:
-
-```sh
-sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11
-```
+- Native imaging setup additionally requires Apple's Command Line Tools
+  (`clang`, `clang++`, Make) and system `/usr/bin/perl` (validated with 5.34.1).
+  Full Xcode and Homebrew packages are not required.
 
 Wails is pinned to **v3.1.0**. The frontend does not load Wails runtime bindings:
 native lifecycle capabilities are restricted to authenticated desktop HTTP
@@ -66,9 +57,8 @@ on each supported platform; compiling without CGO does not establish native
 runtime correctness. The native suite inspects the actual executable's Go
 build information and fails if CGO was enabled, purego/production tags are
 missing, or Wails is not the pinned version. No silent CGO fallback is used.
-Future LibRaw or inference workers may still have native build dependencies;
-this choice concerns the Wails host, not a claim that all future photo
-processing will be pure Go.
+LibRaw runs in a separate native C++ executable; this choice concerns the
+CGO-free Wails host, not a claim that all photo processing is pure Go.
 
 ## Fresh checkout
 
@@ -94,6 +84,85 @@ For frontend-only iteration, run `make dev`; this starts a loopback-only
 Vite server without a backend, so runtime connection/pairing requires the
 actual Go-served UI. Rebuild with `make run` for working native capabilities.
 Hot reload for the Wails host belongs to later work.
+
+## Native imaging and metadata
+
+Restore the locked host dependencies first, then explicitly build the native
+tools and fetch the licensed test data:
+
+```sh
+make setup-native setup-fixtures
+make test-imaging
+make package-native
+./bin/piclib --inspect=/absolute/photo.orf --preview-out=/new/path/preview.jpg
+./bin/piclib --inspect=/absolute/photo.orf --raw-decode
+```
+
+`--inspect` is a standalone, read-only local-file command: it does not start
+Wails, a listener, or a library/catalog. It prints structured JSON metadata
+and preview provenance. `--preview-out` optionally creates a new 0600 JPEG,
+never overwriting an existing file or the original. No metadata-write API,
+arbitrary browser filesystem access, scanning, or photo UI is exposed.
+
+LibRaw **0.22.0** and ExifTool **13.63** source URLs, licenses, and SHA-256
+checksums are pinned in `native/dependencies.json`. Setup verifies cached and
+downloaded archives; runtime never downloads dependencies. The worker
+statically links the reentrant LibRaw library, not the Go host. ExifTool is
+invoked with fixed read-only arguments, user configuration disabled, and a
+minimal environment. Duplicate/grouped structured tags and tool warnings
+are retained. Metadata extraction and decoding share one read-only open
+source descriptor; renaming its pathname cannot switch the source mid-job.
+
+`make package-native` stages `piclib`, `piclib-raw-worker`, the unmodified
+ExifTool tree, source, relinkable objects/static library, and notices in
+`bin/native/darwin-arm64/`. Distribute the complete directory, not just the
+host executable. LibRaw uses its LGPL option; the bundle includes upstream
+source, both license texts, copyright, and ARM64 rebuild/relink instructions.
+ExifTool retains its upstream Perl licensing notices and source. System Perl
+and macOS frameworks remain runtime prerequisites. This is a feasibility
+bundle, not a signed/notarized `.app` release. Tool discovery works beside
+the packaged executable or under `bin/native/darwin-arm64/` for the
+development host; `--native-dir` explicitly selects an absolute directory.
+
+### Rendering contract and limits
+
+- The worker receives only an inherited read-only descriptor and fixed
+  `v1 identify|thumb|decode max-pixels raw-memory-MiB` arguments. It emits one
+  bounded JSON header plus an exact-length JPEG/RGB payload. Per-file
+  errors, malformed replies, crashes, timeouts, and resource violations
+  surface as errors, not success-shaped placeholders.
+- Embedded RAW preview is preferred. A missing/unsupported thumbnail or a
+  preview smaller than the requested edge triggers actual full sensor
+  decode, with the reason recorded. `--raw-decode` forces sensor decode.
+- Go applies EXIF orientations 1-8 once, falling back explicitly to LibRaw
+  flip or assumed identity when EXIF orientation is absent. Provenance
+  records sensor dimensions, LibRaw active area, derivative dimensions,
+  orientation basis, warnings, recipe, and aspect discrepancy.
+- Embedded-preview sensor crop mapping remains **unknown**, even if aspect
+  ratios match. Sensor output maps to LibRaw's active area; additional
+  camera-specific default crops and Apple edit recipes are not applied.
+  The full-resolution sensor recipe is bilinear, camera white balance,
+  sRGB, 8-bit, and no auto brightness. Ordinary JPEG input assumes sRGB;
+  ICC color management and faithful master development are later work.
+- Sources must be nonempty regular files up to 512 MiB and images at most
+  64 million pixels. Requested preview edges are 32-4096 pixels (CLI: 1024).
+  One native subprocess runs at a time per tools instance. Each has a
+  20-second deadline including queue time, bounded stdout/stderr, and a
+  768 MiB resident-memory budget sampled every 25 ms. LibRaw additionally
+  limits raw allocations to 256 MiB and CPU time to 30/31 seconds.
+  Rendering has a 45-second overall deadline. Native work is killable;
+  synchronous Go JPEG/resampling stages are bounded by pixels and check
+  cancellation before returning, not preemptible at every operation.
+- RSS sampling is not an OS hard allocation cap, and process isolation is
+  not a filesystem/network sandbox. These are explicit feasibility bounds,
+  not a hostile-input security certification.
+
+SQLite uses **modernc.org/sqlite v1.62.0**, with foreign keys, WAL, a 3000 ms
+busy timeout, and one connection per pool. Tests prove FTS5 and the real
+online-backup API, including uncheckpointed committed WAL pages and a
+separate writer transaction. Failed/cancelled backups remove partial
+destinations and existing files cannot be overwritten. This establishes
+capabilities only; production catalog schema/migrations belong to phase 05.
 
 ## Runtime modes and configuration
 
@@ -191,21 +260,16 @@ received session/state shapes at runtime.
 | `make test` | Go unit tests and actual Svelte component rendering tests | Locked dependencies; no display |
 | `make test-native` | Actual CGO-free artifact, shared HTTP assets, same-executable server-only API/events, process lock and signal shutdown | Locked dependencies; no display |
 | `make test-gui` | Actual desktop/combined Svelte rendering, shared browser state after hiding the native window, listener restart, explicit quit, and bind-error survival | Working graphical session |
+| `make test-imaging` | Real Olympus embedded/sensor decode, orientation pixels, metadata, corruption/cancellation/recovery, complete native bundle and packaged CLI | `make setup-native setup-fixtures`; macOS ARM64 |
 | `make test-performance` | Named allocation/throughput benchmark for reading the embedded index | No display |
 
 The native, GUI, and performance suites use separate Go build tags
-(`integration`, `gui`, `performance`) in addition to `purego,production`, and
+(`integration`, `gui`, `performance`, `imaging`) in addition to `purego,production`, and
 explicit Make targets. Unit-test
 success does not certify these suites. Requested GUI checks **fail**, rather
 than skip, if the binary/display is missing or the frontend fails to
 acknowledge readiness. A process merely starting or exiting zero is not a
 successful GUI test.
-
-On headless Linux with a normal non-root user:
-
-```sh
-dbus-run-session -- xvfb-run -a make test-gui
-```
 
 `--smoke-test` is harness-only and requires an explicit disposable `--library`.
 It drives the rendered native client through browser Start, shared-service
@@ -216,7 +280,7 @@ zero-exit process without all acknowledgements is not a pass. `--help` and
 `--version` do not open a window or create library state.
 
 The bootstrap benchmark is **not** a photo-grid performance claim. The
-20,000-photo grid, actual ORF decoding, Apple schema compatibility,
+20,000-photo grid, Apple schema compatibility,
 and release performance budgets are later
 phase gates.
 
@@ -235,28 +299,31 @@ phase gates.
 
 The embedded fixture manifest records provenance and integrity. Updating a
 fixture means reviewing both its content and hash, not regenerating expected
-hashes during a test. No personal photographs, proprietary Apple packages, or
-ORF samples are bundled. Those require licensed/consented copies and explicit
-native fixture gates in subsequent phases.
+hashes during a test. No personal photographs or proprietary Apple packages
+are bundled. The separate `internal/testutil/native/manifest.json` pins two
+real CC0 Olympus ORFs from raw.pixls.us (C7070WZ and E-P3), with source-entry
+provenance and hashes. `make setup-fixtures` explicitly fetches them into
+ignored `.native-cache/fixtures`; `NativeFixture` protects temporary copies
+and checks originals/copies again at cleanup. Neither ORFs nor their previews
+ship in the app. Orientation-only RAW derivatives and synthetic JPEGs are
+created solely in disposable test directories.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` defines separate build/unit/native/benchmark and
-GUI-smoke jobs for Ubuntu 24.04 and macOS 15 Apple Silicon/Intel. Actions are
+`.github/workflows/ci.yml` defines separate native-imaging,
+build/unit/native/benchmark, and GUI-smoke jobs for **macOS 15 ARM64 only**.
+Each job asserts the actual runner architecture. Actions are
 pinned to immutable commit hashes, toolchains are explicit, dependencies
 are restored from lockfiles, jobs have timeouts, and permissions are
-read-only. CGO is disabled and only GTK/WebKit runtime packages are installed
-on Linux. GUI execution uses D-Bus plus Xvfb. Missing native/display
+read-only. CGO is disabled; GUI execution uses WindowServer. Missing native/display
 prerequisites fail the relevant job instead of silently reducing coverage.
 
-Ubuntu 24.04 restricts unprivileged user namespaces with AppArmor. The Linux
-GUI CI job loads a profile attached only to the test executable's exact path,
-granting `userns` so WebKit can create its bubblewrap sandbox. It does not
-disable WebKit's sandbox or change system-wide namespace policy. For local
-Ubuntu installs affected by the same restriction, an administrator must
-provide an equivalent profile for the installed executable; see
+Historical Ubuntu bootstrap CI used an exact-executable AppArmor `userns`
+allowance so WebKit could create its bubblewrap sandbox, without disabling
+that sandbox or changing global policy; see
 [Ubuntu's user namespace guidance](https://discourse.ubuntu.com/t/ubuntu-24-04-lts-noble-numbat-release-notes/39890).
-This bootstrap profile is not a full application-confinement policy.
+Those Linux jobs and all Intel jobs are now disabled, not silently counted
+as coverage for new phases.
 
 CI configuration is not evidence that a remote run passed. A release must
 retain actual results from every required OS/architecture; local Apple
@@ -312,6 +379,29 @@ validated commit `0f4a52576a974351cf0b123a084509308df7601f` from clean checkouts
 all six jobs passed. This supplies independent native Apple Silicon/Intel
 runner evidence beyond the local Rosetta checks. The Phase 01 macOS-first
 exit gate is met; there are no outstanding findings in that scoped gate.
+
+### Phase 02 validation record
+
+Re-evaluated on 2026-11-11, **macOS ARM64 only**:
+
+| Environment/check | Result |
+| --- | --- |
+| Local Apple M1 Max, `make package-native check test-native test-gui test-imaging test-performance` | Passed; actual CGO-free host in desktop/server/combined modes, real WindowServer UI, packaged native tools |
+| Real CC0 C7070WZ and E-P3 ORFs | Both identify correctly and produce nonblank embedded and full sensor derivatives; source/copy hashes remain unchanged |
+| Orientation and fallback | JPEG orientations 1-8, real RAW orientation pixel comparison, active-area provenance, and small-preview sensor fallback pass |
+| Failure isolation | Corrupt/truncated sources, stdout/stderr overflow, worker crash, timeout, RSS budget, queue cancellation, actual running sensor cancellation within one second, and recovery pass |
+| Read-only packaged CLI | Default bundled-tool discovery, structured metadata, embedded/forced sensor output, no library initialization, new JPEG output and original overwrite rejection pass |
+| SQLite | FTS5, foreign keys, WAL, 3000 ms timeout, committed uncheckpointed WAL backup with an active separate writer, snapshot integrity, overwrite rejection and cancelled-output cleanup pass |
+| Focused race suite | Three repetitions of worker/nativebuild/storage/imaging pass; CGO is enabled only for the race harness, not production |
+| Dependency/workflow checks | Go module verification, actionlint v1.7.12 and whitespace checks pass; production npm audit reports no vulnerabilities |
+| Actual distributable | Host/worker/object are ARM64; worker links only system libc++ and libSystem; pinned source, relink inputs, and license notices present |
+| New remote Phase 02 CI | Not run; the ARM64-only configuration is validated locally, not represented as a successful remote run |
+
+Re-evaluation fixed shared-descriptor offset reuse between native tools,
+the promoted `bytes.Buffer.ReadFrom` path bypassing output limits, active
+overflow termination, and a recovery-test timeout too short for the race
+runtime's exit delay. The active Phase 02 gate is complete; Intel/Linux
+coverage is deferred. The real photo grid and catalog are not implemented.
 
 ## Dependency advisory
 

@@ -42,6 +42,11 @@ func run() (result error) {
 		fmt.Printf("piclib %s\n", bootstrap.Version)
 		return nil
 	}
+	if options.Inspect != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return inspect(ctx, options)
+	}
 	mode := bootstrap.Resolve(options.Mode, runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY"))
 	if options.SmokeTest && mode != "desktop" {
 		return fmt.Errorf("native smoke test requires desktop mode")

@@ -11,7 +11,7 @@ import (
 	"strconv"
 )
 
-const Version = "0.0.0-phase01"
+const Version = "0.0.0-phase02"
 
 type Options struct {
 	Version   bool   `json:"-"`
@@ -21,6 +21,10 @@ type Options struct {
 	Listen    string `json:"listen"`
 	Library   string `json:"library"`
 	Config    string `json:"-"`
+	Inspect   string `json:"-"`
+	Preview   string `json:"-"`
+	NativeDir string `json:"-"`
+	RawDecode bool   `json:"-"`
 }
 
 func Parse(args []string, output io.Writer) (Options, error) {
@@ -37,6 +41,10 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	flags.StringVar(&cli.Listen, "listen", options.Listen, "loopback IP:port for browser access; port 0 explicitly requests an available port")
 	flags.StringVar(&cli.Library, "library", "", "library state directory (not a photo source)")
 	flags.StringVar(&cli.Config, "config", "", "read saved settings from a JSON file")
+	flags.StringVar(&cli.Inspect, "inspect", "", "read-only native imaging/metadata inspection of one explicit local file")
+	flags.StringVar(&cli.Preview, "preview-out", "", "write a new JPEG derivative for --inspect (never overwrites)")
+	flags.StringVar(&cli.NativeDir, "native-dir", "", "absolute bundled native tool directory for --inspect")
+	flags.BoolVar(&cli.RawDecode, "raw-decode", false, "force LibRaw sensor decoding rather than embedded preview for --inspect")
 	if err := flags.Parse(args); err != nil {
 		return Options{}, err
 	}
@@ -84,6 +92,7 @@ func Parse(args []string, output io.Writer) (Options, error) {
 		}
 	})
 	options.Config, options.Version, options.SmokeTest = cli.Config, cli.Version, cli.SmokeTest
+	options.Inspect, options.Preview, options.NativeDir, options.RawDecode = cli.Inspect, cli.Preview, cli.NativeDir, cli.RawDecode
 	if server {
 		if explicitMode && options.Mode != "server" {
 			return Options{}, fmt.Errorf("--server conflicts with --mode=%s", options.Mode)
@@ -92,6 +101,12 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	}
 	if options.Mode != "auto" && options.Mode != "desktop" && options.Mode != "server" {
 		return Options{}, fmt.Errorf("invalid mode %q: use auto, desktop, or server", options.Mode)
+	}
+	if options.Inspect != "" && (options.Version || options.SmokeTest || options.Serve || options.Mode != "auto") {
+		return Options{}, fmt.Errorf("--inspect is a standalone read-only command, not a desktop/server startup mode")
+	}
+	if options.Inspect == "" && (options.Preview != "" || options.NativeDir != "" || options.RawDecode) {
+		return Options{}, fmt.Errorf("--preview-out, --native-dir and --raw-decode require --inspect")
 	}
 	if err := ValidateListen(options.Listen); err != nil {
 		return Options{}, err

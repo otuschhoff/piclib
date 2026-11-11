@@ -29,6 +29,15 @@ func TestParse(t *testing.T) {
 		{args: []string{"--smoke-test"}, fail: true},
 		{args: []string{"--unknown"}, fail: true},
 		{args: []string{"library"}, fail: true},
+		{args: []string{"--inspect=photo.orf"}, mode: "auto"},
+		{args: []string{"--inspect=photo.orf", "--raw-decode", "--preview-out=new.jpg"}, mode: "auto"},
+		{args: []string{"--raw-decode"}, fail: true},
+		{args: []string{"--preview-out=new.jpg"}, fail: true},
+		{args: []string{"--native-dir=/tmp/tools"}, fail: true},
+		{args: []string{"--inspect=photo.orf", "--server"}, fail: true},
+		{args: []string{"--inspect=photo.orf", "--serve"}, fail: true},
+		{args: []string{"--inspect=photo.orf", "--version"}, fail: true},
+		{args: []string{"--inspect=photo.orf", "--smoke-test"}, fail: true},
 	} {
 		t.Run(stringJoin(test.args), func(t *testing.T) {
 			got, err := Parse(test.args, new(bytes.Buffer))

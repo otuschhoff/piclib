@@ -49,8 +49,8 @@ not copied branding, icons, or proprietary assets.
    a particular version without modifying image pixels.
 9. Users can retain multiple versions and group previously imported pictures
    as v1, v2, and later versions without losing files or annotations.
-10. macOS is the initial tested platform for desktop and server use; Linux
-    desktop/server support is a deferred product target.
+10. macOS ARM64 is the initial tested platform for desktop and server use;
+    Intel macOS and Linux support are deferred product targets.
 11. Every discovered/imported photo receives a durable compact ID, independent
     of its path. Managed filenames contain capture date, the full photo ID,
     and a readable description.
@@ -62,9 +62,10 @@ not copied branding, icons, or proprietary assets.
 
 - One owner and one library per backend process initially; multiple browser
   sessions are supported. Shared multi-user libraries are a later feature.
-- Develop and accept features on macOS first (Apple Silicon and Intel).
-  Linux desktop/server/container support is deferred, not removed from the
-  design. Windows is an optional later target, not a release prerequisite.
+- Build and accept features only on macOS ARM64 (Apple Silicon) for now.
+  Intel macOS and Linux desktop/server/container support are deferred, not
+  removed from the design. Windows is an optional later target, not a
+  release prerequisite.
 - SQLite is embedded. No external database, cloud account, or internet
   connection is required for basic use.
 - Expected library size is 10,000-20,000 logical photos. Optimize for that
@@ -688,25 +689,26 @@ and optional inference where isolation or cancellation requires it.
 
 ### 4.5 Required platform support
 
-Current execution priority: **macOS now, Linux later**. macOS desktop and
-server functionality are the acceptance targets for upcoming phases and the
-initial macOS release. Linux-specific integration, GUI certification, and
-packaging are deferred until Linux work is explicitly resumed. References
-elsewhere to Linux/macOS gates describe the eventual cross-platform target;
-the Linux portion does not block current macOS phase completion or release.
-Do not claim deferred Linux features have been verified.
+Current execution priority: **only macOS ARM64 builds**. Apple Silicon desktop
+and server functionality are the acceptance targets for upcoming phases and
+the initial release. Intel macOS and Linux builds, integration, GUI
+certification, and packaging are deferred until explicitly resumed.
+References elsewhere to broader platform gates describe the eventual target;
+their deferred portions do not block current phase completion or release.
+Do not claim deferred platforms have been verified for new functionality.
 
-Keep the core, storage formats, and service contracts portable. Preserve the
-existing passing Linux bootstrap CI as regression coverage, but do not expand
-Linux-specific implementation to satisfy future gates during macOS-first work.
-Record newly encountered Linux gaps for the later Linux workstream.
+Keep the core, storage formats, and service contracts portable. Previous
+passing Intel/Linux bootstrap CI remains historical evidence, not an active
+matrix: all current CI jobs run on macOS ARM64 only. Record newly encountered
+portability gaps for the deferred workstreams.
 
 | Target | Coverage when delivered |
 | --- | --- |
-| macOS desktop | Apple Silicon and Intel native packages; signing/notarization for distribution |
-| Linux desktop | x86-64 on a documented supported Ubuntu LTS baseline; X11 and Wayland smoke tests |
-| macOS server | Same executable as desktop on Apple Silicon and Intel; no window or display session required |
-| Linux server | Same x86-64 executable as desktop, native and container; no running X11/Wayland server required |
+| macOS ARM64 desktop | Active; native package, signing/notarization for distribution in later phases |
+| macOS ARM64 server | Active; same executable as desktop, no window or display session required |
+| macOS Intel desktop/server | Deferred; native packages and same-executable server |
+| Linux desktop | Deferred; x86-64 Ubuntu LTS baseline with X11 and Wayland smoke tests |
+| Linux server | Deferred; same x86-64 executable as desktop, native and container, no running display server |
 
 Select and document exact minimum OS versions and Linux WebKitGTK/system
 dependencies during milestone 0. Package LibRaw, ExifTool, and any enabled
@@ -1614,9 +1616,9 @@ do not load the complete library's pixels or embeddings into the UI.
 The milestones below define product outcomes. The LLM execution plan later
 in this section breaks them into dependency-ordered implementation packets.
 Implement one packet at a time; a milestone is not a single agent prompt.
-Apply the macOS-first execution policy in section 4.5 to all milestones and
-phase exit gates below. Keep Linux requirements as deferred acceptance work
-rather than expanding the current implementation scope.
+Apply the macOS ARM64-only execution policy in section 4.5 to all milestones
+and phase exit gates below. Keep Intel/Linux requirements as deferred
+acceptance work rather than expanding the current implementation scope.
 
 ### Milestone 0: feasibility and native packaging
 
@@ -1760,8 +1762,8 @@ separate designs rather than being hidden additions to these milestones.
    fault-injection tests pass. Do not bypass these gates for a demo.
 9. Report unavailable OS runners, camera samples, or Apple package fixtures
    as blocked checks. Cross-compilation, empty fixtures, skipped tests, or
-   successful JPEG decoding are not substitutes. During macOS-first work,
-   distinguish deferred Linux checks from blockers on active macOS targets.
+   successful JPEG decoding are not substitutes. During ARM64-only work,
+   distinguish deferred Intel/Linux checks from blockers on macOS ARM64.
 10. Finish each packet with an evidence-based handoff. Mark incomplete
     work explicitly. Do not automatically start another phase or commit
     changes unless the execution request authorizes it.
@@ -1857,7 +1859,8 @@ including native macOS 15 Apple Silicon and Intel desktop/combined GUI
 lifecycle tests and same-artifact server-only tests. Local repeated
 race/lifecycle tests and real-browser pairing/reload checks also pass.
 The macOS-first gate is complete; passing retained Ubuntu regression jobs
-does not expand the deferred Linux delivery scope. Phase 02 is not started.
+does not expand the deferred Linux delivery scope. The subsequent ARM64-only
+direction supersedes that historical platform matrix.
 
 #### Phase 02: Prove native imaging and metadata tooling
 
@@ -1874,6 +1877,54 @@ Prerequisites: phase 00.
 Exit: real fixtures produce identified, correctly oriented previews and
 metadata on required platforms. Worker timeout/crash does not kill the host.
 JPEG-only or mocked success does not satisfy the ORF gate.
+
+Status (2026-11-11): complete on the active macOS 15+ ARM64 target.
+Intel macOS and Linux builds/tests are deferred, not claimed as Phase 02
+coverage. All current CI jobs are ARM64-only and assert runner architecture.
+
+Implementation/handoff:
+
+- The Go/Wails host remains `CGO_ENABLED=0` with `purego,production`.
+  A separately compiled C++ worker statically links pinned LibRaw 0.22.0's
+  reentrant library. ExifTool 13.63 runs as unmodified source under system
+  Perl with fixed read-only arguments, user config disabled, and a minimal
+  environment. Checksummed setup is explicit; runtime performs no downloads.
+- Worker protocol v1 accepts only identify/thumbnail/sensor-decode operations
+  on an inherited read-only descriptor and returns bounded JSON plus an
+  exact-length JPEG/RGB payload. The supervisor serializes native work,
+  limits output/time, samples RSS, kills failed workers, and reports errors.
+  Sampling is not a hard OS memory cap; isolation is not an OS sandbox.
+- Real CC0 Olympus C7070WZ and E-P3 fixtures exercise both embedded and
+  full-resolution sensor paths. Tests verify camera metadata, actual output
+  pixels, orientation exactly once, too-small-preview fallback, truncation,
+  in-flight cancellation within one second, and successful subsequent work.
+  JPEG orientations 1-8 are checked independently.
+- Derivative provenance preserves sensor/active-area dimensions, orientation
+  basis, recipe, warnings, fallback, and aspect discrepancy. Embedded sensor
+  crop mapping is explicitly unknown; decoded output uses LibRaw's active
+  area, not additional camera default crops or Apple edit recipes. This is
+  a preview recipe, not color-managed master development.
+- The standalone `--inspect`/`--preview-out`/`--raw-decode` path exercises
+  the actual packaged host without GUI, HTTP, or library initialization.
+  Derivatives are exclusive new files; originals are never overwritten.
+  The complete native bundle includes source, licenses, and relink inputs.
+- Pure-Go modernc SQLite proves foreign keys, busy timeout, WAL, FTS5, and
+  actual online backup of committed uncheckpointed WAL pages while a
+  separate writer transaction is active. The snapshot excludes uncommitted
+  data; that writer subsequently commits successfully. Backup cancellation
+  removes partial output and existing destinations are rejected.
+
+Re-evaluation corrected inherited-descriptor offset reuse, an embedded
+`bytes.Buffer.ReadFrom` bypass of the output limit, active overflow
+termination, and the recovery test's unrealistically short timeout under
+race instrumentation. Local ARM64 package/check/native/GUI/imaging/benchmark
+gates and three repeated focused race runs pass. Go modules, production npm
+audit, actionlint, actual ARM64 artifacts, and system-only worker links were
+verified. No new remote Phase 02 CI run is claimed.
+See [README.md](README.md) for commands, numerical limits, and evidence.
+
+Phase 03 is not started. There is still no production photo catalog,
+scanning/import, photo-management UI, metadata writing, or Apple migration.
 
 #### Phase 03: Decide Svelte using the photo-grid prototype
 

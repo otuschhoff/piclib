@@ -1,0 +1,16 @@
+{
+  "olympus-c7070.orf": {
+    "url": "https://raw.pixls.us/getfile.php/780/nice/Olympus%20-%20C7070WZ%20-%2012bit%20(4%3A3).ORF",
+    "sha256": "9d55506f9d6ee31d2d4c4b6df0dcd1d016d358b3e5eb4ed31edd7227dfefd5f8",
+    "license": "CC0-1.0",
+    "origin": "raw.pixls.us repository entry 780; C7070WZ; public-domain dedication verified 2026-11-11",
+    "model": "C7070WZ"
+  },
+  "olympus-ep3.orf": {
+    "url": "https://raw.pixls.us/getfile.php/241/nice/Olympus%20-%20E-P3%20-%2016bit%20(4%3A3).ORF",
+    "sha256": "540edabdd9d4e6ef8602f56443730cc3133d714dc4d3d2c607e2f0aa6be5cbcd",
+    "license": "CC0-1.0",
+    "origin": "raw.pixls.us repository entry 241; E-P3; public-domain dedication verified 2026-11-11",
+    "model": "E-P3"
+  }
+}

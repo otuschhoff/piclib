@@ -4,9 +4,10 @@ GO ?= go
 NPM ?= npm
 BIN := $(CURDIR)/bin/piclib
 BUILD_TAGS := purego,production
+NATIVE_DIR := $(CURDIR)/bin/native/$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)
 export CGO_ENABLED := 0
 
-.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run
+.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging package-native target-check
 
 help:
 	@printf '%s\n' \
@@ -20,15 +21,36 @@ help:
 	  'make dev               Frontend-only Vite development server' \
 	  'make run               Build and open the desktop bootstrap'
 	@printf '%s\n' 'make generate          Regenerate the typed HTTP API contract'
+	@printf '%s\n' 'make setup-native      Build pinned LibRaw worker + restore ExifTool (macOS ARM64)' \
+	  'make setup-fixtures    Download checksum-pinned CC0 Olympus test samples' \
+	  'make test-imaging      Real native imaging/metadata fixture gate (macOS)' \
+	  'make package-native    Stage host and native tools with source/licenses'
 
 setup:
 	$(GO) mod download
 	$(NPM) --prefix frontend ci
 
+target-check:
+	@test "$(shell $(GO) env GOOS)/$(shell $(GO) env GOARCH)" = darwin/arm64 || \
+	  { printf '%s\n' 'Only macOS ARM64 builds are currently enabled (Intel/Linux deferred).' >&2; exit 1; }
+
+setup-native: target-check
+	GOOS= GOARCH= $(GO) run ./internal/nativebuild -target="$(shell $(GO) env GOOS)/$(shell $(GO) env GOARCH)"
+
+setup-fixtures:
+	GOOS= GOARCH= $(GO) run ./internal/nativebuild -fixtures
+
+test-imaging: build
+	cp "$(BIN)" "$(NATIVE_DIR)/piclib"
+	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_DIR="$(NATIVE_DIR)" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),imaging" -count=1 -timeout=180s -v ./tests/imaging
+
+package-native: build setup-native
+	cp "$(BIN)" "$(NATIVE_DIR)/piclib"
+
 frontend: contracts-check
 	$(NPM) --prefix frontend run build
 
-build: frontend
+build: target-check frontend
 	mkdir -p bin
 	$(GO) build -tags="$(BUILD_TAGS)" -trimpath -o "$(BIN)" ./cmd/piclib
 
