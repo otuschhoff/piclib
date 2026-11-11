@@ -70,6 +70,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 xvfb xauth dbus-x11
       - run: make setup
+      - name: Allow the test executable to create its WebKit sandbox
+        if: runner.os == 'Linux'
+        run: |
+          cat > "$RUNNER_TEMP/piclib-ci.apparmor" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile piclib-ci "$GITHUB_WORKSPACE/bin/piclib" flags=(unconfined) {
+            userns,
+          }
+          EOF
+          sudo apparmor_parser -r "$RUNNER_TEMP/piclib-ci.apparmor"
       - name: Render on Linux Xvfb
         if: runner.os == 'Linux'
         run: dbus-run-session -- xvfb-run -a make test-gui

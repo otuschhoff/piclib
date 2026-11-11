@@ -144,6 +144,15 @@ read-only. CGO is disabled and only GTK/WebKit runtime packages are installed
 on Linux. GUI execution uses D-Bus plus Xvfb. Missing native/display
 prerequisites fail the relevant job instead of silently reducing coverage.
 
+Ubuntu 24.04 restricts unprivileged user namespaces with AppArmor. The Linux
+GUI CI job loads a profile attached only to the test executable's exact path,
+granting `userns` so WebKit can create its bubblewrap sandbox. It does not
+disable WebKit's sandbox or change system-wide namespace policy. For local
+Ubuntu installs affected by the same restriction, an administrator must
+provide an equivalent profile for the installed executable; see
+[Ubuntu's user namespace guidance](https://discourse.ubuntu.com/t/ubuntu-24-04-lts-noble-numbat-release-notes/39890).
+This bootstrap profile is not a full application-confinement policy.
+
 CI configuration is not evidence that a remote run passed. A release must
 retain actual results from every required OS/architecture; local Apple
 Silicon or emulated Linux results do not prove native Intel Mac support.
