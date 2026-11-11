@@ -1597,6 +1597,10 @@ do not load the complete library's pixels or embeddings into the UI.
 
 ## 15. Delivery sequence
 
+The milestones below define product outcomes. The LLM execution plan later
+in this section breaks them into dependency-ordered implementation packets.
+Implement one packet at a time; a milestone is not a single agent prompt.
+
 ### Milestone 0: feasibility and native packaging
 
 #### Early Svelte photo-grid decision gate
@@ -1706,6 +1710,422 @@ container packaging, backup/restore UX, and operational documentation.
 
 Multi-user sharing, cloud storage, remote AI, and image editing require
 separate designs rather than being hidden additions to these milestones.
+
+### LLM execution plan
+
+#### Execution rules
+
+1. Treat this specification as the requirements baseline. Read the relevant
+   sections and existing implementation before each packet; do not reconstruct
+   requirements from memory or silently revise them to fit a library.
+2. Execute one numbered packet at a time, keeping the application buildable.
+   The phases are dependency boundaries, not instructions to implement an
+   entire subsystem in one session. Split a packet further if it cannot be
+   implemented and validated within one focused session.
+3. Give each packet a concrete input, bounded change, explicit exclusions,
+   targeted tests, and an observable exit condition. Complete the backend,
+   transport, UI, and documentation surfaces directly involved in that
+   packet; do not leave a button connected to a placeholder implementation.
+4. Add failing regression/acceptance tests before changing established
+   behavior where practical. Run the smallest relevant tests plus affected
+   builds/type checks. Run broader checks at phase boundaries.
+5. Introduce schema tables, abstractions, dependencies, and UI screens only
+   when their packet needs them. Use migrations from the beginning, but do
+   not scaffold every future package or build a plugin framework.
+6. Never use a user's only copy of a photo/library as a write-test fixture.
+   Use temporary destinations and licensed/consented copies. Hash source
+   fixtures before/after any read-only or migration acceptance run.
+7. Mocks can test contracts but cannot establish Wails headless compatibility,
+   LibRaw support, Apple schema compatibility, or filesystem durability.
+   Require real runtime/fixture evidence for those gates.
+8. No non-loopback listener until its authentication/origin/authorization
+   tests pass. No source mutation until the verified operation engine's
+   fault-injection tests pass. Do not bypass these gates for a demo.
+9. Report unavailable OS runners, camera samples, or Apple package fixtures
+   as blocked checks. Cross-compilation, empty fixtures, skipped tests, or
+   successful JPEG decoding are not substitutes.
+10. Finish each packet with an evidence-based handoff. Mark incomplete
+    work explicitly. Do not automatically start another phase or commit
+    changes unless the execution request authorizes it.
+
+The ordering favors read-only vertical slices first, then reversible catalog
+editing, then file mutation, then legacy migration and optional intelligence.
+The framework and native runtime feasibility decisions happen before broad
+UI investment.
+
+#### Phase 00: Reproducible project and test harness
+
+Prerequisites: none.
+
+- **P00.1:** Establish the Go module, pinned Wails v3 integration, Svelte
+  5/TypeScript/Vite frontend, embedded assets, dependency lockfiles, and
+  standard build/test/type-check commands.
+- **P00.2:** Add temporary-library/fixture helpers and Linux/macOS CI jobs.
+  Separate unit, native integration, GUI smoke, and performance tests so
+  missing prerequisites cannot appear as successful coverage.
+
+Exit: a clean checkout can build the minimal application and run an actual
+test on each required runner. No photo catalog, importer, or speculative
+domain framework is needed yet.
+
+#### Phase 01: Prove one executable and safe runtime hosting
+
+Prerequisites: phase 00.
+
+- **P01.1:** Implement configuration parsing and pure mode resolution tests
+  for CLI precedence, contradictory flags, Linux X11/Wayland environment
+  combinations, and macOS explicit server behavior.
+- **P01.2:** Start a minimal Go HTTP host with embedded assets; initialize
+  Wails only for desktop operation. Use the same built artifact for desktop,
+  server-only, and combined smoke tests.
+- **P01.3:** Prove a protected desktop bootstrap/session exchange, event
+  connection authentication, isolated native capabilities, dynamic browser
+  listener Start/Stop, and keep-running/quit lifecycle. Use fixture data only;
+  keep browser access loopback-only until phase 06.
+
+Exit: native Linux/macOS tests prove no display is initialized in server
+mode, a Wayland-only session still selects desktop, and both clients can use
+the same minimal service. Record required shared libraries and pinned Wails
+behavior. If eager initialization prevents headless startup, stop and resolve
+that architecture decision; do not quietly produce separate mode binaries.
+
+#### Phase 02: Prove native imaging and metadata tooling
+
+Prerequisites: phase 00.
+
+- **P02.1:** Implement the narrow supervised LibRaw worker protocol, native
+  build/package wiring, bounded resource use, and actionable per-file errors.
+- **P02.2:** Exercise real Olympus ORF embedded-preview and decode paths,
+  orientation/crop handling, JPEG input, corrupt samples, and cancellation.
+- **P02.3:** Implement read-only structured ExifTool extraction and verify
+  required SQLite capabilities, including FTS5 and live backup support.
+  Keep file metadata writes disabled.
+
+Exit: real fixtures produce identified, correctly oriented previews and
+metadata on required platforms. Worker timeout/crash does not kill the host.
+JPEG-only or mocked success does not satisfy the ORF gate.
+
+#### Phase 03: Decide Svelte using the photo-grid prototype
+
+Prerequisites: phases 01 and 02.
+
+- **P03.1:** Feed the shared host with cursor-paged fixture records and real
+  thumbnails. Implement persistent top search, the visible view bar, and a
+  virtualized photo grid; label nonimplemented destinations honestly.
+- **P03.2:** Add resizing, aspect-ratio modes, stable-ID selection across
+  pages, keyboard access, viewer return/focus, stack expansion, and internal
+  and external drag/drop intent. Prototype actions can use isolated fixture
+  state, not pretend to persist into a nonexistent catalog.
+- **P03.3:** Measure the existing milestone-0 grid gates with 20,000 records
+  and the 100,000-record stretch dataset in native webviews and browsers.
+  Verify mounted-item and image-request bounds, not only average frame rate.
+
+Exit: record Svelte pass/fail with measurements. Diagnose non-framework
+bottlenecks first. Compare React only for a remaining Svelte-specific blocker
+against the same tests; choose one frontend and retire the other prototype.
+Do not implement the broader production UI before this gate passes.
+
+#### Phase 04: Establish Apple migration fixtures and compatibility
+
+Prerequisites: phase 00.
+
+- **P04.1:** Inventory representative, consented Aperture/Photos library
+  snapshots. Establish expected source counts and known metadata, package
+  signatures, database schemas, resources, and referenced/cloud-only cases.
+- **P04.2:** Implement read-only detection and safe snapshot inspection.
+  Produce a compatibility/field-coverage result for tested schemas and
+  explicit unsupported-schema results for others.
+
+Exit: source hashes remain unchanged and a tested compatibility matrix
+exists. Unsupported schemas stay unsupported; do not invent SQL column
+names or infer successful metadata migration from readable image folders.
+This phase investigates and inspects; it does not yet import into Piclib.
+
+Phases 02 and 04 can proceed independently after phase 00. Phase 03 still
+requires the native host and real thumbnail pipeline. Do not parallelize
+edits to shared manifests, host wiring, or fixtures without explicit ownership.
+
+#### Phase 05: Durable catalog, IDs, and domain invariants
+
+Prerequisites: phases 01-04 feasibility gates.
+
+- **P05.1:** Add SQLite migrations, local catalog lifecycle, foreign keys,
+  bounded writer access, library locking, and basic repositories.
+- **P05.2:** Implement photo/version/representation/file-instance ownership
+  and independent monotonic integer counters with canonical Base32 encoding.
+  Test `z` -> `10`, `zz` -> `100`, and `zzz` -> `1000`, no published-ID reuse,
+  concurrent allocation, rollback, and counter restoration.
+- **P05.3:** Add metadata provenance and date precision/timezone policies,
+  including explicit assumed UTC and original timestamp preservation.
+
+Exit: migration/restart tests preserve identity and relationships; invalid
+ownership, duplicate paths, and corrupt encodings fail explicitly. Establish
+repository contracts before adding more catalog features.
+
+#### Phase 06: Production API and access controls
+
+Prerequisites: phases 01 and 05.
+
+- **P06.1:** Define the versioned command/query/error contract and generated
+  TypeScript client, revision conflicts, capability queries, and bounded
+  cursor pagination. Replace prototype transport/data where applicable.
+- **P06.2:** Implement owner setup, password/session management, protected
+  API/media/event routing, origin/CSRF checks, logout/session expiry, and
+  desktop-versus-browser capability isolation.
+- **P06.3:** Integrate server settings and listener lifecycle with real
+  access-control state; document TLS/reverse-proxy deployment requirements.
+
+Exit: automated route-coverage tests reject unauthenticated/expired access,
+including active event connections. Wrong Host/Origin and direct unprotected
+listener access fail. Non-loopback use remains blocked until this passes.
+
+#### Phase 07: Persistent jobs and safe filesystem primitives
+
+Prerequisites: phases 05 and 06.
+
+- **P07.1:** Implement durable jobs/items, progress, cancellation, bounded
+  pools, checkpoint/retry semantics, and client reconnection/requery.
+- **P07.2:** Add authorized roots, canonical path handling, source
+  availability, symlink/traversal protection, per-file operation locks, and
+  read-only file verification helpers.
+- **P07.3:** Test restart, unavailable drives, transient versus permanent
+  failures, and explicit partial outcomes. Provide the job-center UI.
+
+Exit: interrupt/restart resumes or reports work accurately; failed items
+cannot look completed. This phase permits reading and staging, not source
+deletion, reorganization, or embedded metadata writes.
+
+#### Phase 08: Reference-only scanning and rename reconciliation
+
+Prerequisites: phases 02 and 07.
+
+- **P08.1:** Implement inventory, stable-ID allocation, metadata extraction,
+  full hashing, incremental rescan, and Apple-package detection.
+- **P08.2:** Reconcile reliable same-volume identity and unambiguous missing
+  file/hash matches. Add missing-root states, manual relinking, and explicit
+  handling of replaced paths and ambiguous copies.
+- **P08.3:** Connect real scan progress and library queries to the frontend.
+  Prioritize visible thumbnail requests and cache by source/recipe revision.
+
+Exit: scan a real mixed tree without changing any source bytes or names.
+Rename/move and rescan preserve IDs/annotations when evidence is sufficient;
+disconnecting a drive never triggers missing-file cleanup.
+
+#### Phase 09: First usable read-only library
+
+Prerequisites: phases 03, 06, and 08.
+
+- **P09.1:** Replace prototype grid data with real queries, thumbnails,
+  selection, global search, sorting, filters, and details/list navigation.
+- **P09.2:** Add protected viewer/original access, zoom, filmstrip,
+  source availability, explicit RAW-preview labeling, and manual/automatic
+  high-confidence RAW/JPEG pairing.
+- **P09.3:** Verify desktop drop opens an import intent and browser drop
+  explains upload, without enabling unfinished mutations.
+
+Exit: users can browse their reference-only library on desktop and browser,
+expand RAW/JPEG pairs, search, and inspect metadata. Real errors and missing
+originals are visible. Recheck grid performance under actual scan progress.
+
+#### Phase 10: Metadata editing and UTC filename planning
+
+Prerequisites: phases 05 and 09.
+
+- **P10.1:** Add catalog-only description/date/tag/rating/location overrides,
+  provenance display, source precision, revision checks, and conflict UI.
+- **P10.2:** Implement pure organization/naming plans using
+  `YYYY-MM-DD - hh-mm-ss - <description> (<ID>)`, UTC conversion, readable safe
+  descriptions, partial/unknown-date fallbacks, and format/version qualifiers.
+- **P10.3:** Preview space requirements, collisions, source signatures,
+  planned sidecars, and destination constraints. Invalidate stale plans.
+
+Exit: deterministic plan tests cover UTC day rollover, unknown offsets,
+minute-precision placeholders, path limits, collisions, and automatically
+growing IDs. Planning changes no files; do not wire Apply to an unsafe stub.
+
+#### Phase 11: Comments, versions, and album organization
+
+Prerequisites: phases 09 and 10.
+
+- **P11.1:** Add photo/version-scoped plain-text and sanitized Markdown
+  comments, draft/error handling, edit/delete/restore history, and FTS search.
+- **P11.2:** Add explicit version creation from already cataloged resources,
+  preferred versions, compare, grouping previews, transactional grouping,
+  aliases, detach/undo, and annotation/membership preservation.
+- **P11.3:** Add manual albums/folders, ordering, smart filters, and safe
+  drag/drop membership. Maintain consistent selection across view switches.
+
+Exit: all catalog edits survive restart; concurrent conflicts are visible;
+group/detach loses no IDs, comments, memberships, or RAW/JPEG structure.
+Markdown performs no automatic remote fetches. No operation changes files.
+
+#### Phase 12: Verified import, organization, and recovery
+
+Prerequisites: phases 07, 08, 10, and 11.
+
+- **P12.1:** Implement the journaled copy/verify/no-overwrite publication
+  engine, durable catalog checkpoints, recovery area, restore, and conditional
+  undo. Fault-inject every filesystem/catalog boundary.
+- **P12.2:** Connect approved organization plans, then explicit copy imports,
+  resumable browser staging, duplicate-import choices, and add-as-version.
+  Verify original bytes before publication and retain actionable item errors.
+- **P12.3:** Enable source-retiring moves only after recovery tests pass;
+  test cross-volume behavior, concurrent edits, full disks, interrupted
+  publication, path conflicts, and cancellation at safe checkpoints.
+
+Exit: real copies/imports/organization work end to end; no overwrite or
+unverified source retirement is possible in the tested failure matrix.
+Permanent deletion remains separately confirmed, never automatic.
+
+#### Phase 13: Duplicate and derivative review
+
+Prerequisites: phases 08, 11, and 12.
+
+- **P13.1:** Build indexed exact-content groups with all file locations and
+  explicit RAW/JPEG/version distinctions.
+- **P13.2:** Add explainable keeper suggestions, metadata comparison/merge,
+  user-approved recovery-area cleanup, and current-byte revalidation.
+- **P13.3:** Add versioned perceptual descriptors, indexed candidate retrieval,
+  resized/recompressed suggestions, and accept/reject review persistence.
+
+Exit: exact copies, lower-resolution editions, and similar burst photos have
+distinct outcomes. No visual score authorizes deletion, and accepted versions
+are not silently disposable. Avoid all-pairs scans of the whole library.
+
+#### Phase 14: Timeline, places, and manual people
+
+Prerequisites: phases 09-11.
+
+- **P14.1:** Add UTC timeline grouping/navigation and precision-aware unknown
+  dates, preserving filters/search/selection and cached scroll state.
+- **P14.2:** Add coordinates, spatial queries, linked map/grid, and optional
+  explicitly configured geocoding/tiles with offline/privacy behavior.
+- **P14.3:** Add people, manual face regions, orientation/crop transforms,
+  unknown/ignored states, and reversible identity merge/split.
+
+Exit: all three views operate on real catalog records and remain useful
+without network access or AI. Verify geometry against rotated/cropped
+fixtures and preserve ambiguous source coordinates rather than guessing.
+
+#### Phase 15: Metadata-rich Aperture and Photos migration
+
+Prerequisites: phases 04, 10-12, and 14.
+
+- **P15.1:** Implement normalized source objects, provenance, stable source
+  mappings, import plans, original/reference availability, and the saved
+  preservation report. Reuse the verified operation engine for copying.
+- **P15.2:** Implement Aperture adapters one tested schema at a time:
+  masters/versions, projects/albums, corrections, keywords/ratings, people,
+  previews, and preserved proprietary artifacts.
+- **P15.3:** Implement Photos adapters one tested schema at a time:
+  originals/edits, albums/folders, captions/favorites/locations/people,
+  cloud-only placeholders, Live Photo companions, and unsupported media.
+- **P15.4:** Add idempotent retry/reimport, missing-original completion,
+  cross-library byte reuse without annotation loss, and local-edit conflict
+  review. Verify source and destination counts against known fixtures.
+
+Exit: supported fixture schemas migrate on Linux/macOS without source
+mutation. Reports reconcile source assets, availability, mapped fields,
+unsupported artifacts, and explicit skips. Unknown schemas do not silently
+fall back to file-only success. This phase is required for the first release.
+
+#### Phase 16: Optional local AI
+
+Prerequisites: phases 13 and 14. This phase is optional; do not make manual
+people workflows or basic release readiness depend on it.
+
+- **P16.1:** Validate model/runtime redistribution and packaging; implement
+  explicit model download/enable controls and a bounded inference worker.
+- **P16.2:** Add face detection, embeddings, unknown clustering, and suggested
+  identity matching with source/model provenance and user confirmation.
+- **P16.3:** Calibrate thresholds on consented fixtures and test cancellation,
+  resource budgets, model upgrades, disabling analysis, and biometric removal.
+
+Exit: CPU-only operation works, uncertain matches remain suggestions, and
+removing a person never removes photos. No cloud requests or exported face
+annotations occur without explicit consent.
+
+#### Phase 17: Portable export, safe metadata synchronization, and backup
+
+Prerequisites: phases 10-12, 14, and 15; phase 16 only if AI is enabled.
+
+- **P17.1:** Export selected originals/versions, manifests, optional comments,
+  albums, source relationships, and privacy-filtered metadata. Exercise
+  import/restore so preservation is tested, not merely serialized.
+- **P17.2:** Implement conflict-aware XMP synchronization with unknown-field
+  preservation and optional backed-up JPEG metadata writes through the
+  verified operation engine. ORF source bytes remain immutable.
+- **P17.3:** Add consistent SQLite backup, user-state/source-artifact backup,
+  counter preservation, restore verification, and clear separate-original
+  backup guidance.
+
+Exit: round trips preserve IDs, relationships, comments, and metadata scope.
+JPEG writes preserve compressed pixels, ICC/maker notes, and recovery
+backups. Restore does not recycle IDs or assume missing originals exist.
+
+#### Phase 18: Release hardening and packaging
+
+Prerequisites: all required phases 00-15 and 17; include phase 16 acceptance
+if shipping AI.
+
+- **P18.1:** Run the full section-14 acceptance matrix, crash/recovery tests,
+  authorization/access-boundary tests, accessibility checks, and the
+  reference/stress benchmarks. Address measured regressions, not speculative
+  optimizations.
+- **P18.2:** Produce Linux desktop/server/container artifacts and macOS
+  Apple Silicon/Intel packages, including native dependencies, notices,
+  signing/notarization, configuration examples, and operational instructions.
+- **P18.3:** Install on clean target systems; test the same artifact in all
+  runtime modes, Apple migration, backup/restore, upgrades/migrations, and
+  rollback constraints. Publish the exact supported OS/schema/codec matrix
+  and remaining limitations.
+
+Exit: every required release gate has recorded evidence. Missing platform
+or Apple-fixture verification blocks the corresponding support claim;
+do not describe a locally successful build as a cross-platform release.
+
+#### Standard prompt for an execution packet
+
+Use the following template to start a bounded LLM implementation task:
+
+```text
+Implement Piclib packet Pxx.y only.
+
+Requirements:
+- Read the relevant sections of DESIGN.md and the current implementation.
+- Prerequisite packets: [IDs plus their verified outcomes].
+- Objective: [one observable capability].
+- In scope: [specific behavior and affected surfaces].
+- Out of scope: [later packets and prohibited mutations/exposure].
+- Acceptance: [concrete scenarios, invariants, thresholds, output shapes].
+- Validation: [existing targeted tests/builds and required native fixtures].
+
+Implement end to end using existing patterns. Add regression tests, preserve
+unrelated work, and do not weaken requirements to satisfy a dependency.
+If a prerequisite, platform, or fixture is missing, identify the blocker
+instead of substituting a mock or marking the gate passed.
+Stop after this packet. Do not commit unless explicitly requested.
+
+Return:
+1. Changes and affected interfaces/migrations/dependencies.
+2. Commands run and actual results, including skipped/blocked checks.
+3. Evidence that acceptance criteria are met.
+4. Remaining risks and the next eligible packet(s).
+```
+
+#### Completion and handoff discipline
+
+Each packet is complete only when its implementation is persistent, affected
+behavior is wired, and its acceptance evidence is recorded. Keep a compact
+execution ledger in the chosen issue/task tracker, or a separately requested
+tracking document, keyed by packet ID with status, prerequisites, evidence,
+and blockers. This design document defines the plan; it is not evidence that
+any implementation packet has been executed.
+
+If requirements or API contracts change, update this document and the
+directly affected tests/client/schema together. A subsequent LLM should be
+able to select a ready packet from explicit prerequisites without rereading
+the entire conversation or treating unfinished work as complete.
 
 ## 16. Main risks and decisions to validate
 
