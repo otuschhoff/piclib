@@ -1,0 +1,80 @@
+name: Runtime checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: '0'
+
+concurrency:
+  group: runtime-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-imaging:
+    name: Native ORF, metadata, SQLite (macOS ARM64)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: make setup
+      - run: make setup-native setup-fixtures
+      - run: make test-imaging
+      - name: Verify SQLite capabilities and worker budgets without CGO
+        run: go test -tags=purego,production -count=1 -v ./internal/storage ./internal/worker ./internal/imaging
+
+  build-and-test:
+    name: Build, unit, native, benchmark (macOS ARM64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: make setup
+      - run: make check
+      - run: make test-native
+      - run: make test-performance
+
+  gui-smoke:
+    name: Rendered frontend (macOS ARM64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: make setup
+      - name: Render on macOS WindowServer
+        run: make test-gui

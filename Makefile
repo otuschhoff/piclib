@@ -1,0 +1,92 @@
+SHELL := /bin/sh
+.DEFAULT_GOAL := help
+GO ?= go
+NPM ?= npm
+BIN := $(CURDIR)/bin/piclib
+BUILD_TAGS := purego,production
+NATIVE_DIR := $(CURDIR)/bin/native/$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)
+export CGO_ENABLED := 0
+
+.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging package-native target-check
+
+help:
+	@printf '%s\n' \
+	  'make setup             Restore locked Go/npm dependencies' \
+	  'make build             Type-check, bundle assets, build native desktop binary' \
+	  'make check             Formatting, type checks, unit tests, vet, native build' \
+	  'make test              Go and Svelte unit tests (no GUI)' \
+	  'make test-native       CGO-free artifact, HTTP assets and server process (no GUI)' \
+	  'make test-gui          Real rendered-frontend smoke (GUI session required)' \
+	  'make test-performance  Bootstrap asset benchmark, not photo-grid certification' \
+	  'make dev               Frontend-only Vite development server' \
+	  'make run               Build and open the desktop bootstrap'
+	@printf '%s\n' 'make generate          Regenerate the typed HTTP API contract'
+	@printf '%s\n' 'make setup-native      Build pinned LibRaw worker + restore ExifTool (macOS ARM64)' \
+	  'make setup-fixtures    Download checksum-pinned CC0 Olympus test samples' \
+	  'make test-imaging      Real native imaging/metadata fixture gate (macOS)' \
+	  'make package-native    Stage host and native tools with source/licenses'
+
+setup:
+	$(GO) mod download
+	$(NPM) --prefix frontend ci
+
+target-check:
+	@test "$(shell $(GO) env GOOS)/$(shell $(GO) env GOARCH)" = darwin/arm64 || \
+	  { printf '%s\n' 'Only macOS ARM64 builds are currently enabled (Intel/Linux deferred).' >&2; exit 1; }
+
+setup-native: target-check
+	GOOS= GOARCH= $(GO) run ./internal/nativebuild -target="$(shell $(GO) env GOOS)/$(shell $(GO) env GOARCH)"
+
+setup-fixtures:
+	GOOS= GOARCH= $(GO) run ./internal/nativebuild -fixtures
+
+test-imaging: build
+	cp "$(BIN)" "$(NATIVE_DIR)/piclib"
+	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_DIR="$(NATIVE_DIR)" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),imaging" -count=1 -timeout=180s -v ./tests/imaging
+
+package-native: build setup-native
+	cp "$(BIN)" "$(NATIVE_DIR)/piclib"
+
+frontend: contracts-check
+	$(NPM) --prefix frontend run build
+
+build: target-check frontend
+	mkdir -p bin
+	$(GO) build -tags="$(BUILD_TAGS)" -trimpath -o "$(BIN)" ./cmd/piclib
+
+typecheck: contracts-check
+	$(NPM) --prefix frontend run check
+
+generate:
+	GOOS= GOARCH= $(GO) generate ./internal/runtimehost
+
+contracts-check:
+	cd internal/runtimehost && GOOS= GOARCH= $(GO) run ./gentypes -check
+
+fmt-check:
+	@files=$$(gofmt -l assets.go assets_test.go cmd internal tests) || exit 1; \
+	  test -z "$$files" || { printf '%s\n' "$$files"; exit 1; }
+
+test-unit: frontend
+	$(GO) test -tags="$(BUILD_TAGS)" -count=1 ./...
+	$(NPM) --prefix frontend test
+
+test: test-unit
+
+test-native: build
+	PICLIB_TEST_BINARY="$(BIN)" $(GO) test -tags="$(BUILD_TAGS),integration" -count=1 -v ./tests/native
+
+test-gui: build
+	PICLIB_TEST_BINARY="$(BIN)" $(GO) test -tags="$(BUILD_TAGS),gui" -count=1 -timeout=180s -v ./tests/gui
+
+test-performance: frontend
+	$(GO) test -tags="$(BUILD_TAGS),performance" -run='^$$' -bench=. -benchmem -count=1 ./tests/performance
+
+check: fmt-check test-unit build
+	$(GO) vet -tags="$(BUILD_TAGS)" ./...
+
+dev:
+	$(NPM) --prefix frontend run dev
+
+run: build
+	"$(BIN)"

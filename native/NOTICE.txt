@@ -1,0 +1,41 @@
+Piclib native imaging bootstrap
+
+LibRaw 0.22.0 is distributed under LGPL-2.1-or-later OR CDDL-1.0.
+This bundle elects the LGPL option. Copyright holders and full license terms
+are in COPYRIGHT.LibRaw and LICENSE.LibRaw.LGPL (the alternative CDDL text
+is also retained). LibRaw is statically linked only into the isolated worker,
+not the Go/Wails host. Corresponding upstream source is included as
+LibRaw-source.tar.gz. The worker source, raw_worker.o, and libraw_r.a are
+included to permit modification/relinking:
+
+  clang++ -arch arm64 -mmacosx-version-min=15.0 \
+    raw_worker.o /path/to/modified/libraw_r.a -o piclib-raw-worker
+
+The pinned source URL and SHA-256 are in components.json. The repository's
+native builder records configure flags and can rebuild the complete worker.
+To rebuild LibRaw, unpack LibRaw-source.tar.gz and run its configure with
+CC=clang, CXX=clang++, and CFLAGS/CXXFLAGS/LDFLAGS set to
+"-O2 -arch arm64 -mmacosx-version-min=15.0":
+
+  ./configure --host=arm-apple-darwin \
+    --disable-shared --enable-static --disable-openmp --disable-lcms \
+    --disable-jpeg --disable-zlib --disable-examples
+  make -j2 lib/libraw_r.la
+
+The resulting archive is lib/.libs/libraw_r.a. To rebuild raw_worker.o too:
+
+  clang++ -std=c++11 -O2 -arch arm64 -mmacosx-version-min=15.0 \
+    -I/path/to/LibRaw-0.22.0 -c raw_worker.cpp -o raw_worker.o
+
+No Adobe DNG SDK, GPL demosaic packs, LCMS, Jasper or JPEG libraries are linked.
+Preview output is not a faithful developed master or a color-managed editor.
+
+ExifTool 13.63 is distributed unmodified in exiftool/, including its README,
+copyright/license notices, Perl modules and documentation, under the same
+terms as Perl (Artistic license or GPL). See that distribution for full terms.
+Its source URL/checksum are recorded in components.json. System Perl is a
+runtime prerequisite; no arbitrary ExifTool arguments or writes are exposed.
+
+Native test photographs are NOT shipped in application packages. The separate
+test fixture manifest records CC0-1.0 public-domain source entries and hashes.
+They are fetched only by the explicit fixture setup command.

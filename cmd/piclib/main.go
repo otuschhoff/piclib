@@ -1,0 +1,203 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"piclib"
+	"piclib/internal/bootstrap"
+	"piclib/internal/runtimehost"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("Piclib stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() (result error) {
+	options, err := bootstrap.Parse(os.Args[1:], os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if options.Version {
+		fmt.Printf("piclib %s\n", bootstrap.Version)
+		return nil
+	}
+	if options.Inspect != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return inspect(ctx, options)
+	}
+	mode := bootstrap.Resolve(options.Mode, runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY"))
+	if options.SmokeTest && mode != "desktop" {
+		return fmt.Errorf("native smoke test requires desktop mode")
+	}
+	if options.Library == "" {
+		configDir, err := os.UserConfigDir()
+		if err != nil {
+			return fmt.Errorf("locate default library state: %w", err)
+		}
+		options.Library = filepath.Join(configDir, "piclib", "library")
+	}
+	lock, err := runtimehost.LockLibrary(options.Library)
+	if err != nil {
+		return err
+	}
+	assets, err := piclib.Frontend()
+	if err != nil {
+		return errors.Join(err, lock.Close())
+	}
+	host := runtimehost.New(assets, options.Library, options.Listen, options.SmokeTest)
+	var once sync.Once
+	var cleanupErr error
+	cleanup := func() {
+		once.Do(func() { cleanupErr = errors.Join(host.Close(), lock.Close()) })
+	}
+	defer func() {
+		cleanup()
+		result = errors.Join(result, cleanupErr)
+	}()
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	slog.Info("runtime mode selected", "mode", mode)
+	if mode == "server" {
+		if err := host.StartBrowser(options.Listen); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+		case failure := <-host.Errors:
+			return failure.Err
+		}
+		return nil
+	}
+	if options.Serve {
+		if err := host.StartBrowser(options.Listen); err != nil {
+			// A browser bind failure must not discard the desktop session.
+			slog.Error("browser access unavailable; desktop will continue", "error", err)
+		}
+	}
+	url, err := host.StartDesktop()
+	if err != nil {
+		return err
+	}
+	var ready, complete, failed atomic.Bool
+	watchCtx, stopWatcher := context.WithCancel(context.Background())
+	defer stopWatcher()
+	app := application.New(application.Options{
+		Name: "Piclib", Description: "Personal photo library",
+		DisableDefaultSignalHandler: true,
+		Mac:                         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
+		OnShutdown: func() {
+			stopWatcher()
+			cleanup()
+		},
+		PostShutdown: func() {
+			if cleanupErr != nil || failed.Load() {
+				slog.Error("runtime shutdown failed", "error", cleanupErr)
+				os.Exit(1)
+			}
+			if options.SmokeTest && (!ready.Load() || !complete.Load()) {
+				slog.Error("GUI smoke exited before completing shared transport and lifecycle checks")
+				os.Exit(1)
+			}
+		},
+	})
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name: "piclib", Title: "Piclib", Width: 1100, Height: 850, URL: url,
+	})
+	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		event.Cancel()
+		if !host.RequestClose() {
+			go app.Quit()
+		}
+	})
+	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
+		window.Show()
+	})
+	host.SetActions(runtimehost.Actions{
+		Ready: func() {
+			if ready.CompareAndSwap(false, true) {
+				slog.Info("desktop frontend ready")
+				if options.SmokeTest {
+					fmt.Println("PICLIB_GUI_READY")
+				}
+			}
+		},
+		RequestClose: func() { window.Close() },
+		Keep: func() {
+			window.Hide()
+			if options.SmokeTest {
+				fmt.Println("PICLIB_GUI_KEEP_RUNNING")
+			}
+		},
+		Quit: func() {
+			complete.Store(true)
+			if options.SmokeTest {
+				fmt.Println("PICLIB_GUI_COMPLETE")
+			}
+			app.Quit()
+		},
+	})
+	if options.SmokeTest {
+		timer := time.AfterFunc(35*time.Second, func() {
+			slog.Error("GUI smoke timed out waiting for shared transport/lifecycle completion")
+			app.Quit()
+		})
+		defer timer.Stop()
+	}
+	started := make(chan struct{})
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		close(started)
+	})
+	go func() {
+		select {
+		case <-started:
+		case <-watchCtx.Done():
+			return
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				if watchCtx.Err() != nil {
+					return
+				}
+				app.Quit()
+				return
+			case <-watchCtx.Done():
+				return
+			case failure := <-host.Errors:
+				if failure.Desktop {
+					slog.Error("desktop transport failed", "error", failure.Err)
+					failed.Store(true)
+					app.Quit()
+					return
+				}
+			}
+		}
+	}()
+	slog.Info("initializing native desktop host")
+	if err := app.Run(); err != nil {
+		return fmt.Errorf("run desktop (use --server for headless operation): %w", err)
+	}
+	return nil
+}

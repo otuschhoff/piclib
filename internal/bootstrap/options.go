@@ -1,0 +1,149 @@
+package bootstrap
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+const Version = "0.0.0-phase02"
+
+type Options struct {
+	Version   bool   `json:"-"`
+	SmokeTest bool   `json:"-"`
+	Mode      string `json:"mode"`
+	Serve     bool   `json:"serve"`
+	Listen    string `json:"listen"`
+	Library   string `json:"library"`
+	Config    string `json:"-"`
+	Inspect   string `json:"-"`
+	Preview   string `json:"-"`
+	NativeDir string `json:"-"`
+	RawDecode bool   `json:"-"`
+}
+
+func Parse(args []string, output io.Writer) (Options, error) {
+	options := Options{Mode: "auto", Listen: "127.0.0.1:8080"}
+	var cli Options
+	var server bool
+	flags := flag.NewFlagSet("piclib", flag.ContinueOnError)
+	flags.SetOutput(output)
+	flags.BoolVar(&cli.Version, "version", false, "print the version")
+	flags.BoolVar(&cli.SmokeTest, "smoke-test", false, "exercise the native runtime with a disposable --library (test harness only)")
+	flags.StringVar(&cli.Mode, "mode", "auto", "auto, desktop, or server")
+	flags.BoolVar(&server, "server", false, "alias for --mode=server")
+	flags.BoolVar(&cli.Serve, "serve", false, "start browser access alongside desktop")
+	flags.StringVar(&cli.Listen, "listen", options.Listen, "loopback IP:port for browser access; port 0 explicitly requests an available port")
+	flags.StringVar(&cli.Library, "library", "", "library state directory (not a photo source)")
+	flags.StringVar(&cli.Config, "config", "", "read saved settings from a JSON file")
+	flags.StringVar(&cli.Inspect, "inspect", "", "read-only native imaging/metadata inspection of one explicit local file")
+	flags.StringVar(&cli.Preview, "preview-out", "", "write a new JPEG derivative for --inspect (never overwrites)")
+	flags.StringVar(&cli.NativeDir, "native-dir", "", "absolute bundled native tool directory for --inspect")
+	flags.BoolVar(&cli.RawDecode, "raw-decode", false, "force LibRaw sensor decoding rather than embedded preview for --inspect")
+	if err := flags.Parse(args); err != nil {
+		return Options{}, err
+	}
+	if flags.NArg() != 0 {
+		return Options{}, fmt.Errorf("unexpected positional arguments: %v", flags.Args())
+	}
+	if cli.Version && cli.SmokeTest {
+		return Options{}, fmt.Errorf("--version and --smoke-test cannot be combined")
+	}
+	if cli.Config != "" {
+		file, err := os.Open(cli.Config)
+		if err != nil {
+			return Options{}, fmt.Errorf("open config: %w", err)
+		}
+		defer file.Close()
+		if info, err := file.Stat(); err != nil {
+			return Options{}, fmt.Errorf("stat config: %w", err)
+		} else if info.Size() > 1<<20 {
+			return Options{}, fmt.Errorf("config exceeds 1 MiB")
+		}
+		decoder := json.NewDecoder(io.LimitReader(file, 1<<20))
+		decoder.DisallowUnknownFields()
+		saved := &options
+		if err := decoder.Decode(&saved); err != nil {
+			return Options{}, fmt.Errorf("decode config: %w", err)
+		}
+		if saved == nil {
+			return Options{}, fmt.Errorf("config must be a JSON object, not null")
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			return Options{}, fmt.Errorf("config must contain exactly one JSON object")
+		}
+	}
+	explicitMode := false
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "mode":
+			options.Mode, explicitMode = cli.Mode, true
+		case "serve":
+			options.Serve = cli.Serve
+		case "listen":
+			options.Listen = cli.Listen
+		case "library":
+			options.Library = cli.Library
+		}
+	})
+	options.Config, options.Version, options.SmokeTest = cli.Config, cli.Version, cli.SmokeTest
+	options.Inspect, options.Preview, options.NativeDir, options.RawDecode = cli.Inspect, cli.Preview, cli.NativeDir, cli.RawDecode
+	if server {
+		if explicitMode && options.Mode != "server" {
+			return Options{}, fmt.Errorf("--server conflicts with --mode=%s", options.Mode)
+		}
+		options.Mode = "server"
+	}
+	if options.Mode != "auto" && options.Mode != "desktop" && options.Mode != "server" {
+		return Options{}, fmt.Errorf("invalid mode %q: use auto, desktop, or server", options.Mode)
+	}
+	if options.Inspect != "" && (options.Version || options.SmokeTest || options.Serve || options.Mode != "auto") {
+		return Options{}, fmt.Errorf("--inspect is a standalone read-only command, not a desktop/server startup mode")
+	}
+	if options.Inspect == "" && (options.Preview != "" || options.NativeDir != "" || options.RawDecode) {
+		return Options{}, fmt.Errorf("--preview-out, --native-dir and --raw-decode require --inspect")
+	}
+	if err := ValidateListen(options.Listen); err != nil {
+		return Options{}, err
+	}
+	if options.SmokeTest && (options.Library == "" || options.Mode == "server") {
+		return Options{}, fmt.Errorf("--smoke-test requires an explicit disposable --library and desktop mode")
+	}
+	if options.Library != "" {
+		var err error
+		options.Library, err = filepath.Abs(options.Library)
+		if err != nil {
+			return Options{}, fmt.Errorf("resolve library: %w", err)
+		}
+	}
+	return options, nil
+}
+
+// Resolve is pure: native initialization must happen only after this decision.
+func Resolve(requested, goos, display, wayland string) string {
+	if requested != "auto" {
+		return requested
+	}
+	if goos == "linux" && display == "" && wayland == "" {
+		return "server"
+	}
+	return "desktop"
+}
+
+func ValidateListen(address string) error {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid listen address %q: expected loopback IP:port", address)
+	}
+	ip := net.ParseIP(host)
+	n, err := strconv.Atoi(port)
+	if ip == nil || !ip.IsLoopback() || err != nil || n < 0 || n > 65535 {
+		return fmt.Errorf("invalid listen address %q: only literal loopback IPs and ports 0-65535 are allowed until phase 06", address)
+	}
+	return nil
+}

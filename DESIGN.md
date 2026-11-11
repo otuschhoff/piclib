@@ -49,7 +49,8 @@ not copied branding, icons, or proprietary assets.
    a particular version without modifying image pixels.
 9. Users can retain multiple versions and group previously imported pictures
    as v1, v2, and later versions without losing files or annotations.
-10. Linux and macOS are required, tested platforms for desktop and server use.
+10. macOS ARM64 is the initial tested platform for desktop and server use;
+    Intel macOS and Linux support are deferred product targets.
 11. Every discovered/imported photo receives a durable compact ID, independent
     of its path. Managed filenames contain capture date, the full photo ID,
     and a readable description.
@@ -61,9 +62,10 @@ not copied branding, icons, or proprietary assets.
 
 - One owner and one library per backend process initially; multiple browser
   sessions are supported. Shared multi-user libraries are a later feature.
-- Linux and macOS are required desktop and native server targets; Linux is
-  the container target. Windows is an optional later target, not a release
-  prerequisite.
+- Build and accept features only on macOS ARM64 (Apple Silicon) for now.
+  Intel macOS and Linux desktop/server/container support are deferred, not
+  removed from the design. Windows is an optional later target, not a
+  release prerequisite.
 - SQLite is embedded. No external database, cloud account, or internet
   connection is required for basic use.
 - Expected library size is 10,000-20,000 logical photos. Optimize for that
@@ -687,12 +689,26 @@ and optional inference where isolation or cancellation requires it.
 
 ### 4.5 Required platform support
 
-| Target | Required release coverage |
+Current execution priority: **only macOS ARM64 builds**. Apple Silicon desktop
+and server functionality are the acceptance targets for upcoming phases and
+the initial release. Intel macOS and Linux builds, integration, GUI
+certification, and packaging are deferred until explicitly resumed.
+References elsewhere to broader platform gates describe the eventual target;
+their deferred portions do not block current phase completion or release.
+Do not claim deferred platforms have been verified for new functionality.
+
+Keep the core, storage formats, and service contracts portable. Previous
+passing Intel/Linux bootstrap CI remains historical evidence, not an active
+matrix: all current CI jobs run on macOS ARM64 only. Record newly encountered
+portability gaps for the deferred workstreams.
+
+| Target | Coverage when delivered |
 | --- | --- |
-| macOS desktop | Apple Silicon and Intel native packages; signing/notarization for distribution |
-| Linux desktop | x86-64 on a documented supported Ubuntu LTS baseline; X11 and Wayland smoke tests |
-| macOS server | Same executable as desktop on Apple Silicon and Intel; no window or display session required |
-| Linux server | Same x86-64 executable as desktop, native and container; no running X11/Wayland server required |
+| macOS ARM64 desktop | Active; native package, signing/notarization for distribution in later phases |
+| macOS ARM64 server | Active; same executable as desktop, no window or display session required |
+| macOS Intel desktop/server | Deferred; native packages and same-executable server |
+| Linux desktop | Deferred; x86-64 Ubuntu LTS baseline with X11 and Wayland smoke tests |
+| Linux server | Deferred; same x86-64 executable as desktop, native and container, no running display server |
 
 Select and document exact minimum OS versions and Linux WebKitGTK/system
 dependencies during milestone 0. Package LibRaw, ExifTool, and any enabled
@@ -701,7 +717,7 @@ cross-compilation with runtime compatibility. Document GUI shared libraries
 required by the unified executable even on headless installs; the container
 may include those libraries without running a display server.
 
-CI must build and run native integration/smoke tests on Linux and macOS,
+For each active target, CI must build and run native integration/smoke tests,
 including scanning, ORF/JPEG viewing, comments, version grouping, and file
 recovery. Exercise the desktop under an appropriate graphical test session
 and test server mode separately without one. Linux ARM64 and other
@@ -1600,6 +1616,9 @@ do not load the complete library's pixels or embeddings into the UI.
 The milestones below define product outcomes. The LLM execution plan later
 in this section breaks them into dependency-ordered implementation packets.
 Implement one packet at a time; a milestone is not a single agent prompt.
+Apply the macOS ARM64-only execution policy in section 4.5 to all milestones
+and phase exit gates below. Keep Intel/Linux requirements as deferred
+acceptance work rather than expanding the current implementation scope.
 
 ### Milestone 0: feasibility and native packaging
 
@@ -1743,7 +1762,8 @@ separate designs rather than being hidden additions to these milestones.
    fault-injection tests pass. Do not bypass these gates for a demo.
 9. Report unavailable OS runners, camera samples, or Apple package fixtures
    as blocked checks. Cross-compilation, empty fixtures, skipped tests, or
-   successful JPEG decoding are not substitutes.
+   successful JPEG decoding are not substitutes. During ARM64-only work,
+   distinguish deferred Intel/Linux checks from blockers on macOS ARM64.
 10. Finish each packet with an evidence-based handoff. Mark incomplete
     work explicitly. Do not automatically start another phase or commit
     changes unless the execution request authorizes it.
@@ -1760,6 +1780,10 @@ Prerequisites: none.
 - **P00.1:** Establish the Go module, pinned Wails v3 integration, Svelte
   5/TypeScript/Vite frontend, embedded assets, dependency lockfiles, and
   standard build/test/type-check commands.
+  Use the experimental Wails `purego` backend with `CGO_ENABLED=0` and the
+  `purego,production` build tags on Linux/macOS. Verify the built artifact
+  and real GUI runtime; retain native GTK/WebKit runtime dependencies and
+  keep future LibRaw worker requirements separate from the CGO-free host.
 - **P00.2:** Add temporary-library/fixture helpers and Linux/macOS CI jobs.
   Separate unit, native integration, GUI smoke, and performance tests so
   missing prerequisites cannot appear as successful coverage.
@@ -1767,6 +1791,21 @@ Prerequisites: none.
 Exit: a clean checkout can build the minimal application and run an actual
 test on each required runner. No photo catalog, importer, or speculative
 domain framework is needed yet.
+
+Implementation handoff (2026-11-11): the Phase 00 scaffold, fixture/test
+harness, and pinned Linux/macOS CI jobs are implemented. The host defaults
+to CGO-free `purego,production` builds. Local Apple Silicon and translated
+Intel macOS build/unit/native/GUI/benchmark checks pass; clean Ubuntu x86-64
+container build/unit/native/benchmark checks pass. Linux container GUI
+execution is blocked by WebKit namespace restrictions, not marked successful.
+Native [CI run 43103354756](https://github.com/otuschhoff/piclib/actions/runs/43103354756)
+passes all six jobs on Ubuntu 24.04, macOS 15 Apple Silicon, and macOS 15 Intel,
+including real rendered-frontend GUI tests on each platform. Ubuntu CI grants
+user namespaces only to the exact test executable through AppArmor, retaining
+WebKit's sandbox and system-wide restrictions. The Phase 00 exit gate is met.
+See the validation record in [README.md](README.md).
+That Phase 00 handoff did not claim runtime-server capability; Phase 01 below
+adds it.
 
 #### Phase 01: Prove one executable and safe runtime hosting
 
@@ -1788,6 +1827,40 @@ mode, a Wayland-only session still selects desktop, and both clients can use
 the same minimal service. Record required shared libraries and pinned Wails
 behavior. If eager initialization prevents headless startup, stop and resolve
 that architecture decision; do not quietly produce separate mode binaries.
+For the current macOS-first execution, prove desktop, server-only, and
+combined behavior on macOS; defer Linux display autodetection and native
+Linux runtime validation until the Linux workstream resumes.
+
+Implementation notes (2026-11-11): the CGO-free executable selects its mode
+before Wails initialization and serves the embedded UI, typed HTTP API, and
+authenticated SSE events from shared Go services. Desktop uses an ephemeral
+loopback listener and a single-use 60-second fragment bootstrap exchanged
+for an independent desktop session; the fragment is removed immediately.
+Browser access uses a separate loopback listener with one-time owner codes
+in a private, atomically rotated state file. Host/Origin checks, strict JSON,
+session-bound CSRF, session expiry, and listener-specific capability checks
+apply before commands. Browser clients never receive native window APIs.
+
+CLI values override an explicitly selected JSON config and defaults.
+Only literal loopback binds are accepted until phase 06. A private library
+state directory and OS-held process lock establish single ownership without
+introducing a speculative photo catalog. The desktop provides listener
+Start/Stop, visible bind errors, and native Close/Keep-running/Quit controls.
+Tests exercise the same compiled artifact in all three modes, shared state
+after hiding the native window, authenticated events, listener/session
+revocation and restart, and graceful signal shutdown. The in-memory runtime
+probe is explicitly not photo data. See [README.md](README.md) for commands,
+operational boundaries, and the validation record.
+
+Phase 01 exit evidence:
+[native CI run 43107185750](https://github.com/otuschhoff/piclib/actions/runs/43107185750)
+at commit `0f4a52576a974351cf0b123a084509308df7601f` passes all six jobs,
+including native macOS 15 Apple Silicon and Intel desktop/combined GUI
+lifecycle tests and same-artifact server-only tests. Local repeated
+race/lifecycle tests and real-browser pairing/reload checks also pass.
+The macOS-first gate is complete; passing retained Ubuntu regression jobs
+does not expand the deferred Linux delivery scope. The subsequent ARM64-only
+direction supersedes that historical platform matrix.
 
 #### Phase 02: Prove native imaging and metadata tooling
 
@@ -1804,6 +1877,57 @@ Prerequisites: phase 00.
 Exit: real fixtures produce identified, correctly oriented previews and
 metadata on required platforms. Worker timeout/crash does not kill the host.
 JPEG-only or mocked success does not satisfy the ORF gate.
+
+Status (2026-11-11): complete on the active macOS 15+ ARM64 target.
+Intel macOS and Linux builds/tests are deferred, not claimed as Phase 02
+coverage. All current CI jobs are ARM64-only and assert runner architecture.
+
+Implementation/handoff:
+
+- The Go/Wails host remains `CGO_ENABLED=0` with `purego,production`.
+  A separately compiled C++ worker statically links pinned LibRaw 0.22.0's
+  reentrant library. ExifTool 13.63 runs as unmodified source under system
+  Perl with fixed read-only arguments, user config disabled, and a minimal
+  environment. Checksummed setup is explicit; runtime performs no downloads.
+- Worker protocol v1 accepts only identify/thumbnail/sensor-decode operations
+  on an inherited read-only descriptor and returns bounded JSON plus an
+  exact-length JPEG/RGB payload. The supervisor serializes native work,
+  limits output/time, samples RSS, kills failed workers, and reports errors.
+  Sampling is not a hard OS memory cap; isolation is not an OS sandbox.
+- Real CC0 Olympus C7070WZ and E-P3 fixtures exercise both embedded and
+  full-resolution sensor paths. Tests verify camera metadata, actual output
+  pixels, orientation exactly once, too-small-preview fallback, truncation,
+  in-flight cancellation within one second, and successful subsequent work.
+  JPEG orientations 1-8 are checked independently.
+- Derivative provenance preserves sensor/active-area dimensions, orientation
+  basis, recipe, warnings, fallback, and aspect discrepancy. Embedded sensor
+  crop mapping is explicitly unknown; decoded output uses LibRaw's active
+  area, not additional camera default crops or Apple edit recipes. This is
+  a preview recipe, not color-managed master development.
+- The standalone `--inspect`/`--preview-out`/`--raw-decode` path exercises
+  the actual packaged host without GUI, HTTP, or library initialization.
+  Derivatives are exclusive new files; originals are never overwritten.
+  The complete native bundle includes source, licenses, and relink inputs.
+- Pure-Go modernc SQLite proves foreign keys, busy timeout, WAL, FTS5, and
+  actual online backup of committed uncheckpointed WAL pages while a
+  separate writer transaction is active. The snapshot excludes uncommitted
+  data; that writer subsequently commits successfully. Backup cancellation
+  removes partial output and existing destinations are rejected.
+
+Re-evaluation corrected inherited-descriptor offset reuse, an embedded
+`bytes.Buffer.ReadFrom` bypass of the output limit, active overflow
+termination, and the recovery test's unrealistically short timeout under
+race instrumentation. Local ARM64 package/check/native/GUI/imaging/benchmark
+gates and three repeated focused race runs pass. Go modules, production npm
+audit, actionlint, actual ARM64 artifacts, and system-only worker links were
+verified. Subsequent native ARM64 [push CI](https://github.com/otuschhoff/piclib/actions/runs/43116303470)
+and [PR CI](https://github.com/otuschhoff/piclib/actions/runs/43116347766)
+at `fb4a5c2d9dfb539181ecc0789c9252e7f91ab874` each pass all three jobs,
+including real ORF/metadata/SQLite and rendered desktop checks.
+See [README.md](README.md) for commands, numerical limits, and evidence.
+
+Phase 03 is not started. There is still no production photo catalog,
+scanning/import, photo-management UI, metadata writing, or Apple migration.
 
 #### Phase 03: Decide Svelte using the photo-grid prototype
 
@@ -2155,6 +2279,10 @@ These establish capabilities and constraints, not a locked dependency matrix:
   facility, not evidence of runtime switching. Piclib's proposed single-binary
   design instead uses an independent Go HTTP host with optional Wails GUI
   initialization, subject to milestone-0 runtime verification.
+- [Wails v3.1.0 release](https://wails.io/blog/wails-v3-1-released/) documents
+  experimental CGO-free macOS/Linux desktop backends using
+  `CGO_ENABLED=0` and `purego,production` tags. Native runtime libraries and
+  actual platform testing remain necessary even without a C compiler.
 - [LibRaw API overview](https://www.libraw.org/docs/API-overview.html)
   documents per-processor image handling, concurrent processor instances,
   memory considerations, and RAW processing scope.

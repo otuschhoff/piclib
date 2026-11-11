@@ -1,0 +1,14 @@
+{
+  "libraw": {
+    "version": "0.22.0",
+    "url": "https://www.libraw.org/data/LibRaw-0.22.0.tar.gz",
+    "sha256": "1071e6e8011593c366ffdadc3d3513f57c90202d526e133174945ec1dd53f2a1",
+    "license": "LGPL-2.1-or-later OR CDDL-1.0"
+  },
+  "exiftool": {
+    "version": "13.63",
+    "url": "https://downloads.sourceforge.net/project/exiftool/Image-ExifTool-13.63.tar.gz",
+    "sha256": "c6438851b971886f2eb35426ea5bc8960f34ae4eddeca3198a57af5b0ad49cbd",
+    "license": "Artistic-1.0-Perl OR GPL-1.0-or-later"
+  }
+}

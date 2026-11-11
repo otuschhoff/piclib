@@ -1,0 +1,8 @@
+/bin/
+/frontend/node_modules/
+/frontend/dist/
+/frontend/coverage/
+/test-results/
+*.test
+.DS_Store
+.native-cache/
