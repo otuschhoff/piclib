@@ -1760,6 +1760,10 @@ Prerequisites: none.
 - **P00.1:** Establish the Go module, pinned Wails v3 integration, Svelte
   5/TypeScript/Vite frontend, embedded assets, dependency lockfiles, and
   standard build/test/type-check commands.
+  Use the experimental Wails `purego` backend with `CGO_ENABLED=0` and the
+  `purego,production` build tags on Linux/macOS. Verify the built artifact
+  and real GUI runtime; retain native GTK/WebKit runtime dependencies and
+  keep future LibRaw worker requirements separate from the CGO-free host.
 - **P00.2:** Add temporary-library/fixture helpers and Linux/macOS CI jobs.
   Separate unit, native integration, GUI smoke, and performance tests so
   missing prerequisites cannot appear as successful coverage.
@@ -1767,6 +1771,16 @@ Prerequisites: none.
 Exit: a clean checkout can build the minimal application and run an actual
 test on each required runner. No photo catalog, importer, or speculative
 domain framework is needed yet.
+
+Implementation handoff (2026-11-11): the Phase 00 scaffold, fixture/test
+harness, and pinned Linux/macOS CI jobs are implemented. The host defaults
+to CGO-free `purego,production` builds. Local Apple Silicon and translated
+Intel macOS build/unit/native/GUI/benchmark checks pass; clean Ubuntu x86-64
+container build/unit/native/benchmark checks pass. Linux container GUI
+execution is blocked by WebKit namespace restrictions, not marked successful.
+Native CI runs on the specified runner matrix remain required before full
+cross-platform signoff. See the validation record in [README.md](README.md).
+No Phase 01 runtime-server capability is claimed by this implementation.
 
 #### Phase 01: Prove one executable and safe runtime hosting
 
@@ -2155,6 +2169,10 @@ These establish capabilities and constraints, not a locked dependency matrix:
   facility, not evidence of runtime switching. Piclib's proposed single-binary
   design instead uses an independent Go HTTP host with optional Wails GUI
   initialization, subject to milestone-0 runtime verification.
+- [Wails v3.1.0 release](https://wails.io/blog/wails-v3-1-released/) documents
+  experimental CGO-free macOS/Linux desktop backends using
+  `CGO_ENABLED=0` and `purego,production` tags. Native runtime libraries and
+  actual platform testing remain necessary even without a C compiler.
 - [LibRaw API overview](https://www.libraw.org/docs/API-overview.html)
   documents per-processor image handling, concurrent processor instances,
   memory considerations, and RAW processing scope.

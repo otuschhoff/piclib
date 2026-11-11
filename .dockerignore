@@ -1,0 +1,7 @@
+.git
+bin
+frontend/node_modules
+frontend/dist
+frontend/coverage
+test-results
+.DS_Store
