@@ -30,11 +30,11 @@ The resulting archive is lib/.libs/libraw_r.a. To rebuild raw_worker.o too:
 No Adobe DNG SDK, GPL demosaic packs, LCMS, Jasper or JPEG libraries are linked.
 Preview output is not a faithful developed master or a color-managed editor.
 
-ExifTool 13.63 is distributed unmodified in exiftool/, including its README,
-copyright/license notices, Perl modules and documentation, under the same
-terms as Perl (Artistic license or GPL). See that distribution for full terms.
-Its source URL/checksum are recorded in components.json. System Perl is a
-runtime prerequisite; no arbitrary ExifTool arguments or writes are exposed.
+github.com/dsoprea/go-exif/v3 v3.0.1 is compiled into the CGO-free Piclib host
+under its MIT license (LICENSE.go-exif). The version and module checksums
+are pinned in go.mod/go.sum. Metadata parsing uses an internal child mode of
+that same host executable. No ExifTool distribution or Perl is required.
+EXIF parsing is not equivalent to full IPTC/XMP or vendor MakerNote support.
 
 Native test photographs are NOT shipped in application packages. The separate
 test fixture manifest records CC0-1.0 public-domain source entries and hashes.

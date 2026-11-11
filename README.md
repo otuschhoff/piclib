@@ -8,7 +8,7 @@ phases.
 
 Phases 00-02 supply a reproducible CGO-free Wails application, embedded Svelte
 UI, one shared Go HTTP service, runtime desktop/server/combined selection,
-protected browser sessions, isolated LibRaw imaging, read-only ExifTool
+protected browser sessions, isolated LibRaw imaging, read-only go-exif
 inspection, verified pure-Go SQLite capabilities, and a test harness. The disabled search/view
 controls show the intended layout, not implemented photo-management features.
 
@@ -40,7 +40,7 @@ execution policy in [the design](DESIGN.md#45-required-platform-support).
   runtime support baseline, not a claim about a CGO linker deployment flag.
   Packaging/signing prerequisites are separate and belong to later phases.
 - Native imaging setup additionally requires Apple's Command Line Tools
-  (`clang`, `clang++`, Make) and system `/usr/bin/perl` (validated with 5.34.1).
+  (`clang`, `clang++`, Make). No ExifTool or Perl is required.
   Full Xcode and Homebrew packages are not required.
 
 Wails is pinned to **v3.1.0**. The frontend does not load Wails runtime bindings:
@@ -104,22 +104,38 @@ and preview provenance. `--preview-out` optionally creates a new 0600 JPEG,
 never overwriting an existing file or the original. No metadata-write API,
 arbitrary browser filesystem access, scanning, or photo UI is exposed.
 
-LibRaw **0.22.0** and ExifTool **13.63** source URLs, licenses, and SHA-256
-checksums are pinned in `native/dependencies.json`. Setup verifies cached and
-downloaded archives; runtime never downloads dependencies. The worker
-statically links the reentrant LibRaw library, not the Go host. ExifTool is
-invoked with fixed read-only arguments, user configuration disabled, and a
-minimal environment. Duplicate/grouped structured tags and tool warnings
-are retained. Metadata extraction and decoding share one read-only open
-source descriptor; renaming its pathname cannot switch the source mid-job.
+LibRaw **0.22.0** source URL, license, and SHA-256 checksum are pinned in
+`native/dependencies.json`. Metadata uses **github.com/dsoprea/go-exif/v3
+v3.0.1**, compiled into Piclib and pinned in `go.mod`/`go.sum`. Setup verifies
+cached/downloaded sources; runtime never downloads dependencies. The native
+worker statically links reentrant LibRaw, not the Go host.
 
-`make package-native` stages `piclib`, `piclib-raw-worker`, the unmodified
-ExifTool tree, source, relinkable objects/static library, and notices in
+Go EXIF parsing runs in a supervised internal child mode of the **same
+CGO-free Piclib binary**, with fixed arguments, a minimal environment, and
+read-only fd 3 input. There is no separate metadata executable, ExifTool
+fallback, or Perl dependency. Metadata and decoding share one open source
+descriptor; renaming the path cannot switch the source mid-job. JPEG parsing
+uses the EXIF APP1 segment; TIFF/ORF uses file-relative IFD offsets, with
+ORF signature normalization only in a private header copy.
+
+Reports identify the library/version and EXIF presence, retain IFD-qualified
+typed tags, suffix duplicate keys with `#2`, `#3`, etc., and preserve rational
+numerator/denominator pairs and raw ASCII padding. Invalid/conflicting
+main-image orientation is an error; missing EXIF/orientation is explicit.
+**Coverage is EXIF-only**, not ExifTool-equivalent: IPTC/XMP, composite tags,
+and vendor MakerNotes are not decoded. Unknown tags may be omitted and
+unsupported fields produce coverage/omission warnings. Originals remain
+unchanged. Separate IPTC/XMP adapters and lossless container writing remain
+future gates; no metadata writes are enabled.
+
+`make package-native` stages `piclib`, `piclib-raw-worker`, source,
+relinkable objects/static library, and notices in
 `bin/native/darwin-arm64/`. Distribute the complete directory, not just the
 host executable. LibRaw uses its LGPL option; the bundle includes upstream
 source, both license texts, copyright, and ARM64 rebuild/relink instructions.
-ExifTool retains its upstream Perl licensing notices and source. System Perl
-and macOS frameworks remain runtime prerequisites. This is a feasibility
+The bundle includes go-exif's MIT license; setup removes the obsolete
+generated ExifTool directory when upgrading an existing bundle. macOS
+frameworks remain runtime prerequisites. This is a feasibility
 bundle, not a signed/notarized `.app` release. Tool discovery works beside
 the packaged executable or under `bin/native/darwin-arm64/` for the
 development host; `--native-dir` explicitly selects an absolute directory.
@@ -146,13 +162,18 @@ development host; `--native-dir` explicitly selects an absolute directory.
   ICC color management and faithful master development are later work.
 - Sources must be nonempty regular files up to 512 MiB and images at most
   64 million pixels. Requested preview edges are 32-4096 pixels (CLI: 1024).
-  One native subprocess runs at a time per tools instance. Each has a
+  One RAW or Go metadata subprocess runs at a time per tools instance. Each has a
   20-second deadline including queue time, bounded stdout/stderr, and a
   768 MiB resident-memory budget sampled every 25 ms. LibRaw additionally
   limits raw allocations to 256 MiB and CPU time to 30/31 seconds.
   Rendering has a 45-second overall deadline. Native work is killable;
   synchronous Go JPEG/resampling stages are bounded by pixels and check
   cancellation before returning, not preemptible at every operation.
+- Go metadata parsing additionally limits visited tags/JPEG segments to
+  4096, each decoded value to 256 KiB, accumulated encoded tag values/keys
+  to 1 MiB, and total JSON output to 2 MiB. Opaque MakerNotes are skipped
+  with a warning rather than materialized; large Olympus MakerNotes do not
+  prevent ordinary EXIF extraction.
 - RSS sampling is not an OS hard allocation cap, and process isolation is
   not a filesystem/network sandbox. These are explicit feasibility bounds,
   not a hostile-input security certification.
@@ -382,7 +403,8 @@ exit gate is met; there are no outstanding findings in that scoped gate.
 
 ### Phase 02 validation record
 
-Re-evaluated on 2026-11-11, **macOS ARM64 only**:
+Historical baseline re-evaluated on 2026-11-11, **macOS ARM64 only**.
+This record predates the go-exif adapter revision:
 
 | Environment/check | Result |
 | --- | --- |
@@ -409,6 +431,24 @@ validate Phase 02 commit `fb4a5c2d9dfb539181ecc0789c9252e7f91ab874`
 on clean native macOS ARM64 runners. This supplies remote evidence beyond
 the local acceptance results. See [PR #1](https://github.com/otuschhoff/piclib/pull/1)
 for the baseline merge and checks on its final documentation update.
+
+### Go EXIF adapter revision
+
+The 2026-11-12 revision replaces ExifTool with go-exif and removes the
+ExifTool distribution and Perl runtime requirement. Unit gates cover both
+TIFF byte orders, ORF signatures, JPEG orientations 1-8, nested capture dates
+and exact rationals, duplicate/conflicting/invalid orientation, malformed
+offsets/segments, bounded values, missing EXIF, and unchanged descriptors
+across rename. The real imaging gate exercises C7070WZ/E-P3 metadata and
+sensor/embedded derivatives, packaged CLI, metadata cancellation/deadline/
+failure recovery, and absence of ExifTool from the bundle. Earlier remote
+Phase 02 CI is historical evidence only, not validation of this revision.
+
+Local macOS ARM64 validation passes: `make package-native check test-native
+test-gui test-imaging`, three repeated race runs for metadata/imaging/
+worker/nativebuild, module verification/tidy consistency, actionlint, and
+the exact bundled MIT notice check. No new remote CI results are recorded
+for this adapter revision.
 
 ## Dependency advisory
 

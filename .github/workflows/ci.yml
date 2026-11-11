@@ -36,7 +36,7 @@ jobs:
       - run: make setup-native setup-fixtures
       - run: make test-imaging
       - name: Verify SQLite capabilities and worker budgets without CGO
-        run: go test -tags=purego,production -count=1 -v ./internal/storage ./internal/worker ./internal/imaging
+        run: go test -tags=purego,production -count=1 -v ./internal/storage ./internal/worker ./internal/imaging ./internal/metadata
 
   build-and-test:
     name: Build, unit, native, benchmark (macOS ARM64)

@@ -20,6 +20,7 @@ import (
 
 	"piclib"
 	"piclib/internal/bootstrap"
+	"piclib/internal/metadata"
 	"piclib/internal/runtimehost"
 )
 
@@ -31,6 +32,14 @@ func main() {
 }
 
 func run() (result error) {
+	if len(os.Args) == 2 && os.Args[1] == metadata.WorkerArgument {
+		file := os.NewFile(3, "metadata source")
+		if file == nil {
+			return fmt.Errorf("metadata worker requires a read-only source on fd 3")
+		}
+		defer file.Close()
+		return metadata.RunWorker(file, os.Stdout)
+	}
 	options, err := bootstrap.Parse(os.Args[1:], os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil

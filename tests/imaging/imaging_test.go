@@ -29,12 +29,15 @@ func TestBundleContents(t *testing.T) {
 	for _, file := range []string{
 		"piclib-raw-worker", "raw_worker.cpp", "raw_worker.o", "libraw_r.a", "LibRaw-source.tar.gz",
 		"LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL", "COPYRIGHT.LibRaw", "NOTICE.txt",
-		"components.json", "exiftool/README", "exiftool/lib/Image/ExifTool.pm",
+		"components.json", "LICENSE.go-exif",
 	} {
 		info, err := os.Stat(filepath.Join(root, file))
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			t.Fatalf("incomplete distributable: %s: %v", file, err)
 		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, "exiftool")); !os.IsNotExist(err) {
+		t.Fatal("obsolete ExifTool distribution remains in native package")
 	}
 }
 
@@ -43,6 +46,10 @@ func tools(t *testing.T) *imaging.Tools {
 	tl, err := imaging.New(os.Getenv("PICLIB_NATIVE_DIR"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	tl.Metadata.Executable = os.Getenv("PICLIB_TEST_BINARY")
+	if !filepath.IsAbs(tl.Metadata.Executable) {
+		t.Fatal("PICLIB_TEST_BINARY must identify the real Piclib metadata worker")
 	}
 	return tl
 }
@@ -75,12 +82,12 @@ func TestRealOlympusEmbeddedAndSensorDecode(t *testing.T) {
 					t.Fatalf("wrong preview path or bounds: %+v", p)
 				}
 				if !strings.Contains(p.Recipe, "libraw") || p.Raw.Model != sample.model ||
-					preview.Metadata.ToolVersion != metadata.ExifToolVersion {
+					preview.Metadata.Tool != metadata.GoExifModule || preview.Metadata.ToolVersion != metadata.GoExifVersion {
 					t.Fatal("missing native/metadata provenance")
 				}
 				var metadataModel string
-				if err := json.Unmarshal(preview.Metadata.Tags["IFD0:Model"], &metadataModel); err != nil || metadataModel != sample.model {
-					t.Fatalf("read-only ExifTool extraction lost camera metadata: %q, %v", metadataModel, err)
+				if err := json.Unmarshal(preview.Metadata.Tags["IFD0:Model"], &metadataModel); err != nil || strings.TrimSpace(metadataModel) != sample.model {
+					t.Fatalf("read-only go-exif extraction lost camera metadata: %q, %v", metadataModel, err)
 				}
 				if p.CropMappingKnown != force {
 					t.Fatal("embedded preview falsely claimed an exact sensor crop mapping")
@@ -259,6 +266,7 @@ func TestPackagedCLIInspection(t *testing.T) {
 	if !filepath.IsAbs(binary) {
 		t.Fatal("PICLIB_TEST_BINARY required for same-host imaging CLI check")
 	}
+
 	source := testutil.NativeFixture(t, "olympus-ep3.orf")
 	state := filepath.Join(t.TempDir(), "must-not-create-library")
 	for _, force := range []bool{false, true} {
@@ -292,5 +300,36 @@ func TestPackagedCLIInspection(t *testing.T) {
 	command := exec.Command(binary, "--inspect="+source, "--native-dir="+os.Getenv("PICLIB_NATIVE_DIR"), "--preview-out="+source)
 	if err := command.Run(); err == nil {
 		t.Fatal("CLI overwrote an original")
+	}
+}
+
+func TestGoMetadataFailureCancellationAndRecovery(t *testing.T) {
+	tl := tools(t)
+	bad := filepath.Join(t.TempDir(), "malformed-metadata.tiff")
+	if err := os.WriteFile(bad, []byte("II"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tl.Metadata.Read(context.Background(), bad); err == nil {
+		t.Fatal("malformed metadata worker appeared successful")
+	}
+	source := testutil.SyntheticJPEG(t, 6)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if _, err := tl.Metadata.Read(cancelled, source); !errors.Is(err, context.Canceled) || time.Since(start) > time.Second {
+		t.Fatalf("metadata cancellation not acknowledged within one second: %v", err)
+	}
+	tl.Supervisor.Timeout = time.Nanosecond
+	if _, err := tl.Metadata.Read(context.Background(), source); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("metadata worker deadline not enforced: %v", err)
+	}
+	tl.Supervisor.Timeout = 20 * time.Second
+	result, err := tl.Metadata.Read(context.Background(), source)
+	if err != nil || result.Tool != metadata.GoExifModule || result.Orientation != 6 {
+		t.Fatalf("metadata service did not recover: %+v, %v", result, err)
+	}
+	command := exec.Command(os.Getenv("PICLIB_TEST_BINARY"), metadata.WorkerArgument)
+	if err := command.Run(); err == nil {
+		t.Fatal("internal metadata worker succeeded without a source descriptor")
 	}
 }

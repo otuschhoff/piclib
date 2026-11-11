@@ -74,13 +74,14 @@ type Preview struct {
 type Tools struct {
 	Directory  string
 	Supervisor *worker.Supervisor
+	Metadata   metadata.Reader
 }
 
 func New(directory string) (*Tools, error) {
 	if !filepath.IsAbs(directory) {
 		return nil, fmt.Errorf("native tool directory must be absolute")
 	}
-	for _, path := range []string{"piclib-raw-worker", "exiftool/exiftool"} {
+	for _, path := range []string{"piclib-raw-worker"} {
 		info, err := os.Stat(filepath.Join(directory, path))
 		if err != nil || !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("missing bundled native tool %s; run make setup-native: %v", path, err)
@@ -89,7 +90,13 @@ func New(directory string) (*Tools, error) {
 			return nil, fmt.Errorf("native worker is not executable")
 		}
 	}
-	return &Tools{Directory: directory, Supervisor: worker.New()}, nil
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	supervisor := worker.New()
+	return &Tools{Directory: directory, Supervisor: supervisor,
+		Metadata: metadata.Reader{Executable: executable, Supervisor: supervisor}}, nil
 }
 
 func (t *Tools) native(ctx context.Context, file *os.File, operation string) (NativeInfo, []byte, error) {
@@ -161,7 +168,7 @@ func (t *Tools) Render(ctx context.Context, path string, edge int, forceDecode b
 	if err != nil {
 		return Preview{}, err
 	}
-	meta, err := (metadata.Reader{Script: filepath.Join(t.Directory, "exiftool/exiftool"), Supervisor: t.Supervisor}).ReadFile(ctx, file)
+	meta, err := t.Metadata.ReadFile(ctx, file)
 	if err != nil {
 		return Preview{}, err
 	}

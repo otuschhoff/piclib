@@ -47,7 +47,7 @@ func run() error {
 		return err
 	}
 	keyInput := append(data, source...)
-	for _, path := range []string{"internal/nativebuild/main.go", "internal/nativebuild/download.go", "native/NOTICE.txt"} {
+	for _, path := range []string{"internal/nativebuild/main.go", "internal/nativebuild/download.go", "native/NOTICE.txt", "native/LICENSE.go-exif"} {
 		content, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -56,10 +56,12 @@ func run() error {
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256(keyInput))
 	bundle := filepath.Join(root, "bin", "native", strings.ReplaceAll(*target, "/", "-"))
+	if err := os.RemoveAll(filepath.Join(bundle, "exiftool")); err != nil {
+		return fmt.Errorf("remove obsolete generated ExifTool bundle: %w", err)
+	}
 	if stamp, err := os.ReadFile(filepath.Join(bundle, "build-stamp")); err == nil && string(stamp) == key {
 		complete := true
-		for _, path := range []string{"piclib-raw-worker", "exiftool/exiftool", "exiftool/README",
-			"exiftool/lib/Image/ExifTool.pm", "raw_worker.cpp", "raw_worker.o", "libraw_r.a",
+		for _, path := range []string{"piclib-raw-worker", "LICENSE.go-exif", "raw_worker.cpp", "raw_worker.o", "libraw_r.a",
 			"LibRaw-source.tar.gz", "LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL",
 			"COPYRIGHT.LibRaw", "NOTICE.txt", "components.json"} {
 			if info, err := os.Stat(filepath.Join(bundle, path)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
@@ -71,7 +73,7 @@ func run() error {
 			return nil
 		}
 	}
-	for _, name := range []string{"libraw", "exiftool"} {
+	for _, name := range []string{"libraw"} {
 		dep := deps[name]
 		archive := filepath.Join(cache, name+"-"+dep.Version+".tar.gz")
 		if err := download(dep.URL, dep.SHA256, archive); err != nil {
@@ -80,11 +82,7 @@ func run() error {
 	}
 	work := filepath.Join(cache, "build-"+strings.ReplaceAll(*target, "/", "-")+"-"+key[:12])
 	libraw := filepath.Join(work, "libraw")
-	exiftool := filepath.Join(bundle, "exiftool")
 	if err := extract(filepath.Join(cache, "libraw-"+deps["libraw"].Version+".tar.gz"), libraw); err != nil {
-		return err
-	}
-	if err := extract(filepath.Join(cache, "exiftool-"+deps["exiftool"].Version+".tar.gz"), exiftool); err != nil {
 		return err
 	}
 	const arch = "arm64"
@@ -108,6 +106,7 @@ func run() error {
 	}
 	copies := map[string]string{
 		"native/raw_worker.cpp": "raw_worker.cpp", "native/NOTICE.txt": "NOTICE.txt",
+		"native/LICENSE.go-exif":              "LICENSE.go-exif",
 		"native/dependencies.json":            "components.json",
 		filepath.Join(libraw, "LICENSE.LGPL"): "LICENSE.LibRaw.LGPL",
 		filepath.Join(libraw, "LICENSE.CDDL"): "LICENSE.LibRaw.CDDL",

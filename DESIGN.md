@@ -499,7 +499,7 @@ Optional Wails desktop host       Piclib Go HTTP server
                         |
                Domain and policy layer
                         |
-       SQLite | filesystem | ExifTool | native workers
+       SQLite | filesystem | go-exif | isolated workers
                                           |
                                    LibRaw / optional AI
 ```
@@ -678,14 +678,17 @@ internal/storage/          Roots, staging, organization, recovery
 internal/metadata/         Extraction, provenance, XMP/file synchronization
 internal/importers/apple/  Aperture/Photos adapters and normalized migration plans
 internal/imaging/          Preview pipeline and LibRaw worker protocol
+internal/metadata/         go-exif reader and bounded same-binary worker
 internal/similarity/       Exact and perceptual matching
 internal/people/           Face regions, suggestions, identity management
 frontend/                  Shared web interface
 ```
 
 Start with one backend process and a durable job queue, not microservices.
-Use supervised subprocesses for untrusted native image decoding, ExifTool,
-and optional inference where isolation or cancellation requires it.
+Use supervised subprocesses for untrusted native image decoding, Go EXIF
+parsing, and optional inference where isolation or cancellation requires it.
+The EXIF worker is an internal mode of the same Piclib executable; it does
+not require an additional metadata executable or Perl.
 
 ### 4.5 Required platform support
 
@@ -711,7 +714,7 @@ portability gaps for the deferred workstreams.
 | Linux server | Deferred; same x86-64 executable as desktop, native and container, no running display server |
 
 Select and document exact minimum OS versions and Linux WebKitGTK/system
-dependencies during milestone 0. Package LibRaw, ExifTool, and any enabled
+dependencies during milestone 0. Package LibRaw, Go dependency notices, and any enabled
 inference dependencies for each required target. Do not equate successful
 cross-compilation with runtime compatibility. Document GUI shared libraries
 required by the unified executable even on headless installs; the container
@@ -897,10 +900,42 @@ task and is never equated with the largest byte size.
 
 ### 6.4 Metadata reading and writing
 
-Use ExifTool as the common EXIF/IPTC/XMP extraction and writing adapter.
-LibRaw provides RAW decoding and relevant RAW metadata, not general metadata
-editing. Execute external tools with argument arrays, not shell interpolation;
-use structured output, timeouts, bounded workers, and per-file errors.
+Use **github.com/dsoprea/go-exif/v3**, pinned to **v3.0.1** in `go.mod` and
+`go.sum`, as the EXIF library behind the metadata adapter. Do not depend on
+ExifTool or Perl, and do not silently fall back to an external tool.
+LibRaw continues to provide RAW image decoding and relevant sensor metadata,
+not general metadata editing.
+
+The read-only implementation locates a JPEG's actual EXIF APP1 segment and
+reads TIFF/ORF IFDs with go-exif. For Olympus ORF's alternate TIFF signatures,
+normalize only a private eight-byte header for parsing; keep all IFD offsets
+relative to the original source and never modify the file. Metadata and RAW
+decoding share the same open read-only descriptor, including across renames.
+The internal EXIF child mode of the same CGO-free host keeps parsing behind
+the supervised queue, cancellation, deadline, RSS and output bounds.
+Use fixed argument arrays, structured results and actionable per-file errors.
+
+Preserve IFD-qualified tag identities, duplicate occurrences, typed values
+and exact rational numerator/denominator pairs. Raw ASCII values may retain
+camera padding; normalize only derived catalog projections. Distinguish no
+EXIF from malformed EXIF, report assumed orientation explicitly, and reject
+invalid or conflicting main-image orientations instead of silently assuming
+identity. Thumbnail orientation must not override main-image orientation.
+
+**Coverage is not ExifTool-equivalent.** go-exif does not provide complete
+IPTC/XMP, composite-tag, or vendor MakerNote extraction. Opaque MakerNotes
+and unsupported undefined fields are not decoded; unknown tags may be
+omitted by the library. Results carry explicit coverage/omission warnings
+and retain originals unchanged. Never claim these results are a complete
+metadata preservation/export inventory.
+
+IPTC and XMP reading, sidecar synchronization, and namespace-preserving XMP
+writing require separate, fixture-validated Go adapters in their relevant
+later phases. Record unsupported fields in migration/export coverage reports;
+do not discard the product's interoperability requirements or claim those
+adapters already exist. go-exif's EXIF encoding API is a building block, not
+a proven lossless JPEG/container writer. All metadata writes remain disabled
+until the operation engine and the preservation/round-trip gates below pass.
 
 Default write policy:
 
@@ -1420,7 +1455,7 @@ distinct partial outcomes.
   symlink escapes, revalidate at open/mutation time, and use race-resistant
   descriptor-relative APIs where the platform supports them.
 - Do not permit a backend RPC to execute arbitrary paths, shell commands, or
-  ExifTool arguments from the browser.
+  metadata-worker arguments from the browser.
 - Run server/container deployments as a non-root user. Mount referenced
   collections read-only unless writes were explicitly enabled.
 - Bound file size, decompressed pixel count, dimensions, metadata output,
@@ -1445,7 +1480,7 @@ distinct partial outcomes.
 - Log structured operation IDs and actionable failures with configurable path
   redaction. Avoid collecting usage telemetry by default.
 - Ship dependency notices and an SBOM. Review LibRaw's LGPL/CDDL licensing,
-  ExifTool redistribution, model/weight licenses, ONNX Runtime dependencies,
+  go-exif's MIT license and transitive dependencies, model/weight licenses, ONNX Runtime dependencies,
   and any codec restrictions before distribution.
 
 ## 13. Performance and quality targets
@@ -1674,7 +1709,8 @@ HTTP server, and both together, using the same frontend and HTTP API.
 Validate deferred GUI initialization, display autodetection, runtime listener
 controls, authenticated API/events/media, filesystem drop versus browser
 upload, streaming an ORF upload, LibRaw worker previews on each
-target, ExifTool round trips, and SQLite extensions/backups.
+target, EXIF/container and separate XMP-adapter round trips before enabling
+metadata writes, and SQLite extensions/backups.
 Probe representative user-consented Aperture and Photos package snapshots,
 identify schemas/resources, and establish an adapter compatibility matrix
 and field-coverage baseline before promising metadata-complete migration.
@@ -1870,7 +1906,7 @@ Prerequisites: phase 00.
   build/package wiring, bounded resource use, and actionable per-file errors.
 - **P02.2:** Exercise real Olympus ORF embedded-preview and decode paths,
   orientation/crop handling, JPEG input, corrupt samples, and cancellation.
-- **P02.3:** Implement read-only structured ExifTool extraction and verify
+- **P02.3:** Implement read-only structured go-exif extraction and verify
   required SQLite capabilities, including FTS5 and live backup support.
   Keep file metadata writes disabled.
 
@@ -1886,9 +1922,10 @@ Implementation/handoff:
 
 - The Go/Wails host remains `CGO_ENABLED=0` with `purego,production`.
   A separately compiled C++ worker statically links pinned LibRaw 0.22.0's
-  reentrant library. ExifTool 13.63 runs as unmodified source under system
-  Perl with fixed read-only arguments, user config disabled, and a minimal
-  environment. Checksummed setup is explicit; runtime performs no downloads.
+  reentrant library. Metadata now uses go-exif v3.0.1 in an internal child
+  mode of the CGO-free Piclib binary, with fixed arguments and inherited
+  read-only input. No ExifTool/Perl is packaged or required. Checksummed
+  setup is explicit; runtime performs no downloads.
 - Worker protocol v1 accepts only identify/thumbnail/sensor-decode operations
   on an inherited read-only descriptor and returns bounded JSON plus an
   exact-length JPEG/RGB payload. The supervisor serializes native work,
@@ -1925,6 +1962,15 @@ and [PR CI](https://github.com/otuschhoff/piclib/actions/runs/43116347766)
 at `fb4a5c2d9dfb539181ecc0789c9252e7f91ab874` each pass all three jobs,
 including real ORF/metadata/SQLite and rendered desktop checks.
 See [README.md](README.md) for commands, numerical limits, and evidence.
+
+Metadata adapter revision (2026-11-12): go-exif replaces the original
+ExifTool implementation and packaging. The linked Phase 02 remote runs
+above validate the earlier ExifTool baseline, not this subsequent revision.
+The revision adds explicit EXIF-only coverage, TIFF/ORF header adaptation,
+main/duplicate orientation validation, typed dates/rationals, and same-binary
+worker isolation. See section 6.4 for limitations and later IPTC/XMP gates.
+Local ARM64 package/check/native/GUI/real-imaging and repeated focused race
+gates pass for the revision; no new remote CI results are recorded for it.
 
 Phase 03 is not started. There is still no production photo catalog,
 scanning/import, photo-management UI, metadata writing, or Apple migration.
@@ -2288,8 +2334,9 @@ These establish capabilities and constraints, not a locked dependency matrix:
   memory considerations, and RAW processing scope.
 - [LibRaw project and licensing](https://github.com/LibRaw/LibRaw)
   describes RAW support and the LGPL/CDDL licensing options.
-- [ExifTool XMP tags](https://exiftool.org/TagNames/XMP.html) documents XMP
-  metadata types, structured tags, and supported metadata handling.
+- [go-exif](https://github.com/dsoprea/go-exif) documents the selected
+  EXIF parsing/encoding library and its MIT license; it is not an IPTC/XMP
+  or general image-container adapter.
 - [OSXPhotos documentation](https://rhettbull.github.io/osxphotos/) and
   [project overview](https://github.com/RhetTbull/osxphotos) provide prior art
   for Photos catalog metadata, export, edited assets, and missing originals.

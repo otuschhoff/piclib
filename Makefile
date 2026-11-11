@@ -21,7 +21,7 @@ help:
 	  'make dev               Frontend-only Vite development server' \
 	  'make run               Build and open the desktop bootstrap'
 	@printf '%s\n' 'make generate          Regenerate the typed HTTP API contract'
-	@printf '%s\n' 'make setup-native      Build pinned LibRaw worker + restore ExifTool (macOS ARM64)' \
+	@printf '%s\n' 'make setup-native      Build pinned LibRaw worker and stage licenses (macOS ARM64)' \
 	  'make setup-fixtures    Download checksum-pinned CC0 Olympus test samples' \
 	  'make test-imaging      Real native imaging/metadata fixture gate (macOS)' \
 	  'make package-native    Stage host and native tools with source/licenses'
