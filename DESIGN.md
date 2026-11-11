@@ -1920,7 +1920,10 @@ termination, and the recovery test's unrealistically short timeout under
 race instrumentation. Local ARM64 package/check/native/GUI/imaging/benchmark
 gates and three repeated focused race runs pass. Go modules, production npm
 audit, actionlint, actual ARM64 artifacts, and system-only worker links were
-verified. No new remote Phase 02 CI run is claimed.
+verified. Subsequent native ARM64 [push CI](https://github.com/otuschhoff/piclib/actions/runs/43116303470)
+and [PR CI](https://github.com/otuschhoff/piclib/actions/runs/43116347766)
+at `fb4a5c2d9dfb539181ecc0789c9252e7f91ab874` each pass all three jobs,
+including real ORF/metadata/SQLite and rendered desktop checks.
 See [README.md](README.md) for commands, numerical limits, and evidence.
 
 Phase 03 is not started. There is still no production photo catalog,

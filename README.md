@@ -395,13 +395,20 @@ Re-evaluated on 2026-11-11, **macOS ARM64 only**:
 | Focused race suite | Three repetitions of worker/nativebuild/storage/imaging pass; CGO is enabled only for the race harness, not production |
 | Dependency/workflow checks | Go module verification, actionlint v1.7.12 and whitespace checks pass; production npm audit reports no vulnerabilities |
 | Actual distributable | Host/worker/object are ARM64; worker links only system libc++ and libSystem; pinned source, relink inputs, and license notices present |
-| New remote Phase 02 CI | Not run; the ARM64-only configuration is validated locally, not represented as a successful remote run |
+| Native GitHub Phase 02 CI, push and PR | All three ARM64-only jobs pass in both runs: native imaging/metadata/SQLite, build/unit/native/benchmark, and rendered desktop frontend |
 
 Re-evaluation fixed shared-descriptor offset reuse between native tools,
 the promoted `bytes.Buffer.ReadFrom` path bypassing output limits, active
 overflow termination, and a recovery-test timeout too short for the race
 runtime's exit delay. The active Phase 02 gate is complete; Intel/Linux
 coverage is deferred. The real photo grid and catalog are not implemented.
+
+The [branch run](https://github.com/otuschhoff/piclib/actions/runs/43116303470)
+and [pull-request run](https://github.com/otuschhoff/piclib/actions/runs/43116347766)
+validate Phase 02 commit `fb4a5c2d9dfb539181ecc0789c9252e7f91ab874`
+on clean native macOS ARM64 runners. This supplies remote evidence beyond
+the local acceptance results. See [PR #1](https://github.com/otuschhoff/piclib/pull/1)
+for the baseline merge and checks on its final documentation update.
 
 ## Dependency advisory
 
