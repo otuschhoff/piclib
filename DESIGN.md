@@ -49,7 +49,8 @@ not copied branding, icons, or proprietary assets.
    a particular version without modifying image pixels.
 9. Users can retain multiple versions and group previously imported pictures
    as v1, v2, and later versions without losing files or annotations.
-10. Linux and macOS are required, tested platforms for desktop and server use.
+10. macOS is the initial tested platform for desktop and server use; Linux
+    desktop/server support is a deferred product target.
 11. Every discovered/imported photo receives a durable compact ID, independent
     of its path. Managed filenames contain capture date, the full photo ID,
     and a readable description.
@@ -61,9 +62,9 @@ not copied branding, icons, or proprietary assets.
 
 - One owner and one library per backend process initially; multiple browser
   sessions are supported. Shared multi-user libraries are a later feature.
-- Linux and macOS are required desktop and native server targets; Linux is
-  the container target. Windows is an optional later target, not a release
-  prerequisite.
+- Develop and accept features on macOS first (Apple Silicon and Intel).
+  Linux desktop/server/container support is deferred, not removed from the
+  design. Windows is an optional later target, not a release prerequisite.
 - SQLite is embedded. No external database, cloud account, or internet
   connection is required for basic use.
 - Expected library size is 10,000-20,000 logical photos. Optimize for that
@@ -687,7 +688,20 @@ and optional inference where isolation or cancellation requires it.
 
 ### 4.5 Required platform support
 
-| Target | Required release coverage |
+Current execution priority: **macOS now, Linux later**. macOS desktop and
+server functionality are the acceptance targets for upcoming phases and the
+initial macOS release. Linux-specific integration, GUI certification, and
+packaging are deferred until Linux work is explicitly resumed. References
+elsewhere to Linux/macOS gates describe the eventual cross-platform target;
+the Linux portion does not block current macOS phase completion or release.
+Do not claim deferred Linux features have been verified.
+
+Keep the core, storage formats, and service contracts portable. Preserve the
+existing passing Linux bootstrap CI as regression coverage, but do not expand
+Linux-specific implementation to satisfy future gates during macOS-first work.
+Record newly encountered Linux gaps for the later Linux workstream.
+
+| Target | Coverage when delivered |
 | --- | --- |
 | macOS desktop | Apple Silicon and Intel native packages; signing/notarization for distribution |
 | Linux desktop | x86-64 on a documented supported Ubuntu LTS baseline; X11 and Wayland smoke tests |
@@ -701,7 +715,7 @@ cross-compilation with runtime compatibility. Document GUI shared libraries
 required by the unified executable even on headless installs; the container
 may include those libraries without running a display server.
 
-CI must build and run native integration/smoke tests on Linux and macOS,
+For each active target, CI must build and run native integration/smoke tests,
 including scanning, ORF/JPEG viewing, comments, version grouping, and file
 recovery. Exercise the desktop under an appropriate graphical test session
 and test server mode separately without one. Linux ARM64 and other
@@ -1600,6 +1614,9 @@ do not load the complete library's pixels or embeddings into the UI.
 The milestones below define product outcomes. The LLM execution plan later
 in this section breaks them into dependency-ordered implementation packets.
 Implement one packet at a time; a milestone is not a single agent prompt.
+Apply the macOS-first execution policy in section 4.5 to all milestones and
+phase exit gates below. Keep Linux requirements as deferred acceptance work
+rather than expanding the current implementation scope.
 
 ### Milestone 0: feasibility and native packaging
 
@@ -1743,7 +1760,8 @@ separate designs rather than being hidden additions to these milestones.
    fault-injection tests pass. Do not bypass these gates for a demo.
 9. Report unavailable OS runners, camera samples, or Apple package fixtures
    as blocked checks. Cross-compilation, empty fixtures, skipped tests, or
-   successful JPEG decoding are not substitutes.
+   successful JPEG decoding are not substitutes. During macOS-first work,
+   distinguish deferred Linux checks from blockers on active macOS targets.
 10. Finish each packet with an evidence-based handoff. Mark incomplete
     work explicitly. Do not automatically start another phase or commit
     changes unless the execution request authorizes it.
@@ -1778,8 +1796,12 @@ to CGO-free `purego,production` builds. Local Apple Silicon and translated
 Intel macOS build/unit/native/GUI/benchmark checks pass; clean Ubuntu x86-64
 container build/unit/native/benchmark checks pass. Linux container GUI
 execution is blocked by WebKit namespace restrictions, not marked successful.
-Native CI runs on the specified runner matrix remain required before full
-cross-platform signoff. See the validation record in [README.md](README.md).
+Native [CI run 43103354756](https://github.com/otuschhoff/piclib/actions/runs/43103354756)
+passes all six jobs on Ubuntu 24.04, macOS 15 Apple Silicon, and macOS 15 Intel,
+including real rendered-frontend GUI tests on each platform. Ubuntu CI grants
+user namespaces only to the exact test executable through AppArmor, retaining
+WebKit's sandbox and system-wide restrictions. The Phase 00 exit gate is met.
+See the validation record in [README.md](README.md).
 No Phase 01 runtime-server capability is claimed by this implementation.
 
 #### Phase 01: Prove one executable and safe runtime hosting
@@ -1802,6 +1824,9 @@ mode, a Wayland-only session still selects desktop, and both clients can use
 the same minimal service. Record required shared libraries and pinned Wails
 behavior. If eager initialization prevents headless startup, stop and resolve
 that architecture decision; do not quietly produce separate mode binaries.
+For the current macOS-first execution, prove desktop, server-only, and
+combined behavior on macOS; defer Linux display autodetection and native
+Linux runtime validation until the Linux workstream resumes.
 
 #### Phase 02: Prove native imaging and metadata tooling
 

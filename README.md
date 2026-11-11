@@ -15,6 +15,17 @@ server mode yet**. Runtime desktop/server selection is phase 01. The
 bootstrap uses Wails' native asset handling; it does not claim that the
 single-binary headless architecture has been proven.
 
+## Development priority
+
+**macOS first; Linux later.** Upcoming features and initial release acceptance
+target macOS Apple Silicon and Intel. Linux remains an intended platform, but
+further Linux-specific integration, GUI certification, and packaging are
+deferred. Keep core services and storage portable.
+
+Existing Linux bootstrap CI remains enabled as regression coverage; its
+success does not certify future photo-management features on Linux. See the
+execution policy in [the design](DESIGN.md#45-required-platform-support).
+
 ## Prerequisites
 
 - Go **1.27.3**. Builds and tests use `CGO_ENABLED=0` with the experimental
@@ -172,12 +183,16 @@ The implementation was re-evaluated with these results on 2026-11-11:
 | Protected fixture mutation in an isolated child test | Correctly fails the child test during cleanup; the parent verifies rejection |
 | Workflow syntax/semantic checks | Passed YAML parsing and actionlint v1.7.12 |
 | Production npm dependency audit | No reported vulnerabilities; development-only advisory below remains |
+| Native GitHub CI: Ubuntu 24.04, macOS 15 Apple Silicon, macOS 15 Intel | All six jobs passed: build/unit/native/benchmark and real rendered-frontend GUI on each platform |
 
-No WebKit sandbox or host security policy was disabled to turn the blocked
-Linux GUI test green. An additional isolated guest execution attempt was
-unavailable in this environment and was cleaned up. The configured native
-Linux/macOS CI runner jobs must still run to close the external platform
-verification gap; no remote CI result is claimed here.
+The [successful native CI run](https://github.com/otuschhoff/piclib/actions/runs/43103354756)
+validated commit `3d73f5a64e0dd686f7859a01a38d7f6d5fc9a7d0` from clean checkouts
+and closes the Phase 00 platform-verification gap. Its Linux GUI job uses the
+exact-executable AppArmor namespace allowance described above; WebKit's
+sandbox and system-wide namespace restrictions remain enabled. The earlier
+container GUI limitation remains recorded, not misreported as a pass.
+An additional isolated guest execution attempt was unavailable locally and
+was cleaned up.
 
 ## Dependency advisory
 
