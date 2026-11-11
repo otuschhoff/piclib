@@ -1850,6 +1850,15 @@ revocation and restart, and graceful signal shutdown. The in-memory runtime
 probe is explicitly not photo data. See [README.md](README.md) for commands,
 operational boundaries, and the validation record.
 
+Phase 01 exit evidence:
+[native CI run 43107185750](https://github.com/otuschhoff/piclib/actions/runs/43107185750)
+at commit `0f4a52576a974351cf0b123a084509308df7601f` passes all six jobs,
+including native macOS 15 Apple Silicon and Intel desktop/combined GUI
+lifecycle tests and same-artifact server-only tests. Local repeated
+race/lifecycle tests and real-browser pairing/reload checks also pass.
+The macOS-first gate is complete; passing retained Ubuntu regression jobs
+does not expand the deferred Linux delivery scope. Phase 02 is not started.
+
 #### Phase 02: Prove native imaging and metadata tooling
 
 Prerequisites: phase 00.

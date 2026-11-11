@@ -301,12 +301,17 @@ Re-evaluated on 2026-11-11:
 | Real browser at 375px | Pairing, shared probe, authenticated reload, no horizontal overflow, and no native controls verified |
 | Negative boundary tests | Bootstrap replay/expiry, anonymous events, Host/Origin/CSRF, strict/oversized JSON, session transplantation, bind conflicts, second library process rejected |
 | Dependency/workflow checks | Go module verification and actionlint passed; production npm audit reports no vulnerabilities |
+| Native CI: macOS 15 Apple Silicon and Intel | Both build/unit/native/benchmark and real desktop/combined GUI jobs passed |
+| Retained Ubuntu 24.04 regression CI | Build/unit/native/benchmark and GUI jobs passed; broader Linux delivery remains deferred |
 
 Re-evaluation fixed shutdown deadlines for incomplete requests, unexpected
 listener-failure reporting/cleanup, stale access files after crashes, ordered
 frontend event handling, and distinct desktop-expiry/browser-pairing UX.
-Native CI results for this phase are recorded after the validation branch runs;
-the Phase 00 run above does not certify these new runtime features.
+The [successful Phase 01 native CI run](https://github.com/otuschhoff/piclib/actions/runs/43107185750)
+validated commit `0f4a52576a974351cf0b123a084509308df7601f` from clean checkouts:
+all six jobs passed. This supplies independent native Apple Silicon/Intel
+runner evidence beyond the local Rosetta checks. The Phase 01 macOS-first
+exit gate is met; there are no outstanding findings in that scoped gate.
 
 ## Dependency advisory
 
