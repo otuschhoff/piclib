@@ -48,6 +48,7 @@ type Host struct {
 	planSlots      chan struct{}
 	uploadMu       sync.Mutex
 	importMu       sync.Mutex
+	similarityMu   sync.Mutex
 	originalSlots  chan struct{}
 	importIntent   ImportIntent
 	intentRevision int64

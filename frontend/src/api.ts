@@ -6,12 +6,14 @@ export class APIError extends Error {
   readonly host: string;
   readonly code: string;
   readonly requestID: string;
-  constructor(message: string, status: number, host: string, code = '', requestID = '') {
+  readonly progress: unknown;
+  constructor(message: string, status: number, host: string, code = '', requestID = '', progress?: unknown) {
     super(message);
     this.status = status;
     this.host = host;
     this.code = code;
     this.requestID = requestID;
+    this.progress = progress;
   }
 }
 
@@ -67,7 +69,7 @@ export async function request(path: string, method = 'GET', body?: object, csrf?
   const value: unknown = await response.json();
   if (!response.ok) {
     const data = record(value);
-    throw new APIError(typeof data.error === 'string' ? data.error : `HTTP ${response.status}`, response.status, response.headers.get('X-Piclib-Host') ?? '', typeof data.code === 'string' ? data.code : '', typeof data.requestId === 'string' ? data.requestId : '');
+    throw new APIError(typeof data.error === 'string' ? data.error : `HTTP ${response.status}`, response.status, response.headers.get('X-Piclib-Host') ?? '', typeof data.code === 'string' ? data.code : '', typeof data.requestId === 'string' ? data.requestId : '',data.progress);
   }
   return value;
 }

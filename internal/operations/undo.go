@@ -102,6 +102,15 @@ func (e *Engine) undo(ctx context.Context, op catalog.Operation) (result source.
 				return source.Result{}, err
 			}
 		}
+		if op.Plan.Cleanup != nil {
+			if err := e.Store.CommitOperationUndo(ctx, op, i+1, restored); err != nil {
+				return source.Result{}, err
+			}
+			if err := e.point("undo_cataloged", i+1); err != nil {
+				return source.Result{}, err
+			}
+			continue
+		}
 		expected := entry.Published
 		name := f.Destination
 		hash := f.SHA256

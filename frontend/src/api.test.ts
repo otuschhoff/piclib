@@ -34,6 +34,12 @@ describe('typed API contract validation', () => {
       role: 'desktop', csrf: 'token', smoke: false,
     });
   });
+  it('retains explicit partial progress on interrupted similarity analysis',async()=>{
+    const progress={recipe:'fixture',attempted:1,stored:1,failures:[],nextCursor:'2',more:true};
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify({error:'deadline exceeded',code:'analysis_interrupted',requestId:'request',progress}),{status:408})));
+    const client=new Client({role:'browser',csrf:'fixture',smoke:false});
+    await expect(client.library.analyzeSimilarity({after:'',limit:8})).rejects.toMatchObject({status:408,code:'analysis_interrupted',progress});
+  });
   it('distinguishes expired desktop sessions from browser pairing', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ error: 'quit and reopen Piclib' }),

@@ -69,7 +69,11 @@ func operationDTO(op catalog.Operation) OperationDTO {
 	if op.Job != nil {
 		job = string(*op.Job)
 	}
-	return OperationDTO{ID: op.ID, JobID: job, Mode: op.Mode, State: op.State, JobState: op.JobState, Processed: op.Processed, Total: op.Total, Error: op.Error, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt}
+	mode := op.Mode
+	if op.Plan.Cleanup != nil && mode != "undo" {
+		mode = "exact-cleanup"
+	}
+	return OperationDTO{ID: op.ID, JobID: job, Mode: mode, State: op.State, JobState: op.JobState, Processed: op.Processed, Total: op.Total, Error: op.Error, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt}
 }
 func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {
 	if l.host.operations == nil || l.host.jobs == nil {

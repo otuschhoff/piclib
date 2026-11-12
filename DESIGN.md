@@ -2838,6 +2838,66 @@ Exit: exact copies, lower-resolution editions, and similar burst photos have
 distinct outcomes. No visual score authorizes deletion, and accepted versions
 are not silently disposable. Avoid all-pairs scans of the whole library.
 
+**Implementation (macOS ARM64):** Exact groups use the persisted SHA-256 index,
+equal observed sizes, revision-bound group/location pagination and explicit
+photo/version/representation/source-state distinctions. Keeper suggestions
+explain observed availability, extraction warnings, user preferences, RAW
+availability and metadata-field coverage; equal bytes have equal resolution.
+Metadata comparison and selected-value merging preserve both histories and
+record the original value ID in catalog override provenance.
+
+Exact cleanup extends the Phase 12 journal/worker rather than creating a second
+filesystem mutation protocol. It locks both selected paths, requires explicit
+write consent only on the removed root and separate file/version approval,
+fully rehashes both files, optionally compares every byte, and exclusively
+retires the removed inode into source-local recovery. Cheap keeper identity
+checks bracket the source hash/rename and post-rename hashing detects late
+changes. Retry, per-item diagnostics, manifests, conservative catalog guards and
+conditional restore share the existing recovery UI. It never writes the keeper,
+unlinks a photo, purges recovery or infers removability from a version.
+
+Migration 010 stores versioned descriptors, indexed bands and persistent
+revision-checked accept/reject decisions. The pinned analysis recipe is
+`rgb24-area-dhash64-v2` plus the oriented thumbnail/extraction recipe identities.
+Analysis uses real normalized rendered pixels, fractional-area 24x24 RGB
+sampling, dHash64 and orientation-independent dimensions. Eight indexed
+8-bit-band seeks perform approximate retrieval; both unique IDs examined and
+descriptors reranked are page-bounded, without whole-library pair scans.
+Near-identical thresholds are hash distance <=4, normalized RGB <=0.018 and
+relative aspect distance <=0.015; broader similarity thresholds are <=18,
+<=0.16 and <=0.08. All results remain suggestions, not identity proof.
+
+Different dimensions can suggest a resized/recompressed edition, but RAW/JPEG,
+exact SHA and non-overlapping embedded capture-time intervals suppress that
+classification. Same-size recompression/quiet bursts remain explicitly
+ambiguous. Timestamp comparison preserves offset/precision uncertainty.
+Actual quiet-burst fixtures with hash=0, RGB=0.0025372185911401598 and aspect=0
+remain merely similar. Acceptance/rejection survives reopening, is pairwise
+and never groups versions; changed observations invalidate evidence, and
+different recipes cannot inherit prior approval. Offline cached images never
+count as successful current analysis. Explicit HTTP pages permit at most eight
+sequential files, 20 seconds/page and 10 seconds/file, one page per host, with
+per-file failures and resumable partial-error progress.
+
+**Exit evidence:** Indexed group/location pagination, malformed-input handling,
+explicit metadata selection/rollback/provenance, preserved version distinctions,
+transformed/oriented JPEG analysis, resized/recompressed evidence, quiet bursts,
+bounded query plans/candidate work, changed-source/recipe staleness and reopened
+accepted/rejected decisions pass. Abrupt process-death tests cover exact cleanup
+before retirement, after rename and after catalog retirement; restore tests
+cover queued/partial/completed cleanup, interrupted undo, stale catalog edits,
+late keeper changes and write consent only on the removed root. Hard-linked
+sources are refused by source verification; shared-identity keeper/removal plans
+are refused before queueing because they are not independent copies.
+Actual WebKit exercises exact location/metadata review, separately
+approved cleanup/restore, bounded descriptor analysis, real lazy-loaded comparison
+images and persisted acceptance/rejection. The licensed ORF fixture's unknown
+orientation is explicitly reported rather than indexed with a guessed rotation.
+Read-only fixture inventory, hashes and modification times remain unchanged.
+Native/server/imaging/GUI/grid/Apple/performance/volume gates, 29 frontend tests
+and repeated affected-package race tests pass. Linux/Intel and permanent
+deletion/purge remain deferred; no personal photos accessed.
+
 #### Phase 14: Timeline, places, and manual people
 
 Prerequisites: phases 09-11.

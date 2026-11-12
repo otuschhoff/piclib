@@ -63,10 +63,87 @@ source-retiring moves, resumable/checksummed browser staging, explicit duplicate
 and add-as-version decisions, durable operation manifests, and conditional undo.
 Write consent is separate from read-root authorization and is never implicit.
 
+Phase 13 adds indexed exact-copy review, explainable keeper suggestions,
+explicit catalog metadata comparison/merge, recovery-area exact-file cleanup,
+and versioned perceptual candidate review. Exact bytes, lower-resolution editions
+and merely similar burst frames are separate evidence levels, never automatic
+permission to remove files or merge photo/version identities.
+
 There is **no embedded metadata writing, permanent photo deletion, automatic
 recovery purge, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Duplicate and related-edition review
+
+Use **Review duplicates and related editions** in the sidebar. Exact groups use
+full SHA-256 plus equal observed size, show every non-retired location in bounded
+pages, and preserve photo, version, representation, format and source-state
+distinctions. Keeper ordering favors present files, no extraction warnings,
+explicit user preferences, RAW availability and metadata field coverage. Equal
+bytes have equal image resolution; these explanations are not a corruption
+certificate or permission to remove anything.
+
+Choose a keeper and one exact location to retire. Compare the photos' preferred
+metadata first; copy only explicitly selected fields as catalog user overrides.
+Both histories and the original source value IDs remain available. Existing
+comments, albums and metadata are not moved or erased by cleanup; sidecars stay
+untouched. Different editions of one photo already share photo-level metadata.
+Resolve source conflicts in Metadata before merging. No embedded metadata is
+rewritten.
+
+Approve writes to the removed location's root in the verified-operations panel.
+The keeper only needs current read authorization. Separately approve the exact
+file removal, including its version membership; an accepted version relationship
+never makes a file disposable. The worker verifies both current full hashes,
+optionally compares all bytes, rechecks identities/grants/catalog revisions,
+and exclusively renames the removed file to its own root's
+`.piclib-recovery/<operation>/exact/` area. No keeper bytes are written, no file
+is permanently deleted, and no disk space is reclaimed by this recovery rename.
+Hard-linked paths already share one physical inode; cleanup refuses that keeper/
+removal pair and requires an independent retained copy rather than moving a link
+and falsely treating it as an independent recovery backup.
+Use operation progress/manifests, retry/cancellation and conditional undo in the
+recovery panel. Later catalog edits or changed/occupied paths block undo rather
+than overwrite data. A crash or outside filesystem change retains bytes for
+review; arbitrary external programs cannot be atomically locked out.
+
+Similarity analysis runs only on explicit request, up to eight files per HTTP
+page, sequentially, with a 20-second page budget and 10-second per-file budget.
+Progress and individual failures are visible; interrupted responses retain a
+resume cursor. Restart explicitly to retry failed/earlier files. One analysis
+page can run at a time per host. Unavailable sources are not analyzed from an
+offline cached thumbnail.
+Unknown-orientation RAW renders are explicitly reported as analysis failures,
+not indexed with a guessed rotation; byte-exact review and manual RAW/JPEG/version
+relationships remain available.
+
+The versioned recipe `rgb24-area-dhash64-v2` uses orientation-normalized rendered
+pixels, fractional-area 24×24 RGB sampling and a 64-bit difference hash; its full
+identity also pins the thumbnail and extraction recipes. Eight indexed 8-bit
+band lookups retrieve bounded candidates, then RGB/aspect distances rerank only
+that page. This is approximate retrieval, not exhaustive all-pairs matching.
+The UI examines at most six indexed IDs per candidate page; pages can be empty
+and still have a continuation cursor. Order is by stable file ID across pages,
+with distance ranking only within a page.
+
+`resized_recompressed` is only a suggestion: near-identical pixels must have
+known, different orientation-independent dimensions and no contradictory
+embedded capture-time evidence or RAW/JPEG/exact-SHA evidence. Same-size
+recompression and quiet bursts remain `similar` with explicit ambiguity evidence.
+RAW/JPEG links, version membership and exact SHA matches are displayed separately.
+Normalized hash/RGB/aspect distances and evidence accompany every candidate.
+Accept/reject records a pairwise, revision-checked catalog decision, not a version
+merge or file-removal decision. Decisions survive restart; changed observations
+make prior evidence stale, and a new recipe never silently inherits old decisions.
+Rescan/reanalyze changed files. No similarity control offers cleanup; use the
+separately approved, current-byte-verified exact workflow.
+
+The authenticated POST API exposes `duplicates/exact`, `duplicates/compare`,
+`duplicates/merge`, `duplicates/cleanup`, `duplicates/analyze`,
+`duplicates/candidates` and `duplicates/review` under `/api/v1/`. Exact-group
+pages contain at most 50 groups or 100 locations and carry a catalog revision.
+IDs, file sizes and revision counters use validated string transport.
 
 ### Comments, editions and albums
 

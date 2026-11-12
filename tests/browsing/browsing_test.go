@@ -142,5 +142,5 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 			t.Fatalf("native browsing changed source %s", name)
 		}
 	}
-	t.Log("actual native WebKit: JPEG/ORF browsing, metadata/comments/versions/albums, explicit write consent, incremental browser hashing, streamed staging, approved import copy, conditional undo, explicit staging cleanup; original read-only source inventory, hashes and modification times unchanged")
+	t.Log("actual native WebKit: JPEG/ORF browsing, metadata/comments/versions/albums, explicit write consent, incremental browser hashing, streamed staging, approved import copy, conditional undo, exact-copy location/metadata review, separately approved recovery-area cleanup and restore, bounded similarity analysis, explicit unknown-orientation RAW refusal, actual comparison previews, accepted/rejected review persistence, explicit staging cleanup; original read-only source inventory, hashes and modification times unchanged")
 }

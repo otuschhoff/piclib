@@ -51,6 +51,7 @@ type OperationPlan struct {
 	RetireSources   bool
 	CatalogRevision int64
 	Warnings        []string
+	Cleanup         *CleanupGuard `json:",omitempty"`
 }
 type Operation struct {
 	ID, RequestHash, Mode, State, Error, CreatedAt, UpdatedAt string
@@ -140,6 +141,19 @@ func validateOperation(op Operation) error {
 	if op.Mode != "copy" && op.Mode != "move" {
 		return ErrInvariant
 	}
+	if op.Plan.Cleanup != nil {
+		if op.Mode != "move" || len(op.Plan.Files) != 1 || op.Plan.Files[0].SourceFile == nil {
+			return ErrInvariant
+		}
+		g, f := op.Plan.Cleanup, op.Plan.Files[0]
+		if source.SameObject(g.File.Signature, f.Signature) {
+			return fmt.Errorf("%w: hard-linked locations need an independent keeper", ErrConflict)
+		}
+		if g.File.ID == *f.SourceFile || g.File.SHA256 != f.SHA256 || g.File.SizeBytes != f.Signature.Size ||
+			g.File.RootID != op.Plan.Destination.ID || g.File.RelativePath != f.Destination {
+			return ErrInvariant
+		}
+	}
 	if len(op.Plan.Files) < 1 || len(op.Plan.Files) > 1000 {
 		return ErrInvariant
 	}
@@ -179,8 +193,13 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 		if err := checkClock(ctx, tx, expected); err != nil {
 			return err
 		}
-		if err := writeAuthority(ctx, tx, op.Plan.Destination.ID, op.Plan.Destination.Revision); err != nil {
+		if err := operationDestinationAuthority(ctx, tx, op); err != nil {
 			return err
+		}
+		if op.Plan.Cleanup != nil {
+			if err := checkCleanup(ctx, tx, op); err != nil {
+				return err
+			}
 		}
 		encoded, err := json.Marshal(op.Plan)
 		if err != nil {
@@ -285,7 +304,7 @@ func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 		if jobState == "cancel_requested" || jobState == "cancelled" {
 			return context.Canceled
 		}
-		if err := writeAuthority(ctx, tx, op.Plan.Destination.ID, op.Plan.Destination.Revision); err != nil {
+		if err := operationDestinationAuthority(ctx, tx, op); err != nil {
 			return err
 		}
 		for _, f := range op.Plan.Files {
@@ -302,6 +321,14 @@ func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 						return err
 					}
 				}
+			}
+		}
+		if op.Plan.Cleanup != nil && op.Mode != "undo" {
+			if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
+				return err
+			}
+			if err := checkCleanup(ctx, tx, op); err != nil {
+				return err
 			}
 		}
 		return tx.Commit()
@@ -469,6 +496,14 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 func (s *Store) RetireOperationSource(ctx context.Context, op Operation, ordinal int) error {
 	f := op.Plan.Files[ordinal-1]
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if op.Plan.Cleanup != nil {
+			if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
+				return err
+			}
+			if err := checkCleanup(ctx, tx, op); err != nil {
+				return err
+			}
+		}
 		if f.SourceFile != nil {
 			if err := changed(tx.ExecContext(ctx, "UPDATE file_instances SET status='retired',revision=revision+1 WHERE id=? AND revision=? AND status='present'", *f.SourceFile, f.SourceFileRevision)); err != nil {
 				return err
@@ -589,7 +624,7 @@ func (s *Store) QueueOperationUndo(ctx context.Context, id string) (Operation, e
 		if state == "queued" || state == "running" || state == "interrupted" || state == "cancel_requested" {
 			return ErrBusy
 		}
-		if err := writeAuthority(ctx, tx, op.Plan.Destination.ID, op.Plan.Destination.Revision); err != nil {
+		if err := operationDestinationAuthority(ctx, tx, op); err != nil {
 			return err
 		}
 		for _, f := range op.Plan.Files {

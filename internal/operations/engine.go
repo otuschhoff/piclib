@@ -60,7 +60,11 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 		if err != nil {
 			if activeOrdinal > 0 {
 				f := op.Plan.Files[activeOrdinal-1]
-				err = fmt.Errorf("item %d (%s -> %s): %w", activeOrdinal, f.Source, f.Destination, err)
+				destination := f.Destination
+				if op.Plan.Cleanup != nil {
+					destination = f.Recovery
+				}
+				err = fmt.Errorf("item %d (%s -> %s): %w", activeOrdinal, f.Source, destination, err)
 			}
 			statusCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -76,6 +80,10 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 	}
 	if op.Mode == "undo" {
 		return e.undo(ctx, op)
+	}
+	if op.Plan.Cleanup != nil {
+		activeOrdinal = 1
+		return e.cleanup(ctx, op)
 	}
 	permit := func() error {
 		if err := ctx.Err(); err != nil {

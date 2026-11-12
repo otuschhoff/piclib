@@ -175,12 +175,106 @@ async function checkVerifiedImport(client:Client,until:(test:()=>boolean)=>Promi
   await until(()=>![...row.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Queue conditional undo / restore')?.disabled);
   click('Queue conditional undo / restore');
   await until(()=>panel.textContent?.includes('undo undone:')===true);
+  await checkDuplicateCleanup(client,panel,jpeg.id,jpeg.fileId,destination.root.id,until,click,field,wait);
   field(panel,'Upload/resume ID',panel.querySelector<HTMLInputElement>('input[placeholder="Blank creates a new session"]')?.value??'');
   const cleanup=[...panel.querySelectorAll('label')].find(x=>x.textContent?.includes('Discard only this private upload'))?.querySelector<HTMLInputElement>('input');
   if(!cleanup)throw Error('Explicit staging cleanup missing');cleanup.click();
   await until(()=>![...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Discard private staging')?.disabled);
   click('Discard private staging');
   await until(()=>panel.textContent?.includes('Private upload staging discarded')===true);
+}
+
+async function checkDuplicateCleanup(client:Client,panel:HTMLDetailsElement,keeperPhoto:string,keeperFile:string,root:string,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{
+  field(panel,'Destination root',root);field(panel,'Description','Native exact review copy');
+  click('Inspect / prepare verified copy preview');
+  await until(()=>!!panel.querySelector('[aria-label="Verified import preview"] input[type=checkbox]'));
+  panel.querySelector<HTMLInputElement>('[aria-label="Verified import preview"] input[type=checkbox]')!.click();
+  await until(()=>![...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Approve verified import copy')?.disabled);
+  click('Approve verified import copy');
+  async function completed(mode:string,state:string):Promise<string>{
+    const deadline=Date.now()+20000;
+    while(Date.now()<deadline){
+      const op=(await client.library.operations()).operations.find(x=>x.mode===mode);
+      if(op?.state==='needs_review')throw Error('Native duplicate operation failed: '+op.error);
+      if(op?.state===state)return op.id;
+      await wait(50);
+    }
+    throw Error('Native duplicate operation did not reach '+mode+' '+state);
+  }
+  await completed('copy','completed');
+  const copy=(await client.library.browse(new URLSearchParams({q:'Native exact review copy'}))).items[0];
+  if(!copy)throw Error('Exact review imported copy missing');
+  const originalFiles=await client.library.files(keeperPhoto);
+  const keeper=originalFiles.files.find(x=>x.id===keeperFile);if(!keeper)throw Error('Native exact keeper missing');
+  const review=document.querySelector<HTMLDetailsElement>('[data-duplicate-review]');if(!review)throw Error('Duplicate panel absent');review.open=true;
+  click('Refresh exact-copy groups');
+  await until(()=>[...review.querySelectorAll('button')].some(x=>x.textContent?.includes(keeper.sha256)));
+  const group=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.includes(keeper.sha256));if(!group)throw Error('Native exact group absent');group.click();
+  await until(()=>review.querySelectorAll('.duplicate-members article').length>=2);
+  const keep=review.querySelector<HTMLInputElement>(`input[name="duplicate-keeper"][value="${keeperFile}"]`);
+  const remove=review.querySelector<HTMLInputElement>(`input[name="duplicate-remove"][value="${copy.fileId}"]`);
+  if(!keep||!remove)throw Error('Exact copy locations not exposed');keep.click();remove.click();
+  await until(()=>![...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Compare metadata before cleanup')?.disabled);
+  click('Compare metadata before cleanup');await until(()=>review.textContent?.includes('Photo-preferred metadata comparison')===true);
+  const retire=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Retire approved exact copy to recovery');
+  if(!retire?.disabled)throw Error('Unapproved duplicate removal enabled');
+  for(const label of review.querySelectorAll('label')){
+    if(label.textContent?.includes('Approve moving only')||label.textContent?.includes('Separately approve this file removal'))label.querySelector<HTMLInputElement>('input')!.click();
+  }
+  await until(()=>!retire.disabled);click('Retire approved exact copy to recovery');
+  const operation=await completed('exact-cleanup','completed');
+  click('Refresh operations and write grants');
+  await until(()=>panel.textContent?.includes(operation)===true);
+  const recovery=panel.querySelector<HTMLElement>('[aria-label="File operation recovery"]')!;
+  const consent=recovery.querySelector<HTMLInputElement>('input[type=checkbox]')!;if(!consent.checked)consent.click();
+  for(const row of recovery.querySelectorAll<HTMLDetailsElement>('details'))row.open=row.querySelector('summary')?.textContent?.includes(operation)??false;
+  await until(()=>[...recovery.querySelectorAll<HTMLButtonElement>('button')].some(x=>x.innerText==='Queue conditional undo / restore'&&!x.disabled));
+  const row=[...recovery.querySelectorAll<HTMLDetailsElement>('details')].find(x=>x.querySelector('summary')?.textContent?.includes(operation))!;
+  const undo=[...row.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Queue conditional undo / restore')!;undo.click();
+  const deadline=Date.now()+20000;
+  while(Date.now()<deadline){const op=(await client.library.operations()).operations.find(x=>x.id===operation);if(op?.state==='undone'){await checkSimilarityReview(client,copy.id,until,click,wait);return}if(op?.state==='needs_review')throw Error('Duplicate undo failed: '+op.error);await wait(50)}
+  throw Error('Native duplicate restore did not complete');
+}
+
+async function checkSimilarityReview(client:Client,photo:string,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{
+  const review=document.querySelector<HTMLElement>('[aria-label="Perceptual similarity review"]');if(!review)throw Error('Native similarity review missing');
+  click('Start / recheck similarity analysis');
+  await until(()=>review.textContent?.includes('Reached the end')===true||!!review.querySelector('[role=alert]')||review.textContent?.includes('Page analyzed')===true);
+  const rawPhotos=await client.library.browse(new URLSearchParams({format:'orf'})),rawFiles=new Set<string>();
+  for(const p of rawPhotos.items){for(const f of (await client.library.files(p.id)).files)if(f.format==='orf')rawFiles.add(f.id)}
+  for(const failure of review.querySelectorAll('[data-analysis-failures] li')){
+    const match=/^File ([a-z0-9]+): similarity: render orientation is unknown$/.exec(failure.textContent??'');
+    if(!match?.[1]||!rawFiles.has(match[1]))throw Error('Unexpected native descriptor failure: '+failure.textContent);
+  }
+  if(review.querySelector('[data-similarity-request-error]'))throw Error('Native analysis request failed: '+review.querySelector('[data-similarity-request-error]')?.textContent);
+  const continuation=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Analyze next bounded page')!;
+  while(!continuation.disabled){continuation.click();await until(()=>review.textContent?.includes('Reached the end')===true||review.textContent?.includes('Page analyzed')===true);await wait(30)}
+  click('Refresh');
+  await until(()=>{
+    const button=document.querySelector<HTMLButtonElement>(`.photo-button[aria-label*="Native exact review copy"]`);
+    if(!button)return false;
+    if(button.closest('.photo-cell')?.getAttribute('aria-selected')==='true')return true;
+    button.click();return false;
+  });
+  const anchor=(await client.library.files(photo)).files.find(x=>x.status==='present');if(!anchor)throw Error('Native reviewed anchor missing');
+  await until(()=>review.querySelector('[data-similarity-anchor-choice]')?.textContent?.endsWith('file '+anchor.id)===true);
+  const expected=await client.library.similarityCandidates({fileId:anchor.id,after:'',limit:6});
+  if(!expected.candidates.length)throw Error(`Native indexed copies did not match: anchor ${anchor.id}, examined ${expected.examined}, reranked ${expected.reranked}, more ${expected.more}`);
+  await until(()=>![...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==="Inspect selected picture's candidates")?.disabled);
+  click("Inspect selected picture's candidates");
+  await until(()=>review.querySelectorAll('article').length>0||!!review.querySelector('[data-similarity-request-error]'));
+  if(review.querySelector('[data-similarity-request-error]'))throw Error('Native similarity candidate failure: '+review.querySelector('[data-similarity-request-error]')?.textContent);
+  for(const image of review.querySelectorAll<HTMLImageElement>('img')){
+    image.scrollIntoView({block:'center'});
+    await until(()=>image.naturalWidth>0||!!review.querySelector('[data-similarity-preview-error]'));
+    if(review.querySelector('[data-similarity-preview-error]'))throw Error('Native similarity preview failed: '+review.querySelector('[data-similarity-preview-error]')?.textContent);
+  }
+  click('Accept relationship suggestion');
+  await until(()=>review.textContent?.includes('State: accepted')===true);
+  const candidates=await client.library.similarityCandidates({fileId:anchor.id,after:'',limit:6});
+  if(!candidates.candidates.some(x=>x.reviewState==='accepted'))throw Error('Native accepted relationship was not persisted');
+  click('Reject relationship suggestion');
+  await until(()=>review.textContent?.includes('State: rejected')===true);
 }
 
 async function checkCatalogOrganization(client:Client,photo:string,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{

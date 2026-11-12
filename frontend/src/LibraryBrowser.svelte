@@ -8,6 +8,7 @@
   import MetadataEditor from './MetadataEditor.svelte';
   import OrganizationPreview from './OrganizationPreview.svelte';
   import FileOperations from './FileOperations.svelte';
+  import DuplicateReview from './DuplicateReview.svelte';
   import Comments from './Comments.svelte';
   import Versions from './Versions.svelte';
   import GroupVersions from './GroupVersions.svelte';
@@ -236,6 +237,7 @@
     <h2>Library</h2><p>{total.toLocaleString()} matching photos</p>
     <Albums {client} selected={[...selected.keys()]} active={album} onselect={selectAlbum} {onfailure}/>
     <button onclick={settings}>Manage sources and scans</button>
+    <button onclick={()=>{const panel=document.querySelector<HTMLDetailsElement>('[data-duplicate-review]');if(panel){panel.open=true;panel.scrollIntoView({block:'start'})}}}>Review duplicates and related editions</button>
     <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.availability})</option>{/each}</select></label>
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
     <label>Catalog source state<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
@@ -254,6 +256,7 @@
     </div>
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     <FileOperations {client} {onfailure}/>
+    <DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/>
     {#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}
     <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection survives view/filter changes. Timeline dates retain source-local precision.</p>
     {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
