@@ -7,6 +7,7 @@ require (
 	github.com/dsoprea/go-exif/v3 v3.0.1
 	github.com/ebitengine/purego v0.11.1
 	github.com/gorilla/sessions v1.4.0
+	github.com/otuschhoff/libraw-go v0.0.0-20261112145508-48b2632c522e
 	github.com/wailsapp/wails/v3 v3.1.0
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.60.0

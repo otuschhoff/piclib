@@ -35,12 +35,12 @@ func TestAllOrientations(t *testing.T) {
 }
 
 func TestProtocolPixelBounds(t *testing.T) {
-	for _, info := range []NativeInfo{
+	for _, info := range []RawInfo{
 		{Kind: "rgb8", Width: 1, Height: 1},
 		{Kind: "rgb8", Width: MaxPixels, Height: 1},
 		{Kind: "jpeg"}, {Kind: "unknown"},
 	} {
-		if _, err := nativePixels(info, nil); err == nil {
+		if _, err := rawPixels(info, nil); err == nil {
 			t.Fatalf("accepted invalid worker layout %+v", info)
 		}
 	}

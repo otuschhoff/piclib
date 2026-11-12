@@ -11,11 +11,10 @@ import (
 	"image/png"
 	"io"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	libraw "github.com/otuschhoff/libraw-go"
 	"golang.org/x/image/draw"
 	"golang.org/x/image/tiff"
 
@@ -25,46 +24,56 @@ import (
 
 const MaxPixels = 64_000_000
 
-type NativeInfo struct {
-	Protocol     int    `json:"protocol"`
-	LibRaw       string `json:"libraw"`
-	ErrorMessage string `json:"error"`
-	Code         string `json:"code"`
-	Make         string `json:"make"`
-	Model        string `json:"model"`
-	RawWidth     int    `json:"rawWidth"`
-	RawHeight    int    `json:"rawHeight"`
-	ActiveLeft   int    `json:"activeLeft"`
-	ActiveTop    int    `json:"activeTop"`
-	ActiveWidth  int    `json:"activeWidth"`
-	ActiveHeight int    `json:"activeHeight"`
-	Bits         int    `json:"bits"`
-	Flip         int    `json:"flip"`
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	Warnings     int    `json:"warnings"`
-	Kind         string `json:"kind"`
-	Length       int    `json:"length"`
+type RawInfo struct {
+	Protocol          int                  `json:"protocol"`
+	Decoder           string               `json:"decoder"`
+	DecoderVersion    string               `json:"decoderVersion"`
+	Layout            string               `json:"layout"`
+	Capabilities      libraw.Capabilities  `json:"capabilities"`
+	Diagnostics       []libraw.Diagnostic  `json:"diagnostics"`
+	Calibration       libraw.Calibration   `json:"calibration"`
+	CameraID          libraw.Value[string] `json:"cameraId"`
+	CaptureMode       libraw.Value[string] `json:"captureMode"`
+	Geometry          libraw.Geometry      `json:"geometry"`
+	ErrorMessage      string               `json:"error"`
+	Code              string               `json:"code"`
+	Make              string               `json:"make"`
+	Model             string               `json:"model"`
+	RawWidth          int                  `json:"rawWidth"`
+	RawHeight         int                  `json:"rawHeight"`
+	ActiveLeft        int                  `json:"activeLeft"`
+	ActiveTop         int                  `json:"activeTop"`
+	ActiveWidth       int                  `json:"activeWidth"`
+	ActiveHeight      int                  `json:"activeHeight"`
+	Bits              int                  `json:"bits"`
+	Orientation       int                  `json:"orientation"`
+	OrientationSource string               `json:"orientationSource"`
+	Width             int                  `json:"width"`
+	Height            int                  `json:"height"`
+	Kind              string               `json:"kind"`
+	Length            int                  `json:"length"`
 }
 
 type DecodeError struct{ Code, Message string }
 
-func (e *DecodeError) Error() string { return e.Code + ": " + e.Message }
+func (e *DecodeError) Error() string                   { return e.Code + ": " + e.Message }
+func (e *DecodeError) DecodeFailure() (string, string) { return e.Code, e.Message }
 
 type Provenance struct {
-	Format           string     `json:"format"`
-	Method           string     `json:"method"`
-	Recipe           string     `json:"recipe"`
-	Orientation      int        `json:"orientation"`
-	OrientationBasis string     `json:"orientationBasis"`
-	InputWidth       int        `json:"inputWidth"`
-	InputHeight      int        `json:"inputHeight"`
-	Width            int        `json:"width"`
-	Height           int        `json:"height"`
-	CropMappingKnown bool       `json:"cropMappingKnown"`
-	DifferentAspect  bool       `json:"differentAspect"`
-	Fallback         string     `json:"fallback"`
-	Raw              NativeInfo `json:"raw"`
+	Format           string  `json:"format"`
+	Method           string  `json:"method"`
+	Recipe           string  `json:"recipe"`
+	Orientation      int     `json:"orientation"`
+	OrientationBasis string  `json:"orientationBasis"`
+	OrientationKnown bool    `json:"orientationKnown"`
+	InputWidth       int     `json:"inputWidth"`
+	InputHeight      int     `json:"inputHeight"`
+	Width            int     `json:"width"`
+	Height           int     `json:"height"`
+	CropMappingKnown bool    `json:"cropMappingKnown"`
+	DifferentAspect  bool    `json:"differentAspect"`
+	Fallback         string  `json:"fallback"`
+	Raw              RawInfo `json:"raw"`
 }
 
 type Preview struct {
@@ -80,73 +89,73 @@ type Info struct {
 	Width, Height int
 	Metadata      metadata.Result
 	MetadataError string
+	Raw           *RawInfo
 }
 
 type Tools struct {
-	Directory  string
 	Supervisor *worker.Supervisor
 	Metadata   metadata.Reader
 }
 
-func New(directory string) (*Tools, error) {
-	if !filepath.IsAbs(directory) {
-		return nil, fmt.Errorf("native tool directory must be absolute")
-	}
-	for _, path := range []string{"piclib-raw-worker"} {
-		info, err := os.Stat(filepath.Join(directory, path))
-		if err != nil || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("missing bundled native tool %s; run make setup-native: %v", path, err)
-		}
-		if path == "piclib-raw-worker" && info.Mode().Perm()&0o111 == 0 {
-			return nil, fmt.Errorf("native worker is not executable")
-		}
-	}
+func New() (*Tools, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	supervisor := worker.New()
-	return &Tools{Directory: directory, Supervisor: supervisor,
+	return &Tools{Supervisor: supervisor,
 		Metadata: metadata.Reader{Executable: executable, Supervisor: supervisor}}, nil
 }
 
-func (t *Tools) native(ctx context.Context, file *os.File, operation string) (NativeInfo, []byte, error) {
+func (t *Tools) runRAW(ctx context.Context, file *os.File, operation string) (RawInfo, []byte, error) {
 	// Opening /dev/fd/3 on macOS shares the inherited descriptor's file offset.
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return NativeInfo{}, nil, fmt.Errorf("rewind native input: %w", err)
+		return RawInfo{}, nil, fmt.Errorf("rewind ORF input: %w", err)
 	}
-	data, err := t.Supervisor.Run(ctx, filepath.Join(t.Directory, "piclib-raw-worker"),
-		[]string{"v1", operation, strconv.Itoa(MaxPixels), "256"}, file, MaxPixels*3+(16<<10))
+	if t.Supervisor == nil || t.Metadata.Executable == "" {
+		return RawInfo{}, nil, fmt.Errorf("ORF processing requires a Piclib executable and supervisor")
+	}
+	data, err := t.Supervisor.Run(ctx, t.Metadata.Executable,
+		[]string{RawWorkerArgument, operation}, file, MaxPixels*3+(16<<10)+1)
 	if err != nil {
-		return NativeInfo{}, nil, err
+		return RawInfo{}, nil, err
 	}
+	return decodeRAWResponse(data)
+}
+
+func decodeRAWResponse(data []byte) (RawInfo, []byte, error) {
 	line, payload, ok := bytes.Cut(data, []byte{'\n'})
 	if !ok || len(line) > 16<<10 {
-		return NativeInfo{}, nil, fmt.Errorf("invalid worker protocol header")
+		return RawInfo{}, nil, fmt.Errorf("invalid worker protocol header")
 	}
-	var info NativeInfo
-	if err := json.Unmarshal(line, &info); err != nil || info.Protocol != 1 {
-		return NativeInfo{}, nil, fmt.Errorf("invalid worker protocol response: %v", err)
+	var info RawInfo
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&info); err != nil || info.Protocol != 2 || decoder.Decode(new(any)) != io.EOF {
+		return RawInfo{}, nil, fmt.Errorf("invalid worker protocol response: %v", err)
 	}
-	if info.ErrorMessage != "" {
-		return info, nil, &DecodeError{Code: info.Code, Message: info.ErrorMessage}
-	}
-	if strings.TrimSuffix(info.LibRaw, "-Release") != "0.22.0" {
-		return info, nil, fmt.Errorf("worker LibRaw version %q != pinned 0.22.0", info.LibRaw)
+	if info.Decoder != RawModule || info.DecoderVersion != RawVersion {
+		return info, nil, fmt.Errorf("ORF worker decoder/version differs from pinned libraw-go")
 	}
 	if info.Length != len(payload) || info.Length < 0 {
 		return info, nil, fmt.Errorf("worker payload length mismatch")
 	}
+	if (info.Code == "") != (info.ErrorMessage == "") || info.ErrorMessage != "" && len(payload) != 0 {
+		return info, nil, fmt.Errorf("invalid ORF worker error response")
+	}
+	if info.ErrorMessage != "" {
+		return info, nil, &DecodeError{Code: info.Code, Message: info.ErrorMessage}
+	}
 	return info, payload, nil
 }
 
-func (t *Tools) Identify(ctx context.Context, path string) (NativeInfo, error) {
+func (t *Tools) Identify(ctx context.Context, path string) (RawInfo, error) {
 	file, err := openSource(path)
 	if err != nil {
-		return NativeInfo{}, err
+		return RawInfo{}, err
 	}
 	defer file.Close()
-	info, _, err := t.native(ctx, file, "identify")
+	info, _, err := t.runRAW(ctx, file, "identify")
 	return info, err
 }
 
@@ -261,12 +270,17 @@ func (t *Tools) ReadFileInfo(ctx context.Context, file *os.File) (Info, error) {
 		return Info{}, err
 	}
 	var width, height int
+	var rawInfo *RawInfo
 	if format == "ORF" {
-		raw, _, err := t.native(ctx, file, "identify")
+		raw, _, err := t.runRAW(ctx, file, "identify")
 		if err != nil {
 			return Info{}, err
 		}
 		width, height = raw.ActiveWidth, raw.ActiveHeight
+		if width == 0 || height == 0 {
+			width, height = raw.RawWidth, raw.RawHeight
+		}
+		rawInfo = &raw
 	} else {
 		config, err := rasterConfig(format, contextInput{ctx, io.NewSectionReader(file, 0, before.Size())})
 		if err != nil {
@@ -278,13 +292,26 @@ func (t *Tools) ReadFileInfo(ctx context.Context, file *os.File) (Info, error) {
 		return Info{}, fmt.Errorf("invalid or over-budget %s dimensions", format)
 	}
 	meta, metadataErr := t.readMetadata(ctx, file)
+	if metadataErr == nil && rawInfo != nil {
+		for _, diagnostic := range rawInfo.Diagnostics {
+			meta.Warnings = append(meta.Warnings, "libraw-go "+diagnostic.Code+": "+diagnostic.Message)
+		}
+		for _, capability := range []struct {
+			name  string
+			value libraw.Capability
+		}{{"embedded preview", rawInfo.Capabilities.Preview}, {"sensor decode", rawInfo.Capabilities.Raw}, {"default render", rawInfo.Capabilities.Render}} {
+			if !capability.value.Available {
+				meta.Warnings = append(meta.Warnings, "libraw-go "+capability.name+" unavailable: "+capability.value.Reason)
+			}
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return Info{}, err
 	}
 	if err := sourceUnchanged(file, before); err != nil {
 		return Info{}, err
 	}
-	info := Info{Format: format, Width: width, Height: height, Metadata: meta}
+	info := Info{Format: format, Width: width, Height: height, Metadata: meta, Raw: rawInfo}
 	if metadataErr != nil {
 		info.Metadata = metadata.Result{}
 		info.MetadataError = metadataErr.Error()
@@ -328,11 +355,11 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 	if err != nil {
 		return Preview{}, err
 	}
-	provenance := Provenance{Orientation: meta.Orientation, OrientationBasis: "EXIF IFD0"}
+	provenance := Provenance{Orientation: meta.Orientation, OrientationBasis: "EXIF IFD0", OrientationKnown: !meta.Assumed}
 	var pixels image.Image
 	if format != "ORF" {
 		if forceDecode {
-			return Preview{}, fmt.Errorf("forced LibRaw sensor decode requires a RAW source, not %s", format)
+			return Preview{}, fmt.Errorf("forced ORF sensor decode requires an ORF source, not %s", format)
 		}
 		method := strings.ToLower(format)
 		provenance.Format, provenance.Method, provenance.Recipe = format, method, method+"-orient-srgb-assumed-v1"
@@ -362,45 +389,46 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 		if forceDecode {
 			operation = "decode"
 		}
-		raw, payload, err := t.native(ctx, file, operation)
+		raw, payload, err := t.runRAW(ctx, file, operation)
 		var nativeError *DecodeError
 		if errors.As(err, &nativeError) && nativeError.Code == "no_thumbnail" && !forceDecode {
 			provenance.Fallback = nativeError.Error()
 			operation = "decode"
-			raw, payload, err = t.native(ctx, file, operation)
+			raw, payload, err = t.runRAW(ctx, file, operation)
 		}
 		if err != nil {
 			return Preview{}, err
 		}
-		pixels, err = nativePixels(raw, payload)
+		pixels, err = rawPixels(raw, payload)
 		if err != nil {
 			return Preview{}, err
 		}
 		if operation == "thumb" && max(pixels.Bounds().Dx(), pixels.Bounds().Dy()) < edge {
 			provenance.Fallback = "embedded preview smaller than requested edge"
 			operation = "decode"
-			raw, payload, err = t.native(ctx, file, operation)
+			raw, payload, err = t.runRAW(ctx, file, operation)
 			if err != nil {
 				return Preview{}, err
 			}
-			pixels, err = nativePixels(raw, payload)
+			pixels, err = rawPixels(raw, payload)
 			if err != nil {
 				return Preview{}, err
 			}
 		}
 		provenance.Raw, provenance.Method = raw, "embedded"
-		provenance.Recipe = "libraw-embedded-main-exif-orientation-v1"
+		provenance.Recipe = "libraw-go-" + RawVersion + "-embedded-preview-orientation-v2"
 		if operation == "decode" {
 			provenance.Method, provenance.CropMappingKnown = "decoded", true
-			provenance.Recipe = "libraw-full-bilinear-camera-wb-srgb-no-auto-bright-v1"
+			provenance.Recipe = "libraw-go-" + RawVersion + "-calibrated-bayer-srgb-zero-ev-v2"
 		}
-		if meta.Assumed {
-			provenance.OrientationBasis = "LibRaw flip"
-			orientation, ok := map[int]int{0: 1, 3: 3, 5: 8, 6: 6}[raw.Flip]
-			if !ok {
-				return Preview{}, fmt.Errorf("unsupported LibRaw orientation flip %d", raw.Flip)
-			}
-			provenance.Orientation = orientation
+		if raw.Orientation != 0 {
+			provenance.OrientationBasis = raw.OrientationSource
+			provenance.Orientation = raw.Orientation
+			provenance.OrientationKnown = true
+		} else if operation == "thumb" {
+			provenance.Orientation = 1
+			provenance.OrientationKnown = false
+			provenance.OrientationBasis = "embedded orientation unavailable; stored pixels preserved"
 		}
 		a, b := pixels.Bounds().Dx()*raw.ActiveHeight, pixels.Bounds().Dy()*raw.ActiveWidth
 		provenance.DifferentAspect = a != b && abs(a-b)*100 > max(a, b)*2
@@ -441,7 +469,7 @@ func validDimensions(width, height int) bool {
 	return width > 0 && height > 0 && width <= 32768 && height <= 32768 && int64(width)*int64(height) <= MaxPixels
 }
 
-func nativePixels(info NativeInfo, payload []byte) (image.Image, error) {
+func rawPixels(info RawInfo, payload []byte) (image.Image, error) {
 	if info.Kind == "jpeg" {
 		config, err := jpeg.DecodeConfig(bytes.NewReader(payload))
 		if err != nil || !validDimensions(config.Width, config.Height) {

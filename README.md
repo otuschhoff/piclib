@@ -8,10 +8,16 @@ phases.
 
 Phases 00-03 supply a reproducible CGO-free Wails application, embedded Svelte
 UI, one shared Go HTTP service, runtime desktop/server/combined selection,
-protected browser sessions, isolated LibRaw imaging, read-only go-exif
+protected browser sessions, isolated pure-Go ORF imaging, read-only go-exif
 inspection, verified pure-Go SQLite capabilities, and a real-photo virtualized
 grid decision prototype. That explicit fixture prototype remains separate from
 the production catalog and the Phase 09 browser.
+The [current imaging design](DESIGN.md#6-imaging-olympus-raw-and-metadata)
+uses [libraw-go](https://github.com/otuschhoff/libraw-go) instead of native
+LibRaw, with ORF as the only RAW format in scope. Both RAW processing and
+go-exif parsing run as supervised children of the same Piclib executable.
+There is no C++ RAW worker, native LibRaw dependency, or native fallback.
+Upstream's active E-M5/S0036 scope is not a promise of general ORF support.
 Phase 04 adds a standalone, read-only Apple package inspector and a tested
 safety/unsupported-compatibility matrix. No real Aperture or Photos catalog
 schema has a verified metadata adapter yet.
@@ -90,8 +96,9 @@ on each supported platform; compiling without CGO does not establish native
 runtime correctness. The native suite inspects the actual executable's Go
 build information and fails if CGO was enabled, purego/production tags are
 missing, or Wails is not the pinned version. No silent CGO fallback is used.
-LibRaw runs in a separate native C++ executable; this choice concerns the
-CGO-free Wails host, not a claim that all photo processing is pure Go.
+libraw-go runs inside a supervised child mode of the same CGO-free Piclib
+executable, retaining resource limits and read-only descriptor handling
+without a separate native RAW runtime artifact.
 
 ## Fresh checkout
 
@@ -449,7 +456,7 @@ migration; unrelated oversized headers still fail with 431.
 
 The viewer uses an oriented **1280-pixel JPEG preview**, fit/zoom/scroll-pan,
 source metadata and explicit RAW-preview labeling. RAW viewing prefers an
-embedded JPEG, falling back to LibRaw sensor decode; it is not original RAW pixel
+embedded JPEG, falling back to supported libraw-go ORF rendering; it is not original RAW pixel
 editing. Preview and thumbnail recipes share the existing private 64-entry,
 2-MiB-per-entry SQLite derivative cache. Cached derivatives can be used offline
 only while still authorized; original downloads always require the actual
@@ -589,10 +596,10 @@ and stale-plan handling, and verifies unchanged source inventory, hashes and
 modification times. Linux/Intel and personal-library certification remain
 deferred.
 
-## Native imaging and metadata
+## Pure-Go ORF imaging and metadata
 
-Restore the locked host dependencies first, then explicitly build the native
-tools and fetch the licensed test data:
+Restore the locked host dependencies first, then explicitly stage the Go
+dependency notices and fetch the licensed test data:
 
 ```sh
 make setup-native setup-fixtures
@@ -609,11 +616,25 @@ never overwriting an existing file or the original. No metadata-write API,
 or arbitrary browser filesystem access is exposed by this inspection command.
 Reference scans are a separate explicitly authorized production workflow.
 
-LibRaw **0.22.0** source URL, license, and SHA-256 checksum are pinned in
-`native/dependencies.json`. Metadata uses **github.com/dsoprea/go-exif/v3
-v3.0.1**, compiled into Piclib and pinned in `go.mod`/`go.sum`. Setup verifies
-cached/downloaded sources; runtime never downloads dependencies. The native
-worker statically links reentrant LibRaw, not the Go host.
+**github.com/otuschhoff/libraw-go
+v0.0.0-20261112145508-48b2632c522e** is compiled into Piclib and pinned in
+`go.mod`/`go.sum`; `native/dependencies.json` records its matching version,
+module checksums and LGPL-2.1-only license. Metadata uses
+**github.com/dsoprea/go-exif/v3 v3.0.1**, unchanged by the RAW migration.
+Setup verifies cached/downloaded Go module sources; runtime never downloads
+dependencies. No C/C++ toolchain, native LibRaw library or external RAW
+executable is needed.
+
+The public CC0 **E-M5 colour-chart fixture (raw.pixls.us entry 1084)** supplies
+verified metadata, embedded JPEG, sensor decode and calibrated rendering
+evidence. This is not certification of every E-M5 mode or every ORF.
+The earlier C7070WZ fixture is rejected as `raw_unsupported`; E-P3 is rejected
+as `raw_corrupt` because this parser does not accept its numeric tag shape.
+These are decoder results, not a claim that the original photographs are
+damaged. Both remain explicit rejection/immutability tests. Recognized
+partial-support files retain separate metadata/preview/raw/render capabilities
+and reasons in catalog extraction data. Rejected files expose precise scan
+failure codes and remain untouched; no other decoder is substituted.
 
 Go EXIF parsing runs in a supervised internal child mode of the **same
 CGO-free Piclib binary**, with fixed arguments, a minimal environment, and
@@ -633,45 +654,54 @@ unsupported fields produce coverage/omission warnings. Originals remain
 unchanged. Separate IPTC/XMP adapters and lossless container writing remain
 future gates; no metadata writes are enabled.
 
-`make package-native` stages `piclib`, `piclib-raw-worker`, source,
-relinkable objects/static library, and notices in
-`bin/native/darwin-arm64/`. Distribute the complete directory, not just the
-host executable. LibRaw uses its LGPL option; the bundle includes upstream
-source, both license texts, copyright, and ARM64 rebuild/relink instructions.
-The bundle includes go-exif's MIT license; setup removes the obsolete
-generated ExifTool directory when upgrading an existing bundle. macOS
-frameworks remain runtime prerequisites. This is a feasibility
-bundle, not a signed/notarized `.app` release. Tool discovery works beside
-the packaged executable or under `bin/native/darwin-arm64/` for the
-development host; `--native-dir` explicitly selects an absolute directory.
+`make package-native` stages the standalone `piclib` executable, verified
+`libraw-go-source.zip`, current `Piclib-source.tar.gz` (including prebuilt
+frontend assets), license texts, upstream third-party notices and ARM64 Go
+rebuild/modified-library instructions in `bin/native/darwin-arm64/`.
+Distribute the complete directory to retain the source/notices; no adjacent
+tools are required to run the executable. Packaging removes the obsolete
+C++ worker, object/archive/source and license artifacts, and the old
+ExifTool directory. The retired `--native-dir` flag is rejected, not ignored.
+`setup-native` remains a compatibility name for Go source/notice staging,
+not a native compilation step. macOS frameworks remain runtime prerequisites.
+This is a feasibility bundle, not a signed/notarized `.app` release or a
+legal certification; review static LGPL and other distribution obligations
+before release.
 
 ### Rendering contract and limits
 
 - The worker receives only an inherited read-only descriptor and fixed
-  `v1 identify|thumb|decode max-pixels raw-memory-MiB` arguments. It emits one
+  `--internal-orf-worker identify|thumb|decode` arguments. It emits one
   bounded JSON header plus an exact-length JPEG/RGB payload. Per-file
   errors, malformed replies, crashes, timeouts, and resource violations
   surface as errors, not success-shaped placeholders.
 - Embedded RAW preview is preferred. A missing/unsupported thumbnail or a
   preview smaller than the requested edge triggers actual full sensor
   decode, with the reason recorded. `--raw-decode` forces sensor decode.
-- Go applies EXIF orientations 1-8 once, falling back explicitly to LibRaw
-  flip or assumed identity when EXIF orientation is absent. Provenance
-  records sensor dimensions, LibRaw active area, derivative dimensions,
-  orientation basis, warnings, recipe, and aspect discrepancy.
+- Go applies orientations 1-8 once. Sensor rendering preserves orientation
+  inside libraw-go, then Piclib applies the reported sensor transform.
+  Embedded previews use only their own verified orientation, never an
+  assumed sensor transform. When unavailable, stored JPEG pixels are kept
+  unchanged with `orientationKnown: false` and an explicit basis/diagnostic.
+  Raster inputs still use go-exif's main-image orientation. Provenance records
+  decoder/version, separate capabilities, calibration origins, diagnostics,
+  sensor/active/derivative dimensions, recipe and aspect discrepancy.
 - Embedded-preview sensor crop mapping remains **unknown**, even if aspect
-  ratios match. Sensor output maps to LibRaw's active area; additional
+  ratios match. Sensor output maps to libraw-go's verified active area; additional
   camera-specific default crops and Apple edit recipes are not applied.
-  The full-resolution sensor recipe is bilinear, camera white balance,
-  sRGB, 8-bit, and no auto brightness. Ordinary JPEG input assumes sRGB;
+  The full-resolution sensor recipe uses the library's calibrated Bayer
+  rendering, as-shot white balance, zero EV and sRGB, without invented
+  calibration or estimated white levels. Its 16-bit sRGB channels are reduced
+  to RGB8 for transport and encoded as JPEG quality 90. Ordinary JPEG input assumes sRGB;
   ICC color management and faithful master development are later work.
 - Sources must be nonempty regular files up to 512 MiB and images at most
   64 million pixels. Requested preview edges are 32-4096 pixels (CLI: 1024).
   One RAW or Go metadata subprocess runs at a time per tools instance. Each has a
   20-second deadline including queue time, bounded stdout/stderr, and a
-  768 MiB resident-memory budget sampled every 25 ms. LibRaw additionally
-  limits raw allocations to 256 MiB and CPU time to 30/31 seconds.
-  Rendering has a 45-second overall deadline. Native work is killable;
+  768 MiB resident-memory budget sampled every 25 ms. The ORF adapter sets
+  a 32768 dimension limit, 16 MiB metadata, 64 MiB preview and 256 MiB
+  decoder working-allocation limits; these can reject files below 64 MP.
+  Rendering has a 45-second overall deadline. Child work is killable;
   synchronous Go JPEG/resampling stages are bounded by pixels and check
   cancellation before returning, not preemptible at every operation.
 - Go metadata parsing additionally limits visited tags/JPEG segments to
@@ -703,9 +733,10 @@ make test-grid
 ```
 
 Pair browser clients as described below. The prototype defaults to 20,000
-synthetic records; only 20,000 and 100,000 are accepted. It verifies both CC0
-ORFs before/after rendering, then uses six real-image derivatives (center
-landscape, portrait and panorama crops of each source), not 100,000 distinct
+synthetic records; only 20,000 and 100,000 are accepted. It verifies the
+manifest's explicitly render-certified CC0 E-M5 ORF before/after rendering,
+then uses three real-image derivatives (center landscape, portrait and
+panorama crops of that colour-chart source), not 100,000 distinct
 photographs. Versions cycle these fixture derivatives. Fixture IDs are
 prototype-only base36 ordinals, not the later production ID allocator.
 Nothing scans directories, imports files, writes photo metadata, or creates
@@ -733,7 +764,8 @@ Internal album drops and external names-only intents are implemented.
 Desktop chooser/drop paths remain in Go and are reduced to basenames;
 browsers use file inputs/File objects without pretending to have local paths.
 
-**Decision: retain Svelte 5.** Local production-artifact results on
+**Decision: retain Svelte 5.** Historical production-artifact results before
+the libraw-go/colour-chart fixture switch, on
 2026-11-12, Apple M1 Max (10 cores, 64 GiB), macOS 26.6.2:
 
 | Host / viewport | Records | Warm 100 visible JPEGs p95 | Scroll frame p95 | Max mounted / bound |
@@ -1133,8 +1165,8 @@ release performance certification remain later gates.
 The embedded fixture manifest records provenance and integrity. Updating a
 fixture means reviewing both its content and hash, not regenerating expected
 hashes during a test. No personal photographs or proprietary Apple packages
-are bundled. The shared `internal/fixturedata/manifest.json` pins two
-real CC0 Olympus ORFs from raw.pixls.us (C7070WZ and E-P3), with source-entry
+are bundled. The shared `internal/fixturedata/manifest.json` pins three
+real CC0 Olympus ORFs from raw.pixls.us (E-M5, C7070WZ and E-P3), with source-entry
 provenance and hashes. `make setup-fixtures` explicitly fetches them into
 ignored `.native-cache/fixtures`; `NativeFixture` protects temporary copies
 and checks originals/copies again at cleanup. Neither ORFs nor their previews
@@ -1220,7 +1252,7 @@ exit gate is met; there are no outstanding findings in that scoped gate.
 ### Phase 02 validation record
 
 Historical baseline re-evaluated on 2026-11-11, **macOS ARM64 only**.
-This record predates the go-exif adapter revision:
+This record predates both the go-exif adapter and libraw-go revisions:
 
 | Environment/check | Result |
 | --- | --- |
@@ -1255,8 +1287,8 @@ ExifTool distribution and Perl runtime requirement. Unit gates cover both
 TIFF byte orders, ORF signatures, JPEG orientations 1-8, nested capture dates
 and exact rationals, duplicate/conflicting/invalid orientation, malformed
 offsets/segments, bounded values, missing EXIF, and unchanged descriptors
-across rename. The real imaging gate exercises C7070WZ/E-P3 metadata and
-sensor/embedded derivatives, packaged CLI, metadata cancellation/deadline/
+across rename. At that revision, the real imaging gate exercised
+C7070WZ/E-P3 metadata and native LibRaw sensor/embedded derivatives, packaged CLI, metadata cancellation/deadline/
 failure recovery, and absence of ExifTool from the bundle. Earlier remote
 Phase 02 CI is historical evidence only, not validation of this revision.
 
@@ -1265,6 +1297,34 @@ test-gui test-imaging`, three repeated race runs for metadata/imaging/
 worker/nativebuild, module verification/tidy consistency, actionlint, and
 the exact bundled MIT notice check. No new remote CI results are recorded
 for this adapter revision.
+
+### Pure-Go ORF backend revision
+
+The 2026-11-12 migration removes native LibRaw production code and packages
+libraw-go `v0.0.0-20261112145508-48b2632c522e`. Go EXIF/raster paths remain
+unchanged. Scan and derivative identities change, so previous native-backend
+metadata/caches are not silently treated as results from the new decoder.
+
+Local macOS ARM64 validation passes:
+
+- `make check test-native test-imaging test-gui test-browsing test-grid test-apple`.
+- Race checks for imaging, worker, nativebuild, runtimehost and scanning
+  (CGO enabled only for the race harness).
+- Real CC0 E-M5 metadata/embedded/sensor rendering, unknown embedded orientation,
+  sensor rotation pixel comparison, preview-size fallback, truncation,
+  active cancellation/recovery and unchanged originals.
+- Explicit C7070WZ/E-P3 rejections, including durable precise scan failures.
+- Running a copied binary alone without adjacent tools, rejecting the retired
+  `--native-dir`, and inspecting without creating a catalog.
+- Extracting the distributed application/library sources, replacing the Go
+  module with that extracted library, rebuilding CGO-free and rendering the
+  real E-M5 sensor image using only the rebuilt executable.
+- Production native WebKit browsing, pairing, editing and organization previews.
+  The new colour-chart grid dataset passes 20k/100k gates with warm p95
+  34/33 ms, frame p95 18/18 ms and 42 mounted cells against a bound of 48.
+
+No personal photographs were accessed. No new remote CI, Linux/Intel,
+camera-wide or release-license certification is claimed.
 
 ## Dependency advisory
 

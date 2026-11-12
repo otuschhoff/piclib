@@ -53,7 +53,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   if(!observed||observed.sha256!==digest)throw Error('Native original bytes differ from scanned source');
   const sourceDetails=[...document.querySelectorAll<HTMLDetailsElement>('dialog details')].find(x=>x.querySelector('summary')?.innerText.startsWith('Source details'));
   if(!sourceDetails)throw Error('Native source inspector missing');sourceDetails.open=true;
-  await until(()=>!!sourceDetails.querySelector('pre')?.textContent?.includes('E-P3'));
+  await until(()=>!!sourceDetails.querySelector('pre')?.textContent?.  includes('E-M5'));
   const editor=[...document.querySelectorAll<HTMLDetailsElement>('dialog details')].find(x=>x.querySelector('summary')?.innerText==='Catalog metadata editor and provenance');
   if(!editor)throw Error('Catalog editor missing');editor.open=true;
   await until(()=>!!editor.querySelector('textarea'));

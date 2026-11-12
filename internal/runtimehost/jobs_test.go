@@ -3,6 +3,8 @@ package runtimehost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,25 @@ import (
 
 	"piclib/internal/jobs"
 )
+
+type reportedDecodeFailure struct{}
+
+func (reportedDecodeFailure) Error() string { return "decoder failure" }
+func (reportedDecodeFailure) DecodeFailure() (string, string) {
+	return "raw_unsupported", "Unsupported capture mode"
+}
+
+func TestDecoderFailureSurvivesHTTPBoundary(t *testing.T) {
+	response := httptest.NewRecorder()
+	(&listener{}).jobProblem(response, fmt.Errorf("render: %w", reportedDecodeFailure{}))
+	var problem APIProblem
+	if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != 409 || problem.Code != "raw_unsupported" || problem.Error != "Unsupported capture mode" {
+		t.Fatalf("decoder reason lost: %d %+v", response.Code, problem)
+	}
+}
 
 func TestAuthorizedJobsAPIAndNativeRootBoundary(t *testing.T) {
 	h, store, desktop := productionHost(t)

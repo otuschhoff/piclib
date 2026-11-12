@@ -501,7 +501,7 @@ Optional Wails desktop host       Piclib Go HTTP server
                         |
        SQLite | filesystem | go-exif | isolated workers
                                           |
-                                   LibRaw / optional AI
+                                libraw-go / optional AI
 ```
 
 Initial frontend choice: Svelte 5, TypeScript, Vite, accessible component
@@ -677,7 +677,7 @@ internal/jobs/             Persistent scheduling and cancellation
 internal/storage/          Roots, staging, organization, recovery
 internal/metadata/         Extraction, provenance, XMP/file synchronization
 internal/importers/apple/  Aperture/Photos adapters and normalized migration plans
-internal/imaging/          Preview pipeline and LibRaw worker protocol
+internal/imaging/          Preview pipeline and isolated libraw-go adapter
 internal/metadata/         go-exif reader and bounded same-binary worker
 internal/similarity/       Exact and perceptual matching
 internal/people/           Face regions, suggestions, identity management
@@ -714,7 +714,7 @@ portability gaps for the deferred workstreams.
 | Linux server | Deferred; same x86-64 executable as desktop, native and container, no running display server |
 
 Select and document exact minimum OS versions and Linux WebKitGTK/system
-dependencies during milestone 0. Package LibRaw, Go dependency notices, and any enabled
+dependencies during milestone 0. Package libraw-go/Go dependency notices and any enabled
 inference dependencies for each required target. Do not equate successful
 cross-compilation with runtime compatibility. Document GUI shared libraries
 required by the unified executable even on headless installs; the container
@@ -846,14 +846,28 @@ the selected decoder safely handles them. Detect format from content, not
 extension alone. Report unsupported HEIC/AVIF and other formats explicitly;
 add them only when their codec packaging and licenses are validated.
 
-Do not implement an ORF decoder in Go. **Use LibRaw** through a narrow C API
-wrapper in a supervised native worker.
+Use **[github.com/otuschhoff/libraw-go](https://github.com/otuschhoff/libraw-go)**
+as the RAW imaging dependency, behind a narrow Piclib adapter. It replaces the
+native LibRaw dependency in the implementation; do not develop a separate ORF
+decoder in Piclib or retain a silent native LibRaw fallback.
+
+**RAW scope is Olympus/OM System ORF only.** JPEG/PNG/TIFF handling remains
+separate. Upstream currently describes a pure-Go ORF subset with active
+development limited to Olympus OM-D E-M5 / S0036 and evidenced capture modes,
+not the complete LibRaw camera/codec matrix. ORF identification, metadata,
+embedded-preview extraction, sensor decoding and default rendering are separate
+capabilities: an `.orf` extension or recognized camera name alone proves none
+of them. Preserve unsupported originals and report precise per-file capability
+limits. Dependency evolution may enable more ORF variants later; enable them
+only after Piclib's own fixture, rendering and safety gates pass. Other RAW
+formats are not a current requirement and are not enabled automatically by a
+future library upgrade.
 
 ### 6.2 ORF pipeline
 
 1. Read file identification and metadata.
-2. Ask LibRaw for the embedded preview/thumbnail first.
-3. If suitable preview data is unavailable or too small, decode with LibRaw
+2. Ask libraw-go for a supported embedded preview/thumbnail first.
+3. If suitable preview data is unavailable or too small, decode with libraw-go
    using a documented default rendering recipe.
 4. Generate orientation-corrected, sRGB derivatives at standard sizes.
 5. Preserve source bit depth, camera details, dimensions, and rendering
@@ -864,17 +878,53 @@ Embedded previews and full sensor data can have different crops, aspect
 ratios, color rendering, and dimensions. Show those differences rather than
 claiming a preview demonstrates all RAW detail.
 
-Use the reentrant LibRaw build where appropriate, with one processing context
-per active decode, bounded concurrency, memory/pixel limits, and worker
-timeouts. Support cancellation by terminating the specific worker when
-cooperative cancellation is insufficient. A decoder failure marks that item
-as failed; it must not crash the application or make a failed import look
-successful.
+Keep RAW work in a supervised internal child mode of the same CGO-free Piclib
+executable, as with go-exif; pure Go does not remove isolation or resource
+limits. Use independent per-job decoder state, bounded concurrency,
+memory/pixel/output limits and deadlines, fixed arguments and inherited
+read-only source descriptors. Support cooperative cancellation where available
+and terminate the specific child when insufficient. A decoder failure marks
+that item as failed; it must not crash the application or make a failed import
+look successful. An available embedded JPEG does not establish full sensor
+decode/render support; label the actual preview path and crop/color provenance.
 
-Pin LibRaw and ship native artifacts for each supported OS/architecture.
-Validate Olympus camera/model samples, including older ORF variants and
-corrupt/truncated inputs. Unsupported variants retain their originals and
-show an actionable status.
+Pin a reviewed libraw-go release or full commit-derived Go pseudo-version in
+`go.mod`/`go.sum` when integrating it; do not follow a floating branch at build
+or runtime. No separate C++ RAW executable or native LibRaw runtime artifact
+is required by the implementation. Retain dependency source/notices and review
+libraw-go's stated LGPL-2.1-only distribution/relinkability obligations; a
+pure-Go build does not waive them. Upstream native reference tools may be used
+for explicitly configured development validation, never as production fallbacks.
+
+**Implemented migration (2026-11-12):** Piclib pins
+`v0.0.0-20261112145508-48b2632c522e` and uses the protocol-v2 internal
+`--internal-orf-worker identify|thumb|decode` child over inherited fd 3.
+The old C++ worker/build dependency and runtime discovery are removed, and
+scan/source-revision/cache identities include the new pipeline. Catalog
+extraction retains separate RAW capabilities, reasons and calibration origins.
+Packaging includes the verified module source, LGPL/referenced GPL texts,
+upstream notices, current host/frontend sources and Go rebuild instructions.
+
+The public CC0 E-M5 colour-chart fixture (raw.pixls.us 1084) supports preview,
+decode and calibrated rendering at this revision. Earlier C7070WZ/E-P3 fixture
+successes below describe only the historical native backend; this revision
+rejects those fixtures explicitly (unsupported signature / unsupported numeric
+tag shape). Retain them as rejection and source-immutability tests, not
+exceptions routed through an alternative decoder. The prototype explicitly
+uses the render-certified fixture rather than silently skipping failed inputs.
+No evidence certifies every E-M5 mode. Do not access personal ORFs without
+fresh permission; Linux/Intel verification remains deferred.
+
+Sensor rendering uses file/profile calibration, as-shot white balance, zero EV,
+verified active crop and sRGB, preserving orientation until Piclib applies it
+once. Embedded previews use their own orientation; an unavailable preview
+transform keeps stored pixels unchanged and explicitly sets
+`orientationKnown: false`, never borrowing main/sensor EXIF. A missing
+calibration or unavailable renderer is an error, not an estimated-white or
+JPEG substitute for sensor decoding. Decoder limits are 512 MiB input, 64 MP,
+32768 dimension, 16 MiB metadata, 64 MiB preview and 256 MiB working storage,
+in addition to the supervisor's 20-second/768-MiB limits. These are bounded
+feasibility controls, not a sandbox or broad hostile-input certification.
 
 ### 6.3 RAW/JPEG association
 
@@ -903,8 +953,9 @@ task and is never equated with the largest byte size.
 Use **github.com/dsoprea/go-exif/v3**, pinned to **v3.0.1** in `go.mod` and
 `go.sum`, as the EXIF library behind the metadata adapter. Do not depend on
 ExifTool or Perl, and do not silently fall back to an external tool.
-LibRaw continues to provide RAW image decoding and relevant sensor metadata,
-not general metadata editing.
+libraw-go provides the supported ORF imaging capabilities and relevant sensor
+metadata, not general metadata editing. This dependency change does not replace
+the go-exif adapter or expand its EXIF-only coverage.
 
 The read-only implementation locates a JPEG's actual EXIF APP1 segment and
 reads TIFF/ORF IFDs with go-exif. For Olympus ORF's alternate TIFF signatures,
@@ -1479,7 +1530,8 @@ distinct partial outcomes.
   operation checkpoints, and a sample of file hashes.
 - Log structured operation IDs and actionable failures with configurable path
   redaction. Avoid collecting usage telemetry by default.
-- Ship dependency notices and an SBOM. Review LibRaw's LGPL/CDDL licensing,
+- Ship dependency notices and an SBOM. Review libraw-go's LGPL-2.1-only licensing
+  and distribution/relinkability requirements,
   go-exif's MIT license and transitive dependencies, model/weight licenses, ONNX Runtime dependencies,
   and any codec restrictions before distribution.
 
@@ -1708,7 +1760,7 @@ Prove one executable per OS/architecture running as Wails desktop, headless
 HTTP server, and both together, using the same frontend and HTTP API.
 Validate deferred GUI initialization, display autodetection, runtime listener
 controls, authenticated API/events/media, filesystem drop versus browser
-upload, streaming an ORF upload, LibRaw worker previews on each
+upload, streaming an ORF upload, isolated libraw-go ORF previews on each
 target, EXIF/container and separate XMP-adapter round trips before enabling
 metadata writes, and SQLite extensions/backups.
 Probe representative user-consented Aperture and Photos package snapshots,
@@ -1791,7 +1843,7 @@ separate designs rather than being hidden additions to these milestones.
    Use temporary destinations and licensed/consented copies. Hash source
    fixtures before/after any read-only or migration acceptance run.
 7. Mocks can test contracts but cannot establish Wails headless compatibility,
-   LibRaw support, Apple schema compatibility, or filesystem durability.
+   libraw-go camera/mode support, Apple schema compatibility, or filesystem durability.
    Require real runtime/fixture evidence for those gates.
 8. No non-loopback listener until its authentication/origin/authorization
    tests pass. No source mutation until the verified operation engine's
@@ -1901,6 +1953,11 @@ direction supersedes that historical platform matrix.
 #### Phase 02: Prove native imaging and metadata tooling
 
 Prerequisites: phase 00.
+
+Historical implementation milestone: its native LibRaw worker and acceptance
+results remain evidence for that backend only. The 2026-11-12 libraw-go
+migration in section 6 supersedes that RAW dependency and packaging; the
+old C7070WZ/E-P3 acceptance is not evidence for the replacement backend.
 
 - **P02.1:** Implement the narrow supervised LibRaw worker protocol, native
   build/package wiring, bounded resource use, and actionable per-file errors.
@@ -2825,9 +2882,13 @@ These establish capabilities and constraints, not a locked dependency matrix:
   experimental CGO-free macOS/Linux desktop backends using
   `CGO_ENABLED=0` and `purego,production` tags. Native runtime libraries and
   actual platform testing remain necessary even without a C compiler.
+- [libraw-go](https://github.com/otuschhoff/libraw-go) is the selected pure-Go
+  ORF imaging dependency. Its README documents the active E-M5/S0036 scope,
+  separate imaging capabilities, historical compatibility evidence and
+  LGPL-2.1-only licensing; broader LibRaw compatibility must not be inferred.
 - [LibRaw API overview](https://www.libraw.org/docs/API-overview.html)
   documents per-processor image handling, concurrent processor instances,
-  memory considerations, and RAW processing scope.
+  memory considerations, and RAW processing scope for the legacy native backend.
 - [LibRaw project and licensing](https://github.com/LibRaw/LibRaw)
   describes RAW support and the LGPL/CDDL licensing options.
 - [go-exif](https://github.com/dsoprea/go-exif) documents the selected

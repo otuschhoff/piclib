@@ -1,52 +1,67 @@
-Piclib native imaging bootstrap
+Piclib Go imaging feasibility package (macOS ARM64)
 
-LibRaw 0.22.0 is distributed under LGPL-2.1-or-later OR CDDL-1.0.
-This bundle elects the LGPL option. Copyright holders and full license terms
-are in COPYRIGHT.LibRaw and LICENSE.LibRaw.LGPL (the alternative CDDL text
-is also retained). LibRaw is statically linked only into the isolated worker,
-not the Go/Wails host. Corresponding upstream source is included as
-LibRaw-source.tar.gz. The worker source, raw_worker.o, and libraw_r.a are
-included to permit modification/relinking:
+github.com/otuschhoff/libraw-go
+v0.0.0-20261112145508-48b2632c522e is statically compiled into the CGO-free
+Piclib executable. Its upstream license is LGPL-2.1-only. The complete license,
+referenced GPL text and upstream third-party notices are provided as
+LICENSE.libraw-go, COPYING.libraw-go.GPL and THIRD_PARTY.libraw-go.md.
+libraw-go-source.zip contains the exact Go module source verified against
+the module checksums in components.json and go.sum.
 
-  clang++ -arch arm64 -mmacosx-version-min=15.0 \
-    raw_worker.o /path/to/modified/libraw_r.a -o piclib-raw-worker
+There is no C/C++ LibRaw library or separate RAW executable in this package.
+Upstream's calibration profiles may cite LibRaw observations; these are not
+a native runtime dependency or an alternative decoder. Runtime never
+downloads dependencies. Only supported ORF variants are enabled.
 
-The pinned source URL and SHA-256 are in components.json. The repository's
-native builder records configure flags and can rebuild the complete worker.
-To rebuild LibRaw, unpack LibRaw-source.tar.gz and run its configure with
-CC=clang, CXX=clang++, and CFLAGS/CXXFLAGS/LDFLAGS set to
-"-O2 -arch arm64 -mmacosx-version-min=15.0":
+Piclib-source.tar.gz includes the current Go application source, frontend
+source and prebuilt embedded assets, dependency manifests, migrations and
+build instructions. It excludes photographs, user-library state, .git,
+node_modules and dependency/build caches. It permits rebuilding the linked
+application with a modified library rather than requiring proprietary object
+files or the former C++ relinking process.
 
-  ./configure --host=arm-apple-darwin \
-    --disable-shared --enable-static --disable-openmp --disable-lcms \
-    --disable-jpeg --disable-zlib --disable-examples
-  make -j2 lib/libraw_r.la
+Rebuild on macOS ARM64 with the Go version declared in go.mod:
 
-The resulting archive is lib/.libs/libraw_r.a. To rebuild raw_worker.o too:
+  tar -xzf Piclib-source.tar.gz
+  cd piclib
+  go mod download
+  CGO_ENABLED=0 go build -tags=purego,production -trimpath -o piclib ./cmd/piclib
 
-  clang++ -std=c++11 -O2 -arch arm64 -mmacosx-version-min=15.0 \
-    -I/path/to/LibRaw-0.22.0 -c raw_worker.cpp -o raw_worker.o
+The prebuilt frontend assets are sufficient for this Go rebuild; Node/npm
+are needed only to rebuild the frontend (npm --prefix frontend ci, followed
+by npm --prefix frontend run build).
 
-No Adobe DNG SDK, GPL demosaic packs, LCMS, Jasper or JPEG libraries are linked.
-Preview output is not a faithful developed master or a color-managed editor.
+To rebuild against a modified libraw-go, unpack libraw-go-source.zip into a
+separate writable directory, edit that source, and run in the Piclib tree:
 
-github.com/dsoprea/go-exif/v3 v3.0.1 is compiled into the CGO-free Piclib host
-under its MIT license (LICENSE.go-exif). The version and module checksums
-are pinned in go.mod/go.sum. Metadata parsing uses an internal child mode of
-that same host executable. No ExifTool distribution or Perl is required.
-EXIF parsing is not equivalent to full IPTC/XMP or vendor MakerNote support.
+  go mod edit -replace=github.com/otuschhoff/libraw-go=/absolute/library/directory
+  CGO_ENABLED=0 go build -tags=purego,production -trimpath -o piclib ./cmd/piclib
 
-golang.org/x/text v0.44.0 is compiled into the host for explicit catalog
-Unicode NFC and full case-folding policies. Its BSD-3-Clause license is
-included as LICENSE.x-text; its version/checksums are pinned in go.mod/go.sum.
+Update the adapter's decoder version/provenance when distributing changed
+library code. Release packaging deliberately rejects replace directives and
+requires the reviewed version/checksums; a modified release must update these
+pins and pass its own fixture gates. Retain the required notices and source.
 
-Native test photographs are NOT shipped in application packages. The separate
-test fixture manifest records CC0-1.0 public-domain source entries and hashes.
-They are fetched only by the explicit fixture setup command.
+This is a feasibility bundle, not a signed/notarized or legally certified
+distribution. Review all application/dependency distribution obligations,
+including static LGPL linking and any signing/reinstallation requirements,
+before a production release. The OS frameworks remain runtime prerequisites.
+RAW previews are not faithful developed masters or a color-managed editor.
+
+github.com/dsoprea/go-exif/v3 v3.0.1 is compiled into the same host under
+its MIT license (LICENSE.go-exif). EXIF parsing uses a supervised child of
+that executable. No ExifTool or Perl is required. EXIF parsing is not
+equivalent to full IPTC/XMP or vendor MakerNote coverage.
+
+golang.org/x/text v0.44.0 is compiled into the host for Unicode NFC and full
+case-folding policies. Its BSD-3-Clause license is in LICENSE.x-text.
 
 Owner authentication compiles github.com/alexedwards/argon2id v1.0.0 (MIT),
 github.com/gorilla/sessions v1.4.0 and gorilla/securecookie v1.1.2 (BSD-3-Clause),
-and golang.org/x/crypto v0.57.0 (BSD-3-Clause) into the CGO-free host.
-Canonical origin validation also uses golang.org/x/net v0.60.0 (BSD-3-Clause).
-Their complete license texts are included in LICENSE.auth; exact versions and
-module checksums are pinned in go.mod/go.sum.
+and golang.org/x/crypto v0.57.0 (BSD-3-Clause). Canonical origin validation uses
+golang.org/x/net v0.60.0 (BSD-3-Clause). Their full license texts are included
+in LICENSE.auth; exact versions/checksums are pinned in go.mod/go.sum.
+
+Test photographs are NOT shipped. The separate fixture manifest records
+CC0-1.0 public-domain source entries and hashes. They are fetched only by the
+explicit fixture setup command, not during application startup or packaging.

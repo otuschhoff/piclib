@@ -13,7 +13,7 @@ import (
 	"piclib/internal/source"
 )
 
-const ThumbnailRecipe = "orientation-320-jpeg90-v1"
+const ThumbnailRecipe = "orientation-320-jpeg90-v2:" + catalog.ScanPipeline
 
 type Renderer func(context.Context, *os.File) ([]byte, string, error)
 type Thumbnail struct {

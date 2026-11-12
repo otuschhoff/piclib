@@ -32,7 +32,6 @@ type Options struct {
 	Config          string       `json:"-"`
 	Inspect         string       `json:"-"`
 	Preview         string       `json:"-"`
-	NativeDir       string       `json:"-"`
 	RawDecode       bool         `json:"-"`
 }
 
@@ -55,10 +54,9 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	flags.BoolVar(&cli.Server.AllowRemote, "allow-remote", false, "explicitly confirm a configured non-loopback HTTPS listener for this startup")
 	flags.StringVar(&cli.Library, "library", "", "library state directory (not a photo source)")
 	flags.StringVar(&cli.Config, "config", "", "read saved settings from a JSON file")
-	flags.StringVar(&cli.Inspect, "inspect", "", "read-only native imaging/metadata inspection of one explicit local file")
+	flags.StringVar(&cli.Inspect, "inspect", "", "read-only imaging/metadata inspection of one explicit local file")
 	flags.StringVar(&cli.Preview, "preview-out", "", "write a new JPEG derivative for --inspect (never overwrites)")
-	flags.StringVar(&cli.NativeDir, "native-dir", "", "absolute bundled native tool directory for --inspect or --prototype-fixtures")
-	flags.BoolVar(&cli.RawDecode, "raw-decode", false, "force LibRaw sensor decoding rather than embedded preview for --inspect")
+	flags.BoolVar(&cli.RawDecode, "raw-decode", false, "force supported libraw-go ORF sensor rendering rather than embedded preview for --inspect")
 	flags.StringVar(&cli.Prototype, "prototype-fixtures", "", "enable memory-only photo-grid prototype using the licensed fixture directory")
 	flags.IntVar(&cli.PrototypeCount, "prototype-count", 20000, "prototype dataset: 20000 or 100000 synthetic records with real thumbnails")
 	flags.BoolVar(&cli.GridSmoke, "grid-smoke-test", false, "measure the rendered native photo grid (requires prototype and disposable library)")
@@ -129,11 +127,11 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	if (len(options.AuthorizeRoots) > 0 || len(options.RevokeRoots) > 0) && (cli.Version || cli.Inspect != "" || cli.InspectApple != "" || cli.Prototype != "" || cli.SmokeTest || cli.GridSmoke) {
 		return Options{}, fmt.Errorf("source authorization flags cannot be combined with inspection, prototype, version or smoke modes")
 	}
-	options.Inspect, options.Preview, options.NativeDir, options.RawDecode = cli.Inspect, cli.Preview, cli.NativeDir, cli.RawDecode
+	options.Inspect, options.Preview, options.RawDecode = cli.Inspect, cli.Preview, cli.RawDecode
 	options.Prototype, options.PrototypeCount, options.GridSmoke = cli.Prototype, cli.PrototypeCount, cli.GridSmoke
 	options.InspectApple, options.AppleClosedCopy = cli.InspectApple, cli.AppleClosedCopy
 	if options.InspectApple != "" {
-		if !options.AppleClosedCopy || options.Inspect != "" || options.Prototype != "" || explicitCount || options.Version || options.SmokeTest || options.GridSmoke || options.Serve || options.Mode != "auto" || server || options.Library != "" || options.NativeDir != "" || options.Preview != "" || options.RawDecode {
+		if !options.AppleClosedCopy || options.Inspect != "" || options.Prototype != "" || explicitCount || options.Version || options.SmokeTest || options.GridSmoke || options.Serve || options.Mode != "auto" || server || options.Library != "" || options.Preview != "" || options.RawDecode {
 			return Options{}, fmt.Errorf("--inspect-apple is standalone and requires --apple-closed-copy; do not combine it with runtime, imaging, or prototype options")
 		}
 		var err error
@@ -171,8 +169,8 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	if options.Inspect != "" && (options.Version || options.SmokeTest || options.Serve || options.Mode != "auto") {
 		return Options{}, fmt.Errorf("--inspect is a standalone read-only command, not a desktop/server startup mode")
 	}
-	if options.Inspect == "" && (options.Preview != "" || (options.NativeDir != "" && options.Prototype == "") || options.RawDecode) {
-		return Options{}, fmt.Errorf("--preview-out, --native-dir and --raw-decode require --inspect")
+	if options.Inspect == "" && (options.Preview != "" || options.RawDecode) {
+		return Options{}, fmt.Errorf("--preview-out and --raw-decode require --inspect")
 	}
 	if (options.Inspect != "" || options.InspectApple != "" || options.Version) && (options.Server.PublicURL != "" || options.Server.TLSCert != "" || options.Server.TLSKey != "" || options.Server.AllowRemote) {
 		return Options{}, fmt.Errorf("server exposure settings cannot be combined with standalone informational/inspection modes")

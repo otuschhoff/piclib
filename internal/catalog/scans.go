@@ -13,7 +13,7 @@ import (
 )
 
 const ScanKind = "scan-reference-v1"
-const ScanPipeline = "go-exif-v3.0.1-identify-v1"
+const ScanPipeline = "go-exif-v3.0.1-libraw-go-48b2632c522e-v2"
 
 type Extraction struct {
 	Format   string          `json:"format"`

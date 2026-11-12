@@ -34,7 +34,47 @@ func responseJSON[T any](t *testing.T, c *testutil.RuntimeClient, path string) T
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
+
 	return result
+}
+
+func TestRejectedORFsRemainUntouchedWithPreciseScanFailures(t *testing.T) {
+	source := t.TempDir()
+	expected := map[string]string{"olympus-c7070.orf": "raw_unsupported", "olympus-ep3.orf": "raw_corrupt"}
+	for name := range expected {
+		data, err := os.ReadFile(testutil.NativeFixture(t, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := sourceFingerprint(t, source)
+	process := testutil.StartRuntime(t, "--server", "--authorize-root="+source)
+	client := testutil.PairRuntime(t, process.Access(t))
+	roots := responseJSON[runtimehost.RootList](t, client, "/api/v1/roots")
+	if len(roots.Roots) != 1 {
+		t.Fatalf("roots: %+v", roots)
+	}
+	run := referenceScan(t, client, roots.Roots[0].ID, "rejected-orf-backend-migration")
+	if run.State != "completed_with_errors" || run.Cataloged != 0 || run.Failed != 2 || !run.InventoryComplete {
+		t.Fatalf("rejected RAW scan claimed success: %+v", run)
+	}
+	entries := responseJSON[runtimehost.DiscoveryPage](t, client, "/api/v1/scans/"+run.ID+"/entries")
+	if len(entries.Items) != len(expected) {
+		t.Fatalf("missing rejected discoveries: %+v", entries)
+	}
+	for _, entry := range entries.Items {
+		if entry.State != "failed" || entry.Error != expected[entry.Path] {
+			t.Fatalf("RAW decoder failure was lost: %+v", entry)
+		}
+	}
+	if after := sourceFingerprint(t, source); !reflect.DeepEqual(before, after) {
+		t.Fatal("unsupported originals changed")
+	}
+	process.Signal(t, os.Interrupt)
+	process.Wait(t)
 }
 func referenceScan(t *testing.T, c *testutil.RuntimeClient, root, key string) runtimehost.ScanDTO {
 	t.Helper()
@@ -114,7 +154,7 @@ func TestRealReferenceScannerMixedTreeAndRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	raw, err := os.ReadFile(testutil.NativeFixture(t, "olympus-ep3.orf"))
+	raw, err := os.ReadFile(testutil.NativeFixture(t, "olympus-em5.orf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +203,7 @@ func TestRealReferenceScannerMixedTreeAndRestart(t *testing.T) {
 		if file.Format == "jpeg" {
 			jpegFile = file
 		}
-		if file.Format == "orf" && !strings.Contains(file.Metadata, "E-P3") {
+		if file.Format == "orf" && (!strings.Contains(file.Metadata, "E-M5") || !strings.Contains(file.Metadata, "libraw-go")) {
 			t.Fatalf("real ORF metadata absent: %+v", file)
 		}
 		response := client.Request(t, "GET", "/api/v1/media/files/"+file.ID+"/thumbnail?revision="+file.SourceRevision, "", 200)
@@ -196,7 +236,7 @@ func TestRealReferenceScannerMixedTreeAndRestart(t *testing.T) {
 			t.Fatalf("%s original download changed bytes", file.Format)
 		}
 	}
-	browse := responseJSON[runtimehost.BrowseResult](t, client, "/api/v1/library/browse?format=orf&q=E-P3&sort=name&direction=asc")
+	browse := responseJSON[runtimehost.BrowseResult](t, client, "/api/v1/library/browse?format=orf&q=E-M5&sort=name&direction=asc")
 	if browse.Total != 1 || len(browse.Items) != 1 || browse.Items[0].FileID != rawFile.ID {
 		t.Fatalf("real camera search/format filter: %+v", browse)
 	}

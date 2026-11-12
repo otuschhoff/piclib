@@ -51,7 +51,7 @@ func TestParse(t *testing.T) {
 		{args: []string{"--inspect=photo.orf", "--smoke-test"}, fail: true},
 		{args: []string{"--prototype-fixtures=fixtures"}, mode: "auto"},
 		{args: []string{"--prototype-fixtures=fixtures", "--server", "--prototype-count=100000"}, mode: "server"},
-		{args: []string{"--prototype-fixtures=fixtures", "--native-dir=/tmp/tools"}, mode: "auto"},
+		{args: []string{"--prototype-fixtures=fixtures", "--native-dir=/tmp/tools"}, fail: true},
 		{args: []string{"--prototype-fixtures=fixtures", "--library=temp", "--grid-smoke-test"}, mode: "auto"},
 		{args: []string{"--prototype-count=20000"}, fail: true},
 		{args: []string{"--prototype-count=100000"}, fail: true},

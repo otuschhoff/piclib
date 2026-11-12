@@ -43,7 +43,7 @@ func (b *bounded) Write(data []byte) (int, error) {
 func (b *bounded) Bytes() []byte  { return b.buffer.Bytes() }
 func (b *bounded) String() string { return b.buffer.String() }
 
-// Run starts exactly one subprocess. No shell, persistent daemon, or shared native decoder state.
+// Run starts exactly one subprocess. No shell, persistent daemon, or shared decoder state.
 func (s *Supervisor) Run(ctx context.Context, executable string, args []string, input *os.File, maxOutput int) ([]byte, error) {
 	if s.Timeout <= 0 || s.Timeout > time.Minute || s.Memory == 0 || maxOutput < 1 || maxOutput > 256<<20 {
 		return nil, fmt.Errorf("invalid worker resource budget")
@@ -65,7 +65,7 @@ func (s *Supervisor) Run(ctx context.Context, executable string, args []string, 
 	output, stderr := &bounded{limit: maxOutput}, &bounded{limit: 16 << 10}
 	cmd.Stdout, cmd.Stderr = output, stderr
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start native tool: %w", err)
+		return nil, fmt.Errorf("start worker: %w", err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -82,7 +82,7 @@ func (s *Supervisor) Run(ctx context.Context, executable string, args []string, 
 				budgetErr = ctx.Err()
 			}
 			if err != nil || budgetErr != nil {
-				return nil, fmt.Errorf("native tool failed: %w; stderr: %s", errors.Join(err, budgetErr), stderr.String())
+				return nil, fmt.Errorf("worker failed: %w; stderr: %s", errors.Join(err, budgetErr), stderr.String())
 			}
 			return output.Bytes(), nil
 		case <-ticker.C:
@@ -97,14 +97,14 @@ func (s *Supervisor) Run(ctx context.Context, executable string, args []string, 
 				select {
 				case exitErr := <-done:
 					if ctx.Err() != nil || exitErr != nil {
-						return nil, fmt.Errorf("native tool exited: %w; stderr: %s", errors.Join(ctx.Err(), exitErr), stderr.String())
+						return nil, fmt.Errorf("worker exited: %w; stderr: %s", errors.Join(ctx.Err(), exitErr), stderr.String())
 					}
 					if output.over.Load() || stderr.over.Load() {
 						return nil, ErrOutput
 					}
 					return output.Bytes(), nil
 				case <-time.After(50 * time.Millisecond):
-					budgetErr = fmt.Errorf("monitor native tool memory: %w", err)
+					budgetErr = fmt.Errorf("monitor worker memory: %w", err)
 				}
 			} else if rss > s.Memory {
 				budgetErr = ErrMemory

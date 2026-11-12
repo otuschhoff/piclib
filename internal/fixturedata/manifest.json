@@ -1,4 +1,12 @@
 {
+  "olympus-em5.orf": {
+    "url": "https://raw.pixls.us/getfile.php/1084/nice/Olympus%20-%20E-M5%20-%2016bit%20(4%3A3).ORF",
+    "sha256": "b2221977cbc6eba0d3b363351072092e5647eaa0d02a5d8432b5d985b29f669f",
+    "license": "CC0-1.0",
+    "origin": "raw.pixls.us repository entry 1084; E-M5; RAL Colour Chart; public-domain dedication verified 2026-11-12",
+    "model": "E-M5",
+    "render": true
+  },
   "olympus-c7070.orf": {
     "url": "https://raw.pixls.us/getfile.php/780/nice/Olympus%20-%20C7070WZ%20-%2012bit%20(4%3A3).ORF",
     "sha256": "9d55506f9d6ee31d2d4c4b6df0dcd1d016d358b3e5eb4ed31edd7227dfefd5f8",

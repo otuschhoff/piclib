@@ -45,6 +45,14 @@ func main() {
 }
 
 func run() (result error) {
+	if len(os.Args) == 3 && os.Args[1] == imaging.RawWorkerArgument {
+		file := os.NewFile(3, "ORF source")
+		if file == nil {
+			return fmt.Errorf("ORF worker requires fd 3")
+		}
+		defer file.Close()
+		return imaging.RunRAWWorker(context.Background(), file, os.Args[2], os.Stdout)
+	}
 	if len(os.Args) == 2 && os.Args[1] == metadata.WorkerArgument {
 		file := os.NewFile(3, "metadata source")
 		if file == nil {
@@ -101,11 +109,7 @@ func run() (result error) {
 	host.SetCatalog(catalogStore)
 	host.SetServerConfig(options.Server)
 	if options.Prototype != "" {
-		nativeDir, err := nativeDirectory(options.NativeDir)
-		if err != nil {
-			return errors.Join(err, catalogStore.Close())
-		}
-		tools, err := imaging.New(nativeDir)
+		tools, err := imaging.New()
 		if err != nil {
 			return errors.Join(err, catalogStore.Close())
 		}
@@ -130,12 +134,7 @@ func run() (result error) {
 		var toolsErr error
 		getTools := func() (*imaging.Tools, error) {
 			toolsOnce.Do(func() {
-				directory, err := nativeDirectory("")
-				if err != nil {
-					toolsErr = err
-					return
-				}
-				tools, toolsErr = imaging.New(directory)
+				tools, toolsErr = imaging.New()
 			})
 			return tools, toolsErr
 		}
@@ -149,18 +148,32 @@ func run() (result error) {
 			tools, err := getTools()
 			if err != nil {
 				slog.Error("image tools unavailable", "error", err)
-				return catalog.Extraction{}, &source.Failure{Code: "native_tools_unavailable"}
+				return catalog.Extraction{}, &source.Failure{Code: "imaging_unavailable"}
 			}
 			info, err := tools.ReadFileInfo(ctx, file)
 			if err != nil {
 				slog.Warn("image inspection failed", "error", err)
+				var rawFailure *imaging.DecodeError
+				if errors.As(err, &rawFailure) {
+					return catalog.Extraction{}, &source.Failure{Code: rawFailure.Code}
+				}
 				return catalog.Extraction{}, &source.Failure{Code: "image_metadata_failed"}
 			}
 			if info.MetadataError != "" {
 				slog.Warn("embedded metadata unavailable", "error", info.MetadataError)
+				if info.Raw != nil {
+					data, err := json.Marshal(struct {
+						Raw           *imaging.RawInfo `json:"raw"`
+						MetadataError string           `json:"metadataError"`
+					}{info.Raw, info.MetadataError})
+					return catalog.Extraction{Format: "orf", Width: info.Width, Height: info.Height, Metadata: data, Warnings: []string{"embedded_metadata_failed: source tags could not be interpreted; RAW capabilities retained; rendering remains strict"}}, err
+				}
 				return catalog.Extraction{Format: strings.ToLower(info.Format), Width: info.Width, Height: info.Height, Metadata: json.RawMessage("null"), Warnings: []string{"embedded_metadata_failed: source tags could not be interpreted; thumbnail rendering remains strict"}}, nil
 			}
-			data, err := json.Marshal(info.Metadata)
+			data, err := json.Marshal(struct {
+				metadata.Result
+				Raw *imaging.RawInfo `json:"raw,omitempty"`
+			}{info.Metadata, info.Raw})
 			return catalog.Extraction{Format: strings.ToLower(info.Format), Width: info.Width, Height: info.Height, Metadata: data, Warnings: info.Metadata.Warnings}, err
 		})
 		render := func(edge int) scanning.Renderer {
@@ -172,7 +185,7 @@ func run() (result error) {
 				defer release()
 				tools, err := getTools()
 				if err != nil {
-					return nil, "", &source.Failure{Code: "native_tools_unavailable"}
+					return nil, "", &source.Failure{Code: "imaging_unavailable"}
 				}
 				preview, err := tools.RenderFile(ctx, file, edge, false)
 				if err != nil {

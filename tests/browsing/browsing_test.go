@@ -38,7 +38,7 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(fixtures, "olympus-ep3.orf"))
+	raw, err := os.ReadFile(testutil.NativeFixture(t, "olympus-em5.orf"))
 	if err != nil {
 		t.Fatal(err)
 	}

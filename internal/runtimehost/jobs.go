@@ -71,6 +71,12 @@ func jobDTO(job catalog.Job) JobDTO {
 	return JobDTO{string(job.ID), string(job.RootID), job.Kind, job.State, strconv.FormatInt(job.Revision, 10), int64(job.Total), int64(job.Completed), int64(job.Failed), int64(job.Cancelled), int64(job.Running)}
 }
 func (l *listener) jobProblem(w http.ResponseWriter, err error) {
+	var rawFailure interface{ DecodeFailure() (string, string) }
+	if errors.As(err, &rawFailure) {
+		code, message := rawFailure.DecodeFailure()
+		problemCode(w, 409, code, message)
+		return
+	}
 	if errors.Is(err, catalog.ErrRootLimit) {
 		problemCode(w, 409, "root_limit", "At most 128 source configurations are supported")
 		return

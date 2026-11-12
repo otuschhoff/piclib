@@ -23,13 +23,13 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 5 && os.Args[1] == "v1" {
+	if len(os.Args) == 3 && os.Args[1] == RawWorkerArgument {
 		file := os.NewFile(3, "source")
 		var magic [4]byte
 		if _, err := io.ReadFull(file, magic[:]); err != nil || string(magic[:]) != "IIRO" {
 			os.Exit(3)
 		}
-		info := NativeInfo{Protocol: 1, LibRaw: "0.22.0", ActiveWidth: 48, ActiveHeight: 32, RawWidth: 48, RawHeight: 32}
+		info := RawInfo{Protocol: 2, Decoder: RawModule, DecoderVersion: RawVersion, ActiveWidth: 48, ActiveHeight: 32, RawWidth: 48, RawHeight: 32}
 		var payload []byte
 		if os.Args[2] != "identify" {
 			info.Kind, info.Width, info.Height = "rgb8", 48, 32
@@ -309,14 +309,6 @@ func TestDescriptorORFUsesExistingWorkers(t *testing.T) {
 	data := encodedRaster(t, "TIFF")
 	copy(data, "IIRO")
 	file := descriptorSource(t, data)
-	directory, err := filepath.Abs(filepath.Dir(file.Name()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(tools.Metadata.Executable, filepath.Join(directory, "piclib-raw-worker")); err != nil {
-		t.Fatal(err)
-	}
-	tools.Directory = directory
 	for range 2 {
 		file.Seek(0, io.SeekEnd)
 		info, err := tools.ReadFileInfo(context.Background(), file)
@@ -335,7 +327,7 @@ func TestDescriptorORFUsesExistingWorkers(t *testing.T) {
 			}
 		}
 	}
-	tools.Metadata = metadata.Reader{}
+	tools.Metadata.Supervisor = nil
 	info, err := tools.ReadFileInfo(context.Background(), file)
 	if err != nil || info.Format != "ORF" || info.Width != 48 || info.Height != 32 ||
 		!strings.Contains(info.MetadataError, "go-exif requires an absolute Piclib executable and supervisor") {

@@ -271,7 +271,7 @@
 {#if viewer}
   <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={()=>{viewer=null}}   onkeydown={event=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,[contenteditable]'))return;if(event.key==='ArrowLeft'){event.preventDefault();moveViewer(-1)}if(event.key==='ArrowRight'){event.preventDefault();moveViewer(1)}}} aria-label="Photo viewer">
     <h2>{viewer.description||viewer.path||'Photo '+viewer.id}</h2>
-    <p>{viewer.format==='orf'?'RAW preview — embedded JPEG when available, otherwise LibRaw sensor decode; not the original RAW pixels.':'Oriented read-only preview'} · {viewer.width} x {viewer.height} · {viewer.status}</p>
+    <p>{viewer.format==='orf'?'RAW preview — embedded JPEG when available,     otherwise supported libraw-go ORF rendering; not the original RAW pixels.':'Oriented read-only preview'} · {viewer.width} x {viewer.height} · {viewer.status}</p>
     <p>Photo {viewer.id} · File {viewer.fileId||'none'} · {viewer.date||'Unknown capture date'} · {viewer.camera}</p>
     <div class="grid-toolbar">
       <button onclick={()=>{viewer=null}}>Close viewer</button><button onclick={()=>moveViewer(-1)}>Previous</button><button onclick={()=>moveViewer(1)}>Next</button>

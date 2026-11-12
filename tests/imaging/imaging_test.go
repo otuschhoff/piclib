@@ -3,7 +3,9 @@
 package imaging_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -11,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"image/jpeg"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,8 +30,8 @@ func TestBundleContents(t *testing.T) {
 	root := os.Getenv("PICLIB_NATIVE_DIR")
 	tools(t)
 	for _, file := range []string{
-		"piclib-raw-worker", "raw_worker.cpp", "raw_worker.o", "libraw_r.a", "LibRaw-source.tar.gz",
-		"LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL", "COPYRIGHT.LibRaw", "NOTICE.txt",
+		"libraw-go-source.zip", "Piclib-source.tar.gz",
+		"LICENSE.libraw-go", "COPYING.libraw-go.GPL", "THIRD_PARTY.libraw-go.md", "NOTICE.txt",
 		"components.json", "LICENSE.go-exif", "LICENSE.x-text", "LICENSE.auth",
 	} {
 		info, err := os.Stat(filepath.Join(root, file))
@@ -39,11 +42,46 @@ func TestBundleContents(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(root, "exiftool")); !os.IsNotExist(err) {
 		t.Fatal("obsolete ExifTool distribution remains in native package")
 	}
+	for _, name := range []string{"piclib-raw-worker", "raw_worker.cpp", "raw_worker.o", "libraw_r.a", "LibRaw-source.tar.gz", "LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL", "COPYRIGHT.LibRaw"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatalf("obsolete native RAW package component remains: %s", name)
+		}
+		source, err := os.Open(filepath.Join(root, "Piclib-source.tar.gz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer source.Close()
+		compressed, err := gzip.NewReader(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer compressed.Close()
+		archive := tar.NewReader(compressed)
+		names := map[string]bool{}
+		for {
+			header, err := archive.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			names[header.Name] = true
+			if !strings.HasPrefix(header.Name, "piclib/") || strings.Contains(header.Name, "node_modules/") || strings.Contains(header.Name, ".native-cache/") || strings.HasSuffix(strings.ToLower(header.Name), ".orf") || strings.HasSuffix(header.Name, "raw_worker.cpp") {
+				t.Fatalf("unintended package source: %s", header.Name)
+			}
+		}
+		for _, name := range []string{"go.mod", "go.sum", "Makefile", "assets.go", "internal/imaging/raw_worker.go", "frontend/dist/index.html", "frontend/src/LibraryBrowser.svelte", "native/NOTICE.txt"} {
+			if !names["piclib/"+name] {
+				t.Fatalf("rebuild archive lacks %s", name)
+			}
+		}
+	}
 }
 
 func tools(t *testing.T) *imaging.Tools {
 	t.Helper()
-	tl, err := imaging.New(os.Getenv("PICLIB_NATIVE_DIR"))
+	tl, err := imaging.New()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +95,7 @@ func tools(t *testing.T) *imaging.Tools {
 func TestRealOlympusEmbeddedAndSensorDecode(t *testing.T) {
 	tl := tools(t)
 	for _, sample := range []struct{ file, model string }{
-		{"olympus-c7070.orf", "C7070WZ"}, {"olympus-ep3.orf", "E-P3"},
+		{"olympus-em5.orf", "E-M5"},
 	} {
 		t.Run(sample.model, func(t *testing.T) {
 			source := testutil.NativeFixture(t, sample.file)
@@ -67,6 +105,9 @@ func TestRealOlympusEmbeddedAndSensorDecode(t *testing.T) {
 			}
 			if info.Model != sample.model || info.Bits < 10 || info.RawWidth < info.ActiveWidth || info.RawHeight < info.ActiveHeight {
 				t.Fatalf("incorrect native identification: %+v", info)
+			}
+			if info.Decoder != imaging.RawModule || info.DecoderVersion != imaging.RawVersion || !info.Capabilities.Raw.Available || !info.Capabilities.Render.Available || !info.Capabilities.Preview.Available {
+				t.Fatalf("missing actual libraw-go capabilities: %+v", info)
 			}
 			for _, force := range []bool{false, true} {
 				preview, err := tl.Render(context.Background(), source, 128, force)
@@ -107,7 +148,7 @@ func TestRealOlympusEmbeddedAndSensorDecode(t *testing.T) {
 					t.Fatal("native decoder returned a blank/placeholder image")
 				}
 				t.Logf("%s: %s %dx%d; active=(%d,%d %dx%d); native=%s", sample.model, p.Method, p.Width, p.Height,
-					p.Raw.ActiveLeft, p.Raw.ActiveTop, p.Raw.ActiveWidth, p.Raw.ActiveHeight, p.Raw.LibRaw)
+					p.Raw.ActiveLeft, p.Raw.ActiveTop, p.Raw.ActiveWidth, p.Raw.ActiveHeight, p.Raw.DecoderVersion)
 			}
 		})
 	}
@@ -115,7 +156,7 @@ func TestRealOlympusEmbeddedAndSensorDecode(t *testing.T) {
 
 func TestRawOrientationAndPreviewFallback(t *testing.T) {
 	tl := tools(t)
-	original := testutil.NativeFixture(t, "olympus-ep3.orf")
+	original := testutil.NativeFixture(t, "olympus-em5.orf")
 	data, err := os.ReadFile(original)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +194,13 @@ func TestRawOrientationAndPreviewFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := preview.Provenance
-		if p.Orientation != 6 || p.Height != 512 || p.Width >= p.Height || p.OrientationBasis != "EXIF IFD0" {
+		if !force {
+			if p.OrientationKnown || p.Raw.Orientation != 0 || p.Orientation != 1 || preview.Metadata.Orientation != 6 || !strings.Contains(p.OrientationBasis, "stored pixels preserved") || !bytes.Equal(upright.JPEG, preview.JPEG) {
+				t.Fatalf("unknown embedded orientation was guessed from sensor EXIF: %+v", p)
+			}
+			continue
+		}
+		if p.Orientation != 6 || !p.OrientationKnown || p.Height != 512 || p.Width >= p.Height || !strings.HasPrefix(p.OrientationBasis, "libraw-go ") {
 			t.Fatalf("orientation not applied exactly once: %+v", p)
 		}
 		a, err := jpeg.Decode(bytes.NewReader(upright.JPEG))
@@ -216,7 +263,7 @@ func TestJPEGMetadataOrientationAndImmutability(t *testing.T) {
 
 func TestCorruptionCancellationAndRecovery(t *testing.T) {
 	tl := tools(t)
-	source := testutil.NativeFixture(t, "olympus-ep3.orf")
+	source := testutil.NativeFixture(t, "olympus-em5.orf")
 	data, err := os.ReadFile(source)
 	if err != nil {
 		t.Fatal(err)
@@ -251,8 +298,8 @@ func TestCorruptionCancellationAndRecovery(t *testing.T) {
 	defer timer.Stop()
 	defer stop()
 	start := time.Now()
-	_, err = tl.Supervisor.Run(active, filepath.Join(tl.Directory, "piclib-raw-worker"),
-		[]string{"v1", "decode", "64000000", "256"}, input, 192<<20)
+	_, err = tl.Supervisor.Run(active, tl.Metadata.Executable,
+		[]string{imaging.RawWorkerArgument, "decode"}, input, 192<<20)
 	if !errors.Is(err, context.Canceled) || time.Since(start) > time.Second {
 		t.Fatalf("active sensor cancellation not acknowledged within one second: %v", err)
 	}
@@ -266,8 +313,26 @@ func TestPackagedCLIInspection(t *testing.T) {
 	if !filepath.IsAbs(binary) {
 		t.Fatal("PICLIB_TEST_BINARY required for same-host imaging CLI check")
 	}
+	buildInfo, err := exec.Command("go", "version", "-m", binary).CombinedOutput()
+	if err != nil || !bytes.Contains(buildInfo, []byte(imaging.RawModule+"\t"+imaging.RawVersion)) {
+		t.Fatalf("binary lacks pinned Go RAW backend: %v\n%s", err, buildInfo)
+	}
+	input, err := os.Open(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary = filepath.Join(t.TempDir(), "standalone-piclib")
+	output, err := os.OpenFile(binary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	if err != nil {
+		input.Close()
+		t.Fatal(err)
+	}
+	_, copyErr := io.Copy(output, input)
+	if err := errors.Join(copyErr, input.Close(), output.Close()); err != nil {
+		t.Fatal(err)
+	}
 
-	source := testutil.NativeFixture(t, "olympus-ep3.orf")
+	source := testutil.NativeFixture(t, "olympus-em5.orf")
 	state := filepath.Join(t.TempDir(), "must-not-create-library")
 	for _, force := range []bool{false, true} {
 		output := filepath.Join(t.TempDir(), "preview.jpg")
@@ -297,9 +362,39 @@ func TestPackagedCLIInspection(t *testing.T) {
 	if _, err := os.Stat(state); !os.IsNotExist(err) {
 		t.Fatal("standalone inspection initialized application state")
 	}
-	command := exec.Command(binary, "--inspect="+source, "--native-dir="+os.Getenv("PICLIB_NATIVE_DIR"), "--preview-out="+source)
+	command := exec.Command(binary, "--inspect="+source, "--preview-out="+source)
 	if err := command.Run(); err == nil {
 		t.Fatal("CLI overwrote an original")
+	}
+	command = exec.Command(binary, imaging.RawWorkerArgument, "decode")
+	if err := command.Run(); err == nil {
+		t.Fatal("internal ORF worker succeeded without a source descriptor")
+	}
+	command = exec.Command(binary, "--inspect="+source, "--native-dir=/retired/backend")
+	if err := command.Run(); err == nil {
+		t.Fatal("retired --native-dir flag silently accepted")
+	}
+}
+
+func TestLegacyORFFixturesAreExplicitlyRejected(t *testing.T) {
+	tl := tools(t)
+	for _, sample := range []struct{ name, code string }{
+		{"olympus-c7070.orf", "raw_unsupported"}, {"olympus-ep3.orf", "raw_corrupt"},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			source := testutil.NativeFixture(t, sample.name)
+			_, err := tl.Identify(context.Background(), source)
+			var failure *imaging.DecodeError
+			if !errors.As(err, &failure) || failure.Code != sample.code || failure.Message == "" {
+				t.Fatalf("unreported libraw-go identification limit: %v", err)
+			}
+			for _, force := range []bool{false, true} {
+				preview, err := tl.Render(context.Background(), source, 128, force)
+				if !errors.As(err, &failure) || failure.Code != sample.code || len(preview.JPEG) != 0 {
+					t.Fatalf("unsupported ORF silently fell back to another decoder: %v", err)
+				}
+			}
+		})
 	}
 }
 

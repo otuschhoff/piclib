@@ -1,8 +1,8 @@
 package main
 
 import (
-	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"piclib/internal/fixturedata"
+	"piclib/internal/imaging"
 )
 
 func main() {
@@ -22,119 +23,102 @@ func main() {
 }
 
 func run() error {
-	target := flag.String("target", runtime.GOOS+"/"+runtime.GOARCH, "native worker OS/architecture")
-	fixtures := flag.Bool("fixtures", false, "restore licensed, checksum-pinned native test fixtures only")
+	target := flag.String("target", runtime.GOOS+"/"+runtime.GOARCH, "package OS/architecture")
+	fixtures := flag.Bool("fixtures", false, "restore licensed, checksum-pinned test fixtures only")
+	sources := flag.Bool("source", false, "include current application source and prebuilt frontend for relinking")
 	flag.Parse()
 	root, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	cache := filepath.Join(root, ".native-cache")
 	if *fixtures {
-		return restoreFixtures(root, cache)
+		return restoreFixtures(root, filepath.Join(root, ".native-cache"))
 	}
 	if *target != "darwin/arm64" {
-		return fmt.Errorf("native imaging build currently targets darwin/arm64 only (Intel and Linux deferred)")
+		return fmt.Errorf("packaging currently targets darwin/arm64 only (Intel and Linux deferred)")
 	}
-	data, err := os.ReadFile("native/dependencies.json")
+	data, err := os.ReadFile(filepath.Join(root, "native/dependencies.json"))
 	if err != nil {
 		return err
 	}
-	var deps map[string]dependency
-	if err := json.Unmarshal(data, &deps); err != nil {
+	var components map[string]struct{ Module, Version, Sum, GoModSum, License string }
+	if err := json.Unmarshal(data, &components); err != nil {
 		return err
 	}
-	source, err := os.ReadFile("native/raw_worker.cpp")
+	dep, ok := components["libraw-go"]
+	if !ok || len(components) != 1 || dep.Module != imaging.RawModule || dep.Version != imaging.RawVersion || dep.License != "LGPL-2.1-only" {
+		return fmt.Errorf("RAW package manifest differs from the pinned adapter")
+	}
+	cmd := exec.Command("go", "list", "-m", "-json", imaging.RawModule)
+	cmd.Dir = root
+	listed, err := cmd.Output()
 	if err != nil {
+		return fmt.Errorf("resolve RAW module: %w", err)
+	}
+	var selected struct {
+		Version string
+		Replace *json.RawMessage
+	}
+	if err := json.Unmarshal(listed, &selected); err != nil {
 		return err
 	}
-	keyInput := append(data, source...)
-	for _, path := range []string{"internal/nativebuild/main.go", "internal/nativebuild/download.go", "native/NOTICE.txt", "native/LICENSE.go-exif", "native/LICENSE.x-text", "native/LICENSE.auth"} {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		keyInput = append(keyInput, content...)
+	if selected.Version != dep.Version || selected.Replace != nil {
+		return fmt.Errorf("RAW packaging requires the pinned, unreplaced module")
 	}
-	key := fmt.Sprintf("%x", sha256.Sum256(keyInput))
+	cmd = exec.Command("go", "mod", "download", "-json", dep.Module+"@"+dep.Version)
+	cmd.Dir = root
+	downloaded, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("restore RAW module: %w", err)
+	}
+	var module struct{ Dir, Zip, Sum, GoModSum string }
+	if err := json.Unmarshal(downloaded, &module); err != nil {
+		return err
+	}
+	if module.Sum != dep.Sum || module.GoModSum != dep.GoModSum || module.Dir == "" || module.Zip == "" {
+		return fmt.Errorf("RAW module checksum mismatch")
+	}
+	verify := exec.Command("go", "mod", "verify")
+	verify.Dir = root
+	if output, err := verify.CombinedOutput(); err != nil {
+		return fmt.Errorf("verify module sources: %w: %s", err, output)
+	}
 	bundle := filepath.Join(root, "bin", "native", strings.ReplaceAll(*target, "/", "-"))
-	if err := os.RemoveAll(filepath.Join(bundle, "exiftool")); err != nil {
-		return fmt.Errorf("remove obsolete generated ExifTool bundle: %w", err)
+	if err := os.MkdirAll(bundle, 0755); err != nil {
+		return err
 	}
-	if stamp, err := os.ReadFile(filepath.Join(bundle, "build-stamp")); err == nil && string(stamp) == key {
-		complete := true
-		for _, path := range []string{"piclib-raw-worker", "LICENSE.go-exif", "LICENSE.x-text", "LICENSE.auth", "raw_worker.cpp", "raw_worker.o", "libraw_r.a",
-			"LibRaw-source.tar.gz", "LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL",
-			"COPYRIGHT.LibRaw", "NOTICE.txt", "components.json"} {
-			if info, err := os.Stat(filepath.Join(bundle, path)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-				complete = false
-				break
-			}
-		}
-		if complete {
-			return nil
-		}
-	}
-	for _, name := range []string{"libraw"} {
-		dep := deps[name]
-		archive := filepath.Join(cache, name+"-"+dep.Version+".tar.gz")
-		if err := download(dep.URL, dep.SHA256, archive); err != nil {
+	for _, name := range []string{"piclib-raw-worker", "raw_worker.cpp", "raw_worker.o", "libraw_r.a", "LibRaw-source.tar.gz", "LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL", "COPYRIGHT.LibRaw", "build-stamp"} {
+		if err := os.Remove(filepath.Join(bundle, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	work := filepath.Join(cache, "build-"+strings.ReplaceAll(*target, "/", "-")+"-"+key[:12])
-	libraw := filepath.Join(work, "libraw")
-	if err := extract(filepath.Join(cache, "libraw-"+deps["libraw"].Version+".tar.gz"), libraw); err != nil {
+	if err := os.RemoveAll(filepath.Join(bundle, "exiftool")); err != nil {
 		return err
 	}
-	const arch = "arm64"
-	const flags = "-O2 -arch arm64 -mmacosx-version-min=15.0"
-	env := append(os.Environ(), "CC=clang", "CXX=clang++", "CFLAGS="+flags, "CXXFLAGS="+flags, "LDFLAGS="+flags)
-	if err := command(libraw, env, "./configure", "--disable-shared", "--enable-static", "--disable-openmp", "--disable-lcms", "--disable-jpeg", "--disable-zlib", "--disable-examples", "--host=arm-apple-darwin"); err != nil {
-		return err
-	}
-	if err := command(libraw, env, "make", "-j2", "lib/libraw_r.la"); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(bundle, 0o755); err != nil {
-		return err
-	}
-	if err := command(root, nil, "clang++", "-std=c++11", "-O2", "-arch", arch, "-mmacosx-version-min=15.0", "-I"+libraw, "-c", "native/raw_worker.cpp", "-o", filepath.Join(bundle, "raw_worker.o")); err != nil {
-		return err
-	}
-	library := filepath.Join(libraw, "lib/.libs/libraw_r.a")
-	if err := command(root, nil, "clang++", "-arch", arch, "-mmacosx-version-min=15.0", filepath.Join(bundle, "raw_worker.o"), library, "-o", filepath.Join(bundle, "piclib-raw-worker")); err != nil {
-		return err
-	}
-	copies := map[string]string{
-		"native/raw_worker.cpp": "raw_worker.cpp", "native/NOTICE.txt": "NOTICE.txt",
-		"native/LICENSE.go-exif":              "LICENSE.go-exif",
-		"native/LICENSE.x-text":               "LICENSE.x-text",
-		"native/LICENSE.auth":                 "LICENSE.auth",
-		"native/dependencies.json":            "components.json",
-		filepath.Join(libraw, "LICENSE.LGPL"): "LICENSE.LibRaw.LGPL",
-		filepath.Join(libraw, "LICENSE.CDDL"): "LICENSE.LibRaw.CDDL",
-		filepath.Join(libraw, "COPYRIGHT"):    "COPYRIGHT.LibRaw",
-		library:                               "libraw_r.a",
-		filepath.Join(cache, "libraw-"+deps["libraw"].Version+".tar.gz"): "LibRaw-source.tar.gz",
-	}
-	for from, to := range copies {
-		data, err := os.ReadFile(from)
+	for from, to := range map[string]string{
+		filepath.Join(root, "native/NOTICE.txt"):        "NOTICE.txt",
+		filepath.Join(root, "native/LICENSE.go-exif"):   "LICENSE.go-exif",
+		filepath.Join(root, "native/LICENSE.x-text"):    "LICENSE.x-text",
+		filepath.Join(root, "native/LICENSE.auth"):      "LICENSE.auth",
+		filepath.Join(root, "native/dependencies.json"): "components.json",
+		filepath.Join(module.Dir, "LICENSE"):            "LICENSE.libraw-go",
+		filepath.Join(module.Dir, "COPYING.GPL"):        "COPYING.libraw-go.GPL",
+		filepath.Join(module.Dir, "THIRD_PARTY.md"):     "THIRD_PARTY.libraw-go.md",
+		module.Zip: "libraw-go-source.zip",
+	} {
+		content, err := os.ReadFile(from)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(bundle, to), data, 0o644); err != nil {
+		if len(content) == 0 {
+			return fmt.Errorf("empty package component %s", from)
+		}
+		if err := os.WriteFile(filepath.Join(bundle, to), content, 0644); err != nil {
 			return err
 		}
 	}
-	return os.WriteFile(filepath.Join(bundle, "build-stamp"), []byte(key), 0o644)
-}
-
-func command(directory string, env []string, name string, args ...string) error {
-	cmd := exec.Command(name, args...)
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = directory, env, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s failed: %w", name, err)
+	if *sources {
+		return sourceArchive(root, filepath.Join(bundle, "Piclib-source.tar.gz"))
 	}
 	return nil
 }

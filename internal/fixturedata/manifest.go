@@ -10,7 +10,10 @@ import (
 //go:embed manifest.json
 var data []byte
 
-type Entry struct{ URL, SHA256, License, Origin, Model string }
+type Entry struct {
+	URL, SHA256, License, Origin, Model string
+	Render                              bool
+}
 
 func Manifest() (map[string]Entry, error) {
 	var entries map[string]Entry

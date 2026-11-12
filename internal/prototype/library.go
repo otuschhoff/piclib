@@ -76,8 +76,10 @@ func Load(ctx context.Context, root string, count int, render func(context.Conte
 		return nil, err
 	}
 	names := make([]string, 0, len(manifest))
-	for name := range manifest {
-		names = append(names, name)
+	for name, fixture := range manifest {
+		if fixture.Render {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	var assets []Asset
