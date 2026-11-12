@@ -159,16 +159,23 @@ func (s *Store) DeletePhoto(ctx context.Context, id ID, expected int64) error {
 }
 
 func (s *Store) AddVersion(ctx context.Context, photo ID, expected int64, number int, title string) (Version, error) {
-	if expected <= 0 || number <= 0 || !text(title, 65536) {
+	if expected <= 0 || number <= 0 || number > math.MaxInt32 || !text(title, 65536) {
 		return Version{}, fmt.Errorf("invalid version input")
 	}
 	var version Version
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var next int
+		if err := tx.QueryRowContext(ctx, "SELECT next_version_number FROM photos WHERE id=?", photo).Scan(&next); err != nil {
+			return err
+		}
+		if number < next {
+			return fmt.Errorf("%w: version numbers are never reused; next is v%d", ErrInvariant, next)
+		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", photo, expected)); err != nil {
 			return err
 		}
 		var err error
-		version.ID, err = allocate(ctx, tx, "photo_versions", "INSERT INTO photo_versions(photo_id,number,title) VALUES(?,?,?)", photo, number, title)
+		version.ID, err = allocate(ctx, tx, "photo_versions", "INSERT INTO photo_versions(photo_id,number,title,position) VALUES(?,?,?,?)", photo, number, title, number)
 		if err != nil {
 			return err
 		}

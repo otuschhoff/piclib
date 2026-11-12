@@ -5,9 +5,11 @@ go 1.27.3
 require (
 	github.com/alexedwards/argon2id v1.0.0
 	github.com/dsoprea/go-exif/v3 v3.0.1
+	github.com/google/uuid v1.6.0
 	github.com/gorilla/sessions v1.4.0
 	github.com/otuschhoff/libraw-go v0.2.0
 	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/yuin/goldmark v1.7.17
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.60.0
 	golang.org/x/sys v0.50.0
@@ -25,7 +27,6 @@ require (
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/golang/geo v0.0.0-20210211234256-740aa86cb551 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect

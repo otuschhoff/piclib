@@ -60,6 +60,10 @@ equivalent to full IPTC/XMP or vendor MakerNote coverage.
 golang.org/x/text v0.44.0 is compiled into the host for Unicode NFC and full
 case-folding policies. Its BSD-3-Clause license is in LICENSE.x-text.
 
+github.com/yuin/goldmark v1.7.17 renders catalog Markdown comments under its
+MIT license (LICENSE.goldmark). Raw HTML is disabled; Piclib's renderer blocks
+image loading and restricts link destinations. Rendering never fetches URLs.
+
 Owner authentication compiles github.com/alexedwards/argon2id v1.0.0 (MIT),
 github.com/gorilla/sessions v1.4.0 and gorilla/securecookie v1.1.2 (BSD-3-Clause),
 and golang.org/x/crypto v0.57.0 (BSD-3-Clause). Canonical origin validation uses

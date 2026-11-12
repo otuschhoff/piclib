@@ -15,6 +15,7 @@ import (
 type BrowseQuery struct {
 	Search, Sort, Direction, Format, Status string
 	Root                                    ID
+	Album                                   ID
 	Offset, Limit                           int
 	Revision                                int64
 }
@@ -23,7 +24,7 @@ func (q BrowseQuery) Validate() error {
 	if !utf8.ValidString(q.Search) || len(q.Search) > 256 || strings.ContainsRune(q.Search, 0) || q.Offset < 0 || q.Offset > 1_000_000 || q.Limit < 1 || q.Limit > 200 || q.Revision < 0 {
 		return fmt.Errorf("invalid browse query bounds")
 	}
-	if q.Sort != "added" && q.Sort != "name" && q.Sort != "date" {
+	if q.Sort != "added" && q.Sort != "name" && q.Sort != "date" && q.Sort != "album" {
 		return fmt.Errorf("invalid browse sort")
 	}
 	if q.Direction != "asc" && q.Direction != "desc" {
@@ -39,6 +40,14 @@ func (q BrowseQuery) Validate() error {
 		if _, err := q.Root.Int64(); err != nil {
 			return err
 		}
+	}
+	if q.Album != "" {
+		if _, err := q.Album.Int64(); err != nil {
+			return err
+		}
+	}
+	if q.Sort == "album" && q.Album == "" {
+		return fmt.Errorf("album order requires an album")
 	}
 	return nil
 }
@@ -105,13 +114,9 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		where := " WHERE 1=1"
 		args := []any{}
 		if q.Search != "" {
-			needle := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q.Search) + "%"
-			var photo any
-			if id, err := ParseID(q.Search); err == nil {
-				photo = id
-			}
-			where += ` AND (description LIKE ? ESCAPE '\' OR path LIKE ? ESCAPE '\' OR camera LIKE ? ESCAPE '\' OR capture_date LIKE ? ESCAPE '\' OR id=?)`
-			args = append(args, needle, needle, needle, needle, photo)
+			extra, values := searchWhere(q.Search)
+			where += extra
+			args = append(args, values...)
 		}
 		if q.Format != "" {
 			where += " AND format=?"
@@ -125,10 +130,37 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 			where += " AND root_id=?"
 			args = append(args, q.Root)
 		}
+		if q.Album != "" {
+			album, err := scanAlbum(tx.QueryRowContext(ctx, "SELECT "+albumColumns+" FROM albums WHERE id=? AND deleted=0", q.Album))
+			if err != nil {
+				return err
+			}
+			switch album.Kind {
+			case "manual":
+				where += " AND id IN (SELECT photo_id FROM album_photos WHERE album_id=?)"
+				args = append(args, q.Album)
+			case "smart":
+				if q.Sort == "album" {
+					return fmt.Errorf("%w: custom order requires a manual album", ErrInvariant)
+				}
+				extra, values := smartWhere(album.Rule)
+				where += extra
+				args = append(args, values...)
+			default:
+				return fmt.Errorf("%w: choose an album, not a folder", ErrInvariant)
+			}
+		}
 		if err := tx.QueryRowContext(ctx, browseProjection+"SELECT count(*) FROM browsing"+where, args...).Scan(&page.Total); err != nil {
 			return err
 		}
 		order := "id"
+		if q.Sort == "album" {
+			number, err := q.Album.Int64()
+			if err != nil {
+				return fmt.Errorf("album order requires an album: %w", err)
+			}
+			order = fmt.Sprintf("(SELECT position FROM album_photos WHERE album_id=%d AND photo_id=browsing.id)", number)
+		}
 		if q.Sort == "name" {
 			order = "path COLLATE NOCASE"
 		}

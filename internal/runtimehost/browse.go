@@ -45,7 +45,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, values := range query {
 		switch key {
-		case "q", "sort", "direction", "format", "status", "root", "at", "limit", "revision":
+		case "q", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision":
 		default:
 			problem(w, 400, "Unsupported browse query")
 			return
@@ -90,13 +90,20 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if query.Get("album") != "" {
+		q.Album, err = catalog.ParseID(query.Get("album"))
+		if err != nil {
+			problem(w, 400, "Invalid album")
+			return
+		}
+	}
 	if err := q.Validate(); err != nil {
 		problem(w, 400, err.Error())
 		return
 	}
 	page, err := l.host.store.Browse(r.Context(), q)
 	if err != nil {
-		l.catalogProblem(w, err)
+		l.organizationProblem(w, err)
 		return
 	}
 	result := BrowseResult{Items: make([]BrowseItem, 0, len(page.Items)), Total: int64(page.Total), Offset: int64(page.Offset), Revision: strconv.FormatInt(page.Revision, 10)}

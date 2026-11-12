@@ -32,7 +32,7 @@ func TestBundleContents(t *testing.T) {
 	for _, file := range []string{
 		"libraw-go-source.zip", "Piclib-source.tar.gz",
 		"LICENSE.libraw-go", "COPYING.libraw-go.GPL", "THIRD_PARTY.libraw-go.md", "NOTICE.txt",
-		"components.json", "LICENSE.go-exif", "LICENSE.x-text", "LICENSE.auth",
+		"components.json", "LICENSE.go-exif", "LICENSE.x-text", "LICENSE.auth", "LICENSE.goldmark",
 	} {
 		info, err := os.Stat(filepath.Join(root, file))
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
@@ -72,7 +72,7 @@ func TestBundleContents(t *testing.T) {
 			t.Fatalf("unintended package source: %s", header.Name)
 		}
 	}
-	for _, name := range []string{"go.mod", "go.sum", "Makefile", "assets.go", "internal/imaging/raw.go", "frontend/dist/index.html", "frontend/src/LibraryBrowser.svelte", "native/NOTICE.txt"} {
+	for _, name := range []string{"go.mod", "go.sum", "Makefile", "assets.go", "internal/imaging/raw.go", "frontend/dist/index.html", "frontend/src/LibraryBrowser.svelte", "frontend/src/Comments.svelte", "internal/annotations/markdown.go", "internal/catalog/migrations/008_organization.sql", "native/LICENSE.goldmark", "native/NOTICE.txt"} {
 		if !names["piclib/"+name] {
 			t.Fatalf("rebuild archive lacks %s", name)
 		}

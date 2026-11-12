@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"piclib/internal/bootstrap"
+	"piclib/internal/catalog"
 )
 
 func reply(w http.ResponseWriter, status int, value any) {
@@ -44,6 +45,15 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 		return false
 	}
 	limit := int64(4096)
+	if strings.HasPrefix(r.URL.Path, "/api/v1/annotations/") {
+		limit = 512 << 10
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/editions/") {
+		limit = 1 << 20
+	}
+	if r.URL.Path == "/api/v1/albums" {
+		limit = 64 << 10
+	}
 	if r.URL.Path == "/api/v1/account/password" {
 		limit = 8192
 	}
@@ -143,9 +153,44 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "Resource route is unavailable")
 		return
 	}
+	if r.Method == "GET" && l.host.store != nil && strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") {
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/library/photos/"), "/")
+		if id, err := catalog.ParseID(parts[0]); err == nil {
+			canonical, err := l.host.store.ResolvePhotoID(r.Context(), id)
+			if err != nil {
+				l.catalogProblem(w, err)
+				return
+			}
+			if canonical != id {
+				location := "/api/v1/library/photos/" + string(canonical)
+				if len(parts) > 1 {
+					location += "/" + strings.Join(parts[1:], "/")
+				}
+				if r.URL.RawQuery != "" {
+					location += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, location, http.StatusTemporaryRedirect)
+				return
+			}
+		}
+	}
 	if r.Method == "GET" && r.URL.Path == "/api/v1/library/browse" {
 		l.browseRequest(w, r)
 		return
+	}
+	if r.Method == "GET" {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/annotations/") {
+			l.annotationsRequest(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/editions/") {
+			l.editionsRequest(w, r)
+			return
+		}
+		if r.URL.Path == "/api/v1/albums" || strings.HasPrefix(r.URL.Path, "/api/v1/albums/") {
+			l.albumsRequest(w, r)
+			return
+		}
 	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/metadata") {
 		l.metadataRequest(w, r)
@@ -206,6 +251,18 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/annotations/") {
+		l.annotationsRequest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/editions/") {
+		l.editionsRequest(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/albums" || strings.HasPrefix(r.URL.Path, "/api/v1/albums/") {
+		l.albumsRequest(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/desktop/import-intent/choose" {

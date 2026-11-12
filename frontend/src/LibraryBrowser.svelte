@@ -7,11 +7,16 @@
   import PairPanel from './PairPanel.svelte';
   import MetadataEditor from './MetadataEditor.svelte';
   import OrganizationPreview from './OrganizationPreview.svelte';
+  import Comments from './Comments.svelte';
+  import Versions from './Versions.svelte';
+  import GroupVersions from './GroupVersions.svelte';
+  import Albums from './Albums.svelte';
   import { checkProductionLibrary } from './libraryCheck';
 
   let {client,revision,desktop,onfailure}:{client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void}=$props();
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
   let view=$state('Grid'),size=$state(160),fit=$state(true);
+  let album=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
   let width=$state(1000),height=$state(550),top=$state(0),total=$state(0);
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
   let selected=$state(new Map<string,BrowseItem>()),focus=$state(-1);
@@ -52,6 +57,7 @@
   function parameters(offset:number):URLSearchParams{
     const p=new URLSearchParams({q:search,sort,direction,format,status,root,at:String(offset),limit:'200'});
     if(catalogRevision)p.set('revision',catalogRevision);
+    if(album)p.set('album',album);
     return p;
   }
   function updatePages():void{
@@ -95,6 +101,7 @@
   }
   function changeFilters():void{reset(true)}
   async function changeView(next:string):Promise<void>{
+    if(next!==view&&!leaveDraft())return;
     positions.set(view,top);view=next;
     if(next==='Timeline'){sort='date';direction='desc';reset(true)}
     await tick();top=positions.get(next)??0;viewport.scrollTop=top;updatePages();
@@ -110,6 +117,7 @@
   }
   function select(index:number,event:{shiftKey:boolean;metaKey:boolean;ctrlKey:boolean}):void{
     const photo=at(index);if(!photo)return;
+    if(view==='Details'&&!leaveDraft())return;
     const next=event.metaKey||event.ctrlKey||event.shiftKey?new Map(selected):new Map<string,BrowseItem>();
     if(event.shiftKey&&anchor>=0){
       if(Math.abs(index-anchor)>199){message='Range selection is limited to 200 loaded records; select a smaller range.';return}
@@ -121,7 +129,16 @@
     if(next.size>1000){message='Selection is limited to 1,000 records.';return}
     selected=next;focus=index;if(!event.shiftKey)anchor=index;
   }
-  function open(photo:BrowseItem):void{viewer=photo;previewError='';zoom=1}
+  function leaveDraft():boolean{if(commentDirty&&!confirm('Discard the unsaved comment draft before leaving this picture?'))return false;commentDirty=false;return true}
+  function closeViewer(){if(leaveDraft())viewer=null}
+  function open(photo:BrowseItem):void{if(viewer?.id!==photo.id&&!leaveDraft())return;viewer=photo;previewError='';zoom=1}
+  function selectAlbum(id:string,manual:boolean){if(!leaveDraft())return;album=id;manualAlbum=manual;sort=manual?'album':'added';reset(true)}
+  function grouped(id:string){const retained=selected.get(id);selected=retained?new Map([[id,retained]]):new Map();reset(false)}
+  function dragPicture(event:DragEvent,photo:BrowseItem){
+    const ids=selected.has(photo.id)?[...selected.keys()]:[photo.id];
+    event.dataTransfer?.setData('application/x-piclib-photo-ids',JSON.stringify(ids));
+    if(event.dataTransfer)event.dataTransfer.effectAllowed='copy';
+  }
   function settings():void{
     const node=document.querySelector<HTMLDetailsElement>('[data-library-settings]');
     if(node){node.open=true;node.scrollIntoView()}
@@ -195,7 +212,7 @@
     void loadIntent();reset(true);
     if(desktop&&client.session.smoke)void checkProductionLibrary(client).catch(cause=>{
       fail(cause);
-      void client.command('desktop/library-check-failure',{error:String(cause).slice(0,2000)}).catch(fail);
+      void client.command('desktop/library-check-failure',{error:String(cause).slice(0,600)}).catch(fail);
     });
     const timer=setInterval(()=>{if(dirty&&!refreshingRoots){dirty=false;void refreshRoots()}},1500);
     return()=>{mounted=false;observer.disconnect();clearInterval(timer);clearTimeout(debounce);for(const c of active.values())c.abort();pool.dispose()};
@@ -209,13 +226,14 @@
   <span>Reference-only library</span>
 </header>
 <nav aria-label="Library views">
-  {#each ['Grid','Timeline','List','Details','Folders','Map','People','Compare'] as destination}
-    <button disabled={['Map','People','Compare'].includes(destination)} aria-pressed={view===destination} onclick={()=>void changeView(destination)} title={['Map','People','Compare'].includes(destination)?'Planned for a later phase':destination}>{destination}</button>
+  {#each ['Grid','Timeline','List','Details','Albums','Folders','Map','People','Compare'] as destination}
+    <button disabled={['Map','People'].includes(destination)} aria-pressed={view===destination} onclick={()=>void changeView(destination)} title={['Map','People'].includes(destination)?'Planned for a later phase':destination}>{destination}</button>
   {/each}
 </nav>
 <div class="production-library">
   <aside aria-label="Library filters">
     <h2>Library</h2><p>{total.toLocaleString()} matching photos</p>
+    <Albums {client} selected={[...selected.keys()]} active={album} onselect={selectAlbum} {onfailure}/>
     <button onclick={settings}>Manage sources and scans</button>
     <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.availability})</option>{/each}</select></label>
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
@@ -225,15 +243,16 @@
   </aside>
   <div class="photo-workspace">
     <div class="grid-toolbar">
-      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Added / stable ID</option><option value="name">Filename</option><option value="date">Capture date (source local)</option></select></label>
+      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Added / stable ID</option><option value="name">Filename</option><option value="date">Capture date (source local)</option>{#if manualAlbum}<option value="album">Custom album order</option>{/if}</select></label>
       <label>Direction<select bind:value={direction} onchange={changeFilters}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
       <label>Thumbnail size<input type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
       <label><input type="checkbox" bind:checked={fit}/> Fit instead of fill</label>
       <button onclick={()=>reset(false)}>Refresh</button>
       <button disabled={!selected.size} onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
-      <button onclick={()=>{selected=new Map();anchor=-1}}>Clear {selected.size} selected</button>
+      <button onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
     </div>
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
+    {#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}
     <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection survives view/filter changes. Timeline dates retain source-local precision.</p>
     {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
     {#if awaiting}<p role="status">Loading authoritative library window…</p>{/if}
@@ -248,7 +267,7 @@
               <div class="photo-cell" role="gridcell" aria-selected={photo?selected.has(photo.id):false}>
                 {#if photo}
                   {@const thumbnail=image(photo)}
-                  <button class="photo-button" class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
+                  <button class="photo-button" draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
                     <span class="thumbnail" style:height={`${view==='List'||view==='Details'?80:size}px`}>
                       {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
                     </span>
@@ -262,19 +281,19 @@
         {/each}
       </div>
     </div>
-    {#if view==='Details'&&selected.size}
+    {#if (view==='Details'||view==='Compare')&&selected.size&&!viewer}
       {@const photo=selected.values().next().value}
-      {#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}
+      {#if photo}{#key photo.id}<Versions {client} photo={photo.id} {onfailure} onchanged={()=>reset(false)}/>{#if view==='Details'}<Comments {client} photo={photo.id} {onfailure} ondirty={value=>commentDirty=value}/><MetadataEditor {client} photo={photo.id} {onfailure}/>{/if}{/key}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}
     {/if}
   </div>
 </div>
 {#if viewer}
-  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={()=>{viewer=null}}   onkeydown={event=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,[contenteditable]'))return;if(event.key==='ArrowLeft'){event.preventDefault();moveViewer(-1)}if(event.key==='ArrowRight'){event.preventDefault();moveViewer(1)}}} aria-label="Photo viewer">
+  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={event=>{if(!leaveDraft())event.preventDefault();else viewer=null}} onkeydown={event=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,[contenteditable]'))return;if(event.key==='ArrowLeft'){event.preventDefault();moveViewer(-1)}if(event.key==='ArrowRight'){event.preventDefault();moveViewer(1)}}} aria-label="Photo viewer">
     <h2>{viewer.description||viewer.path||'Photo '+viewer.id}</h2>
     <p>{viewer.format==='orf'?'RAW preview — embedded JPEG when available,     otherwise supported libraw-go ORF rendering; not the original RAW pixels.':'Oriented read-only preview'} · {viewer.width} x {viewer.height} · {viewer.status}</p>
     <p>Photo {viewer.id} · File {viewer.fileId||'none'} · {viewer.date||'Unknown capture date'} · {viewer.camera}</p>
     <div class="grid-toolbar">
-      <button onclick={()=>{viewer=null}}>Close viewer</button><button onclick={()=>moveViewer(-1)}>Previous</button><button onclick={()=>moveViewer(1)}>Next</button>
+      <button onclick={closeViewer}>Close viewer</button><button onclick={()=>moveViewer(-1)}>Previous</button><button onclick={()=>moveViewer(1)}>Next</button>
       <button onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}>Zoom out</button><button onclick={()=>{zoom=Math.min(8,zoom*1.5)}}>Zoom in</button><button onclick={()=>{zoom=1}}>Fit preview</button>
       {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer">Download unchanged original</a>{/if}
     </div>
@@ -287,7 +306,7 @@
     {/if}
     <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{photo.path||photo.id}</button>{/each}</div>
     <SourceDetails {client} photo={viewer.id} {revision} onfailure={onfailure}/>
-    {#key viewer.id}<MetadataEditor {client} photo={viewer.id} {onfailure}/>{/key}
+    {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/><Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)}/><MetadataEditor {client} photo={viewer.id} {onfailure}/>{/key}
     <PairPanel {client} photo={viewer.id} {revision} candidates={[...selected.values(),viewer]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
   </dialog>
 {/if}

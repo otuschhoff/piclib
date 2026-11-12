@@ -51,10 +51,59 @@ Phase 10 adds catalog-only description/date/tag/rating/location editing with
 provenance and revision-conflict drafts, plus read-only UTC organization/naming
 previews with source/sidecar/destination checks and signed stale-plan rechecks.
 
+Phase 11 adds photo/version-scoped plain-text and safe Markdown comments with
+recoverable deletion, revision history, literal-source JSON export and FTS search;
+explicit version grouping/previews, stable aliases, title/preference/order,
+side-by-side comparison, restorative detach and conditional undo; and manual/
+smart albums, nested folders, custom order and internal-ID membership drops.
+These are shared catalog operations in both desktop and authenticated server mode.
+
 There is **no import execution, filesystem photo mutation, embedded metadata writing,
-comments/version organization, or face recognition yet**. The explicitly labeled runtime-only counter is a small
+or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Comments, editions and albums
+
+Open a picture or use Details for comments, versions and metadata. Comments
+support plain text or Markdown; raw HTML and all Markdown image requests are
+disabled. Links require activation and allow only HTTP, HTTPS and mailto.
+Comments retain their exact source, stable scope, author, timestamps and history.
+Conflicting saves retain the draft and require an explicit refresh/reapply.
+Deletion hides a comment, not its recoverable source/history. JSON export
+contains current sources/scopes, including deletions; full history remains in
+the catalog and backups. Drafts are not autosaved; leaving a picture warns before
+discarding, and browser reload/close uses the unsaved-changes warning.
+
+Select independent photos and expand **Group selected photos as versions**.
+Choose the retained identity, photo-level metadata source, preferred edition,
+titles and ordering; review the preview and explicitly confirm conflicts.
+Version, representation and file IDs survive. Imported editions receive new
+`vN` labels; labels are never assigned to a different edition, and presentation
+order is independent. Retired photo IDs redirect to the live photo. RAW/JPEG
+pairing remains a separate relationship and survives grouping.
+
+Detach restores a recoverable single-edition original photo identity when
+possible; otherwise it creates a new photo. Version comments follow their edition;
+other photo-level comments stay, except restored-origin comments return to that
+origin. Memberships are copied. Recent group/detach history survives restart.
+Undo requires an unchanged **whole catalog**, so unrelated later edits can disable
+it rather than overwrite newer work. Entity revisions and version counters never
+roll back.
+
+Use the sidebar for manual albums, nested folders and smart albums. Smart search
+uses the same literal search as global search, with optional format, source-local
+capture year and minimum explicit catalog-override rating. Only manual albums
+have custom membership order. Internal picture drops add membership only; OS file
+drops still open an import intent, never authorize paths. Removing membership or
+an album never deletes a picture.
+
+Bounded initial limits: 500 comments per photo including recoverable deletions,
+64 KiB UTF-8 per comment, 200 editions per version operation, 2–20 photos per
+group, 500 visible albums, 64 folder levels, and 1,000 memberships per ordering/
+edit request. History is paged in batches of 100; version operation history shows
+the latest 20 entries. Metadata/membership/alias grouping snapshots are bounded
+to 10,000 rows each. No action in this phase writes originals or sidecars.
 
 ## Development priority
 

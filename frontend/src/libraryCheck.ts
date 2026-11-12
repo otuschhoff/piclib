@@ -2,14 +2,16 @@ import type {Client} from './api';
 
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+  let step='initial library load';
   async function until(test:()=>boolean):Promise<void>{
-    for(let i=0;i<500;i++){if(test())return;await wait(30)}
-    throw Error('Production library check timed out: '+document.body.innerText.slice(-4000));
+    const deadline=Date.now()+15000;
+    while(Date.now()<deadline){if(test())return;await wait(30)}
+    throw Error('Production library check timed out after '+step+': '+document.body.innerText.slice(-4000));
   }
   function click(text:string):void{
     const button=[...document.querySelectorAll('button')].find(x=>x.innerText===text);
     if(!button||button.disabled)throw Error('Production library check: unavailable '+text);
-    button.click();
+    step=text;button.click();
   }
   const picture=()=>document.querySelector<HTMLImageElement>('dialog[open] .viewer-image');
   await until(()=>document.body.innerText.includes('3 matching photos'));
@@ -100,16 +102,120 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await client.command('probe');
   const input=document.querySelector<HTMLInputElement>('input[type=search]');
   if(!input)throw Error('Global search missing');
-  input.value='licensed-olympus';input.dispatchEvent(new Event('input',{bubbles:true}));
+  step='search licensed-olympus';input.value='licensed-olympus';input.dispatchEvent(new Event('input',{bubbles:true}));
   await until(()=>document.body.innerText.includes('1 matching photos'));
-  input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));
+  step='clear search';input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));
   await until(()=>document.body.innerText.includes('3 matching photos'));
   await client.command('probe');
-  click('Details');click('Timeline');click('Folders');click('Grid');
+  click('Details');await wait(30);await client.command('probe');
+  click('Timeline');await wait(30);await client.command('probe');
+  click('Folders');await wait(30);await client.command('probe');
+  click('Grid');await wait(30);
   click('Manage sources and scans');
   await until(()=>!!document.querySelector<HTMLDetailsElement>('[data-library-settings]')?.open);
   await client.command('probe');
   await wait(1800);
   if(!document.querySelector<HTMLDetailsElement>('[data-library-settings]')?.open||!document.body.innerText.includes('Clear 2 selected'))throw Error('Invalidation discarded native UI state');
+  await checkCatalogOrganization(client,rawPhoto.id,until,click,field,wait);
   await client.command('desktop/quit');
+}
+
+async function checkCatalogOrganization(client:Client,photo:string,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{
+  await client.command('probe');
+  click('Open selected');
+  await until(()=>!!document.querySelector<HTMLDetailsElement>('dialog .comments-panel'));
+  await client.command('probe');
+  // Open the RAW photo using the authoritative loaded grid, not a stale detached button.
+  click('Close viewer');
+  await client.command('probe');
+  const raw=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; orf;"]');
+  if(!raw)throw Error('Native organization RAW unavailable');
+  raw.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+  await until(()=>!!document.querySelector<HTMLDetailsElement>('dialog .comments-panel'));
+  const panel=document.querySelector<HTMLDetailsElement>('dialog .comments-panel')!;panel.open=true;
+  await client.command('probe');
+  await until(()=>(panel.querySelectorAll('select').item(0)?.querySelectorAll('option').length??0)>1);
+  field(panel,'Comment format','markdown');field(panel,'Comment source','**Native expedition** ![blocked](https://example.test/tracker.png)');
+  await wait(50);click('Preview comment');await until(()=>!!panel.querySelector('.comment-preview strong'));
+  if(panel.querySelector('.comment-preview img'))throw Error('Markdown loaded a remote image');
+  await client.command('probe');
+  click('Save comment');
+  await until(()=>panel.textContent?.includes('Comment saved to catalog.')===true&&!!panel.querySelector('.comment strong'));
+  await client.command('probe');
+  const state=await client.library.comments(photo);
+  const saved=state.comments.find(c=>c.source.includes('Native expedition'));if(!saved)throw Error('Native comment missing');
+  const edit=[...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Edit comment');if(!edit)throw Error('Comment edit missing');edit.click();
+  field(panel,'Comment source','Native retained comment draft');
+  await client.library.comment({id:saved.id,photoId:photo,versionId:saved.versionId,source:'Concurrent native comment',format:'plain',expectedRevision:saved.revision,action:'edit'});
+  await wait(50);click('Save comment');
+  await until(()=>panel.textContent?.includes('Draft retained.')===true);
+  if(panel.querySelector('textarea')?.value!=='Native retained comment draft')throw Error('Comment conflict lost draft');
+  await client.command('probe');
+  click('Refresh comments (keep draft)');
+  await until(()=>panel.textContent?.includes('Concurrent native comment')===true);
+  const reapply=[...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Use current revision for retained draft');
+  if(!reapply)throw Error('Explicit conflict reapply unavailable');reapply.click();await wait(30);click('Save comment');
+  await until(()=>panel.textContent?.includes('Comment saved to catalog.')===true);
+  await client.command('probe');
+  click('Close viewer');
+  const album=await client.library.saveAlbum({id:'',parentId:'',kind:'manual',name:'Native album',description:'',rule:{search:'',format:'',year:'',minRating:null},position:0,expectedRevision:'',action:'save',photos:[]});
+  click('Refresh albums');await until(()=>document.body.innerText.includes('Native album'));
+  const target=[...document.querySelectorAll<HTMLButtonElement>('.albums-panel button')].find(x=>x.innerText==='Native album');if(!target)throw Error('Native album target absent');
+  const transfer=new DataTransfer();transfer.setData('application/x-piclib-photo-ids',JSON.stringify([photo]));
+  target.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+  await until(()=>{
+    const error=document.querySelector('.albums-panel [role=alert]');
+    if(error)throw Error('Native album drop: '+error.textContent);
+    return document.body.innerText.includes('Album membership added')&&document.body.innerText.includes('1 matching photos');
+  });
+  const members=await client.library.albumMembers(album.id);if(members.photos.length!==1||members.photos[0]!==photo)throw Error('Native drop did not persist membership');
+  click('All photos');await until(()=>document.body.innerText.includes('3 matching photos'));
+  const group=document.querySelector<HTMLDetailsElement>('.group-versions');if(!group)throw Error('Grouping UI missing');group.open=true;
+  click('Load grouping choices');await until(()=>[...group.querySelectorAll('button')].some(x=>x.innerText==='Preview version grouping'&&!x.disabled));
+  click('Preview version grouping');await until(()=>group.textContent?.includes('Grouping preview')===true);
+  const confirmation=group.querySelector<HTMLInputElement>('input[type=checkbox]');if(!confirmation)throw Error('Grouping conflict confirmation missing');confirmation.click();await wait(30);click('Confirm catalog version grouping');
+  await until(()=>document.body.innerText.includes('2 matching photos')&&document.body.innerText.includes('Undo last grouping'));
+  click('Open selected');
+  await until(()=>document.querySelectorAll('dialog .versions-panel > ul > li').length>0);
+  if(document.querySelectorAll('dialog .versions-panel > ul > li').length!==2)throw Error('First grouped viewer has wrong editions: '+document.querySelector('dialog h2')?.textContent+' '+[...document.querySelectorAll('dialog .versions-panel > ul > li > strong')].map(x=>x.textContent).join(','));
+  const comparison=document.querySelector<HTMLDetailsElement>('dialog .versions-panel')!;comparison.open=true;
+  for(const checkbox of comparison.querySelectorAll<HTMLInputElement>(':scope > ul input[type=checkbox]'))checkbox.click();
+  await until(()=>comparison.querySelectorAll<HTMLImageElement>('.version-comparison img').length===2&&[...comparison.querySelectorAll<HTMLImageElement>('.version-comparison img')].every(x=>x.naturalWidth>0));
+  await client.command('probe');
+  click('Close viewer');
+  click('Undo last grouping');await until(()=>document.body.innerText.includes('3 matching photos'));
+  const restored=await client.library.editions(photo);if(restored.editions.length!==1)throw Error('Native grouping undo changed editions');
+  const jpeg=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; jpeg;"]');
+  const rawAgain=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; orf;"]');
+  if(!jpeg||!rawAgain)throw Error('Restored grouping selection unavailable');
+  jpeg.click();rawAgain.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
+  await until(()=>document.body.innerText.includes('Clear 2 selected'));
+  click('Load grouping choices');await until(()=>[...group.querySelectorAll('button')].some(x=>x.innerText==='Preview version grouping'&&!x.disabled));
+  click('Preview version grouping');await until(()=>group.textContent?.includes('Grouping preview')===true);
+  group.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();await wait(30);click('Confirm catalog version grouping');
+  await until(()=>document.body.innerText.includes('2 matching photos'));
+  click('Open selected');await until(()=>document.querySelectorAll('dialog .versions-panel > ul > li').length>0);
+  if(document.querySelectorAll('dialog .versions-panel > ul > li').length!==2)throw Error('Second grouped viewer has wrong editions: '+document.querySelector('dialog h2')?.textContent+' '+[...document.querySelectorAll('dialog .versions-panel > ul > li > strong')].map(x=>x.textContent).join(','));
+  const versions=document.querySelector<HTMLDetailsElement>('dialog .versions-panel')!;versions.open=true;
+  const rows=()=>[...versions.querySelectorAll<HTMLLIElement>(':scope > ul > li')];
+  const identity=(row:HTMLLIElement)=>row.querySelector('strong')?.textContent?.split(' · ')[1]?.split(' ')[0];
+  const edition=rows().find(x=>!x.querySelector('strong')?.textContent?.includes('(preferred)'))!;
+  const editionID=identity(edition);
+  if(!editionID)throw Error('Native edition identity missing');
+  field(edition,'Version title','Native corrected edition');
+  const press=(scope:Element,label:string)=>{const button=[...scope.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText===label);if(!button||button.disabled)throw Error('Unavailable version action '+label);button.click()};
+  press(edition,'Save version title');await until(()=>versions.textContent?.includes('Version saved;')===true);
+  const row=()=>rows().find(x=>identity(x)===editionID)!;
+  await until(()=>![...row().querySelectorAll('button')].find(x=>x.innerText==='Prefer this version')?.disabled);
+  press(row(),'Prefer this version');await until(()=>row().querySelector('strong')?.textContent?.includes('(preferred)')===true);
+  const move=identity(rows()[0]!)===editionID?'Later edition':'Earlier edition';
+  await until(()=>![...row().querySelectorAll('button')].find(x=>x.innerText===move)?.disabled);
+  press(row(),move);await until(()=>identity(rows()[move==='Earlier edition'?0:1]!)===editionID);
+  press(row(),'Detach version');await until(()=>!!versions.querySelector('[aria-label="Confirm version detach"]'));
+  click('Confirm catalog detach');
+  await until(()=>document.body.innerText.includes('3 matching photos')&&versions.textContent?.includes('Undo last detach')===true);
+  click('Undo last detach');await until(()=>document.body.innerText.includes('2 matching photos')&&rows().length===2);
+  const final=await client.library.editions((await client.library.browse(new URLSearchParams({format:'orf'}))).items[0]!.id);
+  if(!final.editions.some(v=>v.id===editionID&&v.title==='Native corrected edition')||final.photo.preferredVersion!==editionID)throw Error('Native edition edits or detach undo lost identity');
+  click('Close viewer');
 }

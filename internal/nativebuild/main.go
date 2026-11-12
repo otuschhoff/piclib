@@ -100,6 +100,7 @@ func run() error {
 		filepath.Join(root, "native/LICENSE.go-exif"):   "LICENSE.go-exif",
 		filepath.Join(root, "native/LICENSE.x-text"):    "LICENSE.x-text",
 		filepath.Join(root, "native/LICENSE.auth"):      "LICENSE.auth",
+		filepath.Join(root, "native/LICENSE.goldmark"):  "LICENSE.goldmark",
 		filepath.Join(root, "native/dependencies.json"): "components.json",
 		filepath.Join(module.Dir, "LICENSE"):            "LICENSE.libraw-go",
 		filepath.Join(module.Dir, "COPYING.GPL"):        "COPYING.libraw-go.GPL",

@@ -31,7 +31,7 @@ jpeg.id,jpeg.photo_id,jpeg.root_id,jpeg.revision,jpeg.relative_path`
 const pairJoin = ` FROM raw_jpeg_pairs p
 JOIN pairing_eligible_files raw ON raw.id=p.raw_file_id AND raw.format='orf'
 JOIN pairing_eligible_files jpeg ON jpeg.id=p.jpeg_file_id AND jpeg.format='jpeg'
-WHERE p.active=1 AND raw.photo_id!=jpeg.photo_id`
+WHERE p.active=1`
 
 func scanPair(row scanner) (p RawJPEGPair, err error) {
 	err = row.Scan(&p.ID, &p.Source, &p.Revision,

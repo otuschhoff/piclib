@@ -74,6 +74,16 @@ nav button[aria-pressed="true"], aside button[aria-pressed="true"] { border-colo
 .production-library select, .production-library input { max-width: 100%; }
 .production-library .photo-cell .thumbnail span { padding: 8px; overflow-wrap: anywhere; font-size: .75rem; }
 .production-library .photo-button.focused { outline: 2px solid #347bcb; outline-offset: -4px; }
+.albums-panel { padding: 0; background: transparent; overflow-wrap: anywhere; }
+.albums-panel ul { list-style: none; padding: 0; }
+.albums-panel li button { max-width: 100%; text-align: left; }
+.albums-panel textarea, .comments-panel textarea { width: 100%; max-width: 100%; }
+.comment pre, .comment-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.comments-panel, .versions-panel, .group-versions { overflow-wrap: anywhere; margin-block: 1rem; }
+.comment { border-top: 1px solid #aeb8c7; padding-block: .75rem; }
+.comment header { font-size: .8rem; }
+.version-comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); gap: 1rem; }
+.version-comparison img { max-width: 100%; max-height: 60vh; object-fit: contain; }
 .production-viewer { width: min(94vw,1200px); max-width: 94vw; }
 .viewer-pan { overflow: auto; height: 55vh; background: #141c25; }
 .production-viewer .viewer-image { max-width: none; max-height: none; height: auto; object-fit: contain; }

@@ -2693,6 +2693,85 @@ Exit: all catalog edits survive restart; concurrent conflicts are visible;
 group/detach loses no IDs, comments, memberships, or RAW/JPEG structure.
 Markdown performs no automatic remote fetches. No operation changes files.
 
+**Phase 11 implementation**
+
+Migration 008 adds scoped comments and append-only revisions, indexed literal
+search projections, ordered manual/smart/folder albums, flattened photo aliases,
+transaction snapshots and persistent group/detach history. Existing descriptions,
+edition titles, presentation positions and next-version high-water counters are
+backfilled. FTS maintenance uses stable rowids for direct updates, rather than
+scanning unindexed entity columns for each edit.
+
+Both authenticated transports expose the same generated, validated client for
+`annotations`, `editions` and `albums`. All mutations require CSRF verification
+and explicit entity or catalog revisions. Input/invariant failures are distinct
+from unexpected internal failures; errors are visible and drafts are retained.
+Comment and album payload envelopes are bounded independently of ordinary small
+runtime commands.
+
+Goldmark v1.7.17 renders Markdown without raw HTML. Image nodes become escaped
+blocked-image text, never remote requests; links allow only explicitly activated
+HTTP/HTTPS/mailto destinations. Plain text stays literal. Comments can be scoped
+to a photo or an unchanged version ID and retain their original photo identity.
+Edit/delete/restore and grouping ownership changes append revision history.
+Deleted comments remain recoverable and leave the normal search projection.
+Portable JSON export includes current literal sources/scopes and deletion state;
+complete revision history remains available through the paged API and backups.
+Unsaved comment drafts warn on ordinary navigation and browser unload; drafts are
+not silently persisted to disk.
+
+Grouping uses already cataloged resources, never implicit duplicate or RAW/JPEG
+pair collapse. The preview requires an explicit retained photo, metadata source,
+preferred edition, ordering and annotation/conflict acknowledgment. The apply
+transaction preserves every version/representation/file ID, unions memberships,
+retains nonchosen photo-level metadata as inactive provenance and preserves
+version-scoped provenance references. Retired IDs resolve directly to the live
+photo. Existing retained `vN` labels survive; imported editions receive fresh
+numbers. Presentation order is independent, and high-water numbers never decrease.
+
+Detach revives a recoverable single-edition original photo when its grouping
+history and alias still permit it; otherwise it allocates a new identity.
+Version comments follow their edition, original photo comments can return to a
+revived origin, and memberships are copied. Transactional undo restores ownership,
+aliases, numbers, descriptions, metadata acceptance, scopes and memberships, but
+not old entity revisions or high-water counters. Undo deliberately requires an
+unchanged whole-catalog clock, including after restart; unrelated edits can make
+it unavailable. The UI shows the last 20 operations, explicit detach confirmation,
+preferred/title/order controls and up to two protected comparison previews.
+
+Albums support nested folders, manual multi-membership/order, and saved smart
+search/format/source-local-year/minimum explicit catalog-override-rating filters.
+Saved and global search share one predicate, including filenames, IDs, dates,
+descriptions, camera, comments and edition labels/titles. Only manual albums allow
+custom order. Internal drag/drop accepts bounded catalog IDs, never OS paths or
+file objects. Album removal and membership edits never delete photos.
+
+Initial action/display bounds are explicit: 500 comments per photo including
+deletions, 64 KiB per comment, 200 editions, 2–20 selected photos per group,
+500 visible albums, 64 folder levels, 1,000 memberships per edit/order and
+10,000 rows each for metadata/membership/alias snapshots. Comment history pages
+contain at most 100 revisions. These are bounded first-release surfaces, not
+unlimited collection-management promises.
+
+Validation on macOS ARM64 passes the full formatting/contracts/typecheck/build/
+vet, Go/frontend tests, native/server, imaging, GUI, production browsing, grid,
+Apple-package and performance gates. Two repeated race runs pass for catalog,
+annotations, runtime transport, scans and jobs. Migration/backfill, restart,
+concurrent edits, injected transactional failure, multi-group aliases, restorative
+detach/undo, high-water preservation, safe rendering and saved/global search
+equivalence have regression coverage. The actual native production gate exercises
+comment save/conflict/reapply, internal album drop, grouping/compare/undo and
+edition title/preference/order/detach/undo while verifying the original inventory,
+hashes and modification times are unchanged. CI runs that gate alongside the
+rendered frontend smoke check.
+
+The final native 20k/100k prototype warm p95 is 33/35 ms, frame p95 18/18 ms,
+and 42 mounted cells against a limit of 48. This remains prototype evidence,
+not a 100k-photo production annotation benchmark. Only public licensed/synthetic
+fixtures were accessed; Intel macOS and Linux remain deferred. Original-file
+writes, copy/import execution, embedded comment serialization and AI remain
+outside Phase 11.
+
 #### Phase 12: Verified import, organization, and recovery
 
 Prerequisites: phases 07, 08, 10, and 11.

@@ -63,7 +63,7 @@ jobs:
       - run: make test-performance
 
   gui-smoke:
-    name: Rendered frontend (macOS ARM64)
+    name: Rendered frontend and catalog organization (macOS ARM64)
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -79,5 +79,6 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: make setup
+      - run: make setup-native setup-fixtures
       - name: Render on macOS WindowServer
-        run: make test-gui
+        run: make test-gui test-browsing
