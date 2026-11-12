@@ -1,8 +1,8 @@
 {
   "libraw-go": {
     "module": "github.com/otuschhoff/libraw-go",
-    "version": "v0.0.0-20261112145508-48b2632c522e",
-    "sum": "h1:d3I6D0EAwE0RAmh0eQDDUDiOHcm2NaZmD3R9CekHvzU=",
+    "version": "v0.2.0",
+    "sum": "h1:dM1dzH0xBjot3TrY3OaeZ42UIid5GvKGn8fq+Shvbwc=",
     "goModSum": "h1:w0J+k+8QHbCipEzu6U9oePFPyM9yiCSW+u+n+Zw4LAo=",
     "license": "LGPL-2.1-only"
   }

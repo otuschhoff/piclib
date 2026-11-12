@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
-	"fmt"
 	"hash/crc32"
 	"image"
 	"image/jpeg"
@@ -19,53 +17,7 @@ import (
 	"golang.org/x/image/tiff"
 
 	"piclib/internal/metadata"
-	"piclib/internal/worker"
 )
-
-func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && os.Args[1] == RawWorkerArgument {
-		file := os.NewFile(3, "source")
-		var magic [4]byte
-		if _, err := io.ReadFull(file, magic[:]); err != nil || string(magic[:]) != "IIRO" {
-			os.Exit(3)
-		}
-		info := RawInfo{Protocol: 2, Decoder: RawModule, DecoderVersion: RawVersion, ActiveWidth: 48, ActiveHeight: 32, RawWidth: 48, RawHeight: 32}
-		var payload []byte
-		if os.Args[2] != "identify" {
-			info.Kind, info.Width, info.Height = "rgb8", 48, 32
-			payload = make([]byte, 48*32*3)
-			info.Length = len(payload)
-		}
-		if err := json.NewEncoder(os.Stdout).Encode(info); err != nil {
-			os.Exit(4)
-		}
-		if _, err := os.Stdout.Write(payload); err != nil {
-			os.Exit(5)
-		}
-		os.Exit(0)
-	}
-	if len(os.Args) == 2 && os.Args[1] == metadata.WorkerArgument {
-		file := os.NewFile(3, "source")
-		if offset, err := file.Seek(0, io.SeekCurrent); err != nil || offset != 0 {
-			os.Exit(6)
-		}
-		if err := metadata.RunWorker(file, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		info, err := file.Stat()
-		if err == nil && info.Size() >= 13 {
-			var tail [13]byte
-			if _, err := file.ReadAt(tail[:], info.Size()-13); err == nil && string(tail[:]) == "MUTATE_SOURCE" {
-				if err := file.Truncate(info.Size() + 1); err != nil {
-					os.Exit(2)
-				}
-			}
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
 
 func descriptorSource(t *testing.T, data []byte) *os.File {
 	t.Helper()
@@ -88,12 +40,11 @@ func descriptorSource(t *testing.T, data []byte) *os.File {
 
 func descriptorTools(t *testing.T) *Tools {
 	t.Helper()
-	executable, err := os.Executable()
+	tools, err := New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	supervisor := worker.New()
-	return &Tools{Supervisor: supervisor, Metadata: metadata.Reader{Executable: executable, Supervisor: supervisor}}
+	return tools
 }
 
 func encodedRaster(t *testing.T, format string) []byte {
@@ -141,6 +92,9 @@ func TestDescriptorRasterAPIs(t *testing.T) {
 				preview, err := tools.RenderFile(context.Background(), file, 32, false)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if offset, err := file.Seek(0, io.SeekCurrent); err != nil || offset != int64(len(data)) {
+					t.Fatalf("offset-independent imaging changed source position: %d %v", offset, err)
 				}
 				config, err := jpeg.DecodeConfig(bytes.NewReader(preview.JPEG))
 				if err != nil || config.Width != 32 || config.Height != 21 ||
@@ -190,16 +144,17 @@ func TestDescriptorRejectsInvalidSources(t *testing.T) {
 func TestDescriptorInfoPreservesMetadataReaderFailure(t *testing.T) {
 	for _, format := range []string{"JPEG", "PNG", "TIFF"} {
 		file := descriptorSource(t, encodedRaster(t, format))
-		tools := &Tools{}
+		tools := descriptorTools(t)
+		tools.Metadata.Timeout = -1
 		info, err := tools.ReadFileInfo(context.Background(), file)
 		if err != nil || info.Format != format || info.Width != 48 || info.Height != 32 ||
-			!strings.Contains(info.MetadataError, "go-exif requires an absolute Piclib executable and supervisor") {
+			!strings.Contains(info.MetadataError, "invalid EXIF timeout or read budget") {
 			t.Fatalf("%s metadata failure lost: %+v, %v", format, info, err)
 		}
 		if info.Metadata.Orientation != 0 || info.Metadata.Assumed || info.Metadata.Tool != "" || info.Metadata.Tags != nil {
 			t.Fatalf("%s metadata failure claimed an EXIF result: %+v", format, info.Metadata)
 		}
-		if _, err := tools.RenderFile(context.Background(), file, 32, false); err == nil || !strings.Contains(err.Error(), "go-exif requires") {
+		if _, err := tools.RenderFile(context.Background(), file, 32, false); err == nil || !strings.Contains(err.Error(), "invalid EXIF timeout") {
 			t.Fatalf("%s rendering bypassed metadata reader: %v", format, err)
 		}
 	}
@@ -228,18 +183,16 @@ func TestDescriptorInfoPreservesCorruptExifFailure(t *testing.T) {
 }
 
 func TestDescriptorSourceMutation(t *testing.T) {
-	tools := descriptorTools(t)
-	for _, render := range []bool{false, true} {
-		file := descriptorSource(t, append(encodedRaster(t, "JPEG"), []byte("MUTATE_SOURCE")...))
-		var err error
-		if render {
-			_, err = tools.RenderFile(context.Background(), file, 32, false)
-		} else {
-			_, err = tools.ReadFileInfo(context.Background(), file)
-		}
-		if err == nil || !strings.Contains(err.Error(), "source changed") {
-			t.Fatalf("mutation not detected (render=%v): %v", render, err)
-		}
+	file := descriptorSource(t, encodedRaster(t, "JPEG"))
+	before, err := sourceStat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(before.Size() + 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := sourceUnchanged(file, before); err == nil || !strings.Contains(err.Error(), "source changed") {
+		t.Fatalf("mutation not detected: %v", err)
 	}
 }
 
@@ -304,39 +257,16 @@ func TestDescriptorExifOrientation(t *testing.T) {
 	}
 }
 
-func TestDescriptorORFUsesExistingWorkers(t *testing.T) {
+func TestDescriptorORFDoesNotSubstitutePixels(t *testing.T) {
 	tools := descriptorTools(t)
-	data := encodedRaster(t, "TIFF")
-	copy(data, "IIRO")
-	file := descriptorSource(t, data)
-	for range 2 {
-		file.Seek(0, io.SeekEnd)
-		info, err := tools.ReadFileInfo(context.Background(), file)
-		if err != nil || info.Format != "ORF" || info.Width != 48 || info.Height != 32 {
-			t.Fatalf("ORF info: %+v, %v", info, err)
+	file := descriptorSource(t, []byte("IIRO\x08\x00\x00\x00invalid ORF"))
+	if _, err := tools.ReadFileInfo(context.Background(), file); err == nil {
+		t.Fatal("corrupt ORF inspection succeeded")
+	}
+	for _, force := range []bool{false, true} {
+		preview, err := tools.RenderFile(context.Background(), file, 32, force)
+		if err == nil || len(preview.JPEG) != 0 {
+			t.Fatalf("corrupt ORF supplied placeholder pixels: %v", err)
 		}
-		for _, force := range []bool{false, true} {
-			file.Seek(0, io.SeekEnd)
-			preview, err := tools.RenderFile(context.Background(), file, 32, force)
-			method := "embedded"
-			if force {
-				method = "decoded"
-			}
-			if err != nil || preview.Provenance.Format != "RAW" || preview.Provenance.Method != method {
-				t.Fatalf("ORF render: %+v, %v", preview.Provenance, err)
-			}
-		}
-	}
-	tools.Metadata.Supervisor = nil
-	info, err := tools.ReadFileInfo(context.Background(), file)
-	if err != nil || info.Format != "ORF" || info.Width != 48 || info.Height != 32 ||
-		!strings.Contains(info.MetadataError, "go-exif requires an absolute Piclib executable and supervisor") {
-		t.Fatalf("ORF metadata failure lost: %+v, %v", info, err)
-	}
-	if info.Metadata.Orientation != 0 || info.Metadata.Assumed || info.Metadata.Tool != "" || info.Metadata.Tags != nil {
-		t.Fatalf("ORF metadata failure claimed an EXIF result: %+v", info.Metadata)
-	}
-	if _, err := tools.RenderFile(context.Background(), file, 32, false); err == nil || !strings.Contains(err.Error(), "go-exif requires") {
-		t.Fatalf("ORF rendering bypassed metadata reader: %v", err)
 	}
 }

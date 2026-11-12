@@ -46,35 +46,35 @@ func TestBundleContents(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
 			t.Fatalf("obsolete native RAW package component remains: %s", name)
 		}
-		source, err := os.Open(filepath.Join(root, "Piclib-source.tar.gz"))
+	}
+	source, err := os.Open(filepath.Join(root, "Piclib-source.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	compressed, err := gzip.NewReader(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer compressed.Close()
+	archive := tar.NewReader(compressed)
+	names := map[string]bool{}
+	for {
+		header, err := archive.Next()
+		if err == io.EOF {
+			break
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer source.Close()
-		compressed, err := gzip.NewReader(source)
-		if err != nil {
-			t.Fatal(err)
+		names[header.Name] = true
+		if !strings.HasPrefix(header.Name, "piclib/") || strings.Contains(header.Name, "node_modules/") || strings.Contains(header.Name, ".native-cache/") || strings.HasSuffix(strings.ToLower(header.Name), ".orf") || strings.HasSuffix(header.Name, "raw_worker.cpp") {
+			t.Fatalf("unintended package source: %s", header.Name)
 		}
-		defer compressed.Close()
-		archive := tar.NewReader(compressed)
-		names := map[string]bool{}
-		for {
-			header, err := archive.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			names[header.Name] = true
-			if !strings.HasPrefix(header.Name, "piclib/") || strings.Contains(header.Name, "node_modules/") || strings.Contains(header.Name, ".native-cache/") || strings.HasSuffix(strings.ToLower(header.Name), ".orf") || strings.HasSuffix(header.Name, "raw_worker.cpp") {
-				t.Fatalf("unintended package source: %s", header.Name)
-			}
-		}
-		for _, name := range []string{"go.mod", "go.sum", "Makefile", "assets.go", "internal/imaging/raw_worker.go", "frontend/dist/index.html", "frontend/src/LibraryBrowser.svelte", "native/NOTICE.txt"} {
-			if !names["piclib/"+name] {
-				t.Fatalf("rebuild archive lacks %s", name)
-			}
+	}
+	for _, name := range []string{"go.mod", "go.sum", "Makefile", "assets.go", "internal/imaging/raw.go", "frontend/dist/index.html", "frontend/src/LibraryBrowser.svelte", "native/NOTICE.txt"} {
+		if !names["piclib/"+name] {
+			t.Fatalf("rebuild archive lacks %s", name)
 		}
 	}
 }
@@ -84,10 +84,6 @@ func tools(t *testing.T) *imaging.Tools {
 	tl, err := imaging.New()
 	if err != nil {
 		t.Fatal(err)
-	}
-	tl.Metadata.Executable = os.Getenv("PICLIB_TEST_BINARY")
-	if !filepath.IsAbs(tl.Metadata.Executable) {
-		t.Fatal("PICLIB_TEST_BINARY must identify the real Piclib metadata worker")
 	}
 	return tl
 }
@@ -283,23 +279,17 @@ func TestCorruptionCancellationAndRecovery(t *testing.T) {
 	if _, err := tl.Render(cancelled, source, 512, true); err == nil {
 		t.Fatal("cancelled native operation succeeded")
 	}
-	tl.Supervisor.Timeout = time.Nanosecond
+	tl.Timeout = time.Nanosecond
 	if _, err := tl.Identify(context.Background(), source); err == nil {
-		t.Fatal("worker timeout was not enforced")
+		t.Fatal("in-process timeout was not enforced")
 	}
-	tl.Supervisor.Timeout = 20 * time.Second
-	input, err := os.Open(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer input.Close()
+	tl.Timeout = 45 * time.Second
 	active, stop := context.WithCancel(context.Background())
 	timer := time.AfterFunc(40*time.Millisecond, stop)
 	defer timer.Stop()
 	defer stop()
 	start := time.Now()
-	_, err = tl.Supervisor.Run(active, tl.Metadata.Executable,
-		[]string{imaging.RawWorkerArgument, "decode"}, input, 192<<20)
+	_, err = tl.Render(active, source, 128, true)
 	if !errors.Is(err, context.Canceled) || time.Since(start) > time.Second {
 		t.Fatalf("active sensor cancellation not acknowledged within one second: %v", err)
 	}
@@ -366,9 +356,20 @@ func TestPackagedCLIInspection(t *testing.T) {
 	if err := command.Run(); err == nil {
 		t.Fatal("CLI overwrote an original")
 	}
-	command = exec.Command(binary, imaging.RawWorkerArgument, "decode")
-	if err := command.Run(); err == nil {
-		t.Fatal("internal ORF worker succeeded without a source descriptor")
+	for _, args := range [][]string{{"--internal-orf-worker", "decode"}, {"--internal-exif-worker"}} {
+		command = exec.Command(binary, args...)
+		input, err := os.Open(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		command.ExtraFiles = []*os.File{input}
+		data, runErr := command.CombinedOutput()
+		if err := input.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if runErr == nil || !bytes.Contains(data, []byte("flag provided but not defined")) {
+			t.Fatalf("retired subprocess mode accepted or dispatched: %v %v %s", args, runErr, data)
+		}
 	}
 	command = exec.Command(binary, "--inspect="+source, "--native-dir=/retired/backend")
 	if err := command.Run(); err == nil {
@@ -414,17 +415,13 @@ func TestGoMetadataFailureCancellationAndRecovery(t *testing.T) {
 	if _, err := tl.Metadata.Read(cancelled, source); !errors.Is(err, context.Canceled) || time.Since(start) > time.Second {
 		t.Fatalf("metadata cancellation not acknowledged within one second: %v", err)
 	}
-	tl.Supervisor.Timeout = time.Nanosecond
+	tl.Metadata.Timeout = time.Nanosecond
 	if _, err := tl.Metadata.Read(context.Background(), source); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("metadata worker deadline not enforced: %v", err)
+		t.Fatalf("metadata deadline not enforced: %v", err)
 	}
-	tl.Supervisor.Timeout = 20 * time.Second
+	tl.Metadata.Timeout = 20 * time.Second
 	result, err := tl.Metadata.Read(context.Background(), source)
 	if err != nil || result.Tool != metadata.GoExifModule || result.Orientation != 6 {
 		t.Fatalf("metadata service did not recover: %+v, %v", result, err)
-	}
-	command := exec.Command(os.Getenv("PICLIB_TEST_BINARY"), metadata.WorkerArgument)
-	if err := command.Run(); err == nil {
-		t.Fatal("internal metadata worker succeeded without a source descriptor")
 	}
 }

@@ -15,7 +15,7 @@ the production catalog and the Phase 09 browser.
 The [current imaging design](DESIGN.md#6-imaging-olympus-raw-and-metadata)
 uses [libraw-go](https://github.com/otuschhoff/libraw-go) instead of native
 LibRaw, with ORF as the only RAW format in scope. Both RAW processing and
-go-exif parsing run as supervised children of the same Piclib executable.
+go-exif parsing run directly in the main Piclib process, without decoder spawns.
 There is no C++ RAW worker, native LibRaw dependency, or native fallback.
 Upstream's active E-M5/S0036 scope is not a promise of general ORF support.
 Phase 04 adds a standalone, read-only Apple package inspector and a tested
@@ -96,9 +96,10 @@ on each supported platform; compiling without CGO does not establish native
 runtime correctness. The native suite inspects the actual executable's Go
 build information and fails if CGO was enabled, purego/production tags are
 missing, or Wails is not the pinned version. No silent CGO fallback is used.
-libraw-go runs inside a supervised child mode of the same CGO-free Piclib
-executable, retaining resource limits and read-only descriptor handling
-without a separate native RAW runtime artifact.
+libraw-go v0.2.0 and go-exif run in-process with bounded concurrency,
+cooperative context cancellation and read-only descriptor handling.
+The libraw-go adapter uses shared live-buffer accounting; this is not a
+heap/RSS cap or the former killable-child isolation.
 
 ## Fresh checkout
 
@@ -617,7 +618,7 @@ or arbitrary browser filesystem access is exposed by this inspection command.
 Reference scans are a separate explicitly authorized production workflow.
 
 **github.com/otuschhoff/libraw-go
-v0.0.0-20261112145508-48b2632c522e** is compiled into Piclib and pinned in
+v0.2.0** is compiled into Piclib and pinned in
 `go.mod`/`go.sum`; `native/dependencies.json` records its matching version,
 module checksums and LGPL-2.1-only license. Metadata uses
 **github.com/dsoprea/go-exif/v3 v3.0.1**, unchanged by the RAW migration.
@@ -636,11 +637,12 @@ partial-support files retain separate metadata/preview/raw/render capabilities
 and reasons in catalog extraction data. Rejected files expose precise scan
 failure codes and remain untouched; no other decoder is substituted.
 
-Go EXIF parsing runs in a supervised internal child mode of the **same
-CGO-free Piclib binary**, with fixed arguments, a minimal environment, and
-read-only fd 3 input. There is no separate metadata executable, ExifTool
-fallback, or Perl dependency. Metadata and decoding share one open source
-descriptor; renaming the path cannot switch the source mid-job. JPEG parsing
+Go EXIF parsing runs directly in the **main CGO-free Piclib process**, using
+context-aware, bounded reads of the open source descriptor. There is no
+metadata/RAW child mode, separate executable, ExifTool fallback or Perl
+dependency. Metadata and decoding share one open source descriptor;
+renaming the path cannot switch the source mid-job. Reads preserve its
+current offset. JPEG parsing
 uses the EXIF APP1 segment; TIFF/ORF uses file-relative IFD offsets, with
 ORF signature normalization only in a private header copy.
 
@@ -670,11 +672,11 @@ before release.
 
 ### Rendering contract and limits
 
-- The worker receives only an inherited read-only descriptor and fixed
-  `--internal-orf-worker identify|thumb|decode` arguments. It emits one
-  bounded JSON header plus an exact-length JPEG/RGB payload. Per-file
-  errors, malformed replies, crashes, timeouts, and resource violations
-  surface as errors, not success-shaped placeholders.
+- RAW and EXIF actions are synchronous in-process calls using borrowed,
+  read-only source descriptors. The retired `--internal-orf-worker` and
+  `--internal-exif-worker` modes are rejected. Controlled parser failures,
+  context cancellation and quota violations return explicit errors, never
+  success-shaped placeholders.
 - Embedded RAW preview is preferred. A missing/unsupported thumbnail or a
   preview smaller than the requested edge triggers actual full sensor
   decode, with the reason recorded. `--raw-decode` forces sensor decode.
@@ -691,26 +693,36 @@ before release.
   camera-specific default crops and Apple edit recipes are not applied.
   The full-resolution sensor recipe uses the library's calibrated Bayer
   rendering, as-shot white balance, zero EV and sRGB, without invented
-  calibration or estimated white levels. Its 16-bit sRGB channels are reduced
-  to RGB8 for transport and encoded as JPEG quality 90. Ordinary JPEG input assumes sRGB;
+  calibration or estimated white levels. The closeable 16-bit sRGB image is
+  consumed directly by Piclib's orientation/resizing pipeline and encoded
+  as JPEG quality 90; there is no RGB transport copy. Ordinary JPEG input assumes sRGB;
   ICC color management and faithful master development are later work.
 - Sources must be nonempty regular files up to 512 MiB and images at most
   64 million pixels. Requested preview edges are 32-4096 pixels (CLI: 1024).
-  One RAW or Go metadata subprocess runs at a time per tools instance. Each has a
-  20-second deadline including queue time, bounded stdout/stderr, and a
-  768 MiB resident-memory budget sampled every 25 ms. The ORF adapter sets
+  One complete imaging operation runs at a time per tools instance, with a
+  45-second context deadline including queue time; EXIF also has a 20-second
+  context deadline. The ORF adapter sets
   a 32768 dimension limit, 16 MiB metadata, 64 MiB preview and 256 MiB
-  decoder working-allocation limits; these can reject files below 64 MP.
-  Rendering has a 45-second overall deadline. Child work is killable;
-  synchronous Go JPEG/resampling stages are bounded by pixels and check
-  cancellation before returning, not preemptible at every operation.
-- Go metadata parsing additionally limits visited tags/JPEG segments to
-  4096, each decoded value to 256 KiB, accumulated encoded tag values/keys
-  to 1 MiB, and total JSON output to 2 MiB. Opaque MakerNotes are skipped
+  per-operation working-allocation limits; these can reject files below 64 MP.
+  One shared 256 MiB libraw-go Budget accounts for simultaneous live Open,
+  RAW-plane and rendered-image reservations. File, Preview, RawImage and
+  RenderedImage handles are closed on success/error/cancellation; rendered
+  output remains charged until Piclib finishes consuming it. Borrowed metadata
+  diagnostics are cloned before closing their owner.
+- Go metadata parsing limits recognized tags/root entries and container
+  segments/chunks to 4096, each decoded value to 256 KiB, accumulated encoded
+  tag values/keys to 1 MiB, total JSON output to 2 MiB, thumbnail allocation
+  to 16 MiB, and source reads to 32 MiB/65536 calls. Reads are split into
+  at most 32 KiB chunks with cancellation checks. Opaque MakerNotes are skipped
   with a warning rather than materialized; large Olympus MakerNotes do not
   prevent ordinary EXIF extraction.
-- RSS sampling is not an OS hard allocation cap, and process isolation is
-  not a filesystem/network sandbox. These are explicit feasibility bounds,
+- Live-buffer accounting is **not a Go heap or RSS limit**. Caller-owned
+  snapshots, EXIF data, JPEG/raster decoding, orientation/resizing and Go
+  runtime/GC overhead are outside the libraw-go quota and separately bounded
+  by the limits above. There is no decoder subprocess crash/OOM containment,
+  hard kill or RSS sampler. Context cancellation cannot interrupt a blocked
+  file read or every synchronous codec/scaling operation; work returns only
+  after it reaches a cooperative checkpoint. These are feasibility bounds,
   not a hostile-input security certification.
 
 SQLite uses **modernc.org/sqlite v1.62.0**, with foreign keys, WAL, a 3000 ms
@@ -1298,9 +1310,9 @@ worker/nativebuild, module verification/tidy consistency, actionlint, and
 the exact bundled MIT notice check. No new remote CI results are recorded
 for this adapter revision.
 
-### Pure-Go ORF backend revision
+### Historical pure-Go ORF worker revision
 
-The 2026-11-12 migration removes native LibRaw production code and packages
+The initial 2026-11-12 migration removed native LibRaw production code and packaged
 libraw-go `v0.0.0-20261112145508-48b2632c522e`. Go EXIF/raster paths remain
 unchanged. Scan and derivative identities change, so previous native-backend
 metadata/caches are not silently treated as results from the new decoder.
@@ -1325,6 +1337,33 @@ Local macOS ARM64 validation passes:
 
 No personal photographs were accessed. No new remote CI, Linux/Intel,
 camera-wide or release-license certification is claimed.
+
+### In-process context and budget revision
+
+The follow-up pins libraw-go **v0.2.0**, passes context to `Open`, shares its
+aggregate Budget across opening/decoding/rendering and closes every owned
+handle at the correct lifetime boundary. Both libraw-go and go-exif now
+execute directly in the main process. The former child dispatch, wire
+protocol, process supervisor and RSS monitor are removed, not bypassed by
+a fallback. Scan/cache identities change again for this pipeline.
+
+The acceptance suite additionally exercises quota exhaustion, cleanup and
+recovery across Open/DecodeRaw/Render, cancellation with live reservations,
+queued cancellation, active source mutation, EXIF read/allocation budgets,
+and rejection of retired decoder modes even with a valid source descriptor.
+The previous subsection's subprocess isolation/RSS results are historical,
+not guarantees of this in-process implementation.
+
+macOS ARM64 validation passed: `make check test-native test-imaging test-gui
+test-browsing test-grid test-apple`, plus affected imaging, metadata, packaging,
+runtime and scanning race tests. Exact Open/DecodeRaw/Render quota failures
+released every reservation, as did cancellation and source mutation; successful
+retries confirmed recovery. A CGO-free executable rebuilt from the packaged
+application archive and extracted v0.2.0 module source using a local replacement
+successfully rendered the licensed E-M5 sensor fixture to a 1024x768 JPEG.
+The 20k/100k native WebKit grid measured warm p95 34/33 ms, frame p95 18/17 ms,
+and 42 cells against the 48-cell limit. Only synthetic/licensed public fixtures
+were used; no personal photographs were accessed.
 
 ## Dependency advisory
 

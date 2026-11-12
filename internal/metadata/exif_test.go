@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -14,6 +15,10 @@ import (
 
 	"piclib/internal/testutil"
 )
+
+func extract(file *os.File) (Result, error) {
+	return (Reader{}).ReadFile(context.Background(), file)
+}
 
 func sourceFile(t *testing.T, data []byte) *os.File {
 	t.Helper()
@@ -70,7 +75,7 @@ func TestTIFFAndOlympusHeaders(t *testing.T) {
 	}
 }
 
-func TestJPEGMetadataWorker(t *testing.T) {
+func TestJPEGMetadataInProcess(t *testing.T) {
 	for orientation := uint16(1); orientation <= 8; orientation++ {
 		path := testutil.SyntheticJPEG(t, orientation)
 		file, err := os.Open(path)
@@ -86,14 +91,10 @@ func TestJPEGMetadataWorker(t *testing.T) {
 		if err := os.Rename(path, renamed); err != nil {
 			t.Fatal(err)
 		}
-		var output bytes.Buffer
-		if err := RunWorker(file, &output); err != nil {
-			t.Fatal(err)
-		}
-		var result Result
-		if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.Tool != GoExifModule ||
+		result, err := (Reader{}).ReadFile(context.Background(), file)
+		if err != nil || result.Tool != GoExifModule ||
 			result.ToolVersion != GoExifVersion || result.Orientation != int(orientation) || !result.Present {
-			t.Fatalf("worker JSON: %+v, %v", result, err)
+			t.Fatalf("EXIF result: %+v, %v", result, err)
 		}
 		if err := testutil.VerifySHA256(renamed, fmt.Sprintf("%x", sha256.Sum256(before))); err != nil {
 			t.Fatal(err)

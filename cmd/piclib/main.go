@@ -45,22 +45,6 @@ func main() {
 }
 
 func run() (result error) {
-	if len(os.Args) == 3 && os.Args[1] == imaging.RawWorkerArgument {
-		file := os.NewFile(3, "ORF source")
-		if file == nil {
-			return fmt.Errorf("ORF worker requires fd 3")
-		}
-		defer file.Close()
-		return imaging.RunRAWWorker(context.Background(), file, os.Args[2], os.Stdout)
-	}
-	if len(os.Args) == 2 && os.Args[1] == metadata.WorkerArgument {
-		file := os.NewFile(3, "metadata source")
-		if file == nil {
-			return fmt.Errorf("metadata worker requires a read-only source on fd 3")
-		}
-		defer file.Close()
-		return metadata.RunWorker(file, os.Stdout)
-	}
 	options, err := bootstrap.Parse(os.Args[1:], os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil

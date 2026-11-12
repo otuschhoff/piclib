@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"os"
 )
 
-func pngExif(file *os.File, size int64) (*io.SectionReader, bool, error) {
+func pngExif(file io.ReaderAt, size int64) (*io.SectionReader, bool, error) {
 	var magic [8]byte
 	if _, err := file.ReadAt(magic[:], 0); err != nil {
 		return nil, false, err

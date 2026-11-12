@@ -3,7 +3,6 @@ package imaging
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -19,13 +18,11 @@ import (
 	"golang.org/x/image/tiff"
 
 	"piclib/internal/metadata"
-	"piclib/internal/worker"
 )
 
 const MaxPixels = 64_000_000
 
 type RawInfo struct {
-	Protocol          int                  `json:"protocol"`
 	Decoder           string               `json:"decoder"`
 	DecoderVersion    string               `json:"decoderVersion"`
 	Layout            string               `json:"layout"`
@@ -35,8 +32,6 @@ type RawInfo struct {
 	CameraID          libraw.Value[string] `json:"cameraId"`
 	CaptureMode       libraw.Value[string] `json:"captureMode"`
 	Geometry          libraw.Geometry      `json:"geometry"`
-	ErrorMessage      string               `json:"error"`
-	Code              string               `json:"code"`
 	Make              string               `json:"make"`
 	Model             string               `json:"model"`
 	RawWidth          int                  `json:"rawWidth"`
@@ -51,7 +46,6 @@ type RawInfo struct {
 	Width             int                  `json:"width"`
 	Height            int                  `json:"height"`
 	Kind              string               `json:"kind"`
-	Length            int                  `json:"length"`
 }
 
 type DecodeError struct{ Code, Message string }
@@ -93,70 +87,55 @@ type Info struct {
 }
 
 type Tools struct {
-	Supervisor *worker.Supervisor
-	Metadata   metadata.Reader
+	Budget   *libraw.Budget
+	Metadata metadata.Reader
+	Timeout  time.Duration
+	slot     chan struct{}
 }
 
 func New() (*Tools, error) {
-	executable, err := os.Executable()
+	budget, err := libraw.NewBudget(256 << 20)
 	if err != nil {
 		return nil, err
 	}
-	supervisor := worker.New()
-	return &Tools{Supervisor: supervisor,
-		Metadata: metadata.Reader{Executable: executable, Supervisor: supervisor}}, nil
+	return &Tools{Budget: budget, Metadata: metadata.Reader{}, Timeout: 45 * time.Second, slot: make(chan struct{}, 1)}, nil
 }
 
-func (t *Tools) runRAW(ctx context.Context, file *os.File, operation string) (RawInfo, []byte, error) {
-	// Opening /dev/fd/3 on macOS shares the inherited descriptor's file offset.
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return RawInfo{}, nil, fmt.Errorf("rewind ORF input: %w", err)
+func (t *Tools) acquire(ctx context.Context) (context.Context, func(), error) {
+	if t == nil || t.slot == nil || t.Budget == nil || t.Timeout <= 0 || t.Timeout > time.Minute {
+		return nil, nil, fmt.Errorf("imaging tools require initialized budgets and a timeout of at most one minute")
 	}
-	if t.Supervisor == nil || t.Metadata.Executable == "" {
-		return RawInfo{}, nil, fmt.Errorf("ORF processing requires a Piclib executable and supervisor")
+	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
+	select {
+	case t.slot <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-t.slot
+			cancel()
+			return nil, nil, err
+		}
+		return ctx, func() { <-t.slot; cancel() }, nil
+	case <-ctx.Done():
+		cancel()
+		return nil, nil, ctx.Err()
 	}
-	data, err := t.Supervisor.Run(ctx, t.Metadata.Executable,
-		[]string{RawWorkerArgument, operation}, file, MaxPixels*3+(16<<10)+1)
-	if err != nil {
-		return RawInfo{}, nil, err
-	}
-	return decodeRAWResponse(data)
-}
-
-func decodeRAWResponse(data []byte) (RawInfo, []byte, error) {
-	line, payload, ok := bytes.Cut(data, []byte{'\n'})
-	if !ok || len(line) > 16<<10 {
-		return RawInfo{}, nil, fmt.Errorf("invalid worker protocol header")
-	}
-	var info RawInfo
-	decoder := json.NewDecoder(bytes.NewReader(line))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&info); err != nil || info.Protocol != 2 || decoder.Decode(new(any)) != io.EOF {
-		return RawInfo{}, nil, fmt.Errorf("invalid worker protocol response: %v", err)
-	}
-	if info.Decoder != RawModule || info.DecoderVersion != RawVersion {
-		return info, nil, fmt.Errorf("ORF worker decoder/version differs from pinned libraw-go")
-	}
-	if info.Length != len(payload) || info.Length < 0 {
-		return info, nil, fmt.Errorf("worker payload length mismatch")
-	}
-	if (info.Code == "") != (info.ErrorMessage == "") || info.ErrorMessage != "" && len(payload) != 0 {
-		return info, nil, fmt.Errorf("invalid ORF worker error response")
-	}
-	if info.ErrorMessage != "" {
-		return info, nil, &DecodeError{Code: info.Code, Message: info.ErrorMessage}
-	}
-	return info, payload, nil
 }
 
 func (t *Tools) Identify(ctx context.Context, path string) (RawInfo, error) {
+	ctx, release, err := t.acquire(ctx)
+	if err != nil {
+		return RawInfo{}, err
+	}
+	defer release()
 	file, err := openSource(path)
 	if err != nil {
 		return RawInfo{}, err
 	}
 	defer file.Close()
-	info, _, err := t.runRAW(ctx, file, "identify")
-	return info, err
+	result, err := t.rawOperation(ctx, file, "identify")
+	if err != nil {
+		return RawInfo{}, err
+	}
+	return result.Info, result.Close()
 }
 
 func openSource(path string) (*os.File, error) {
@@ -246,18 +225,13 @@ func (r contextInput) ReadAt(data []byte, offset int64) (int, error) {
 	return r.SectionReader.ReadAt(data, offset)
 }
 
-func (t *Tools) readMetadata(ctx context.Context, file *os.File) (metadata.Result, error) {
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return metadata.Result{}, fmt.Errorf("rewind metadata input: %w", err)
-	}
-	return t.Metadata.ReadFile(ctx, file)
-}
-
-// ReadFileInfo inspects an already-open source without closing it. Callers must
-// serialize operations on a shared descriptor, including inherited worker offsets.
+// ReadFileInfo borrows the open source and preserves its current offset.
 func (t *Tools) ReadFileInfo(ctx context.Context, file *os.File) (Info, error) {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
+	ctx, release, err := t.acquire(ctx)
+	if err != nil {
+		return Info{}, err
+	}
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return Info{}, err
 	}
@@ -272,8 +246,12 @@ func (t *Tools) ReadFileInfo(ctx context.Context, file *os.File) (Info, error) {
 	var width, height int
 	var rawInfo *RawInfo
 	if format == "ORF" {
-		raw, _, err := t.runRAW(ctx, file, "identify")
+		result, err := t.rawOperation(ctx, file, "identify")
 		if err != nil {
+			return Info{}, err
+		}
+		raw := result.Info
+		if err := result.Close(); err != nil {
 			return Info{}, err
 		}
 		width, height = raw.ActiveWidth, raw.ActiveHeight
@@ -291,7 +269,7 @@ func (t *Tools) ReadFileInfo(ctx context.Context, file *os.File) (Info, error) {
 	if !validDimensions(width, height) {
 		return Info{}, fmt.Errorf("invalid or over-budget %s dimensions", format)
 	}
-	meta, metadataErr := t.readMetadata(ctx, file)
+	meta, metadataErr := t.Metadata.ReadFile(ctx, file)
 	if metadataErr == nil && rawInfo != nil {
 		for _, diagnostic := range rawInfo.Diagnostics {
 			meta.Warnings = append(meta.Warnings, "libraw-go "+diagnostic.Code+": "+diagnostic.Message)
@@ -321,6 +299,9 @@ func (t *Tools) ReadFileInfo(ctx context.Context, file *os.File) (Info, error) {
 
 // Render never writes the source. forceDecode exercises sensor decoding independently of embedded JPEGs.
 func (t *Tools) Render(ctx context.Context, path string, edge int, forceDecode bool) (Preview, error) {
+	if err := ctx.Err(); err != nil {
+		return Preview{}, err
+	}
 	if edge < 32 || edge > 4096 {
 		return Preview{}, fmt.Errorf("preview edge must be between 32 and 4096 pixels")
 	}
@@ -332,14 +313,16 @@ func (t *Tools) Render(ctx context.Context, path string, edge int, forceDecode b
 	return t.RenderFile(ctx, file, edge, forceDecode)
 }
 
-// RenderFile renders an already-open source without closing it. The descriptor
-// must not be used concurrently by other readers while workers share its offset.
-func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDecode bool) (Preview, error) {
+// RenderFile borrows the open source and uses offset-independent reads.
+func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDecode bool) (result Preview, resultErr error) {
 	if edge < 32 || edge > 4096 {
 		return Preview{}, fmt.Errorf("preview edge must be between 32 and 4096 pixels")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
+	ctx, release, err := t.acquire(ctx)
+	if err != nil {
+		return Preview{}, err
+	}
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return Preview{}, err
 	}
@@ -351,7 +334,7 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 	if err != nil {
 		return Preview{}, err
 	}
-	meta, err := t.readMetadata(ctx, file)
+	meta, err := t.Metadata.ReadFile(ctx, file)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -389,37 +372,42 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 		if forceDecode {
 			operation = "decode"
 		}
-		raw, payload, err := t.runRAW(ctx, file, operation)
+		rawOutput, err := t.rawOperation(ctx, file, operation)
 		var nativeError *DecodeError
 		if errors.As(err, &nativeError) && nativeError.Code == "no_thumbnail" && !forceDecode {
 			provenance.Fallback = nativeError.Error()
 			operation = "decode"
-			raw, payload, err = t.runRAW(ctx, file, operation)
+			rawOutput, err = t.rawOperation(ctx, file, operation)
 		}
 		if err != nil {
 			return Preview{}, err
 		}
-		pixels, err = rawPixels(raw, payload)
-		if err != nil {
-			return Preview{}, err
-		}
+		defer func() {
+			resultErr = errors.Join(resultErr, rawOutput.Close())
+			if resultErr != nil {
+				result = Preview{}
+			}
+		}()
+		pixels = rawOutput.Pixels
 		if operation == "thumb" && max(pixels.Bounds().Dx(), pixels.Bounds().Dy()) < edge {
 			provenance.Fallback = "embedded preview smaller than requested edge"
 			operation = "decode"
-			raw, payload, err = t.runRAW(ctx, file, operation)
+			pixels = nil
+			if err := rawOutput.Close(); err != nil {
+				return Preview{}, err
+			}
+			rawOutput, err = t.rawOperation(ctx, file, operation)
 			if err != nil {
 				return Preview{}, err
 			}
-			pixels, err = rawPixels(raw, payload)
-			if err != nil {
-				return Preview{}, err
-			}
+			pixels = rawOutput.Pixels
 		}
+		raw := rawOutput.Info
 		provenance.Raw, provenance.Method = raw, "embedded"
-		provenance.Recipe = "libraw-go-" + RawVersion + "-embedded-preview-orientation-v2"
+		provenance.Recipe = "libraw-go-" + RawVersion + "-inprocess-embedded-preview-orientation-v3"
 		if operation == "decode" {
 			provenance.Method, provenance.CropMappingKnown = "decoded", true
-			provenance.Recipe = "libraw-go-" + RawVersion + "-calibrated-bayer-srgb-zero-ev-v2"
+			provenance.Recipe = "libraw-go-" + RawVersion + "-inprocess-calibrated-bayer-srgb-zero-ev-v3"
 		}
 		if raw.Orientation != 0 {
 			provenance.OrientationBasis = raw.OrientationSource
@@ -467,25 +455,6 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 
 func validDimensions(width, height int) bool {
 	return width > 0 && height > 0 && width <= 32768 && height <= 32768 && int64(width)*int64(height) <= MaxPixels
-}
-
-func rawPixels(info RawInfo, payload []byte) (image.Image, error) {
-	if info.Kind == "jpeg" {
-		config, err := jpeg.DecodeConfig(bytes.NewReader(payload))
-		if err != nil || !validDimensions(config.Width, config.Height) {
-			return nil, fmt.Errorf("invalid embedded JPEG dimensions: %v", err)
-		}
-		return jpeg.Decode(bytes.NewReader(payload))
-	}
-	if info.Kind != "rgb8" || !validDimensions(info.Width, info.Height) || len(payload) != info.Width*info.Height*3 {
-		return nil, fmt.Errorf("invalid worker RGB layout")
-	}
-	result := image.NewNRGBA(image.Rect(0, 0, info.Width, info.Height))
-	for i, j := 0, 0; i < len(payload); i, j = i+3, j+4 {
-		copy(result.Pix[j:j+3], payload[i:i+3])
-		result.Pix[j+3] = 255
-	}
-	return result, nil
 }
 
 func abs(n int) int {

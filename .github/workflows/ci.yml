@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   native-imaging:
-    name: Native ORF, metadata, SQLite (macOS ARM64)
+    name: In-process ORF, metadata, SQLite (macOS ARM64)
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -37,8 +37,8 @@ jobs:
       - run: make test-imaging
       - name: Real WebKit photo-grid decision gate (20k and 100k)
         run: make test-grid
-      - name: Verify SQLite capabilities and worker budgets without CGO
-        run: go test -tags=purego,production -count=1 -v ./internal/storage ./internal/worker ./internal/imaging ./internal/metadata
+      - name: Verify SQLite capabilities and in-process imaging budgets without CGO
+        run: go test -tags=purego,production -count=1 -v ./internal/storage ./internal/imaging ./internal/metadata
 
   build-and-test:
     name: Build, unit, native, benchmark (macOS ARM64)

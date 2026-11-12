@@ -499,9 +499,7 @@ Optional Wails desktop host       Piclib Go HTTP server
                         |
                Domain and policy layer
                         |
-       SQLite | filesystem | go-exif | isolated workers
-                                          |
-                                libraw-go / optional AI
+       SQLite | filesystem | go-exif | libraw-go | optional AI
 ```
 
 Initial frontend choice: Svelte 5, TypeScript, Vite, accessible component
@@ -675,20 +673,20 @@ internal/library/          Photo, representation, album, search rules
 internal/catalog/          SQLite repositories and migrations
 internal/jobs/             Persistent scheduling and cancellation
 internal/storage/          Roots, staging, organization, recovery
-internal/metadata/         Extraction, provenance, XMP/file synchronization
+internal/metadata/         In-process bounded go-exif reader, provenance, future writes
 internal/importers/apple/  Aperture/Photos adapters and normalized migration plans
-internal/imaging/          Preview pipeline and isolated libraw-go adapter
-internal/metadata/         go-exif reader and bounded same-binary worker
+internal/imaging/          In-process context/budget-aware libraw-go preview adapter
 internal/similarity/       Exact and perceptual matching
 internal/people/           Face regions, suggestions, identity management
 frontend/                  Shared web interface
 ```
 
 Start with one backend process and a durable job queue, not microservices.
-Use supervised subprocesses for untrusted native image decoding, Go EXIF
-parsing, and optional inference where isolation or cancellation requires it.
-The EXIF worker is an internal mode of the same Piclib executable; it does
-not require an additional metadata executable or Perl.
+Run libraw-go and Go EXIF actions directly in that process with borrowed
+read-only descriptors, bounded concurrency, contexts and explicit quotas.
+They do not spawn decoder children or require Perl. Optional future native
+codecs/inference may use isolated workers when their adapter requires it;
+that is not a fallback for the in-process ORF/EXIF implementation.
 
 ### 4.5 Required platform support
 
@@ -878,14 +876,14 @@ Embedded previews and full sensor data can have different crops, aspect
 ratios, color rendering, and dimensions. Show those differences rather than
 claiming a preview demonstrates all RAW detail.
 
-Keep RAW work in a supervised internal child mode of the same CGO-free Piclib
-executable, as with go-exif; pure Go does not remove isolation or resource
-limits. Use independent per-job decoder state, bounded concurrency,
-memory/pixel/output limits and deadlines, fixed arguments and inherited
-read-only source descriptors. Support cooperative cancellation where available
-and terminate the specific child when insufficient. A decoder failure marks
-that item as failed; it must not crash the application or make a failed import
-look successful. An available embedded JPEG does not establish full sensor
+Run RAW and go-exif work directly in the main CGO-free Piclib process.
+Use independent decoder state, one complete operation per tools instance,
+context deadlines, bounded reads/pixels/output and borrowed read-only
+descriptors. Context cancellation is cooperative; no decoder child, hard kill,
+RSS sampler or crash/OOM sandbox is provided. Quota/cancellation/parser errors
+mark the item as failed, never a successful placeholder. Unexpected library
+panics/OOM and blocked underlying I/O are no longer isolated from the host.
+An available embedded JPEG does not establish full sensor
 decode/render support; label the actual preview path and crop/color provenance.
 
 Pin a reviewed libraw-go release or full commit-derived Go pseudo-version in
@@ -896,10 +894,14 @@ libraw-go's stated LGPL-2.1-only distribution/relinkability obligations; a
 pure-Go build does not waive them. Upstream native reference tools may be used
 for explicitly configured development validation, never as production fallbacks.
 
-**Implemented migration (2026-11-12):** Piclib pins
-`v0.0.0-20261112145508-48b2632c522e` and uses the protocol-v2 internal
-`--internal-orf-worker identify|thumb|decode` child over inherited fd 3.
-The old C++ worker/build dependency and runtime discovery are removed, and
+**Implemented migration (2026-11-12, updated in-process):** Piclib pins
+`v0.2.0`. It calls `Open(ctx, ReaderAt, size, OpenOptions)` directly,
+sharing one 256 MiB `Budget` across Open, DecodeRaw and Render. File, Preview,
+RawImage and RenderedImage are explicitly closed; output stays charged until
+orientation/resizing finishes. Borrowed diagnostic slices are cloned before
+their owner closes. There is no JSON/RGB transport copy.
+The old C++ worker/build dependency, internal RAW/EXIF modes, subprocess
+supervisor and runtime discovery are removed, and
 scan/source-revision/cache identities include the new pipeline. Catalog
 extraction retains separate RAW capabilities, reasons and calibration origins.
 Packaging includes the verified module source, LGPL/referenced GPL texts,
@@ -922,9 +924,13 @@ transform keeps stored pixels unchanged and explicitly sets
 `orientationKnown: false`, never borrowing main/sensor EXIF. A missing
 calibration or unavailable renderer is an error, not an estimated-white or
 JPEG substitute for sensor decoding. Decoder limits are 512 MiB input, 64 MP,
-32768 dimension, 16 MiB metadata, 64 MiB preview and 256 MiB working storage,
-in addition to the supervisor's 20-second/768-MiB limits. These are bounded
-feasibility controls, not a sandbox or broad hostile-input certification.
+32768 dimension, 16 MiB metadata, 64 MiB preview and 256 MiB per-operation
+working storage. The shared Budget bounds aggregate live library reservations,
+not Go heap/RSS or caller-owned EXIF/raster/snapshot/scaling buffers. A complete
+imaging action has a 45-second context deadline including queue time.
+Library Close releases accounting, not necessarily memory retained by Go's GC.
+These are bounded feasibility controls, not a sandbox or broad hostile-input
+certification.
 
 ### 6.3 RAW/JPEG association
 
@@ -962,9 +968,14 @@ reads TIFF/ORF IFDs with go-exif. For Olympus ORF's alternate TIFF signatures,
 normalize only a private eight-byte header for parsing; keep all IFD offsets
 relative to the original source and never modify the file. Metadata and RAW
 decoding share the same open read-only descriptor, including across renames.
-The internal EXIF child mode of the same CGO-free host keeps parsing behind
-the supervised queue, cancellation, deadline, RSS and output bounds.
-Use fixed argument arrays, structured results and actionable per-file errors.
+The main process calls the EXIF adapter directly with a 20-second context
+deadline and bounded ReaderAt. Reads check cancellation between at most 32 KiB
+chunks, capped at 32 MiB and 65536 reads. Root entries/recognized tags/container
+segments are capped at 4096, values at 256 KiB, encoded fields at 1 MiB and
+output at 2 MiB. Validate thumbnail lengths (at most 16 MiB) before go-exif
+materializes them. Check the descriptor identity/size/mtime again before
+returning; fail explicitly on cancellation, quota violations or mutation.
+There is no child process or killable/RSS-limited EXIF isolation.
 
 Preserve IFD-qualified tag identities, duplicate occurrences, typed values
 and exact rational numerator/denominator pairs. Raw ASCII values may retain
@@ -1553,8 +1564,8 @@ codec/model versions, cache state, sample sizes, and percentiles with each run.
 | Warm visible grid of 100 cached thumbnails | p95 <= 1 s desktop; <= 2 s reference LAN |
 | Timeline scrolling with analysis running | p95 frame time <= 33 ms on reference client |
 | Idle backend RSS, excluding external workers | <= 250 MiB on reference catalog |
-| Default aggregate active decoder-worker RSS | <= 1 GiB; over-budget files fail explicitly |
-| Cancellation acknowledgement | <= 1 s; worker termination/checkpoint <= 10 s |
+| Default aggregate libraw-go live-buffer reservations | <= 256 MiB per tools instance; caller/GC memory is outside this quota |
+| Cancellation acknowledgement | <= 1 s at cooperative checkpoints; blocked I/O/codecs cannot be hard-killed in-process |
 | Organization correctness | Zero overwrites or unverified source retirements |
 | Recovery | No committed file associations lost in injected checkpoint crashes |
 

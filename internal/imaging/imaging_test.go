@@ -34,17 +34,8 @@ func TestAllOrientations(t *testing.T) {
 	}
 }
 
-func TestProtocolPixelBounds(t *testing.T) {
-	for _, info := range []RawInfo{
-		{Kind: "rgb8", Width: 1, Height: 1},
-		{Kind: "rgb8", Width: MaxPixels, Height: 1},
-		{Kind: "jpeg"}, {Kind: "unknown"},
-	} {
-		if _, err := rawPixels(info, nil); err == nil {
-			t.Fatalf("accepted invalid worker layout %+v", info)
-		}
-	}
-	if validDimensions(65535, 65535) || validDimensions(-1, 2) {
+func TestPixelBounds(t *testing.T) {
+	if !validDimensions(10000, 6400) || validDimensions(10000, 6401) || validDimensions(0, 1) || validDimensions(65535, 65535) || validDimensions(-1, 2) {
 		t.Fatal("pixel limit not enforced")
 	}
 }

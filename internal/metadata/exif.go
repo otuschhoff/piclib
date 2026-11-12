@@ -1,7 +1,6 @@
 package metadata
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -11,20 +10,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	exif "github.com/dsoprea/go-exif/v3"
 	exifcommon "github.com/dsoprea/go-exif/v3/common"
 	exifundefined "github.com/dsoprea/go-exif/v3/undefined"
-
-	"piclib/internal/worker"
 )
 
 const (
-	GoExifModule   = "github.com/dsoprea/go-exif/v3"
-	GoExifVersion  = "v3.0.1"
-	WorkerArgument = "--internal-exif-worker"
-	maxOutput      = 2 << 20
-	maxTagBytes    = 256 << 10
+	GoExifModule  = "github.com/dsoprea/go-exif/v3"
+	GoExifVersion = "v3.0.1"
+	maxOutput     = 2 << 20
+	maxTagBytes   = 256 << 10
 )
 
 type Result struct {
@@ -39,11 +36,14 @@ type Result struct {
 }
 
 type Reader struct {
-	Executable string
-	Supervisor *worker.Supervisor
+	Timeout      time.Duration
+	MaxReadBytes int64
 }
 
 func (r Reader) Read(ctx context.Context, path string) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return Result{}, err
@@ -58,46 +58,22 @@ func (r Reader) Read(ctx context.Context, path string) (Result, error) {
 
 // ReadFile shares the decoder's open source, even if its pathname is renamed.
 func (r Reader) ReadFile(ctx context.Context, file *os.File) (Result, error) {
-	if r.Supervisor == nil || !filepath.IsAbs(r.Executable) {
-		return Result{}, fmt.Errorf("go-exif requires an absolute Piclib executable and supervisor")
+	timeout := r.Timeout
+	if timeout == 0 {
+		timeout = 20 * time.Second
 	}
-	data, err := r.Supervisor.Run(ctx, r.Executable, []string{WorkerArgument}, file, maxOutput)
-	if err != nil {
-		return Result{}, fmt.Errorf("read metadata for %s: %w", filepath.Base(file.Name()), err)
+	readBytes := r.MaxReadBytes
+	if readBytes == 0 {
+		readBytes = 32 << 20
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	var result *Result
-	if err := decoder.Decode(&result); err != nil {
-		return Result{}, fmt.Errorf("invalid go-exif worker JSON: %w", err)
+	if timeout <= 0 || timeout > time.Minute || readBytes < 1 || readBytes > 32<<20 {
+		return Result{}, fmt.Errorf("invalid EXIF timeout or read budget")
 	}
-	if result == nil || decoder.Decode(new(any)) != io.EOF || result.Tags == nil ||
-		result.Tool != GoExifModule || result.ToolVersion != GoExifVersion ||
-		result.Orientation < 1 || result.Orientation > 8 {
-		return Result{}, fmt.Errorf("invalid go-exif worker response or version")
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
 	}
-	result.Source = file.Name()
-	return *result, nil
-}
-
-// RunWorker is an internal, descriptor-only mode of the same CGO-free host binary.
-func RunWorker(file *os.File, output io.Writer) error {
-	result, err := extract(file)
-	if err != nil {
-		return fmt.Errorf("go-exif extraction: %w", err)
-	}
-	data, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	if len(data) >= maxOutput {
-		return fmt.Errorf("go-exif metadata exceeds 2 MiB output limit")
-	}
-	_, err = output.Write(append(data, '\n'))
-	return err
-}
-
-func extract(file *os.File) (Result, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return Result{}, err
@@ -105,12 +81,45 @@ func extract(file *os.File) (Result, error) {
 	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 512<<20 {
 		return Result{}, fmt.Errorf("metadata source must be a non-empty regular file <=512 MiB")
 	}
+	input := &boundedInput{ctx: ctx, input: file, remaining: readBytes}
+	result, err := extractContext(ctx, input, info.Size())
+	if ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
+	if input.failure != nil {
+		return Result{}, input.failure
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("go-exif extraction: %w", err)
+	}
+	after, err := file.Stat()
+	if err != nil {
+		return Result{}, err
+	}
+	if !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
+		return Result{}, fmt.Errorf("metadata source changed during extraction")
+	}
+	result.Source = file.Name()
+	data, err := json.Marshal(result)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(data) >= maxOutput {
+		return Result{}, fmt.Errorf("go-exif metadata exceeds 2 MiB output limit")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	return result, nil
+}
+
+func extractContext(ctx context.Context, input io.ReaderAt, size int64) (Result, error) {
 	result := Result{
 		Tool: GoExifModule, ToolVersion: GoExifVersion, Orientation: 1, Assumed: true,
 		Tags:     map[string]json.RawMessage{},
 		Warnings: []string{"EXIF-only coverage: IPTC/XMP and vendor MakerNotes are not decoded; unknown tags may be omitted"},
 	}
-	source, found, err := exifSource(file, info.Size())
+	source, found, err := exifSource(input, size)
 	if err != nil {
 		return Result{}, err
 	}
@@ -158,6 +167,9 @@ func extract(file *os.File) (Result, error) {
 	enumerator := exif.NewIfdEnumerate(mapping, index, exif.NewExifReadSeeker(source), eh.ByteOrder)
 	tagCount, encodedBytes := 0, 0
 	visitor := func(entry *exif.IfdTagEntry) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		tagCount++
 		if tagCount > 4096 {
 			return fmt.Errorf("EXIF exceeds 4096 tag limit")
@@ -189,6 +201,13 @@ func extract(file *os.File) (Result, error) {
 		}
 		if err != nil {
 			return fmt.Errorf("read EXIF %s: %w", key, err)
+		}
+		// go-exif loads TIFF thumbnails after visiting the length tag.
+		if entry.IsThumbnailSize() {
+			lengths, ok := value.([]uint32)
+			if !ok || len(lengths) != 1 || lengths[0] > 16<<20 {
+				return fmt.Errorf("invalid or over-budget EXIF thumbnail length")
+			}
 		}
 		if path == "IFD0" && entry.TagId() == 0x0112 {
 			values, ok := value.([]uint16)
@@ -246,7 +265,7 @@ func validateRootOrientation(source *io.SectionReader, header exif.ExifHeader) e
 	return nil
 }
 
-func exifSource(file *os.File, size int64) (*io.SectionReader, bool, error) {
+func exifSource(file io.ReaderAt, size int64) (*io.SectionReader, bool, error) {
 	var magic [2]byte
 	if _, err := file.ReadAt(magic[:], 0); err != nil {
 		return nil, false, fmt.Errorf("read metadata container: %w", err)

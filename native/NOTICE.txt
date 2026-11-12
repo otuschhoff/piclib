@@ -1,7 +1,7 @@
 Piclib Go imaging feasibility package (macOS ARM64)
 
 github.com/otuschhoff/libraw-go
-v0.0.0-20261112145508-48b2632c522e is statically compiled into the CGO-free
+v0.2.0 is statically compiled into the CGO-free
 Piclib executable. Its upstream license is LGPL-2.1-only. The complete license,
 referenced GPL text and upstream third-party notices are provided as
 LICENSE.libraw-go, COPYING.libraw-go.GPL and THIRD_PARTY.libraw-go.md.
@@ -49,8 +49,12 @@ before a production release. The OS frameworks remain runtime prerequisites.
 RAW previews are not faithful developed masters or a color-managed editor.
 
 github.com/dsoprea/go-exif/v3 v3.0.1 is compiled into the same host under
-its MIT license (LICENSE.go-exif). EXIF parsing uses a supervised child of
-that executable. No ExifTool or Perl is required. EXIF parsing is not
+its MIT license (LICENSE.go-exif). RAW and EXIF parsing run directly in the
+main process with contexts, bounded concurrency and operation quotas.
+libraw-go shares a live-buffer Budget across Open, DecodeRaw and Render;
+all library-owned handles are closed after use. This accounting is not a
+Go heap/RSS cap, crash sandbox or interruptible-I/O guarantee. No decoder
+child processes, ExifTool or Perl are required. EXIF parsing is not
 equivalent to full IPTC/XMP or vendor MakerNote coverage.
 
 golang.org/x/text v0.44.0 is compiled into the host for Unicode NFC and full
