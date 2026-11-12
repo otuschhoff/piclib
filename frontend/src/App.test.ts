@@ -6,7 +6,8 @@ describe('bootstrap interface', () => {
   it('renders the application and accurately states its scope', () => {
     const { body } = render(App);
     expect(body).toContain('<h1>Piclib</h1>');
-    expect(body).toContain('No photos have been read or changed.');
+    expect(body).toContain('Sources are accessed only by explicitly authorized read-only jobs; no source files are changed.');
+    expect(body).not.toContain('No photos have been read or changed.');
     expect(body).toContain('production photo browsing are not implemented yet.');
     expect(body).toContain('durable catalog and authenticated API are available');
   });

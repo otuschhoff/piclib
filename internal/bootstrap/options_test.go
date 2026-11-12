@@ -16,6 +16,11 @@ func TestParse(t *testing.T) {
 		fail bool
 	}{
 		{mode: "auto"},
+		{args: []string{"--revoke-root=1", "--revoke-root=2"}, mode: "auto"},
+		{args: []string{"--revoke-root=1", "--version"}, fail: true},
+		{args: []string{"--authorize-root=/explicit/photos", "--authorize-root=/second/photos"}, mode: "auto"},
+		{args: []string{"--authorize-root=/explicit/photos", "--version"}, fail: true},
+		{args: []string{"--authorize-root=/explicit/photos", "--prototype-fixtures=fixtures"}, fail: true},
 		{args: []string{"--server"}, mode: "server"},
 		{args: []string{"--mode=server", "--serve"}, mode: "server"},
 		{args: []string{"--server", "--mode=auto"}, fail: true},

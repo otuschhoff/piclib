@@ -47,6 +47,9 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if r.URL.Path == "/api/v1/account/password" {
 		limit = 8192
 	}
+	if r.URL.Path == "/api/v1/jobs/verify" {
+		limit = 64 << 10
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil || !utf8.Valid(data) || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '{' {
 		problem(w, http.StatusBadRequest, fmt.Sprintf("request must be a JSON object of at most %d bytes", limit))
@@ -138,6 +141,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.capabilities(w, r)
 		return
 	}
+	if r.Method == "GET" && (r.URL.Path == "/api/v1/roots" || r.URL.Path == "/api/v1/jobs" || strings.HasPrefix(r.URL.Path, "/api/v1/jobs/")) {
+		l.jobsRequest(w, r)
+		return
+	}
 	if (r.URL.Path == "/api/v1/prototype" || strings.HasPrefix(r.URL.Path, "/api/v1/prototype/")) && r.Method == http.MethodGet {
 		l.prototypeRequest(w, r, session)
 		return
@@ -173,6 +180,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/account/") {
 		l.accountRequest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/jobs/") || strings.HasPrefix(r.URL.Path, "/api/v1/roots/") || strings.HasPrefix(r.URL.Path, "/api/v1/desktop/roots/") {
+		l.jobsRequest(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/session/logout" {

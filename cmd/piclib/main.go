@@ -24,6 +24,7 @@ import (
 	"piclib/internal/catalog"
 	"piclib/internal/imaging"
 	"piclib/internal/importers/apple"
+	"piclib/internal/jobs"
 	"piclib/internal/metadata"
 	"piclib/internal/prototype"
 	"piclib/internal/runtimehost"
@@ -116,9 +117,36 @@ func run() (result error) {
 		host.SetPrototype(library)
 	}
 	var once sync.Once
+	var scheduler *jobs.Engine
+	if options.Prototype == "" && !options.SmokeTest {
+		if err := jobs.ConfigureRoots(ctx, catalogStore, options.Library, options.RevokeRoots, options.AuthorizeRoots); err != nil {
+			return errors.Join(fmt.Errorf("configure source roots: %w", err), catalogStore.Close())
+		}
+		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate)
+		if err != nil {
+			return errors.Join(err, catalogStore.Close())
+		}
+		host.SetJobs(scheduler)
+		go func() {
+			select {
+			case err := <-scheduler.Errors:
+				select {
+				case host.Errors <- runtimehost.ListenerError{Desktop: true, Err: err}:
+				case <-ctx.Done():
+				}
+			case <-ctx.Done():
+			}
+		}()
+	}
 	var cleanupErr error
 	cleanup := func() {
-		once.Do(func() { cleanupErr = errors.Join(host.Close(), catalogStore.Close()) })
+		once.Do(func() {
+			cleanupErr = host.Close()
+			if scheduler != nil {
+				cleanupErr = errors.Join(cleanupErr, scheduler.Close())
+			}
+			cleanupErr = errors.Join(cleanupErr, catalogStore.Close())
+		})
 	}
 	defer func() {
 		cleanup()

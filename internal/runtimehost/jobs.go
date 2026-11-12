@@ -1,0 +1,278 @@
+package runtimehost
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"piclib/internal/catalog"
+	"piclib/internal/jobs"
+	"piclib/internal/source"
+)
+
+type RootDTO struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Revision     string `json:"revision"`
+	Active       bool   `json:"active"`
+	Availability string `json:"availability"`
+}
+type RootList struct {
+	Roots []RootDTO `json:"roots"`
+}
+type JobDTO struct {
+	ID        string `json:"id"`
+	RootID    string `json:"rootId"`
+	Kind      string `json:"kind"`
+	State     string `json:"state"`
+	Revision  string `json:"revision"`
+	Total     int64  `json:"total"`
+	Completed int64  `json:"completed"`
+	Failed    int64  `json:"failed"`
+	Cancelled int64  `json:"cancelled"`
+	Running   int64  `json:"running"`
+}
+type JobItemDTO struct {
+	Ordinal   int64  `json:"ordinal"`
+	Path      string `json:"path"`
+	State     string `json:"state"`
+	Attempts  int64  `json:"attempts"`
+	Bytes     string `json:"bytes"`
+	SHA256    string `json:"sha256"`
+	ErrorCode string `json:"errorCode"`
+	Retryable bool   `json:"retryable"`
+}
+type JobList struct {
+	Jobs       []JobDTO `json:"jobs"`
+	NextBefore string   `json:"nextBefore"`
+}
+type JobDetail struct {
+	Job       JobDTO       `json:"job"`
+	Items     []JobItemDTO `json:"items"`
+	NextAfter int64        `json:"nextAfter"`
+}
+type VerifyCommand struct {
+	RootID     string   `json:"rootId"`
+	Paths      []string `json:"paths"`
+	RequestKey string   `json:"requestKey"`
+}
+type RevisionCommand struct {
+	ExpectedRevision string `json:"expectedRevision"`
+}
+type AuthorizeCommand struct {
+	Path string `json:"path"`
+}
+
+func (h *Host) SetJobs(engine *jobs.Engine) { h.jobs = engine }
+func (h *Host) Invalidate()                 { h.mu.Lock(); h.changedLocked(); h.mu.Unlock() }
+func jobDTO(job catalog.Job) JobDTO {
+	return JobDTO{string(job.ID), string(job.RootID), job.Kind, job.State, strconv.FormatInt(job.Revision, 10), int64(job.Total), int64(job.Completed), int64(job.Failed), int64(job.Cancelled), int64(job.Running)}
+}
+func (l *listener) jobProblem(w http.ResponseWriter, err error) {
+	if errors.Is(err, catalog.ErrRootLimit) {
+		problemCode(w, 409, "root_limit", "At most 128 source configurations are supported")
+		return
+	}
+	if errors.Is(err, jobs.ErrInvalid) {
+		problem(w, 400, "Invalid verification request; use 1-200 unique safe relative paths and a request key of 8-128 characters")
+		return
+	}
+	var failure *source.Failure
+	if errors.As(err, &failure) {
+		problemCode(w, 409, failure.Code, "Source unavailable or unsafe: "+failure.Code)
+		return
+	}
+	l.catalogProblem(w, err)
+}
+func jobRevision(raw string) (int64, error) {
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value <= 0 || strconv.FormatInt(value, 10) != raw {
+		return 0, jobs.ErrInvalid
+	}
+	return value, nil
+}
+func (l *listener) jobsRequest(w http.ResponseWriter, r *http.Request) {
+	engine, store := l.host.jobs, l.host.store
+	if engine == nil || store == nil {
+		problem(w, 503, "Job service unavailable")
+		return
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		problem(w, 400, "Malformed query")
+		return
+	}
+	tail := strings.TrimPrefix(r.URL.Path, "/api/v1/")
+	if r.Method == "POST" {
+		if len(query) != 0 {
+			problem(w, 400, "Commands do not accept query parameters")
+			return
+		}
+		switch tail {
+		case "desktop/roots/authorize":
+			var command AuthorizeCommand
+			if !decode(w, r, &command) {
+				return
+			}
+			if _, err := engine.Authorize(r.Context(), command.Path); err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+			reply(w, 200, OK{true})
+			return
+		case "jobs/verify":
+			var command VerifyCommand
+			if !decode(w, r, &command) {
+				return
+			}
+			root, err := catalog.ParseID(command.RootID)
+			if err != nil {
+				problem(w, 400, "Invalid root ID")
+				return
+			}
+			job, err := engine.Verify(r.Context(), root, command.Paths, command.RequestKey)
+			if err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+			reply(w, 200, jobDTO(job))
+			return
+		}
+		parts := strings.Split(tail, "/")
+		if len(parts) != 3 {
+			problem(w, 404, "Job command not found")
+			return
+		}
+		id, err := catalog.ParseID(parts[1])
+		if err != nil {
+			problem(w, 400, "Invalid ID")
+			return
+		}
+		var command RevisionCommand
+		if !decode(w, r, &command) {
+			return
+		}
+		revision, err := jobRevision(command.ExpectedRevision)
+		if err != nil {
+			problem(w, 400, "Invalid revision")
+			return
+		}
+		switch {
+		case parts[0] == "desktop":
+			problem(w, 404, "Root command not found")
+			return
+		case parts[0] == "roots" && parts[2] == "revoke" && l.desktop:
+			err = engine.Revoke(r.Context(), id, revision)
+		case parts[0] == "jobs" && (parts[2] == "cancel" || parts[2] == "retry"):
+			err = engine.Control(r.Context(), id, revision, parts[2] == "retry")
+		default:
+			problem(w, 404, "Command not found")
+			return
+		}
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		reply(w, 200, OK{true})
+		return
+	}
+	if r.Method != "GET" {
+		problem(w, 405, "GET or POST required")
+		return
+	}
+	if tail == "roots" {
+		if len(query) != 0 {
+			problem(w, 400, "No root query parameters supported")
+			return
+		}
+		roots, err := store.AuthorizedRoots(r.Context())
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		result := RootList{Roots: make([]RootDTO, 0, len(roots))}
+		for _, root := range roots {
+			status := "revoked"
+			if root.Active {
+				status = "available"
+				if err := root.Source.Available(); err != nil {
+					status = source.Classify(err).Code
+				}
+			}
+			result.Roots = append(result.Roots, RootDTO{string(root.ID), jobs.RootName(root), strconv.FormatInt(root.Revision, 10), root.Active, status})
+		}
+		reply(w, 200, result)
+		return
+	}
+	if tail == "jobs" {
+		for key, values := range query {
+			if key != "before" || len(values) != 1 {
+				problem(w, 400, "Unsupported job query")
+				return
+			}
+		}
+		var before catalog.ID
+		if query.Get("before") != "" {
+			before, err = catalog.ParseID(query.Get("before"))
+			if err != nil {
+				problem(w, 400, "Invalid page boundary")
+				return
+			}
+		}
+		list, err := store.Jobs(r.Context(), before, 51)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		result := JobList{Jobs: make([]JobDTO, 0, len(list))}
+		if len(list) > 50 {
+			list = list[:50]
+			result.NextBefore = string(list[len(list)-1].ID)
+		}
+		for _, job := range list {
+			result.Jobs = append(result.Jobs, jobDTO(job))
+		}
+		reply(w, 200, result)
+		return
+	}
+	parts := strings.Split(tail, "/")
+	if len(parts) != 2 || parts[0] != "jobs" {
+		problem(w, 404, "Job query not found")
+		return
+	}
+	for key, values := range query {
+		if key != "after" || len(values) != 1 {
+			problem(w, 400, "Unsupported item query")
+			return
+		}
+	}
+	after := 0
+	if query.Has("after") {
+		after, err = strconv.Atoi(query.Get("after"))
+		if err != nil || after < 0 || after > 200 {
+			problem(w, 400, "Invalid item boundary")
+			return
+		}
+	}
+	id, err := catalog.ParseID(parts[1])
+	if err != nil {
+		problem(w, 400, "Invalid job ID")
+		return
+	}
+	job, items, err := store.JobSnapshot(r.Context(), id, after, 101)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	result := JobDetail{Job: jobDTO(job), Items: make([]JobItemDTO, 0, len(items))}
+	if len(items) > 100 {
+		items = items[:100]
+		result.NextAfter = int64(items[len(items)-1].Ordinal)
+	}
+	for _, item := range items {
+		result.Items = append(result.Items, JobItemDTO{int64(item.Ordinal), item.Path, item.State, int64(item.Attempts), strconv.FormatInt(item.Bytes, 10), item.SHA256, item.Error, item.Retryable})
+	}
+	reply(w, 200, result)
+}

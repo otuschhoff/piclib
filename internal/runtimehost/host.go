@@ -23,6 +23,7 @@ import (
 
 	"piclib/internal/bootstrap"
 	"piclib/internal/catalog"
+	"piclib/internal/jobs"
 	"piclib/internal/prototype"
 )
 
@@ -41,6 +42,7 @@ type ListenerError struct {
 }
 
 type Host struct {
+	jobs         *jobs.Engine
 	store        *catalog.Store
 	serverConfig bootstrap.ServerConfig
 	cursorKey    []byte

@@ -11,9 +11,11 @@ import (
 	"strconv"
 )
 
-const Version = "0.0.0-phase06"
+const Version = "0.0.0-phase07"
 
 type Options struct {
+	RevokeRoots     []string     `json:"-"`
+	AuthorizeRoots  []string     `json:"-"`
 	Server          ServerConfig `json:"server"`
 	InspectApple    string       `json:"-"`
 	AppleClosedCopy bool         `json:"-"`
@@ -60,6 +62,8 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	flags.BoolVar(&cli.GridSmoke, "grid-smoke-test", false, "measure the rendered native photo grid (requires prototype and disposable library)")
 	flags.StringVar(&cli.InspectApple, "inspect-apple", "", "read-only structural inspection of one explicitly selected Apple library package copy")
 	flags.BoolVar(&cli.AppleClosedCopy, "apple-closed-copy", false, "confirm --inspect-apple is an explicitly selected closed copy, not a live Photos/Aperture library")
+	flags.Func("authorize-root", "explicitly authorize one read-only local source directory (repeatable; never scans it)", func(value string) error { cli.AuthorizeRoots = append(cli.AuthorizeRoots, value); return nil })
+	flags.Func("revoke-root", "revoke one source root ID before resuming work (repeatable)", func(value string) error { cli.RevokeRoots = append(cli.RevokeRoots, value); return nil })
 	if err := flags.Parse(args); err != nil {
 		return Options{}, err
 	}
@@ -117,6 +121,11 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	})
 	options.Config, options.Version, options.SmokeTest = cli.Config, cli.Version, cli.SmokeTest
 	options.Server.AllowRemote = cli.Server.AllowRemote
+	options.AuthorizeRoots = cli.AuthorizeRoots
+	options.RevokeRoots = cli.RevokeRoots
+	if (len(options.AuthorizeRoots) > 0 || len(options.RevokeRoots) > 0) && (cli.Version || cli.Inspect != "" || cli.InspectApple != "" || cli.Prototype != "" || cli.SmokeTest || cli.GridSmoke) {
+		return Options{}, fmt.Errorf("source authorization flags cannot be combined with inspection, prototype, version or smoke modes")
+	}
 	options.Inspect, options.Preview, options.NativeDir, options.RawDecode = cli.Inspect, cli.Preview, cli.NativeDir, cli.RawDecode
 	options.Prototype, options.PrototypeCount, options.GridSmoke = cli.Prototype, cli.PrototypeCount, cli.GridSmoke
 	options.InspectApple, options.AppleClosedCopy = cli.InspectApple, cli.AppleClosedCopy

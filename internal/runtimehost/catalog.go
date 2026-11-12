@@ -24,6 +24,9 @@ type APIProblem struct {
 	RequestID string `json:"requestId"`
 }
 type Capabilities struct {
+	JobsAvailable         bool   `json:"jobsAvailable"`
+	CanAuthorizeRoots     bool   `json:"canAuthorizeRoots"`
+	CanVerifyFiles        bool   `json:"canVerifyFiles"`
 	APIVersion            string `json:"apiVersion"`
 	Role                  string `json:"role"`
 	CatalogAvailable      bool   `json:"catalogAvailable"`
@@ -93,6 +96,7 @@ func (l *listener) capabilities(w http.ResponseWriter, r *http.Request) {
 		role = "desktop"
 	}
 	reply(w, 200, Capabilities{
+		JobsAvailable: l.host.jobs != nil, CanAuthorizeRoots: l.desktop && l.host.jobs != nil, CanVerifyFiles: l.host.jobs != nil,
 		APIVersion: "v1", Role: role, CatalogAvailable: l.host.store != nil, OwnerConfigured: configured,
 		CanSetupOwner: l.host.store != nil && !configured && !l.remote, CanResetOwnerPassword: l.desktop,
 		CanControlServer: l.desktop, CanChooseFiles: l.desktop && prototype,

@@ -69,6 +69,9 @@ export function parseAPIProblem(value: unknown): APIProblem {
 }
 
 export interface Capabilities {
+  jobsAvailable: boolean;
+  canAuthorizeRoots: boolean;
+  canVerifyFiles: boolean;
   apiVersion: string;
   role: string;
   catalogAvailable: boolean;
@@ -89,6 +92,9 @@ export interface Capabilities {
 export function parseCapabilities(value: unknown): Capabilities {
   const data = objectValue(value);
   return {
+    jobsAvailable: booleanValue(data.jobsAvailable),
+    canAuthorizeRoots: booleanValue(data.canAuthorizeRoots),
+    canVerifyFiles: booleanValue(data.canVerifyFiles),
     apiVersion: stringValue(data.apiVersion),
     role: stringValue(data.role),
     catalogAvailable: booleanValue(data.catalogAvailable),
@@ -204,6 +210,155 @@ export function parseOK(value: unknown): OK {
   };
 }
 
+export interface RootDTO {
+  id: string;
+  name: string;
+  revision: string;
+  active: boolean;
+  availability: string;
+}
+
+export function parseRootDTO(value: unknown): RootDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    name: stringValue(data.name),
+    revision: stringValue(data.revision),
+    active: booleanValue(data.active),
+    availability: stringValue(data.availability),
+  };
+}
+
+export interface RootList {
+  roots: RootDTO[];
+}
+
+export function parseRootList(value: unknown): RootList {
+  const data = objectValue(value);
+  return {
+    roots: arrayValue(data.roots).map((item) => parseRootDTO(item)),
+  };
+}
+
+export interface JobDTO {
+  id: string;
+  rootId: string;
+  kind: string;
+  state: string;
+  revision: string;
+  total: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  running: number;
+}
+
+export function parseJobDTO(value: unknown): JobDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    rootId: stringValue(data.rootId),
+    kind: stringValue(data.kind),
+    state: stringValue(data.state),
+    revision: stringValue(data.revision),
+    total: integerValue(data.total),
+    completed: integerValue(data.completed),
+    failed: integerValue(data.failed),
+    cancelled: integerValue(data.cancelled),
+    running: integerValue(data.running),
+  };
+}
+
+export interface JobItemDTO {
+  ordinal: number;
+  path: string;
+  state: string;
+  attempts: number;
+  bytes: string;
+  sha256: string;
+  errorCode: string;
+  retryable: boolean;
+}
+
+export function parseJobItemDTO(value: unknown): JobItemDTO {
+  const data = objectValue(value);
+  return {
+    ordinal: integerValue(data.ordinal),
+    path: stringValue(data.path),
+    state: stringValue(data.state),
+    attempts: integerValue(data.attempts),
+    bytes: stringValue(data.bytes),
+    sha256: stringValue(data.sha256),
+    errorCode: stringValue(data.errorCode),
+    retryable: booleanValue(data.retryable),
+  };
+}
+
+export interface JobList {
+  jobs: JobDTO[];
+  nextBefore: string;
+}
+
+export function parseJobList(value: unknown): JobList {
+  const data = objectValue(value);
+  return {
+    jobs: arrayValue(data.jobs).map((item) => parseJobDTO(item)),
+    nextBefore: stringValue(data.nextBefore),
+  };
+}
+
+export interface JobDetail {
+  job: JobDTO;
+  items: JobItemDTO[];
+  nextAfter: number;
+}
+
+export function parseJobDetail(value: unknown): JobDetail {
+  const data = objectValue(value);
+  return {
+    job: parseJobDTO(data.job),
+    items: arrayValue(data.items).map((item) => parseJobItemDTO(item)),
+    nextAfter: integerValue(data.nextAfter),
+  };
+}
+
+export interface VerifyCommand {
+  rootId: string;
+  paths: string[];
+  requestKey: string;
+}
+
+export function parseVerifyCommand(value: unknown): VerifyCommand {
+  const data = objectValue(value);
+  return {
+    rootId: stringValue(data.rootId),
+    paths: arrayValue(data.paths).map((item) => stringValue(item)),
+    requestKey: stringValue(data.requestKey),
+  };
+}
+
+export interface RevisionCommand {
+  expectedRevision: string;
+}
+
+export function parseRevisionCommand(value: unknown): RevisionCommand {
+  const data = objectValue(value);
+  return {
+    expectedRevision: stringValue(data.expectedRevision),
+  };
+}
+
+export interface AuthorizeCommand {
+  path: string;
+}
+
+export function parseAuthorizeCommand(value: unknown): AuthorizeCommand {
+  const data = objectValue(value);
+  return {
+    path: stringValue(data.path),
+  };
+}
+
 
 function objectValue(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid API object');
@@ -249,4 +404,11 @@ export class LibraryClient {
   async setupOwner(input: PasswordSetup): Promise<OK> { return parseOK(await this.transport('account/setup', 'POST', input)); }
   async changePassword(input: PasswordChange): Promise<OK> { return parseOK(await this.transport('account/password', 'POST', input)); }
   async logout(): Promise<OK> { return parseOK(await this.transport('session/logout', 'POST', {})); }
+  async roots(): Promise<RootList> { return parseRootList(await this.transport('roots')); }
+  async jobs(before = ''): Promise<JobList> { return parseJobList(await this.transport('jobs' + (before ? '?before=' + encodeURIComponent(before) : ''))); }
+  async job(id: string, after = 0): Promise<JobDetail> { return parseJobDetail(await this.transport('jobs/' + encodeURIComponent(id) + '?after=' + after)); }
+  async verify(input: VerifyCommand): Promise<JobDTO> { return parseJobDTO(await this.transport('jobs/verify', 'POST', input)); }
+  async controlJob(id: string, action: 'cancel' | 'retry', expectedRevision: string): Promise<OK> { return parseOK(await this.transport('jobs/' + encodeURIComponent(id) + '/' + action, 'POST', { expectedRevision })); }
+  async authorizeRoot(path: string): Promise<OK> { return parseOK(await this.transport('desktop/roots/authorize', 'POST', { path })); }
+  async revokeRoot(id: string, expectedRevision: string): Promise<OK> { return parseOK(await this.transport('roots/' + encodeURIComponent(id) + '/revoke', 'POST', { expectedRevision })); }
 }

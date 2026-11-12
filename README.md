@@ -25,8 +25,12 @@ sessions, immediate event expiry, and direct HTTPS or loopback reverse-proxy
 deployment. The UI shows real catalog metadata without pretending that scanning
 or production image browsing exists.
 
+Phase 07 adds persistent jobs, explicitly authorized read-only source roots,
+full-file SHA-256 verification, interruption recovery, cancellation/retry,
+and a shared desktop/browser job center. It does not scan or import photos.
+
 There is **no general photo-source scanner, import, production photo-management
-UI/API beyond catalog queries/settings, filesystem photo mutation, or face recognition yet**. The explicitly labeled runtime-only counter is a small
+UI/API beyond catalog queries/settings and read-only jobs, filesystem photo mutation, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
@@ -98,6 +102,83 @@ Vite server without a backend, so runtime connection/pairing requires the
 actual Go-served UI. Rebuild with `make run` for working native capabilities.
 Hot reload for the Wails host belongs to later work.
 
+## Persistent read-only verification jobs
+
+Start a server with an explicit source grant (repeat the flag for more sources):
+
+```sh
+./bin/piclib --server --library=/absolute/private/piclib-state \
+  --authorize-root=/absolute/photo/source
+```
+
+In the job center, select that source and enter **relative file paths**, one per
+line. This verifies only those files; authorization itself does not scan anything.
+Desktop sessions can grant/revoke roots using the explicit directory-path form.
+Browser sessions cannot authorize arbitrary server paths or revoke source grants.
+For headless administration, stop the process and start with
+`--revoke-root=<root-ID>`; this repeatable flag is applied **before workers resume**.
+Combining revocation and authorization of the same path explicitly creates a new
+grant revision. Grants persist until revoked; omitting a previous startup flag
+does not revoke it. Do not grant sensitive directories. These flags are rejected
+in inspection/version, prototype, and smoke-test workflows; help initializes nothing.
+
+Current source support is deliberately limited to **local APFS/HFS+ directories**.
+Network mounts and unknown filesystem profiles fail explicitly. Case sensitivity
+is queried read-only with the OS; a comparison-policy mismatch is not silently
+adopted or re-keyed. NFC/full-case-fold catalog keys remain a conservative logical
+comparison policy, not an exact emulation of every filesystem Unicode rule.
+The application-state tree, its ancestors, and Apple library packages are excluded.
+Trusted root aliases are resolved once; subsequent reads use descriptor-relative,
+no-follow traversal with pinned root device/inode and file signatures.
+Symlinks, hardlinks, special files, mount crossings, and detected dataless/cloud
+placeholders are rejected. There is no deliberate cloud hydration; keep sources
+fully local. Granting access does not override macOS permissions or privacy controls.
+
+- Verification accepts 1-200 distinct files, at most **8 GiB each**. Physical path
+  aliases within a request are rejected. At most 64 jobs may be active, including
+  retried jobs; at most 128 source configurations are retained.
+- The production I/O pool has two workers. Static internal handlers support
+  separate RAW (one), metadata (two), and inference (one) pools; no actual RAW,
+  metadata, or AI jobs are exposed yet. Inference can be interrupted for
+  interactive work without consuming a failure attempt. Visible-thumbnail
+  priority wiring belongs to Phase 08.
+- Each item has a two-minute execution context and bounded streaming memory.
+  Cancellation is checked between 128 KiB reads and while waiting for a per-file
+  identity lock. A kernel filesystem call is not forcibly interruptible; network
+  filesystems are therefore unsupported, not promised a hard cancellation bound.
+- Every outcome, lease, attempt, and accepted byte-progress checkpoint is durable.
+  Transient failures retry after two/four seconds, with at most three attempts.
+  Permission errors, replaced sources, unsafe files, and invalid worker output
+  require intervention. A partial job is `completed_with_errors`, never a
+  completely verified job.
+- Completed items survive restart and are not repeated. The interrupted current
+  file is reread from its beginning; partial SHA state is not persisted.
+  Killed workers lose their leases, not completed outcomes. Cancel/retry commands
+  require the latest job revision, and persisted cancellation wins over a late
+  worker result.
+- Manual retry retains submitted root/file identities. Restoring the same
+  temporarily unavailable root can resume work; replacing/remounting it with a
+  different identity requires explicit revoke/reauthorize and a **new job**.
+  Likewise, a file missing at submission, newly created, replaced, or modified
+  afterward requires a new job rather than silently adopting different bytes.
+- A request key plus identical intent returns the same durable job, including
+  after a lost response/restart. Reusing the key for another intent conflicts.
+  Separate explicit integrity checks intentionally reread files: an old digest
+  is not proof of current integrity. Future extraction/model pipelines must add
+  file-revision/recipe/model-specific work reuse.
+
+Verification commands have a 64 KiB JSON-body limit, in addition to the item/path
+limits. The authenticated API provides `GET /api/v1/roots`, `GET /api/v1/jobs?before=<ID>`,
+`GET /api/v1/jobs/<ID>?after=<ordinal>`, `POST /api/v1/jobs/verify`, and
+`POST /api/v1/jobs/<ID>/cancel|retry`. Native-only commands are
+`POST /api/v1/desktop/roots/authorize` and `POST /api/v1/roots/<ID>/revoke`.
+Existing Origin/CSRF/session protections apply. IDs, revisions, and byte counts
+remain strings; only bounded counts/ordinals are numbers. History pages contain
+50 jobs and item pages 100 items; summary/items share one read snapshot.
+The job center requeries authoritative state on events, reconnect, and a
+one-second polling fallback. Progress invalidations are coalesced to at most 4 Hz.
+No endpoint exposes absolute source paths or original file contents.
+
 ## Durable catalog foundation
 
 Normal desktop, server, and combined startup initialize
@@ -117,8 +198,8 @@ Help/version and standalone imaging/Apple inspection do not initialize it.
   operations (including the active writer) may enter the writer queue.
   Repository operations have a 5-second deadline; opening/migrating has a
   15-second deadline. Cancellation/queue overflow/conflicts fail explicitly.
-- Two transactional, checksummed migrations establish the core ownership graph
-  and provenance. Known older schemas upgrade; unknown databases, newer
+- Transactional, checksummed migrations establish the core ownership graph,
+  provenance, access controls, and jobs. Known older schemas upgrade; unknown databases, newer
   schemas, changed migration history, invalid library settings, and detected
   integrity/foreign-key corruption fail startup instead of being adopted or
   silently repaired. Each migration commits its DDL and ledger/version

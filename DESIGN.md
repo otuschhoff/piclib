@@ -2259,6 +2259,95 @@ Exit: interrupt/restart resumes or reports work accurately; failed items
 cannot look completed. This phase permits reading and staging, not source
 deletion, reorganization, or embedded metadata writes.
 
+**Phase 07 implementation handoff:** migration 004 adds durable root grants,
+jobs, and bounded item sets, with constrained states, unique request keys and
+item paths, worker leases, attempts, byte checkpoints, and verified output.
+The production job is `verify-sha256-v1`: an explicit list of 1-200 relative
+files, not directory discovery or catalog ingestion. The source boundary uses
+read-only descriptor-relative no-follow walks, root device/inode pins, physical
+file locks, and before/after/reopened-path signatures. Traversal, symlinks,
+hardlinks, special files, mount crossings, Apple packages, private-state
+overlaps (including physical aliases), and detected offline placeholders fail
+explicitly. Physical aliases within one request are rejected.
+
+Root grants require a native authenticated desktop command or explicit startup
+`--authorize-root`; browser owners may submit work only inside existing grants.
+Native revoke or repeatable `--revoke-root=<ID>` invalidates the grant revision
+and requests cancellation. Startup revocations run before worker recovery.
+Omitting a previous grant flag does not revoke it. Local APFS/HFS+ are the
+current supported source profiles; network/unknown profiles are rejected.
+Case sensitivity is queried without writing probe files, and an incompatible
+existing root comparison policy fails rather than being silently re-keyed.
+NFC/full-fold keys remain the conservative Phase 05 logical catalog policy,
+not an exact emulation of filesystem Unicode collation. Source paths are never
+Unicode-rewritten. Linux/Intel and additional filesystem profiles need their own
+implementation/fixture qualification.
+
+Production verification uses two I/O workers, 128 KiB read buffers, an 8 GiB
+per-file limit, and a two-minute context. At most 64 jobs are active, including
+manual retries, and 128 source configurations are retained. Static internal
+handlers exercise independent RAW=1, metadata=2, inference=1 pools; these are
+scheduler primitives, not shipped RAW/metadata/AI processing jobs. Inference
+pause is a recoverable interruption, even if interactive work finishes before
+the cancelled handler returns. UI-driven thumbnail priority is Phase 08.
+Cancellation is cooperative between reads; uninterruptible kernel calls do not
+have a fabricated hard wall-clock guarantee.
+
+Intent and items commit before execution. Claims receive fresh leases; stale
+workers cannot overwrite recovered work. Graceful interruption or killed-process
+recovery retains completed items, resets partial byte/hash work, and rereads the
+current file from its beginning. Prior failed attempts remain accounted for,
+but interruption itself consumes no failure attempt. Transient errors receive
+two/four-second backoff, at most three attempts; permissions, source changes,
+and invalid worker output fail explicitly. Cancel/retry is revision-checked;
+persisted cancellation wins over late success. Failed/cancelled items have no
+success digest, and partial outcomes are never labeled fully completed.
+Fatal checkpoint persistence errors stop the scheduler and surface through the
+runtime error path.
+
+Manual retry retains the original signatures and grant revision, and does not
+adopt replacements. A changed root requires revoke/reauthorize plus a new job;
+a file missing at submission or changed afterward likewise needs a new intent.
+Idempotency keys deduplicate repeated submissions/lost responses and recovery
+reuses completed item checkpoints. Distinct explicit integrity-verification
+requests deliberately reread bytes instead of trusting an old hash. File-revision
+and pipeline/model-version cache reuse in section 11.2 applies when those actual
+pipelines arrive; no fake extraction or inference cache is claimed here.
+
+The generated validated API and shared job center expose grant availability,
+paged job/item outcomes, byte progress, digests, cancellation, retry, and honest
+partial/error states. Absolute source paths are not returned. Summary and item
+pages share a read transaction; polling/event reconnection always requeries
+durable state, and stale selection/pagination responses cannot replace newer
+views. One-second polling backs up at-most-4-Hz invalidations.
+
+Tests cover checksummed Phase 06 upgrade retaining owner/catalog data, killed
+worker recovery, completed checkpoints, stale leases/revisions, bounded and
+independent pools, inference pause/resume, isolated cancellation, live root
+revocation, unavailable-root restoration, transient attempt limits, permanent
+and partial failures, invalid worker output, path/type/identity protection,
+and the actual executable's authorized job API across restart. All source
+fixtures are synthetic; this phase does not access personal photo libraries.
+No source staging, scanning, mutation, or real Apple-schema adapter is added.
+
+Local macOS ARM64 validation passes formatting, generated-contract checks,
+Svelte/TypeScript, Go/frontend tests, vet, CGO-free build/package and executable
+integration, synthetic Apple inspection, real licensed ORF imaging, asset
+benchmark, and native desktop/combined GUI gates. Source/jobs/catalog/runtime/
+bootstrap race suites pass three repetitions, with another three source/job
+repetitions after final capacity/registration regressions. Real browser checks
+verify mixed outcomes and an independently matching digest, 101-item pagination,
+retained history after process restart, retry retaining successful items, and
+logout removing private job state. Exact 64-active-job and 8-GiB boundaries
+are tested rather than inferred from smaller examples.
+
+Visible native WebKit grids pass at 20k/100k: warm p95 38/33 ms, frame p95
+18 ms, 42 mounted cells against the limit of 48. An initial run stalled with
+the screen locked; it is not counted as a pass. After user-confirmed unlocking,
+the unchanged gates pass, including the final full-suite run. This does not
+certify Linux/Intel, physical power loss, every external filesystem, or the
+unverified real Apple adapter.
+
 #### Phase 08: Reference-only scanning and rename reconciliation
 
 Prerequisites: phases 02 and 07.

@@ -3,6 +3,7 @@
   import { APIError, Client, request, sessionFrom, stateFrom } from './api';
   import type { Session, State, Capabilities, LibraryInfo, PhotoPage } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
+  import JobCenter from './JobCenter.svelte';
   import { prototypeInfo } from './grid';
   import type { PrototypeInfo } from './grid';
 
@@ -10,7 +11,7 @@
   let session = $state<Session | null>(null);
   let snapshot = $state<State | null>(null);
   let prototype = $state<PrototypeInfo | null>(null);
-  let client: Client | null = null;
+  let client = $state<Client | null>(null);
   let events: EventSource | null = null;
   let error = $state('');
   let connection = $state('Connecting');
@@ -269,7 +270,7 @@
   <section aria-labelledby="bootstrap-heading">
     <p class="eyebrow">Shared runtime</p>
     <h2 id="bootstrap-heading">A foundation for your photo library</h2>
-    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'No photos have been read or changed.'} Scanning, imports, and production photo browsing are not implemented yet. The durable catalog and authenticated API are available.</p>
+    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'Sources are accessed only by explicitly authorized read-only jobs; no source files are changed.'} Scanning, imports, and production photo browsing are not implemented yet. The durable catalog and authenticated API are available.</p>
     <p role="status">{connection}{session ? ` · ${session.role} host` : ''}</p>
     {#if error}<p role="alert">{error}</p>{/if}
     {#if signedOut}
@@ -283,6 +284,7 @@
     {/if}
     {#if session && snapshot}
       {#if session.role === 'browser'}<button onclick={() => void logout()} disabled={busy}>Sign out this browser</button>{/if}
+      {#if client && capabilities?.jobsAvailable}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} />{/if}
       {#if capabilities?.canSetupOwner}
         <form onsubmit={(event) => { event.preventDefault(); void ownerAction(true); }}>
           <h3>Set up the single library owner</h3>
