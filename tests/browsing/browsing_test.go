@@ -129,5 +129,5 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 			t.Fatalf("native browsing changed source %s", name)
 		}
 	}
-	t.Log("actual native WebKit: real scanned JPEG/ORF, native drop intent, selection/list, pair/expand/unpair, zoom, exact original access, search, views and invalidation state")
+	t.Log("actual native WebKit: real scanned JPEG/ORF, native drop intent, selection/list, pair/expand/unpair, zoom, exact originals, catalog metadata editing, minute/UTC rollover, retained conflict drafts, naming preview/recheck/staleness, search/views/invalidation; source inventory, hashes and modification times unchanged")
 }

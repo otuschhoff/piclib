@@ -5,6 +5,8 @@
   import { ImagePool, layout, anchoredTop } from './grid';
   import SourceDetails from './SourceDetails.svelte';
   import PairPanel from './PairPanel.svelte';
+  import MetadataEditor from './MetadataEditor.svelte';
+  import OrganizationPreview from './OrganizationPreview.svelte';
   import { checkProductionLibrary } from './libraryCheck';
 
   let {client,revision,desktop,onfailure}:{client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void}=$props();
@@ -231,6 +233,7 @@
       <button disabled={!selected.size} onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
       <button onclick={()=>{selected=new Map();anchor=-1}}>Clear {selected.size} selected</button>
     </div>
+    <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection survives view/filter changes. Timeline dates retain source-local precision.</p>
     {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
     {#if awaiting}<p role="status">Loading authoritative library window…</p>{/if}
@@ -261,12 +264,12 @@
     </div>
     {#if view==='Details'&&selected.size}
       {@const photo=selected.values().next().value}
-      {#if photo}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}
+      {#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}
     {/if}
   </div>
 </div>
 {#if viewer}
-  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={()=>{viewer=null}} onkeydown={event=>{if(event.key==='ArrowLeft'){event.preventDefault();moveViewer(-1)}if(event.key==='ArrowRight'){event.preventDefault();moveViewer(1)}}} aria-label="Photo viewer">
+  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={()=>{viewer=null}}   onkeydown={event=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,[contenteditable]'))return;if(event.key==='ArrowLeft'){event.preventDefault();moveViewer(-1)}if(event.key==='ArrowRight'){event.preventDefault();moveViewer(1)}}} aria-label="Photo viewer">
     <h2>{viewer.description||viewer.path||'Photo '+viewer.id}</h2>
     <p>{viewer.format==='orf'?'RAW preview — embedded JPEG when available, otherwise LibRaw sensor decode; not the original RAW pixels.':'Oriented read-only preview'} · {viewer.width} x {viewer.height} · {viewer.status}</p>
     <p>Photo {viewer.id} · File {viewer.fileId||'none'} · {viewer.date||'Unknown capture date'} · {viewer.camera}</p>
@@ -284,6 +287,7 @@
     {/if}
     <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{photo.path||photo.id}</button>{/each}</div>
     <SourceDetails {client} photo={viewer.id} {revision} onfailure={onfailure}/>
+    {#key viewer.id}<MetadataEditor {client} photo={viewer.id} {onfailure}/>{/key}
     <PairPanel {client} photo={viewer.id} {revision} candidates={[...selected.values(),viewer]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
   </dialog>
 {/if}

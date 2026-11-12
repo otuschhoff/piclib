@@ -65,7 +65,14 @@ coalesce(f.relative_path,'') AS path,
 CASE WHEN o.file_id IS NULL THEN 'unbacked' WHEN a.active=0 THEN 'revoked' ELSE f.status END AS status,
 coalesce(r.format,'') AS format,coalesce(r.width,0) AS width,coalesce(r.height,0) AS height,
 coalesce(o.signature,'{}') AS signature,coalesce(o.sha256,'') AS sha256,coalesce(f.revision,0) AS file_revision,
-coalesce((SELECT json_extract(m.value_json,'$.local') FROM metadata_values m WHERE m.photo_id=p.id AND m.field='capture_date' AND m.accepted=1 AND (m.version_id IS NULL OR m.version_id=v.id) AND (m.representation_id IS NULL OR m.representation_id=r.id) ORDER BY (m.source_kind='user') DESC,m.id DESC LIMIT 1),'') AS capture_date,
+coalesce((WITH current AS (
+SELECT m.value_json,row_number() OVER(PARTITION BY m.version_id,m.representation_id,m.source_kind,m.source_ref ORDER BY m.id DESC) AS ordinal,
+CASE WHEN m.source_kind='user' AND m.source_ref='piclib:override' AND m.version_id IS NULL AND m.representation_id IS NULL THEN 0
+WHEN m.source_kind='user' THEN 1 WHEN m.source_kind='sidecar' THEN 2 WHEN m.source_kind='source_catalog' THEN 3 WHEN m.source_kind='embedded' THEN 4 WHEN m.source_kind='inferred' THEN 5 ELSE 6 END AS priority
+FROM metadata_values m WHERE m.photo_id=p.id AND m.field='capture_date' AND m.accepted=1 AND (m.version_id IS NULL OR m.version_id=v.id) AND (m.representation_id IS NULL OR m.representation_id=r.id)),
+ranked AS (SELECT * FROM current WHERE ordinal=1),
+chosen AS (SELECT value_json FROM ranked WHERE priority=(SELECT min(priority) FROM ranked))
+SELECT CASE WHEN count(DISTINCT value_json)=1 AND (SELECT count(*) FROM ranked)<=128 THEN json_extract(min(value_json),'$.local') ELSE '' END FROM chosen),'') AS capture_date,
 coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Make"'),'')||' '||coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Model"'),'') AS camera
 FROM photos p LEFT JOIN file_instances f ON f.id=(
 SELECT fi.id FROM file_instances fi JOIN representations ri ON ri.id=fi.representation_id

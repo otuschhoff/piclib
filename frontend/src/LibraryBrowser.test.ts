@@ -3,6 +3,8 @@ import {describe,it,expect} from 'vitest';
 import {Client} from './api';
 import LibraryBrowser from './LibraryBrowser.svelte';
 import PairPanel from './PairPanel.svelte';
+import MetadataEditor from './MetadataEditor.svelte';
+import OrganizationPreview from './OrganizationPreview.svelte';
 describe('production reference-only browsing',()=>{
   const client=new Client({role:'browser',csrf:'fixture',smoke:false});
   it('exposes working browsing affordances without importing or future face/map features',()=>{
@@ -21,5 +23,12 @@ describe('production reference-only browsing',()=>{
     expect(body).toContain('not merged identities or versions');
     expect(body).toContain('expected file revision');
     expect(body).not.toContain('Delete original');
+  });
+  it('exposes catalog-only metadata and a preview-only organization surface',()=>{
+    const metadata=render(MetadataEditor,{props:{client,photo:'1',onfailure:()=>{}}}).body;
+    expect(metadata).toContain('Catalog metadata editor and provenance');expect(metadata).toContain('sidecars are never written');
+    const preview=render(OrganizationPreview,{props:{client,photos:['1'],onfailure:()=>{}}}).body;
+    expect(preview).toContain('No Apply operation exists');expect(preview).toContain('100 photos / 500 files');
+    expect(preview).toContain('Generate organization preview');expect(preview).not.toContain('>Apply<');
   });
 });

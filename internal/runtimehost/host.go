@@ -44,6 +44,7 @@ type ListenerError struct {
 }
 
 type Host struct {
+	planSlots      chan struct{}
 	originalSlots  chan struct{}
 	importIntent   ImportIntent
 	intentRevision int64
@@ -105,6 +106,7 @@ func New(assets fs.FS, root, listen string, smoke bool) *Host {
 	key := make([]byte, 32)
 	rand.Read(key)
 	return &Host{
+		planSlots: make(chan struct{}, 2),
 		cursorKey: key, authWork: make(chan struct{}, 2), originalSlots: make(chan struct{}, 4),
 		assets: assets, root: root, listen: listen, smoke: smoke,
 		subscribers: make(map[chan struct{}]struct{}), Errors: make(chan ListenerError, 2),

@@ -2548,6 +2548,67 @@ Exit: deterministic plan tests cover UTC day rollover, unknown offsets,
 minute-precision placeholders, path limits, collisions, and automatically
 growing IDs. Planning changes no files; do not wire Apply to an unsafe stub.
 
+**Implementation (macOS ARM64):** Catalog metadata editing and read-only naming
+previews are implemented in both production host modes. Edits use one
+transaction and photo/timezone-policy revision checks. Source metadata and
+Piclib override history remain distinct; resets remove only the app override.
+The viewer/Details editor retains a conflicting draft and compares current
+values before explicit reapplication. It exposes source precision, original
+text, UTC assumptions, conflicts and bounded history. Date browsing applies
+the same precedence and does not pick an arbitrary conflicting source.
+
+The pure planner includes all versions/representations/non-retired instances
+for up to 100 selected photos / 500 picture files. It implements the default
+UTC/readable filename grammar, partial/unknown directory levels, growing full
+IDs, minute placeholders, v1 option and version/representation/copy qualifiers.
+Only human text is shortened for the 60-character / 255-byte component /
+1,023-byte absolute-path budgets; structural tokens never are.
+
+Previews pin authorized sources and destination directory identities without
+following symlinks, crossing volumes or hydrating dataless entries. They report
+observed signatures/SHA-256, full-copy byte requirements, read-only/write-access
+constraints, case-folded/NFC existing-name collisions and safe-path limits.
+Existing full-filename XMP is planned unchanged as `<image>.xmp`, with its
+signature and bytes included. Stem-only, competing, unsupported AAE/THM or
+unsafe sidecars are blocking review issues, not guessed associations. Catalog
+overrides are not synchronized into XMP (later controlled-write/export work).
+
+Destination authority remains an existing read-only source grant plus a safe
+relative prefix, **not an authorization to write**. Inspection is bounded to
+10,000 sibling names for sidecar discovery, 32 matching sidecar candidates,
+10,000 destination names per directory / 50,000 total, and 128 relative path
+components. Two previews can run concurrently with 20-second deadlines.
+The catalog snapshot, policy, grants, source/sidecar signatures and relevant
+destination directory state bind a session-scoped, ten-minute signed token.
+Recheck reconstructs the snapshot and returns 409 on changes; restart invalidates
+tokens. Free-space fluctuations alone do not stale a plan, but changed
+sufficiency does. Inputs/selection changes stale the UI; catalog changes are
+authoritatively detected on recheck. This is intentionally conservative about
+unrelated catalog/directory changes. No Apply endpoint/button, approval,
+filesystem mutation or durable execution journal is supplied.
+
+Schema 007 adds current/history metadata indexes while preserving earlier
+migration checksums. Tests cover UTC rollover, missing offsets, partial dates,
+minute/subsecond precision, Unicode/reserved text, maximum/growing IDs,
+sidecar/path budgets, collisions, atomic rollback, competing provenance, bounded
+history, restart persistence, concurrent CAS, timezone conflicts, expired/
+tampered/cross-session tokens, grant revocation and no-write guarantees.
+The packaged native browsing gate additionally edits metadata, resolves a
+retained draft conflict, checks exact UTC minute names, rechecks/stales a preview,
+and verifies original source inventory, hashes and modification times.
+No personal-library, Linux/Intel, write/export, or power-loss certification is
+claimed.
+
+Final ARM64 acceptance passes formatting, generated contracts, Svelte/TypeScript,
+all Go/frontend tests and vet, native packaging, server/native/Apple/imaging/
+performance/GUI/grid/browsing gates. Three repeated race runs pass for catalog,
+source safety, runtime transport, reference scans and jobs. The final native
+20k/100k prototype warm p95 is 33/34 ms with frame p95 18/17 ms and 42 mounted
+cells against a limit of 48. A separate one-iteration production 100k-file
+browse measurement is 387/508/687 ms at first/middle/end windows; this is not a
+p95 or a substitute for the native grid gate. No new scoped findings remain
+after iterative reevaluation.
+
 #### Phase 11: Comments, versions, and album organization
 
 Prerequisites: phases 09 and 10.

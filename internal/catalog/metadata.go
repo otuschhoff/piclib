@@ -168,39 +168,7 @@ func (s *Store) EffectiveMetadata(ctx context.Context, subject Subject, field st
 	if err != nil {
 		return Selection{}, err
 	}
-	precedence := map[string]int{"user": 1, "sidecar": 2, "source_catalog": 3, "embedded": 4, "inferred": 5, "filesystem": 6}
-	seen := make(map[[2]string]bool)
-	rank := 7
-	var candidates []Metadata
-	for _, value := range values {
-		key := [2]string{value.SourceKind, value.SourceRef}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		if !value.Accepted {
-			continue
-		}
-		priority, ok := precedence[value.SourceKind]
-		if !ok {
-			return Selection{}, fmt.Errorf("invalid stored metadata source %q", value.SourceKind)
-		}
-		if priority < rank {
-			rank, candidates = priority, nil
-		}
-		if priority == rank {
-			candidates = append(candidates, value)
-		}
-	}
-	if len(candidates) == 0 {
-		return Selection{}, ErrNotFound
-	}
-	for _, candidate := range candidates[1:] {
-		if !bytes.Equal(candidate.Value, candidates[0].Value) {
-			return Selection{Conflicts: candidates}, ErrMetadataConflict
-		}
-	}
-	return Selection{Value: &candidates[0]}, nil
+	return chooseMetadata(values)
 }
 
 func (s *Store) EffectiveDate(ctx context.Context, subject Subject) (DateValue, error) {

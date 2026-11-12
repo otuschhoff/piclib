@@ -1,0 +1,432 @@
+package runtimehost
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"piclib/internal/catalog"
+	"piclib/internal/organize"
+	"piclib/internal/source"
+)
+
+type OrganizationCommand struct {
+	Photos        []string `json:"photos"`
+	RootID        string   `json:"rootId"`
+	Prefix        string   `json:"prefix"`
+	LabelOriginal bool     `json:"labelOriginal"`
+	Token         string   `json:"token"`
+}
+type OrganizationItem struct {
+	PhotoID            string   `json:"photoId"`
+	VersionID          string   `json:"versionId"`
+	RepresentationID   string   `json:"representationId"`
+	FileID             string   `json:"fileId"`
+	RootID             string   `json:"rootId"`
+	Source             string   `json:"source"`
+	Destination        string   `json:"destination"`
+	SidecarSource      string   `json:"sidecarSource"`
+	SidecarDestination string   `json:"sidecarDestination"`
+	SidecarSignature   string   `json:"sidecarSignature"`
+	Bytes              string   `json:"bytes"`
+	SidecarBytes       string   `json:"sidecarBytes"`
+	Signature          string   `json:"signature"`
+	SHA256             string   `json:"sha256"`
+	Precision          string   `json:"precision"`
+	Warnings           []string `json:"warnings"`
+	Errors             []string `json:"errors"`
+}
+type OrganizationResult struct {
+	Token           string             `json:"token"`
+	Revision        string             `json:"revision"`
+	RequiredBytes   string             `json:"requiredBytes"`
+	AvailableBytes  string             `json:"availableBytes"`
+	DestinationRoot string             `json:"destinationRoot"`
+	Expires         string             `json:"expires"`
+	ReadOnly        bool               `json:"readOnly"`
+	CanApply        bool               `json:"canApply"`
+	Errors          []string           `json:"errors"`
+	Warnings        []string           `json:"warnings"`
+	Items           []OrganizationItem `json:"items"`
+}
+type planToken struct {
+	Request, Snapshot, Session string
+	Expires                    int64
+}
+
+func digest(value any) (string, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+func (h *Host) signPlan(value planToken) (string, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, h.cursorKey)
+	mac.Write([]byte("organization-v1:"))
+	mac.Write(data)
+	return base64.RawURLEncoding.EncodeToString(data) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+}
+func (h *Host) parsePlan(token string) (value planToken, err error) {
+	if len(token) > 4096 {
+		return value, fmt.Errorf("invalid preview token")
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 2 {
+		return value, fmt.Errorf("invalid preview token")
+	}
+	data, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return value, err
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return value, err
+	}
+	mac := hmac.New(sha256.New, h.cursorKey)
+	mac.Write([]byte("organization-v1:"))
+	mac.Write(data)
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return value, fmt.Errorf("invalid preview signature")
+	}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return value, err
+	}
+	if value.Expires <= time.Now().Unix() {
+		return value, fmt.Errorf("preview expired")
+	}
+	return value, nil
+}
+func (l *listener) organizationRequest(w http.ResponseWriter, r *http.Request, session ownerSession) {
+	if l.host.scanner == nil || l.host.store == nil {
+		problem(w, 503, "Production planning unavailable")
+		return
+	}
+	recheck := r.URL.Path == "/api/v1/organization/recheck"
+	if r.URL.Path != "/api/v1/organization/preview" && !recheck {
+		problem(w, 404, "Organization is preview-only; no Apply route exists")
+		return
+	}
+	if r.URL.RawQuery != "" {
+		problem(w, 400, "Organization queries unsupported")
+		return
+	}
+	var input OrganizationCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	if len(input.Photos) == 0 || len(input.Photos) > 100 {
+		problem(w, 400, "Select 1-100 photos")
+		return
+	}
+	ids := make([]catalog.ID, 0, len(input.Photos))
+	seen := map[catalog.ID]bool{}
+	for _, text := range input.Photos {
+		id, err := catalog.ParseID(text)
+		if err != nil || seen[id] {
+			problem(w, 400, "Invalid or duplicate photo ID")
+			return
+		}
+		ids = append(ids, id)
+		seen[id] = true
+	}
+	root, err := catalog.ParseID(input.RootID)
+	if err != nil {
+		problem(w, 400, "Invalid destination root ID")
+		return
+	}
+	if input.Prefix != "" {
+		if err := source.Relative(input.Prefix); err != nil {
+			problem(w, 400, "Unsafe relative destination prefix")
+			return
+		}
+	}
+	token := input.Token
+	input.Token = ""
+	slices.Sort(input.Photos)
+	requestHash, err := digest(input)
+	if err != nil {
+		l.catalogProblem(w, err)
+		return
+	}
+	sessionHash, _ := digest(session.token)
+	var previous planToken
+	if recheck {
+		previous, err = l.host.parsePlan(token)
+		if err != nil || previous.Request != requestHash || previous.Session != sessionHash {
+			problem(w, 409, "Preview is expired, changed, or belongs to another session; generate a new preview")
+			return
+		}
+	} else if token != "" {
+		problem(w, 400, "New previews must not supply a token")
+		return
+	}
+	select {
+	case l.host.planSlots <- struct{}{}:
+		defer func() { <-l.host.planSlots }()
+	default:
+		problem(w, 429, "Two organization previews are already running")
+		return
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	if !session.expires.IsZero() && session.expires.Before(deadline) {
+		deadline = session.expires
+	}
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+	defer cancel()
+	go func() {
+		select {
+		case <-session.revoked:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	out, snapshotHash, err := l.buildOrganization(ctx, ids, root, input)
+	if !l.active(session) {
+		problem(w, 401, "Session ended during preview")
+		return
+	}
+	if err != nil {
+		var failure *source.Failure
+		var pathError *os.PathError
+		var errno syscall.Errno
+		if recheck && (errors.Is(err, catalog.ErrConflict) || errors.Is(err, catalog.ErrNotFound) || errors.Is(err, catalog.ErrPlanningInput) || errors.As(err, &failure) || errors.As(err, &pathError) || errors.As(err, &errno)) {
+			problem(w, 409, "Preview is stale or no longer inspectable; generate a new preview")
+		} else if errors.Is(err, catalog.ErrPlanningInput) {
+			problem(w, 400, err.Error())
+		} else {
+			l.jobProblem(w, err)
+		}
+		return
+	}
+	if recheck && previous.Snapshot != snapshotHash {
+		problem(w, 409, "Preview is stale: catalog, policy, grants, source/sidecar signatures, or destination changed; generate a new preview")
+		return
+	}
+	expires := time.Now().Add(10 * time.Minute)
+	if recheck {
+		expires = time.Unix(previous.Expires, 0)
+	}
+	out.Token, err = l.host.signPlan(planToken{requestHash, snapshotHash, sessionHash, expires.Unix()})
+	if err != nil {
+		l.catalogProblem(w, err)
+		return
+	}
+	out.Expires = expires.UTC().Format(time.RFC3339)
+	reply(w, 200, out)
+}
+func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, destination catalog.ID, input OrganizationCommand) (out OrganizationResult, fingerprint string, result error) {
+	out = OrganizationResult{Items: []OrganizationItem{}, Errors: []string{}, Warnings: []string{"Read-only planning only. No directories, images or sidecars are created, moved or changed.", "Space is a full-copy logical byte total, not a reservation or clone/deduplication estimate; filesystem allocation/directory overhead and future quota changes require headroom at later approval.", "Catalog overrides remain in the database; existing XMP is preserved unchanged, not synchronized."}}
+	store := l.host.store
+	snapshot, err := store.PlanningSnapshot(ctx, ids)
+	if err != nil {
+		return out, "", err
+	}
+	grants := map[catalog.ID]catalog.AuthorizedRoot{}
+	grant := func(id catalog.ID) (catalog.AuthorizedRoot, error) {
+		if g, ok := grants[id]; ok {
+			return g, nil
+		}
+		g, err := store.AuthorizedRoot(ctx, id)
+		if err == nil {
+			grants[id] = g
+		}
+		return g, err
+	}
+	dest, err := grant(destination)
+	if err != nil {
+		return out, "", err
+	}
+	if !dest.Active {
+		return out, "", catalog.ErrConflict
+	}
+	if err := dest.Source.Available(); err != nil {
+		return out, "", err
+	}
+	files := make([]organize.File, 0, len(snapshot.Files))
+	issues := map[catalog.ID][]string{}
+	for _, f := range snapshot.Files {
+		if err := ctx.Err(); err != nil {
+			return out, "", err
+		}
+		file := organize.File{Photo: f.Photo, Version: f.Version, Representation: f.Representation, ID: f.ID, Root: f.Root, VersionNumber: f.VersionNumber, Description: f.Description, Path: f.Path, Format: f.Format, SHA256: f.SHA256, Revision: f.Revision, Signature: f.Signature, Date: f.Date, DateIssue: f.DateIssue}
+		g, err := grant(f.Root)
+		if err != nil {
+			return out, "", err
+		}
+		currentGrant, err := store.AuthorizedRoot(ctx, f.Root)
+		if err != nil {
+			return out, "", err
+		}
+		if currentGrant != g {
+			return out, "", catalog.ErrConflict
+		}
+		if !g.Active || f.Status != "present" || len(f.SHA256) != 64 {
+			issues[f.ID] = append(issues[f.ID], "Source is revoked, unavailable, or lacks a verified scan observation; rescan before planning")
+		} else {
+			actual, err := g.Source.Inspect(f.Path)
+			if err != nil {
+				issues[f.ID] = append(issues[f.ID], "Source inspection: "+source.Classify(err).Code)
+			} else if !source.Matches(actual, f.Signature) {
+				issues[f.ID] = append(issues[f.ID], "Source signature changed; rescan before planning")
+			} else {
+				sidecar, sideIssues, err := g.Source.PlanSidecars(ctx, f.Path)
+				if err != nil {
+					message := "Sidecar discovery: " + source.Classify(err).Code
+					if source.Classify(err).Code == "sidecar_directory_entry_limit" {
+						message += " (more than 10000 sibling entries; use a smaller source folder)"
+					}
+					issues[f.ID] = append(issues[f.ID], message)
+				} else {
+					issues[f.ID] = append(issues[f.ID], sideIssues...)
+					if sidecar != nil {
+						file.Sidecar = &organize.Sidecar{Path: sidecar.Path, Signature: sidecar.Signature}
+					}
+				}
+			}
+		}
+		files = append(files, file)
+	}
+	plan, err := organize.Build(files, organize.Options{Prefix: input.Prefix, BaseBytes: len(dest.Source.Path) + 1, NameBytes: 255, PathBytes: 1023, LabelOriginal: input.LabelOriginal})
+	if err != nil {
+		return out, "", fmt.Errorf("%w: %w", catalog.ErrPlanningInput, err)
+	}
+	paths := []string{}
+	for _, item := range plan.Items {
+		if err := ctx.Err(); err != nil {
+			return out, "", err
+		}
+		if item.Destination != "" {
+			paths = append(paths, item.Destination)
+		}
+		if item.SidecarDestination != "" {
+			paths = append(paths, item.SidecarDestination)
+		}
+	}
+	currentDestination, err := store.AuthorizedRoot(ctx, destination)
+	if err != nil {
+		return out, "", err
+	}
+	if currentDestination != dest {
+		return out, "", catalog.ErrConflict
+	}
+	state, err := dest.Source.InspectDestination(ctx, paths)
+	if err != nil {
+		return out, "", err
+	}
+	if state.ReadOnly {
+		out.Errors = append(out.Errors, "Destination volume is read-only")
+	}
+	if plan.RequiredBytes > state.AvailableBytes {
+		out.Errors = append(out.Errors, "Insufficient currently available destination space")
+	}
+	for _, item := range plan.Items {
+		signature, err := json.Marshal(item.File.Signature)
+		if err != nil {
+			return out, "", err
+		}
+		dto := OrganizationItem{PhotoID: string(item.File.Photo), VersionID: string(item.File.Version), RepresentationID: string(item.File.Representation), FileID: string(item.File.ID), RootID: string(item.File.Root), Source: item.File.Path, Destination: item.Destination, SidecarDestination: item.SidecarDestination, Signature: string(signature), SHA256: item.File.SHA256, Precision: item.File.Date.Precision, Warnings: item.Warnings, Errors: append(item.Errors, issues[item.File.ID]...)}
+		if item.File.Sidecar != nil {
+			dto.SidecarSource = item.File.Sidecar.Path
+			data, err := json.Marshal(item.File.Sidecar.Signature)
+			if err != nil {
+				return out, "", err
+			}
+			dto.SidecarSignature = string(data)
+			dto.SidecarBytes = strconv.FormatInt(item.File.Sidecar.Signature.Size, 10)
+		}
+		dto.Bytes = strconv.FormatInt(item.File.Signature.Size, 10)
+		for _, p := range []string{item.Destination, item.SidecarDestination} {
+			if p == "" {
+				continue
+			}
+			if slices.Contains(state.Collisions, p) {
+				dto.Errors = append(dto.Errors, "Existing case/Unicode-equivalent destination: "+p)
+			}
+			for _, issue := range state.Issues {
+				if issue.Path == p {
+					dto.Errors = append(dto.Errors, issue.Code)
+				}
+			}
+		}
+		out.Items = append(out.Items, dto)
+	}
+	for _, g := range grants {
+		current, err := store.AuthorizedRoot(ctx, g.ID)
+		if err != nil {
+			return out, "", err
+		}
+		if current != g {
+			return out, "", catalog.ErrConflict
+		}
+	}
+	for _, item := range plan.Items {
+		if len(issues[item.File.ID]) > 0 {
+			continue
+		}
+		g := grants[item.File.Root]
+		currentGrant, err := store.AuthorizedRoot(ctx, g.ID)
+		if err != nil {
+			return out, "", err
+		}
+		if currentGrant != g {
+			return out, "", catalog.ErrConflict
+		}
+		actual, err := g.Source.Inspect(item.File.Path)
+		if err != nil {
+			return out, "", err
+		}
+		if !source.Matches(actual, item.File.Signature) {
+			return out, "", catalog.ErrConflict
+		}
+		if s := item.File.Sidecar; s != nil {
+			actual, err := g.Source.Inspect(s.Path)
+			if err != nil {
+				return out, "", err
+			}
+			if !source.Matches(actual, s.Signature) {
+				return out, "", catalog.ErrConflict
+			}
+		}
+	}
+	revision, err := store.CatalogRevision(ctx)
+	if err != nil {
+		return out, "", err
+	}
+	if revision != snapshot.Revision {
+		return out, "", catalog.ErrConflict
+	}
+	out.Revision = strconv.FormatInt(snapshot.Revision, 10)
+	out.RequiredBytes = strconv.FormatInt(plan.RequiredBytes, 10)
+	out.AvailableBytes = strconv.FormatInt(state.AvailableBytes, 10)
+	out.ReadOnly = state.ReadOnly
+	out.DestinationRoot = input.RootID
+	stableState := state
+	stableState.AvailableBytes = 0
+	fingerprint, err = digest(struct {
+		Snapshot     catalog.PlanningSnapshot
+		Plan         organize.Plan
+		Destination  source.DestinationState
+		Grants       map[catalog.ID]catalog.AuthorizedRoot
+		Items        []OrganizationItem
+		Insufficient bool
+	}{snapshot, plan, stableState, grants, out.Items, plan.RequiredBytes > state.AvailableBytes})
+	return out, fingerprint, err
+}

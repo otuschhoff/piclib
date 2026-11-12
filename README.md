@@ -41,7 +41,11 @@ conservative automatic RAW/JPEG links can be expanded without merging identities
 Desktop chooser/drop opens a named-files-only import intent; browser drop explains
 future upload without transferring bytes.
 
-There is **no import execution, filesystem photo mutation, metadata editing,
+Phase 10 adds catalog-only description/date/tag/rating/location editing with
+provenance and revision-conflict drafts, plus read-only UTC organization/naming
+previews with source/sidecar/destination checks and signed stale-plan rechecks.
+
+There is **no import execution, filesystem photo mutation, embedded metadata writing,
 comments/version organization, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
@@ -505,6 +509,85 @@ transport tests; this gate does not simulate Finder's OS drag gesture.
 The unchanged 20k/100k native prototype performance gate remains separate.
 Native packaging uses atomic `install -S` replacement so macOS does not retain
 an invalid cached code-signing state after an in-place executable overwrite.
+
+## Metadata editing and organization previews (Phase 10)
+
+Open a picture in the viewer (or select it in Details) and expand **Catalog
+metadata editor and provenance**. Changes are atomic catalog overrides, never
+EXIF/MakerNote, original, or sidecar writes. Description is limited to 2,048
+UTF-8 bytes; tags to 32 distinct case-folded names of 64 bytes each, with NFC
+normalization; rating is 0-5. Locations require explicit latitude and longitude,
+including legitimate zero coordinates; altitude is optional and in metres.
+
+Capture-date edits retain original text, local calendar/time precision and an
+explicit offset or IANA timezone. Unknown offsets are not inferred from the
+machine timezone: library UTC is labeled assumed. Ambiguous DST times need an
+explicit earlier/later choice; nonexistent times fail. Minute precision stays
+minute precision even though names use `00` seconds as a formatting placeholder.
+The manual editor defaults a blank original-text field to the entered local
+date. Resets remove only Piclib overrides and preserve source/history.
+
+Photo and timezone-policy revisions guard edits. A conflict preserves the draft
+and displays current authoritative values; explicitly adopt the latest revision
+before resubmitting selected changes, or discard/reload. Provenance includes
+competing values, scope, source/revision, and the latest 20 history entries per
+field, with an explicit older-history indicator. Malformed stored source values
+remain visible as review issues and can be overridden without inventing values.
+Effective-date browsing follows the same source precedence and does not choose
+an arbitrary conflicting date.
+
+Select photos and expand **Organization and naming preview**. Choose an existing
+authorized destination root and a safe relative folder. This is read-only
+inspection, **not write authorization or an executable plan**. No Apply
+button/endpoint exists. Previews include every non-retired physical instance
+across the selected photos' versions and representations; limits are 100 photos,
+500 pictures and 1,000 picture/XMP destination paths. The planner retains full
+variable-length IDs, readable case/spaces, UTC calendar rollover, partial/unknown
+dates, and structural version/representation/copy qualifiers. It shortens only
+description text, first to 60 Unicode characters, then to fit conservative
+255-byte component / 1,023-byte absolute-path limits. Impossible paths fail.
+
+Preflight checks pinned no-follow source signatures and grants, conservative
+case-folded/NFC destination collisions, existing directories, write-access
+constraints, local-volume/read-only status, and currently available bytes.
+Required space is a full-copy total, not a reservation or clone/dedup estimate.
+Filesystem allocation/directory overhead and future quota changes require
+additional headroom at later approval.
+Rows without verified observations are blocking and their byte totals must not
+be relied on. Existing full-filename XMP (case-insensitive `.xmp` suffix) is
+accounted for and planned unchanged as `<destination image>.xmp`; catalog edits
+are **not synchronized** into it. Stem-only, competing, AAE/THM and unsafe
+sidecars require explicit review rather than guessed association.
+
+Source sibling directories are bounded to 10,000 names per sidecar discovery.
+Destination inspection permits 10,000 names per directory / 50,000 total and
+128 relative path components; no directory is created to probe access. Large
+or unsafe trees fail explicitly. Previews admit two concurrent requests and
+have a 20-second deadline. Tokens expire after ten minutes, are session-bound,
+and are invalid after process restart. **Recheck preview** regenerates the
+snapshot; catalog/policy/grant/source/sidecar/destination changes return 409.
+Inputs/selection changes invalidate the UI preview; catalog changes are
+authoritatively detected on recheck. Volatile free-space fluctuations alone do
+not invalidate a token, but a change in space sufficiency does. There is no
+approval/execution or durable operation journal in this phase.
+
+Protected API (both host modes; POST retains Origin and CSRF checks):
+
+- `GET /api/v1/library/photos/{photoId}/metadata`
+- `POST /api/v1/library/photos/{photoId}/metadata`, with string
+  `expectedRevision` and `expectedPolicyRevision`; nullable `description`,
+  typed `date`, `tags`, `rating`, `location`, plus `clear`.
+- `POST /api/v1/organization/preview`, with `photos`, destination `rootId`,
+  relative `prefix`, `labelOriginal`, and empty `token`.
+- `POST /api/v1/organization/recheck`, with the same inputs and returned token.
+
+Bodies are bounded to 32 KiB and reject unknown/duplicate members. Catalog
+schema 007 adds metadata current/history indexes without changing older
+migration checksums. `make test-browsing` now exercises actual native metadata
+editing, UTC minute naming, retained revision-conflict drafts, preview/recheck
+and stale-plan handling, and verifies unchanged source inventory, hashes and
+modification times. Linux/Intel and personal-library certification remain
+deferred.
 
 ## Native imaging and metadata
 

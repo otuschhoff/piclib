@@ -8,7 +8,7 @@ func typeName(t reflect.Type) string {
 		return "string"
 	case reflect.Bool:
 		return "boolean"
-	case reflect.Int64:
+	case reflect.Int64, reflect.Float64:
 		return "number"
 	case reflect.Struct:
 		return t.Name()
@@ -29,6 +29,8 @@ func parseValue(t reflect.Type, expression string) string {
 		return "booleanValue(" + expression + ")"
 	case reflect.Int64:
 		return "integerValue(" + expression + ")"
+	case reflect.Float64:
+		return "finiteValue(" + expression + ")"
 	case reflect.Struct:
 		return "parse" + t.Name() + "(" + expression + ")"
 	case reflect.Pointer:

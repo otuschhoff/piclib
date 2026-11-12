@@ -556,7 +556,7 @@ UPDATE owner_credentials SET password_hash='preserved-owner',revision=9`); err !
 	}
 	defer store.Close()
 	info, err := store.Info(ctx)
-	if err != nil || info.SchemaVersion != 6 {
+	if err != nil || info.SchemaVersion != len(migrationNames) {
 		t.Fatalf("pairing migration: %+v %v", info, err)
 	}
 	id, _ := EncodeID(37)

@@ -50,6 +50,9 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if r.URL.Path == "/api/v1/jobs/verify" {
 		limit = 64 << 10
 	}
+	if strings.HasSuffix(r.URL.Path, "/metadata") || strings.HasPrefix(r.URL.Path, "/api/v1/organization/") {
+		limit = 32 << 10
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil || !utf8.Valid(data) || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '{' {
 		problem(w, http.StatusBadRequest, fmt.Sprintf("request must be a JSON object of at most %d bytes", limit))
@@ -144,6 +147,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.browseRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/metadata") {
+		l.metadataRequest(w, r)
+		return
+	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/pairs") {
 		l.pairingRequest(w, r)
 		return
@@ -203,6 +210,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/v1/desktop/import-intent/choose" {
 		l.chooseImportIntent(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/metadata") {
+		l.metadataRequest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/organization/") {
+		l.organizationRequest(w, r, session)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/library/pairs") {
