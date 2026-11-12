@@ -85,7 +85,11 @@ func (p *RuntimeProcess) WaitFor(t testing.TB, marker string) {
 		}
 		select {
 		case <-p.done:
-			t.Fatalf("runtime exited before %q: %v\n%s", marker, p.err, p.Output())
+			output := p.Output()
+			if strings.Contains(output, marker) {
+				return
+			}
+			t.Fatalf("runtime exited before %q: %v\n%s", marker, p.err, output)
 		case <-deadline.C:
 			t.Fatalf("runtime did not report %q\n%s", marker, p.Output())
 		case <-ticker.C:

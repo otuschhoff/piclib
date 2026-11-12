@@ -381,6 +381,14 @@ view state, cross-page range selection, keyboard viewer/focus, version stacks,
 DOM drag/drop intents, cancellations and resource bounds. Native final gates
 also passed three consecutive runs per dataset (warm p95 33-35 ms, frame
 p95 18 ms). All runs remain below 1,000 ms warm / 33 ms frame limits.
+The native grid smoke gate now requests a shorter 1100x640 window to catch
+viewport clipping on CI desktops; ordinary desktop windows remain 1100x850.
+Its temporary 10x10 warm-image wall is fixed inside the viewport, independent
+of header height or document scrolling. All 100 images must still be fully
+visible before every measurement. Expected client disconnects from aborted
+page/image requests are logged at debug level; other response failures remain
+errors. The process harness checks final drained output after exit so an
+immediate successful shutdown cannot race the report-marker check.
 The 100k filtered first-page benchmark measured 7.67 ms (20k: 1.58 ms),
 well below the 300 ms search budget; this is a fixture linear scan, not
 production indexing evidence.
