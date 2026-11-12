@@ -2444,6 +2444,94 @@ Exit: users can browse their reference-only library on desktop and browser,
 expand RAW/JPEG pairs, search, and inspect metadata. Real errors and missing
 originals are visible. Recheck grid performance under actual scan progress.
 
+Phase 09 implementation:
+
+- Normal production startup mounts the actual catalog-backed virtualized
+  browser, not the opt-in fixture prototype. Its global search, source-root/
+  format/catalog-state filters, stable added/name/local-date sorting, selection,
+  list/details and timeline presentation use revision-bound SQL windows.
+  Search is literal SQLite LIKE (ASCII case-insensitive, not Unicode folding);
+  comments/version search follows Phase 11. Timeline retains original local
+  precision/unknown offsets; UTC correction is Phase 10. Folders currently means
+  source-root scope rather than nested directory navigation.
+- One snapshot binds page count, source projection and catalog revision.
+  Unknown/repeated query parameters fail; stale windows return 409. Preferred
+  source selection avoids whole-library window ranking/N+1 observation reads.
+  Bounds: 200 records/window, offset <=1,000,000, 256-byte search, two active/six
+  cached windows, six active/240 cached thumbnail URLs, 1,000 selected records,
+  200 loaded shift-range records and 24 filmstrip entries. Scan invalidations
+  refresh at most once per 1.5 seconds; grants refresh and clear local privileged
+  picture URLs/selection/viewer when authorization changes.
+- Protected oriented 1280-pixel viewer derivatives share the bounded private
+  derivative cache with recipe-separated 320-pixel thumbnails. Zoom/pan,
+  filmstrip, availability errors, source metadata and explicit embedded/decoded
+  RAW-preview labeling are real. Original attachments retain exact source bytes,
+  support ranges, and never substitute a preview. Four concurrent/two-minute
+  transfers use pinned safe descriptors, pre/post signatures and per-128-KiB
+  session/grant/source/tombstone checks. A concurrent external write can abort
+  a transfer; this is not an atomic source snapshot.
+- Migration 006 stores independent RAW/JPEG associations with transactional
+  member-revision checks, unique membership, invalidation triggers, catalog
+  clocks and durable explicit-unpair suppression. Pairing never merges graph
+  identities or transfers annotations. Manual pair/expand/open/unpair is
+  available in the viewer; version regrouping remains Phase 11. After scan
+  reconciliation, automatic pairing uses <=100-candidate pages, indexed unique
+  parent/stem siblings in one active root, equal camera/original-time evidence
+  including subsecond and/or UTC offset, positive compatible dimensions, <=0.5%
+  aspect mismatch and <=1% JPEG side overshoot. Filename alone never pairs.
+- Desktop chooser/native callback/DOM drop creates only a transient <=200-
+  basename import intent, with no reads, source grants, scans or execution.
+  Browser file drop explains future consented upload and transfers nothing.
+  The import intent uses a modal, focus-trapped Escape-dismissable dialog.
+  No filesystem mutation, upload, comments, metadata editing, face/map or
+  version-merge stubs have been enabled.
+- Final native reevaluation exposed persistent random-name localhost cookie
+  buildup (HTTP 431 before frontend startup). Stable library/role names and
+  session-only desktop cookies remove the growth. A Host/Origin-checked,
+  64-KiB bounded parsing envelope allows selective old-Piclib-cookie recovery
+  while ordinary requests keep a 16-KiB application header budget. Current and
+  unrelated cookies are retained; legacy same-host sessions may require pairing
+  again. Tests cover oversized recovery, normal rejection, role/library
+  isolation and cookie lifetime. Native staging now replaces the signed Mach-O
+  atomically instead of overwriting its inode, avoiding the observed macOS
+  cached-signature SIGKILL on an otherwise valid executable.
+
+Phase 09 exit evidence:
+
+- Packaged executable tests scan real generated JPEG/PNG/TIFF plus licensed
+  CC0 Olympus ORF; camera search, decodable viewer derivatives, byte-exact
+  original downloads, pairing persistence through restart/rescan and stale/
+  successful unpair are tested with unchanged source fingerprints.
+- `make test-browsing` persists a real native WebKit end-to-end gate over a
+  separately scanned JPEG/ORF library: native DOM file-drop intent, selection/
+  list, pair/expand/open/unpair, zoom, protected RAW original, global search,
+  view navigation and state preservation across invalidations. Native host
+  callback/chooser isolation is also tested; Finder OS drag is not simulated.
+- An isolated actual Chrome production session browses 100,000 independent
+  graphs backed by 100,000 generated JPEG files, with seeded matching
+  observations, not 100,000 newly native-extracted photographs. During a real
+  source inventory, discovered counts advance 0 -> 722. Selection, list/grid,
+  zoom/filmstrip, global search, decoded protected thumbnails, drop explanation
+  and logout pass. Production warm visible-thumbnail p95 is 33.9 ms, frame
+  p95 16.7 ms over 583 frames, with at most 14 mounted cells at that viewport
+  (48 bound); unchanged 1000-ms/33-ms thresholds apply. This is Chrome evidence,
+  not native WebKit production 100k certification.
+- A separate 100k fully observed graph/metadata SQL benchmark measures default
+  200-record windows at first/middle/end offsets: 351/528/724 ms in the final
+  one-iteration run. Native prototype 20k/100k
+  regressions remain independently enforced; their evidence is not substituted
+  for actual production scan-progress measurements.
+
+All macOS ARM64 check/package/native/Apple/imaging/performance/GUI/grid/browsing
+gates pass after reevaluation, including automatic-pair scan integration,
+derivative session revocation, exact originals/ranges, missing/revoked/changed
+sources and cookie recovery. Three repeated race passes cover catalog, scans,
+source safety, jobs and runtime transport. Final unchanged native 20k/100k
+prototype warm p95 is 33/34 ms, frame p95 18 ms, 42 mounted cells against 48,
+six images/two pages in flight and 240 image/six page cache bounds.
+No personal library, Linux/Intel build, real Apple metadata adapter or physical
+power-loss certification is claimed.
+
 #### Phase 10: Metadata editing and UTC filename planning
 
 Prerequisites: phases 05 and 09.

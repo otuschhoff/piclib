@@ -79,7 +79,7 @@ func run() (result error) {
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	mode := bootstrap.Resolve(options.Mode, runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY"))
-	if (options.SmokeTest || options.GridSmoke) && mode != "desktop" {
+	if (options.SmokeTest || options.GridSmoke || options.BrowseSmoke) && mode != "desktop" {
 		return fmt.Errorf("native smoke test requires desktop mode")
 	}
 	if options.Library == "" {
@@ -97,7 +97,7 @@ func run() (result error) {
 	if err != nil {
 		return errors.Join(err, catalogStore.Close())
 	}
-	host := runtimehost.New(assets, options.Library, options.Listen, options.SmokeTest)
+	host := runtimehost.New(assets, options.Library, options.Listen, options.SmokeTest || options.BrowseSmoke)
 	host.SetCatalog(catalogStore)
 	host.SetServerConfig(options.Server)
 	if options.Prototype != "" {
@@ -163,23 +163,27 @@ func run() (result error) {
 			data, err := json.Marshal(info.Metadata)
 			return catalog.Extraction{Format: strings.ToLower(info.Format), Width: info.Width, Height: info.Height, Metadata: data, Warnings: info.Metadata.Warnings}, err
 		})
-		scanner.Render = func(ctx context.Context, file *os.File) ([]byte, string, error) {
-			release, err := gate.Acquire(ctx, true)
-			if err != nil {
-				return nil, "", err
+		render := func(edge int) scanning.Renderer {
+			return func(ctx context.Context, file *os.File) ([]byte, string, error) {
+				release, err := gate.Acquire(ctx, true)
+				if err != nil {
+					return nil, "", err
+				}
+				defer release()
+				tools, err := getTools()
+				if err != nil {
+					return nil, "", &source.Failure{Code: "native_tools_unavailable"}
+				}
+				preview, err := tools.RenderFile(ctx, file, edge, false)
+				if err != nil {
+					return nil, "", err
+				}
+				data, err := json.Marshal(preview.Provenance)
+				return preview.JPEG, string(data), err
 			}
-			defer release()
-			tools, err := getTools()
-			if err != nil {
-				return nil, "", &source.Failure{Code: "native_tools_unavailable"}
-			}
-			preview, err := tools.RenderFile(ctx, file, 320, false)
-			if err != nil {
-				return nil, "", err
-			}
-			data, err := json.Marshal(preview.Provenance)
-			return preview.JPEG, string(data), err
 		}
+		scanner.Render = render(320)
+		scanner.RenderPreview = render(1280)
 		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler())
 		if err != nil {
 			return errors.Join(err, catalogStore.Close())
@@ -250,7 +254,7 @@ func run() (result error) {
 				slog.Error("runtime shutdown failed", "error", cleanupErr)
 				os.Exit(1)
 			}
-			if (options.SmokeTest || options.GridSmoke) && (!ready.Load() || !complete.Load()) {
+			if (options.SmokeTest || options.GridSmoke || options.BrowseSmoke) && (!ready.Load() || !complete.Load()) {
 				slog.Error("GUI smoke exited before completing shared transport and lifecycle checks")
 				os.Exit(1)
 			}
@@ -258,9 +262,16 @@ func run() (result error) {
 	})
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "piclib", Title: "Piclib", Width: 1100, Height: 850, URL: url,
-		EnableFileDrop: options.Prototype != "",
+		EnableFileDrop: !options.SmokeTest || options.Prototype != "",
 	})
 	recordFiles := func(paths []string, source string) {
+		if options.Prototype == "" {
+			if err := host.RecordImportIntent(paths, source); err != nil {
+				slog.Warn("native import intent", "error", err)
+				app.Dialog.Error().SetMessage(err.Error()).Show()
+			}
+			return
+		}
 		names := make([]string, 0, len(paths))
 		for _, path := range paths {
 			names = append(names, filepath.Base(path))
@@ -283,8 +294,13 @@ func run() (result error) {
 		window.Show()
 	})
 	host.SetActions(runtimehost.Actions{
+		LibraryFailure: func(message string) {
+			failed.Store(true)
+			slog.Error("production library check failed", "error", message)
+			app.Quit()
+		},
 		ChooseFiles: func() {
-			paths, err := app.Dialog.OpenFile().AttachToWindow(window).CanChooseFiles(true).CanChooseDirectories(false).SetTitle("Prototype intent only - files will not be imported").PromptForMultipleSelection()
+			paths, err := app.Dialog.OpenFile().AttachToWindow(window).CanChooseFiles(true).CanChooseDirectories(false).SetTitle("Import intent only - files will not be read or imported").PromptForMultipleSelection()
 			if err != nil {
 				slog.Error("prototype file chooser", "error", err)
 				app.Dialog.Error().SetMessage(err.Error()).Show()
@@ -321,6 +337,9 @@ func run() (result error) {
 		},
 		Quit: func() {
 			complete.Store(true)
+			if options.BrowseSmoke {
+				fmt.Println("PICLIB_LIBRARY_COMPLETE")
+			}
 			if options.SmokeTest {
 				fmt.Println("PICLIB_GUI_COMPLETE")
 			}
@@ -329,6 +348,10 @@ func run() (result error) {
 	})
 	if options.GridSmoke {
 		timer := time.AfterFunc(50*time.Second, func() { failed.Store(true); slog.Error("grid gate timed out"); app.Quit() })
+		defer timer.Stop()
+	}
+	if options.BrowseSmoke {
+		timer := time.AfterFunc(45*time.Second, func() { failed.Store(true); slog.Error("production library smoke timed out"); app.Quit() })
 		defer timer.Stop()
 	}
 	if options.SmokeTest {

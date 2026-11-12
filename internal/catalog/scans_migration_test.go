@@ -58,7 +58,7 @@ INSERT INTO job_items(job_id,ordinal,relative_path,signature,state) VALUES(1,1,'
 		t.Fatalf("photo lost: %+v %v", photo, err)
 	}
 	info, err := store.Info(ctx)
-	if err != nil || info.SchemaVersion != 5 {
+	if err != nil || info.SchemaVersion != len(migrationNames) {
 		t.Fatalf("migration not applied: %+v %v", info, err)
 	}
 }

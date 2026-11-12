@@ -59,7 +59,7 @@ func TestAccessMigrationFromPhase05(t *testing.T) {
 		t.Fatalf("persisted owner: %+v %v", owner, err)
 	}
 	var triggers int
-	if err := reopened.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name LIKE 'clock_%'").Scan(&triggers); err != nil || triggers != 21 {
+	if err := reopened.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name LIKE 'clock_%'").Scan(&triggers); err != nil || triggers != 27 {
 		t.Fatalf("checksummed clock triggers: %d %v", triggers, err)
 	}
 }

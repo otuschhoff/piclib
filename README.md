@@ -10,8 +10,8 @@ Phases 00-03 supply a reproducible CGO-free Wails application, embedded Svelte
 UI, one shared Go HTTP service, runtime desktop/server/combined selection,
 protected browser sessions, isolated LibRaw imaging, read-only go-exif
 inspection, verified pure-Go SQLite capabilities, and a real-photo virtualized
-grid decision prototype. Without explicit prototype flags, search/view controls
-remain disabled. The prototype is not a production catalog.
+grid decision prototype. That explicit fixture prototype remains separate from
+the production catalog and the Phase 09 browser.
 Phase 04 adds a standalone, read-only Apple package inspector and a tested
 safety/unsupported-compatibility matrix. No real Aperture or Photos catalog
 schema has a verified metadata adapter yet.
@@ -22,8 +22,8 @@ startup open it; the opt-in grid still uses disposable memory-only records.
 Phase 06 adds the versioned production catalog query/timezone API, generated
 validated TypeScript client, owner password setup/change/reset, revocable
 sessions, immediate event expiry, and direct HTTPS or loopback reverse-proxy
-deployment. The UI shows real catalog metadata; production grid/viewer browsing
-remains deferred.
+deployment. Phase 06 exposed real catalog metadata; Phase 09 now supplies the
+production grid and viewer.
 
 Phase 07 adds persistent jobs, explicitly authorized read-only source roots,
 full-file SHA-256 verification, interruption recovery, cancellation/retry,
@@ -34,8 +34,15 @@ inventory/hash/extraction checkpoints, conservative rename reconciliation and
 manual review, real catalog queries, and protected on-demand cached thumbnails.
 JPEG, PNG, TIFF and Olympus ORF are supported; detected Apple packages are excluded.
 
-There is **no import, full production grid/viewer, filesystem photo mutation,
-or face recognition yet**. The explicitly labeled runtime-only counter is a small
+Phase 09 adds actual virtualized production browsing, global search, source/
+format/state filters, sorting, selection, grid/list/details/timeline navigation,
+protected zoomable viewing and unchanged-original downloads. Durable manual and
+conservative automatic RAW/JPEG links can be expanded without merging identities.
+Desktop chooser/drop opens a named-files-only import intent; browser drop explains
+future upload without transferring bytes.
+
+There is **no import execution, filesystem photo mutation, metadata editing,
+comments/version organization, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
@@ -357,7 +364,8 @@ Disconnected drives, changed roots, incomplete traversal and unsafe paths cannot
 trigger missing cleanup. Reauthorization/relinking is explicit when volume
 identity changes. Open a catalog record's **Source details and thumbnail** for
 relative paths, file-instance IDs, current availability, hash, dimensions,
-warnings and preserved extraction. Full production browsing belongs to Phase 09.
+warnings and preserved extraction. These details are available from the
+production viewer and Details view.
 
 Visible on-demand thumbnails precede queued background native inspections;
 an already-running native operation is not preempted. Concurrent requests for
@@ -389,8 +397,114 @@ Protected API additions (normal production mode only):
 - `GET /api/v1/media/files/{fileId}/thumbnail?revision={sourceRevision}`
 
 All commands retain authentication, Origin and CSRF checks. Browser callers
-cannot choose absolute filesystem roots. Prototype/smoke modes never enable
-the scanner or production media.
+cannot choose absolute filesystem roots. The fixture prototype and bootstrap
+smoke never enable the scanner or production media. The separate explicit
+production-library test harness uses an already seeded disposable catalog.
+
+## Production library browsing (Phase 09)
+
+Open the app normally, authorize a read-only source, run a reference scan, then
+browse the actual catalog. The same UI works in the native window and a paired
+browser. Top global search matches descriptions, relative filenames, extracted
+camera names, source-local capture dates, and exact photo IDs. `%`, `_` and
+backslash are literal search characters, not query syntax. SQLite LIKE supplies
+ASCII case-insensitivity, not Unicode case folding. Comment/version search will
+arrive with those features.
+
+Grid, List and Details share selection; Timeline selects capture-date sorting
+and displays source-local dates without pretending unknown offsets are UTC.
+Folders currently scopes by authorized source root, not a nested folder tree.
+Map, People and Compare remain visibly disabled. Selection and per-view scroll
+positions survive in-app navigation; they are not saved across app restarts.
+Cmd/Ctrl-click toggles, Shift-click selects a loaded range of at most 200, and
+arrows/Space/Enter provide keyboard navigation. Selection is bounded to 1,000
+records. The viewer filmstrip contains at most 24 selected/currently loaded
+pictures, not an unbounded copy of the library.
+
+Production windows contain at most 200 records. The virtualizer uses fixed
+overscan, two concurrent window requests, six cached windows, six concurrent
+thumbnail requests and 240 cached object URLs. Invalidations refresh authoritative
+data at most once per 1.5 seconds while preserving selection and scroll.
+Source-grant changes clear local picture URLs, selection and the viewer.
+Search/sort/filter changes cancel obsolete requests; stale revisions refresh
+instead of mixing windows. Page failures and thumbnail errors are visible and
+retryable. Catalog state filters use observations; actual offline/root and
+changed-file errors remain visible through browsing and source details.
+
+Session cookie names are stable per library state directory and listener role;
+signing/encryption keys and session authority remain independent per listener.
+Native desktop cookies are session-only (the server still enforces eight-hour
+expiry). This prevents random-port native launches from accumulating persistent
+cookies until WebKit shows HTTP 431. Normal requests retain a 16-KiB application
+header budget. A bounded 64-KiB parsing envelope permits legacy-cookie recovery:
+after Host/Origin checks, oversized requests expire at most 128 old random-name
+Piclib cookies and redirect the initial page to reload. It preserves current
+library/role cookies and unrelated local-app cookies. Old-version Piclib browser
+sessions sharing that hostname may need pairing again after this one-time
+migration; unrelated oversized headers still fail with 431.
+
+The viewer uses an oriented **1280-pixel JPEG preview**, fit/zoom/scroll-pan,
+source metadata and explicit RAW-preview labeling. RAW viewing prefers an
+embedded JPEG, falling back to LibRaw sensor decode; it is not original RAW pixel
+editing. Preview and thumbnail recipes share the existing private 64-entry,
+2-MiB-per-entry SQLite derivative cache. Cached derivatives can be used offline
+only while still authorized; original downloads always require the actual
+verified source. No substitute derivative is downloaded as an original.
+
+Originals are protected, no-store attachments with exact source bytes and HTTP
+byte-range support. Admission is four transfers with two-minute contexts/write
+deadlines. Each at-most-128-KiB read rechecks session, photo/source revision and
+the active grant. Safe descriptor verification checks signatures before/after
+access. Concurrent external writes cannot be turned into an atomic snapshot:
+an interrupted/changed transfer fails or is logged as incomplete, rather than
+being declared a successful immutable export.
+
+RAW/JPEG pairs are **associations between independent pictures/file instances**,
+not merges or version grouping. Expand a pair in the viewer, open either member,
+or explicitly pair selected RAW/JPEG records using their file revisions.
+Existing pair decisions are never overwritten. Automatic association happens
+after scan reconciliation, in batches of at most 100 RAW candidates. It requires
+one ORF and one JPEG with matching exact parent/stem under one active root,
+matching make/model/valid original date, matching subsecond and/or UTC-offset
+evidence, and compatible dimensions. Filename alone is insufficient. Long/short
+side aspect ratios must agree within 0.5%, and JPEG dimensions may exceed RAW
+by at most 1%. Both optional time refinements may not be absent. Ambiguity,
+deleted/retired/missing files and inactive grants reject association. Explicit
+unpair persists and suppresses automatic reassociation of the same file IDs.
+Neither pairing nor unpairing changes source bytes, annotations or graph IDs.
+
+Protected API:
+
+- `GET /api/v1/library/browse?q=...&sort=added|name|date&direction=asc|desc`
+  with optional `format`, catalog `status`, root ID, `at`, `limit`, and
+  catalog `revision`. Offsets are 0-1,000,000; limits are 1-200; search is at
+  most 256 UTF-8 bytes. Unknown/repeated parameters fail. A stale revision
+  returns 409. Counts/offsets are bounded integers; IDs/revisions stay strings.
+- `GET /api/v1/media/files/{fileId}/preview?revision={sourceRevision}`
+- `GET /api/v1/media/files/{fileId}/original?revision={sourceRevision}`
+- `GET /api/v1/library/photos/{photoId}/pairs`
+- `POST /api/v1/library/pairs` with `rawFileId`, `jpegFileId`,
+  `expectedRawRevision`, `expectedJpegRevision`
+- `POST /api/v1/library/pairs/{pairId}/remove` with `expectedRevision`
+- Native only: `GET /api/v1/desktop/import-intent` and
+  `POST /api/v1/desktop/import-intent/choose`.
+
+All commands retain Origin/CSRF checks. Media remains session protected,
+including derivative responses after rendering. Native chooser/drop keeps only
+up to 200 basenames in a transient intent. It does not read photo bytes, grant
+roots, scan, copy, or import. Browser file drop opens an explanation, not an
+upload endpoint. Dismiss/Escape closes the focus-trapped intent dialog.
+
+`make test-browsing` runs the packaged macOS ARM64 executable against an isolated
+real reference scan of two generated JPEGs and a licensed CC0 ORF, then checks
+the actual native WebKit UI: DOM file-drop intent, selection/list, pairing/
+expansion/unpair, RAW viewing/zoom/original access, search and invalidation state.
+`--library-smoke-test` is only for that explicitly seeded disposable harness,
+not a mode for a personal catalog. OS native-drop callbacks additionally have
+transport tests; this gate does not simulate Finder's OS drag gesture.
+The unchanged 20k/100k native prototype performance gate remains separate.
+Native packaging uses atomic `install -S` replacement so macOS does not retain
+an invalid cached code-signing state after an in-place executable overwrite.
 
 ## Native imaging and metadata
 
@@ -878,9 +992,9 @@ decimal strings, preserving the full signed-64-bit range in JavaScript.
 Errors contain `error`, stable `code`, and `requestId`, matching the response
 request-ID header. JSON commands reject unknown/duplicate members and bodies
 over 4096 bytes (8192 for password replacement, allowing both full-length
-passwords with JSON escaping). General photo creation/import and original-media
-access remain deferred; reference scanning and protected thumbnail APIs are
-described above.
+passwords with JSON escaping). General photo creation/import remains deferred;
+reference scanning, browsing, pairing and protected media APIs are described
+above.
 
 `make generate` regenerates TypeScript DTO validators and the production
 command/query client from Go definitions. Builds reject stale generated output;

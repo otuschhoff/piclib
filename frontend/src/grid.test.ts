@@ -41,6 +41,26 @@ describe('prototype transport guards', () => {
 });
 
 describe('bounded derivative requests', () => {
+  it('clears privileged cached URLs and replaces aborted requests without losing admission accounting', async () => {
+    const revoke=vi.spyOn(URL,'revokeObjectURL');
+    let calls=0;
+    const fetcher:typeof fetch=vi.fn(async(_input,init)=>{
+      calls++;
+      if(calls===2)await new Promise<void>((_resolve,reject)=>init?.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));
+      return new Response(new Blob(['jpeg'],{type:'image/jpeg'}));
+    });
+    const pool=new ImagePool(()=>{},fetcher,key=>'/protected/'+key);
+    try{
+      pool.want(['one']);
+      await vi.waitFor(()=>expect(pool.get('one')?.url).toMatch(/^blob:/));
+      pool.want(['one','two']);pool.clear();
+      expect(revoke).toHaveBeenCalledTimes(1);
+      expect(pool.entries.size).toBe(0);
+      await vi.waitFor(()=>expect(['one','two'].every(key=>pool.get(key)?.url)).toBe(true));
+      expect(pool.maxActive).toBeLessThanOrEqual(6);
+      expect(fetcher).toHaveBeenCalledWith('/protected/one',expect.objectContaining({credentials:'same-origin'}));
+    }finally{pool.dispose()}
+  });
   it('cancels obsolete loads, keeps at most six requests and retries explicit errors', async () => {
     let active = 0, max = 0;
     const pending: (() => void)[] = [];

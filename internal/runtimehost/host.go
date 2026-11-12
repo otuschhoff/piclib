@@ -29,12 +29,13 @@ import (
 )
 
 type Actions struct {
-	ChooseFiles  func()
-	GridResult   func(GridReport, error)
-	Ready        func()
-	RequestClose func()
-	Keep         func()
-	Quit         func()
+	LibraryFailure func(string)
+	ChooseFiles    func()
+	GridResult     func(GridReport, error)
+	Ready          func()
+	RequestClose   func()
+	Keep           func()
+	Quit           func()
 }
 
 type ListenerError struct {
@@ -43,31 +44,34 @@ type ListenerError struct {
 }
 
 type Host struct {
-	scanner      *scanning.Service
-	jobs         *jobs.Engine
-	store        *catalog.Store
-	serverConfig bootstrap.ServerConfig
-	cursorKey    []byte
-	authMu       sync.Mutex
-	authWork     chan struct{}
-	prototype    *prototype.Library
-	opMu         sync.Mutex
-	closeMu      sync.Mutex
-	mu           sync.Mutex
-	assets       fs.FS
-	root         string
-	listen       string
-	smoke        bool
-	closed       bool
-	desktop      *listener
-	browser      *listener
-	browserErr   string
-	revision     int64
-	checks       int64
-	closeAsked   bool
-	actions      Actions
-	subscribers  map[chan struct{}]struct{}
-	Errors       chan ListenerError
+	originalSlots  chan struct{}
+	importIntent   ImportIntent
+	intentRevision int64
+	scanner        *scanning.Service
+	jobs           *jobs.Engine
+	store          *catalog.Store
+	serverConfig   bootstrap.ServerConfig
+	cursorKey      []byte
+	authMu         sync.Mutex
+	authWork       chan struct{}
+	prototype      *prototype.Library
+	opMu           sync.Mutex
+	closeMu        sync.Mutex
+	mu             sync.Mutex
+	assets         fs.FS
+	root           string
+	listen         string
+	smoke          bool
+	closed         bool
+	desktop        *listener
+	browser        *listener
+	browserErr     string
+	revision       int64
+	checks         int64
+	closeAsked     bool
+	actions        Actions
+	subscribers    map[chan struct{}]struct{}
+	Errors         chan ListenerError
 }
 
 type ownerSession struct {
@@ -101,7 +105,7 @@ func New(assets fs.FS, root, listen string, smoke bool) *Host {
 	key := make([]byte, 32)
 	rand.Read(key)
 	return &Host{
-		cursorKey: key, authWork: make(chan struct{}, 2),
+		cursorKey: key, authWork: make(chan struct{}, 2), originalSlots: make(chan struct{}, 4),
 		assets: assets, root: root, listen: listen, smoke: smoke,
 		subscribers: make(map[chan struct{}]struct{}), Errors: make(chan ListenerError, 2),
 	}
@@ -293,7 +297,7 @@ func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig
 	l := &listener{
 		cookies: cookieStore(),
 		host:    h, desktop: desktop, url: "http://" + socket.Addr().String(),
-		cookie: "piclib_" + secret(), ctx: ctx, cancel: cancel, socket: socket,
+		cookie: listenerCookieName(h.root, desktop), ctx: ctx, cancel: cancel, socket: socket,
 		code: secret(), codeExpires: time.Now().Add(time.Minute),
 		sessions: make(map[string]ownerSession),
 	}
@@ -315,7 +319,7 @@ func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig
 	}
 	l.server = &http.Server{
 		Handler: l, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second,
-		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
+		IdleTimeout: 30 * time.Second, MaxHeaderBytes: cookieRecoveryHeaderLimit,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	go func() {

@@ -8,7 +8,7 @@ describe('bootstrap interface', () => {
     expect(body).toContain('<h1>Piclib</h1>');
     expect(body).toContain('Sources are accessed only by explicitly authorized read-only jobs; no source files are changed.');
     expect(body).not.toContain('No photos have been read or changed.');
-    expect(body).toContain('production photo browsing are not implemented yet.');
+    expect(body).toContain('production read-only browsing are available.');
     expect(body).toContain('durable catalog and authenticated API are available');
   });
 

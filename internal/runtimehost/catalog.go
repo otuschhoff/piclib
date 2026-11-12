@@ -99,7 +99,7 @@ func (l *listener) capabilities(w http.ResponseWriter, r *http.Request) {
 		JobsAvailable: l.host.jobs != nil, CanAuthorizeRoots: l.desktop && l.host.jobs != nil, CanVerifyFiles: l.host.jobs != nil,
 		APIVersion: "v1", Role: role, CatalogAvailable: l.host.store != nil, OwnerConfigured: configured,
 		CanSetupOwner: l.host.store != nil && !configured && !l.remote, CanResetOwnerPassword: l.desktop,
-		CanControlServer: l.desktop, CanChooseFiles: l.desktop && prototype,
+		CanControlServer: l.desktop, CanChooseFiles: l.desktop && (prototype || l.host.scanner != nil),
 		SecureTransport: strings.HasPrefix(l.url, "https://"),
 		PublicURL:       config.PublicURL, TLSConfigured: config.TLSCert != "",
 		ReverseProxy: config.PublicURL != "" && config.TLSCert == "",

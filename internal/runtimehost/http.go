@@ -25,7 +25,7 @@ func reply(w http.ResponseWriter, status int, value any) {
 }
 
 func problem(w http.ResponseWriter, status int, message string) {
-	codes := map[int]string{400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found", 405: "method_not_allowed", 409: "conflict", 415: "unsupported_media_type", 429: "rate_limited", 500: "internal_error", 503: "unavailable"}
+	codes := map[int]string{400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found", 405: "method_not_allowed", 409: "conflict", 415: "unsupported_media_type", 429: "rate_limited", 431: "headers_too_large", 500: "internal_error", 503: "unavailable"}
 	code, ok := codes[status]
 	if !ok {
 		code = "request_failed"
@@ -101,6 +101,9 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "listener stopped")
 		return
 	}
+	if recoverCookieHeaders(w, r) {
+		return
+	}
 	protected := strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api"
 	for _, prefix := range []string{"/media", "/downloads", "/uploads"} {
 		protected = protected || r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/")
@@ -135,6 +138,22 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 		problem(w, 404, "Resource route is unavailable")
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/api/v1/library/browse" {
+		l.browseRequest(w, r)
+		return
+	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/pairs") {
+		l.pairingRequest(w, r)
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/api/v1/desktop/import-intent" {
+		l.importIntentRequest(w, r)
+		return
+	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/media/files/") && (strings.HasSuffix(r.URL.Path, "/original") || strings.HasSuffix(r.URL.Path, "/preview")) {
+		l.mediaRequest(w, r, session)
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/capabilities" {
@@ -182,6 +201,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
 		return
 	}
+	if r.URL.Path == "/api/v1/desktop/import-intent/choose" {
+		l.chooseImportIntent(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/library/pairs") {
+		l.pairingRequest(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/account/") {
 		l.accountRequest(w, r)
 		return
@@ -192,6 +219,32 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/jobs/") || strings.HasPrefix(r.URL.Path, "/api/v1/roots/") || strings.HasPrefix(r.URL.Path, "/api/v1/desktop/roots/") {
 		l.jobsRequest(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/desktop/library-check-failure" {
+		if !l.desktop || !l.host.smoke || l.host.scanner == nil {
+			problem(w, 404, "Production library check unavailable")
+			return
+		}
+		var input struct {
+			Error string `json:"error"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.Error == "" {
+			problem(w, 400, "Check error required")
+			return
+		}
+		l.host.mu.Lock()
+		action := l.host.actions.LibraryFailure
+		l.host.mu.Unlock()
+		if action == nil {
+			problem(w, 409, "Library check callback unavailable")
+			return
+		}
+		reply(w, 200, l.host.State(true))
+		go action(input.Error)
 		return
 	}
 	if r.URL.Path == "/api/v1/session/logout" {
@@ -250,6 +303,9 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/probe":
 		h.mu.Lock()
 		h.checks++
+		if h.smoke && h.scanner != nil {
+			slog.Info("production library checkpoint", "step", h.checks)
+		}
 		h.changedLocked()
 		h.mu.Unlock()
 	case "/api/v1/desktop/browser/stop":

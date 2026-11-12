@@ -11,7 +11,7 @@ import (
 	"strconv"
 )
 
-const Version = "0.0.0-phase08"
+const Version = "0.0.0-phase09"
 
 type Options struct {
 	RevokeRoots     []string     `json:"-"`
@@ -24,6 +24,7 @@ type Options struct {
 	GridSmoke       bool         `json:"-"`
 	Version         bool         `json:"-"`
 	SmokeTest       bool         `json:"-"`
+	BrowseSmoke     bool         `json:"-"`
 	Mode            string       `json:"mode"`
 	Serve           bool         `json:"serve"`
 	Listen          string       `json:"listen"`
@@ -43,6 +44,7 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	flags.SetOutput(output)
 	flags.BoolVar(&cli.Version, "version", false, "print the version")
 	flags.BoolVar(&cli.SmokeTest, "smoke-test", false, "exercise the native runtime with a disposable --library (test harness only)")
+	flags.BoolVar(&cli.BrowseSmoke, "library-smoke-test", false, "exercise production browsing in an explicitly seeded disposable --library (test harness only)")
 	flags.StringVar(&cli.Mode, "mode", "auto", "auto, desktop, or server")
 	flags.BoolVar(&server, "server", false, "alias for --mode=server")
 	flags.BoolVar(&cli.Serve, "serve", false, "start browser access alongside desktop")
@@ -120,6 +122,7 @@ func Parse(args []string, output io.Writer) (Options, error) {
 		}
 	})
 	options.Config, options.Version, options.SmokeTest = cli.Config, cli.Version, cli.SmokeTest
+	options.BrowseSmoke = cli.BrowseSmoke
 	options.Server.AllowRemote = cli.Server.AllowRemote
 	options.AuthorizeRoots = cli.AuthorizeRoots
 	options.RevokeRoots = cli.RevokeRoots
@@ -179,6 +182,9 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	}
 	if options.SmokeTest && (options.Library == "" || options.Mode == "server") {
 		return Options{}, fmt.Errorf("--smoke-test requires an explicit disposable --library and desktop mode")
+	}
+	if options.BrowseSmoke && (options.Library == "" || options.Mode == "server" || options.Serve || options.SmokeTest || options.Version || options.Prototype != "" || options.Inspect != "" || options.InspectApple != "" || len(options.AuthorizeRoots) > 0 || len(options.RevokeRoots) > 0) {
+		return Options{}, fmt.Errorf("--library-smoke-test requires desktop and an explicitly seeded disposable --library, without other test/inspection/authorization modes")
 	}
 	if options.Library != "" {
 		var err error

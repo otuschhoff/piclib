@@ -66,7 +66,13 @@ export class ImagePool {
   cancelled = 0;
   private changed: () => void;
   private fetcher: typeof fetch;
-  constructor(changed: () => void, fetcher: typeof fetch = fetch) { this.changed = changed; this.fetcher = fetcher; }
+  private address: (key:string)=>string;
+  private timeout: number;
+  constructor(changed: () => void, fetcher: typeof fetch = fetch, address?: (key:string)=>string, timeout=10000) {
+    this.changed = changed; this.fetcher = fetcher;
+    this.address=address??((key)=>{const [id,version,size]=key.split('/');return `/api/v1/prototype/thumb/${id}?version=${version}&size=${size}`});
+    this.timeout=timeout;
+  }
   want(keys: string[]): void {
     this.wanted = new Set(keys);
     for (const [key, controller] of this.active) {
@@ -82,11 +88,10 @@ export class ImagePool {
       if (this.entries.has(key) || this.active.has(key)) continue;
       const controller = new AbortController();
       let timedOut = false;
-      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, this.timeout);
       this.active.set(key, controller);
       this.maxActive = Math.max(this.maxActive, this.active.size);
-      const [id, version, size] = key.split('/');
-      void this.fetcher.call(globalThis, `/api/v1/prototype/thumb/${id}?version=${version}&size=${size}`, { signal: controller.signal, credentials: 'same-origin' })
+      void this.fetcher.call(globalThis, this.address(key), { signal: controller.signal, credentials: 'same-origin' })
         .then(async (response) => {
           if (!response.ok) throw new Error(`Thumbnail HTTP ${response.status}`);
           const blob = await response.blob();
@@ -121,6 +126,13 @@ export class ImagePool {
     this.entries.delete(key);
     this.pump();
     this.changed();
+  }
+  clear(): void {
+    for (const controller of this.active.values()) controller.abort();
+    for (const entry of this.entries.values()) if (entry.url) URL.revokeObjectURL(entry.url);
+    this.entries.clear();
+    this.changed();
+    this.pump();
   }
   dispose(): void {
     this.stopped = true;

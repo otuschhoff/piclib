@@ -149,6 +149,7 @@ func TestRealReferenceScannerMixedTreeAndRestart(t *testing.T) {
 		t.Fatalf("real catalog query: %+v", photos)
 	}
 	var pngFile runtimehost.FileDTO
+	var rawFile, jpegFile runtimehost.FileDTO
 	var pngPhoto string
 	for _, p := range photos.Photos {
 		files := responseJSON[runtimehost.FileList](t, client, "/api/v1/library/photos/"+p.ID+"/files")
@@ -156,6 +157,12 @@ func TestRealReferenceScannerMixedTreeAndRestart(t *testing.T) {
 			t.Fatalf("source graph: %+v", files)
 		}
 		file := files.Files[0]
+		if file.Format == "orf" {
+			rawFile = file
+		}
+		if file.Format == "jpeg" {
+			jpegFile = file
+		}
 		if file.Format == "orf" && !strings.Contains(file.Metadata, "E-P3") {
 			t.Fatalf("real ORF metadata absent: %+v", file)
 		}
@@ -169,6 +176,40 @@ func TestRealReferenceScannerMixedTreeAndRestart(t *testing.T) {
 			pngFile = file
 			pngPhoto = p.ID
 		}
+		response = client.Request(t, "GET", "/api/v1/media/files/"+file.ID+"/preview?revision="+file.SourceRevision, "", 200)
+		viewer, err := jpeg.Decode(response.Body)
+		response.Body.Close()
+		if err != nil || viewer.Bounds().Dx() > 1280 || viewer.Bounds().Dy() > 1280 {
+			t.Fatalf("actual %s viewer invalid: %v", file.Format, err)
+		}
+		response = client.Request(t, "GET", "/api/v1/media/files/"+file.ID+"/original?revision="+file.SourceRevision, "", 200)
+		var original bytes.Buffer
+		if _, err := original.ReadFrom(response.Body); err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		expected, err := os.ReadFile(filepath.Join(source, file.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(original.Bytes(), expected) {
+			t.Fatalf("%s original download changed bytes", file.Format)
+		}
+	}
+	browse := responseJSON[runtimehost.BrowseResult](t, client, "/api/v1/library/browse?format=orf&q=E-P3&sort=name&direction=asc")
+	if browse.Total != 1 || len(browse.Items) != 1 || browse.Items[0].FileID != rawFile.ID {
+		t.Fatalf("real camera search/format filter: %+v", browse)
+	}
+	command, _ := json.Marshal(runtimehost.PairCommand{RawFileID: rawFile.ID, JPEGFileID: jpegFile.ID, ExpectedRawRevision: rawFile.Revision, ExpectedJPEGRevision: jpegFile.Revision})
+	response := client.Request(t, "POST", "/api/v1/library/pairs", string(command), 200)
+	var pair runtimehost.PairDTO
+	if err := json.NewDecoder(response.Body).Decode(&pair); err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	pairs := responseJSON[runtimehost.PairList](t, client, "/api/v1/library/photos/"+pair.Raw.PhotoID+"/pairs")
+	if len(pairs.Pairs) != 1 || pairs.Pairs[0].JPEG.FileID != jpegFile.ID || pair.Raw.PhotoID == pair.JPEG.PhotoID {
+		t.Fatalf("real independent RAW JPEG pair: %+v", pairs)
 	}
 	if after := sourceFingerprint(t, source); !reflect.DeepEqual(before, after) {
 		t.Fatalf("scanner/render modified source bytes, names or mtimes:\nbefore %+v\nafter %+v", before, after)
@@ -201,12 +242,23 @@ func TestRealReferenceScannerMixedTreeAndRestart(t *testing.T) {
 	if run.State != "completed" || run.Unchanged != 3 || run.Cataloged != 1 {
 		t.Fatalf("incremental renamed scan: %+v", run)
 	}
+	pairs = responseJSON[runtimehost.PairList](t, client, "/api/v1/library/photos/"+pair.Raw.PhotoID+"/pairs")
+	if len(pairs.Pairs) != 1 || pairs.Pairs[0].ID != pair.ID {
+		t.Fatalf("manual pair lost across actual restart/rescan: %+v", pairs)
+	}
+	client.Request(t, "POST", "/api/v1/library/pairs/"+pair.ID+"/remove", `{"expectedRevision":"999"}`, 409).Body.Close()
+	remove, _ := json.Marshal(runtimehost.RevisionCommand{ExpectedRevision: pairs.Pairs[0].Revision})
+	client.Request(t, "POST", "/api/v1/library/pairs/"+pair.ID+"/remove", string(remove), 200).Body.Close()
+	pairs = responseJSON[runtimehost.PairList](t, client, "/api/v1/library/photos/"+pair.Raw.PhotoID+"/pairs")
+	if len(pairs.Pairs) != 0 {
+		t.Fatalf("pair was not removed: %+v", pairs)
+	}
 	files := responseJSON[runtimehost.FileList](t, client, "/api/v1/library/photos/"+pngPhoto+"/files")
 	if len(files.Files) != 1 || files.Files[0].ID != pngFile.ID || files.Files[0].Path != "renamed.png" {
 		t.Fatalf("rename lost stable IDs: %+v", files)
 	}
 	client.Request(t, "GET", "/api/v1/media/files/"+pngFile.ID+"/thumbnail?revision="+pngFile.SourceRevision, "", 409).Body.Close()
-	response := client.Request(t, "GET", "/api/v1/media/files/"+pngFile.ID+"/thumbnail?revision="+files.Files[0].SourceRevision, "", 200)
+	response = client.Request(t, "GET", "/api/v1/media/files/"+pngFile.ID+"/thumbnail?revision="+files.Files[0].SourceRevision, "", 200)
 	if _, err := jpeg.Decode(response.Body); err != nil {
 		t.Fatal(err)
 	}

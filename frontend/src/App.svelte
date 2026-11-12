@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { APIError, Client, request, sessionFrom, stateFrom } from './api';
-  import type { Session, State, Capabilities, LibraryInfo, PhotoPage } from './contracts';
+  import type { Session, State, Capabilities, LibraryInfo } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
   import JobCenter from './JobCenter.svelte';
   import ScanCenter from './ScanCenter.svelte';
-  import SourceDetails from './SourceDetails.svelte';
+  import LibraryBrowser from './LibraryBrowser.svelte';
   import { prototypeInfo } from './grid';
   import type { PrototypeInfo } from './grid';
 
@@ -23,7 +23,6 @@
   let currentPassword = $state('');
   let capabilities = $state<Capabilities | null>(null);
   let library = $state<LibraryInfo | null>(null);
-  let catalogPage = $state<PhotoPage | null>(null);
   let timezone = $state('UTC');
   let confirmRemote = $state(false);
   let publicURL = $state('');
@@ -36,6 +35,9 @@
   let smokeFinishing = false;
   let readySent = false;
   let eventWork = Promise.resolve();
+  let runtimeSettingsOpen = $state(true);
+  const productionBrowsing = $derived(!!capabilities?.canReadMedia && !prototype?.enabled);
+  $effect(() => { if (productionBrowsing) runtimeSettingsOpen = false; });
 
   async function command(path: string, body: object = {}): Promise<void> {
     const active = client;
@@ -53,7 +55,7 @@
   }
 
   async function smoke(): Promise<void> {
-    if (!session?.smoke || smokeStarted || !client || !snapshot) return;
+    if (!session?.smoke || capabilities?.canReadMedia || smokeStarted || !client || !snapshot) return;
     smokeStarted = true;
     if (!snapshot.browser.running) await command('desktop/browser/start', { listen: snapshot.browser.listen });
     await command('probe');
@@ -75,7 +77,7 @@
       readySent = true;
       await command('desktop/ready');
     }
-    if (!session?.smoke) return;
+    if (!session?.smoke || capabilities?.canReadMedia) return;
     await smoke();
     if (snapshot.closeRequested) await command('desktop/keep');
     if (snapshot.checks >= 2 && !smokeFinishing) {
@@ -150,15 +152,15 @@
   async function refreshCatalog(): Promise<void> {
     const active = client;
     if (!active) return;
-    const [info, page] = await Promise.all([active.library.info(), active.library.photos()]);
-    if (client === active) { library = info; catalogPage = page; }
+    const info = await active.library.info();
+    if (client === active) library = info;
   }
 
   function endBrowserSession(message: string): void {
     events?.close();
     events = null;
     client = null; session = null; snapshot = null; prototype = null;
-    capabilities = null; library = null; catalogPage = null;
+    capabilities = null; library = null;
     ownerPassword = ''; currentPassword = ''; code = '';
     loginMethod = 'password';
     signedOut = true; connection = message;
@@ -199,20 +201,6 @@
     finally { busy = false; }
   }
 
-  async function catalogAction(next = false): Promise<void> {
-    const active = client;
-    if (!active) return;
-    busy = true; error = '';
-    try {
-      if (next) {
-        const page = await active.library.photos(60, catalogPage?.nextCursor ?? '');
-        if (client === active) catalogPage = page;
-      }
-      else { await refreshCatalog(); timezone = library?.timezone ?? 'UTC'; }
-    } catch (cause) { showFailure(cause); }
-    finally { busy = false; }
-  }
-
   async function updateTimezone(): Promise<void> {
     const active = client;
     if (!active || !library) return;
@@ -246,7 +234,7 @@
   <meta name="description" content="Piclib personal photo library" />
 </svelte:head>
 
-{#if !prototype?.enabled}
+{#if !prototype?.enabled && !(client && capabilities?.canReadMedia)}
 <header class="application-bar">
   <h1>Piclib</h1>
   <label>
@@ -265,14 +253,17 @@
 {#if prototype?.enabled && session && snapshot}
   <PhotoLibrary role={session.role} csrf={session.csrf} revision={snapshot.revision} initial={prototype} />
 {/if}
+{#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
+  <LibraryBrowser {client} revision={snapshot.revision} desktop={session.role==='desktop'} onfailure={showFailure}/>
+{/if}
 
 <main>
-  <details open={!prototype?.enabled}>
+  <details data-library-settings bind:open={runtimeSettingsOpen}>
   <summary>Runtime and browser access</summary>
   <section aria-labelledby="bootstrap-heading">
     <p class="eyebrow">Shared runtime</p>
     <h2 id="bootstrap-heading">A foundation for your photo library</h2>
-    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'Sources are accessed only by explicitly authorized read-only jobs; no source files are changed. Reference-only scanning is available.'} Imports and production photo browsing are not implemented yet. The durable catalog and authenticated API are available.</p>
+    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'Sources are accessed only by explicitly authorized read-only jobs; no source files are changed. Reference-only scanning and production read-only browsing are available.'} Imports, uploads and source editing are not implemented. The durable catalog and authenticated API are available.</p>
     <p role="status">{connection}{session ? ` · ${session.role} host` : ''}</p>
     {#if error}<p role="alert">{error}</p>{/if}
     {#if signedOut}
@@ -305,18 +296,12 @@
           </form>
         </details>
       {/if}
-      {#if library && catalogPage}
+      {#if library}
         <section aria-label="Production catalog transport">
           <h3>Durable catalog</h3>
           <p>Library <code>{library.id}</code> · schema {library.schemaVersion} · timezone {library.timezone}</p>
           <label>Floating-date timezone<input bind:value={timezone} /></label>
           <button onclick={() => void updateTimezone()} disabled={busy}>Save timezone policy</button>
-          <p>This page contains {catalogPage.photos.length} real catalog records, not a total library count. Source details expose verified scan metadata and on-demand thumbnails; full production browsing is the next phase.</p>
-          <ul>{#each catalogPage.photos as photo (photo.id)}<li><code>{photo.id}</code> {photo.description || 'Untitled'} · revision {photo.revision}
-            {#if client && capabilities?.canReadMedia}<SourceDetails {client} photo={photo.id} revision={snapshot.revision} onfailure={showFailure}/>{/if}
-          </li>{/each}</ul>
-          <button onclick={() => void catalogAction()} disabled={busy}>Refresh catalog page</button>
-          <button onclick={() => void catalogAction(true)} disabled={busy || !catalogPage.nextCursor}>Next catalog page</button>
           {#if client && capabilities?.canScan}<ScanCenter {client} revision={snapshot.revision} onfailure={showFailure}/>{/if}
         </section>
       {/if}

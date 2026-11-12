@@ -31,6 +31,12 @@ func SourceRevision(file catalog.ObservedFile) string {
 	return hex.EncodeToString(hash[:])
 }
 func (s *Service) Thumbnail(ctx context.Context, id catalog.ID, revision string) (Thumbnail, error) {
+	return s.derivative(ctx, id, revision, false)
+}
+func (s *Service) Preview(ctx context.Context, id catalog.ID, revision string) (Thumbnail, error) {
+	return s.derivative(ctx, id, revision, true)
+}
+func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string, preview bool) (Thumbnail, error) {
 	ctx, stop := context.WithTimeout(ctx, 45*time.Second)
 	defer stop()
 	select {
@@ -110,7 +116,13 @@ func (s *Service) Thumbnail(ctx context.Context, id catalog.ID, revision string)
 			return Thumbnail{}, &source.Failure{Code: "source_changed"}
 		}
 	}
-	keyHash := sha256.Sum256([]byte(string(id) + ":" + revision))
+	recipe := "thumbnail"
+	render := s.Render
+	if preview {
+		recipe = "preview-1280-jpeg90-v1"
+		render = s.RenderPreview
+	}
+	keyHash := sha256.Sum256([]byte(string(id) + ":" + revision + ":" + recipe))
 	key := hex.EncodeToString(keyHash[:])
 	for {
 		s.cacheMu.Lock()
@@ -145,10 +157,10 @@ func (s *Service) Thumbnail(ctx context.Context, id catalog.ID, revision string)
 	if offline {
 		return Thumbnail{}, &source.Failure{Code: "root_unavailable", Retryable: true}
 	}
-	if s.Render == nil {
+	if render == nil {
 		return Thumbnail{}, &source.Failure{Code: "renderer_unavailable"}
 	}
-	err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(source *os.File) error { var err error; data, provenance, err = s.Render(ctx, source); return err })
+	err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(source *os.File) error { var err error; data, provenance, err = render(ctx, source); return err })
 	if err != nil {
 		return Thumbnail{}, err
 	}

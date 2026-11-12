@@ -68,8 +68,21 @@ nav button[aria-pressed="true"], aside button[aria-pressed="true"] { border-colo
 .warm-wall img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
 .grid-report { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; padding: 16px; background: white; }
 .empty-grid { position: absolute; top: 20px; left: 20px; }
+.production-library { display: grid; grid-template-columns: 220px minmax(0,1fr); gap: 20px; padding: 0 24px; }
+.production-library aside { min-width: 0; font-size: .82rem; }
+.production-library aside label { min-width: 0; margin-bottom: 12px; }
+.production-library select, .production-library input { max-width: 100%; }
+.production-library .photo-cell .thumbnail span { padding: 8px; overflow-wrap: anywhere; font-size: .75rem; }
+.production-library .photo-button.focused { outline: 2px solid #347bcb; outline-offset: -4px; }
+.production-viewer { width: min(94vw,1200px); max-width: 94vw; }
+.viewer-pan { overflow: auto; height: 55vh; background: #141c25; }
+.production-viewer .viewer-image { max-width: none; max-height: none; height: auto; object-fit: contain; }
+.filmstrip { display: flex; overflow: auto; gap: 6px; max-width: 100%; }
+.filmstrip button { min-width: 100px; max-width: 200px; flex-shrink: 0; overflow-wrap: anywhere; font-size: .75rem; }
+.import-intent { position: fixed; z-index: 20; inset: 10vh max(12px,15vw); max-height: 80vh; overflow: auto; padding: 24px; background: Canvas; color: CanvasText; border: 2px solid #347bcb; box-shadow: 0 0 0 100vmax #0008; }
 
 @media (max-width: 700px) {
+  .production-library { display: block; padding: 0 12px; }
   .application-bar { padding: 12px; gap: 12px; }
   nav { padding: 8px 12px; }
   .library-shell { display: block; padding: 0 12px; }

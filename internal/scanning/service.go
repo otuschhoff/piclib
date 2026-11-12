@@ -22,6 +22,7 @@ type Service struct {
 	cacheMu         sync.Mutex
 	flights         map[string]chan struct{}
 	Render          Renderer
+	RenderPreview   Renderer
 	previewVerifier source.Verifier
 	thumbnails      chan struct{}
 	Store           *catalog.Store
@@ -252,6 +253,25 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 			after = entry.ID
 			s.changed()
 		}
+	}
+	var pairAfter catalog.ID
+	for {
+		if err = ctx.Err(); err != nil {
+			return
+		}
+		if err = root.Available(); err != nil {
+			return
+		}
+		var next catalog.ID
+		_, next, err = s.Store.AutoPairBatch(ctx, run.RootID, pairAfter)
+		if err != nil {
+			return
+		}
+		s.changed()
+		if next == "" {
+			break
+		}
+		pairAfter = next
 	}
 	run, err = s.Store.Scan(ctx, item.JobID)
 	if err != nil {

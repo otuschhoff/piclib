@@ -12,6 +12,7 @@
     catch(cause){if(mounted){error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}}finally{loading=false}
   }
   $effect(()=>{revision;open;void load()});
+  $effect(()=>{photo;files=[];error=''});
   onMount(()=>{mounted=true;void load();const timer=setInterval(()=>{void load()},1000);return()=>{mounted=false;clearInterval(timer)}});
 </script>
 <details bind:open>
@@ -19,7 +20,7 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#each files as file(file.id)}
     <section aria-label={`Source file ${file.id}`}>
-      <p>File <code>{file.id}</code> · {file.path} · {file.status} · {file.format} · {file.width} x {file.height}</p>
+      <p>File <code>{file.id}</code> · revision {file.revision} · {file.path} · {file.status} · {file.format} · {file.width} x {file.height}</p>
       <img width="160" loading="lazy" alt={`Read-only thumbnail of ${file.path}`} src={`/api/v1/media/files/${encodeURIComponent(file.id)}/thumbnail?revision=${encodeURIComponent(file.sourceRevision)}`} onerror={()=>{error='Thumbnail unavailable or source changed; refresh after rescanning. Catalog and source details are retained.'}}/>
       <p>SHA-256 <code>{file.sha256}</code></p>
       {#each file.warnings as warning}<p>{warning}</p>{/each}

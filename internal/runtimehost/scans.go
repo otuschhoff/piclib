@@ -280,6 +280,9 @@ func (l *listener) scansRequest(w http.ResponseWriter, r *http.Request) {
 			l.jobProblem(w, err)
 			return
 		}
+		if _, ok := l.authenticate(w, r); !ok {
+			return
+		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("ETag", `"`+query.Get("revision")+`"`)
 		w.Header().Set("Cache-Control", "private, max-age=0, must-revalidate")

@@ -77,6 +77,9 @@ func (l *listener) issue(w http.ResponseWriter, r *http.Request) {
 	cookie := sessions.NewSession(l.cookies, l.cookie)
 	cookie.Values = map[interface{}]interface{}{"id": token}
 	cookie.Options = &sessions.Options{Path: "/", HttpOnly: true, Secure: strings.HasPrefix(l.url, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: 8 * 60 * 60}
+	if l.desktop {
+		cookie.Options.MaxAge = 0
+	}
 	session := ownerSession{csrf: secret(), expires: now.Add(8 * time.Hour), revoked: make(chan struct{}), token: token}
 	l.sessions[token] = session
 	if err := cookie.Save(r, w); err != nil {

@@ -1,0 +1,297 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import { APIError, type Client } from './api';
+  import { parseBrowseResult, type BrowseItem, type BrowseResult, type RootDTO, type ImportIntent } from './contracts';
+  import { ImagePool, layout, anchoredTop } from './grid';
+  import SourceDetails from './SourceDetails.svelte';
+  import PairPanel from './PairPanel.svelte';
+  import { checkProductionLibrary } from './libraryCheck';
+
+  let {client,revision,desktop,onfailure}:{client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void}=$props();
+  let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
+  let view=$state('Grid'),size=$state(160),fit=$state(true);
+  let width=$state(1000),height=$state(550),top=$state(0),total=$state(0);
+  let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
+  let selected=$state(new Map<string,BrowseItem>()),focus=$state(-1);
+  let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
+  let viewer=$state<BrowseItem|null>(null),previewError=$state(''),zoom=$state(1);
+  let intent=$state<ImportIntent|null>(null),browserIntent=$state(false);
+  let viewport:HTMLDivElement;
+  let dialog=$state<HTMLDialogElement>();
+  let importDialog=$state<HTMLDialogElement>();
+  let awaiting=$state(true),previewNonce=$state(0);
+  const active=new Map<number,AbortController>();
+  const pool=new ImagePool(()=>{poolRevision++},fetch,key=>{
+    const [file,revision]=key.split('/');
+    return `/api/v1/media/files/${encodeURIComponent(file!)}/thumbnail?revision=${encodeURIComponent(revision!)}`;
+  },45000);
+  let mounted=false,generation=0,catalogRevision='',dirty=false,seenIntent='',anchor=-1;
+  let refreshingRoots=false,grantStamp='';
+  let debounce:ReturnType<typeof setTimeout>;
+  const positions=new Map<string,number>();
+  const geometry=$derived(layout(total,width,height,size,top,view==='List'||view==='Details'));
+  const rows=$derived(Array.from({length:Math.max(0,geometry.last-geometry.first)},(_,i)=>geometry.first+i));
+  const visible=$derived.by(()=>{
+    const result:{index:number;photo:BrowseItem}[]=[];
+    for(let i=geometry.start;i<geometry.end;i++){const photo=at(i);if(photo)result.push({index:i,photo})}
+    return result;
+  });
+  const filmstrip=$derived.by(()=>{
+    const items=[...selected.values()];
+    if(viewer&&!items.some(x=>x.id===viewer?.id))items.unshift(viewer);
+    for(const {photo} of visible)if(items.length<24&&!items.some(x=>x.id===photo.id))items.push(photo);
+    return items.slice(0,24);
+  });
+  function at(index:number):BrowseItem|undefined{return pages[Math.floor(index/200)*200]?.items[index%200]}
+  function key(photo:BrowseItem):string{return `${photo.fileId}/${photo.sourceRevision}`}
+  function image(photo:BrowseItem){void poolRevision;return pool.get(key(photo))}
+  function media(photo:BrowseItem,kind:'preview'|'original'):string{return `/api/v1/media/files/${encodeURIComponent(photo.fileId)}/${kind}?revision=${encodeURIComponent(photo.sourceRevision)}`}
+  function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
+  function parameters(offset:number):URLSearchParams{
+    const p=new URLSearchParams({q:search,sort,direction,format,status,root,at:String(offset),limit:'200'});
+    if(catalogRevision)p.set('revision',catalogRevision);
+    return p;
+  }
+  function updatePages():void{
+    if(!mounted)return;
+    const needed=awaiting?[0]:Array.from(new Set([Math.floor(geometry.start/200)*200,Math.floor(Math.max(geometry.start,geometry.end-1)/200)*200]));
+    for(const [offset,c]of active)if(!needed.includes(offset))c.abort();
+    for(const offset of needed){
+      if(active.size>=2||pages[offset]||failures[offset]||active.has(offset))continue;
+      const controller=new AbortController(),epoch=generation;
+      let timeout=false;
+      const timer=setTimeout(()=>{timeout=true;controller.abort()},15000);
+      active.set(offset,controller);
+      void fetch('/api/v1/library/browse?'+parameters(offset),{signal:controller.signal,credentials:'same-origin'})
+        .then(async response=>{
+          const value:unknown=await response.json();
+          if(!mounted||epoch!==generation||controller.signal.aborted)return;
+          if(response.status===409){message='Library changed; refreshing the current window without clearing selection.';reset(false);return}
+          if(!response.ok)throw new APIError(`Library HTTP ${response.status}: ${JSON.stringify(value)}`,response.status,response.headers.get('X-Piclib-Host')??'',response.status===401?'unauthenticated':'');
+          const page=parseBrowseResult(value);
+          if(page.offset!==offset||page.items.length>200||page.total<0)throw Error('Invalid browse window');
+          catalogRevision=page.revision;total=page.total;awaiting=false;
+          const next={...pages,[offset]:page};
+          const offsets=Object.keys(next).map(Number).sort((a,b)=>Math.abs(a-geometry.start)-Math.abs(b-geometry.start));
+          for(const stale of offsets.slice(6))delete next[stale];
+          pages=next;
+          if(viewer){const refreshed=page.items.find(x=>x.id===viewer?.id);if(refreshed)viewer=refreshed}
+          for(const p of page.items)if(selected.has(p.id))selected.set(p.id,p);
+          selected=new Map(selected);
+          if(top>Math.max(0,geometry.height-height)){top=Math.max(0,geometry.height-height);viewport.scrollTop=top}
+        })
+        .catch((cause:unknown)=>{if(mounted&&epoch===generation&&(!controller.signal.aborted||timeout)){failures={...failures,[offset]:timeout?'Library request timed out':String(cause)};fail(cause)}})
+        .finally(()=>{clearTimeout(timer);if(active.get(offset)===controller)active.delete(offset);updatePages()});
+    }
+  }
+  function reset(toStart:boolean):void{
+    generation++;catalogRevision='';awaiting=true;
+    for(const controller of active.values())controller.abort();
+    pages={};failures={};
+    if(toStart){top=0;focus=-1;anchor=-1;if(viewport)viewport.scrollTop=0}
+    updatePages();
+  }
+  function changeFilters():void{reset(true)}
+  async function changeView(next:string):Promise<void>{
+    positions.set(view,top);view=next;
+    if(next==='Timeline'){sort='date';direction='desc';reset(true)}
+    await tick();top=positions.get(next)??0;viewport.scrollTop=top;updatePages();
+  }
+  async function resize(nextWidth:number,nextHeight:number):Promise<void>{
+    const index=Math.floor(top/geometry.rowHeight)*geometry.columns,fraction=top%geometry.rowHeight/geometry.rowHeight;
+    width=Math.max(200,nextWidth);height=Math.max(200,nextHeight);
+    await tick();top=anchoredTop(index,fraction,geometry.columns,geometry.rowHeight);viewport.scrollTop=top;
+  }
+  async function changeSize(value:number):Promise<void>{
+    const index=Math.floor(top/geometry.rowHeight)*geometry.columns,fraction=top%geometry.rowHeight/geometry.rowHeight;
+    size=value;await tick();top=anchoredTop(index,fraction,geometry.columns,geometry.rowHeight);viewport.scrollTop=top;
+  }
+  function select(index:number,event:{shiftKey:boolean;metaKey:boolean;ctrlKey:boolean}):void{
+    const photo=at(index);if(!photo)return;
+    const next=event.metaKey||event.ctrlKey||event.shiftKey?new Map(selected):new Map<string,BrowseItem>();
+    if(event.shiftKey&&anchor>=0){
+      if(Math.abs(index-anchor)>199){message='Range selection is limited to 200 loaded records; select a smaller range.';return}
+      const range:BrowseItem[]=[];
+      for(let i=Math.min(anchor,index);i<=Math.max(anchor,index);i++){const p=at(i);if(!p){message='Load this range before shift-selecting it.';return}range.push(p)}
+      for(const p of range)next.set(p.id,p);
+    }else if((event.metaKey||event.ctrlKey)&&next.has(photo.id))next.delete(photo.id);
+    else next.set(photo.id,photo);
+    if(next.size>1000){message='Selection is limited to 1,000 records.';return}
+    selected=next;focus=index;if(!event.shiftKey)anchor=index;
+  }
+  function open(photo:BrowseItem):void{viewer=photo;previewError='';zoom=1}
+  function settings():void{
+    const node=document.querySelector<HTMLDetailsElement>('[data-library-settings]');
+    if(node){node.open=true;node.scrollIntoView()}
+  }
+  async function openPair(id:string,fileID:string):Promise<void>{
+    try{
+      const [p,files]=await Promise.all([client.library.photo(id),client.library.files(id)]);
+      if(!mounted)return;
+      const file=files.files.find(x=>x.id===fileID&&x.status!=='retired');if(!file)throw Error('Paired picture has no available source instance');
+      open({id:p.id,description:p.description,revision:p.revision,fileId:file.id,fileRevision:file.revision,rootId:file.rootId,path:file.path,status:file.status,format:file.format,width:file.width,height:file.height,date:'',camera:'',sourceRevision:file.sourceRevision});
+    }catch(cause){fail(cause)}
+  }
+  function moveViewer(delta:number):void{
+    if(!viewer)return;
+    const i=filmstrip.findIndex(x=>x.id===viewer?.id),next=filmstrip[i+delta];if(next)open(next);
+  }
+  function keyboard(event:KeyboardEvent):void{
+    if(event.key==='Enter'){const p=at(focus);if(p){event.preventDefault();open(p)};return}
+    if(event.key===' '){if(focus>=0){event.preventDefault();select(focus,{shiftKey:event.shiftKey,ctrlKey:true,metaKey:false})};return}
+    let delta=0;
+    if(event.key==='ArrowRight')delta=1;if(event.key==='ArrowLeft')delta=-1;
+    if(event.key==='ArrowDown')delta=geometry.columns;if(event.key==='ArrowUp')delta=-geometry.columns;
+    if(!delta)return;event.preventDefault();
+    focus=Math.min(total-1,Math.max(0,(focus<0?0:focus)+delta));
+    const target=Math.floor(focus/geometry.columns)*geometry.rowHeight;
+    if(target<top||target+geometry.rowHeight>top+height){top=target;viewport.scrollTop=top}
+    if(at(focus))select(focus,{shiftKey:event.shiftKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey});
+  }
+  async function loadIntent():Promise<void>{
+    if(!desktop||!mounted)return;
+    try{const next=await client.library.importIntent();if(mounted&&next.revision&&next.revision!==seenIntent){seenIntent=next.revision;intent=next}}
+    catch(cause){fail(cause)}
+  }
+  async function refreshRoots():Promise<void>{
+    if(refreshingRoots)return;
+    refreshingRoots=true;
+    try{
+      const data=await client.library.roots();
+      if(!mounted)return;
+      const stamp=data.roots.map(r=>`${r.id}/${r.revision}/${r.active}`).sort().join(',');
+      if(grantStamp&&stamp!==grantStamp){
+        pool.clear();viewer=null;selected=new Map();anchor=-1;
+        message='Source authorization changed; cached pictures and selection were cleared.';
+      }
+      grantStamp=stamp;roots=data.roots;reset(false);
+    }catch(cause){fail(cause)}
+    finally{refreshingRoots=false}
+  }
+  function drop(event:DragEvent):void{
+    if(!event.dataTransfer?.types.includes('Files'))return;
+    event.preventDefault();
+    if(desktop){
+      const files=Array.from(event.dataTransfer.files);
+      if(files.length>200){error='An import intent is limited to 200 files. Nothing was imported.';return}
+      if(files.length)intent={revision:'',names:files.map(file=>file.name),source:'native desktop drop'};
+      else message='Native file drop opens an import intent. No files are read, authorized or imported.';
+    }
+    else browserIntent=true;
+  }
+  $effect(()=>{geometry.start;geometry.end;pages;updatePages()});
+  $effect(()=>{pool.want([...visible.map(x=>x.photo),...(viewer?filmstrip:[])].filter(x=>x.fileId).map(key))});
+  $effect(()=>{revision;if(mounted){dirty=true;void loadIntent()}});
+  $effect(()=>{const value=query;clearTimeout(debounce);debounce=setTimeout(()=>{if(search!==value){search=value;reset(true)}},180)});
+  $effect(()=>{if(viewer&&dialog&&!dialog.open)dialog.showModal()});
+  $effect(()=>{if((intent||browserIntent)&&importDialog&&!importDialog.open)importDialog.showModal()});
+  onMount(()=>{
+    mounted=true;
+    const observer=new ResizeObserver(entries=>{const box=entries[0]?.contentRect;if(box)void resize(box.width,box.height)});
+    observer.observe(viewport);
+    void refreshRoots();
+    void loadIntent();reset(true);
+    if(desktop&&client.session.smoke)void checkProductionLibrary(client).catch(cause=>{
+      fail(cause);
+      void client.command('desktop/library-check-failure',{error:String(cause).slice(0,2000)}).catch(fail);
+    });
+    const timer=setInterval(()=>{if(dirty&&!refreshingRoots){dirty=false;void refreshRoots()}},1500);
+    return()=>{mounted=false;observer.disconnect();clearInterval(timer);clearTimeout(debounce);for(const c of active.values())c.abort();pool.dispose()};
+  });
+</script>
+
+<svelte:window ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
+<header class="application-bar">
+  <h1>Piclib</h1>
+  <label><span>Global search</span><input type="search" bind:value={query} maxlength="256" placeholder="Descriptions, filenames, camera, date or photo ID"/></label>
+  <span>Reference-only library</span>
+</header>
+<nav aria-label="Library views">
+  {#each ['Grid','Timeline','List','Details','Folders','Map','People','Compare'] as destination}
+    <button disabled={['Map','People','Compare'].includes(destination)} aria-pressed={view===destination} onclick={()=>void changeView(destination)} title={['Map','People','Compare'].includes(destination)?'Planned for a later phase':destination}>{destination}</button>
+  {/each}
+</nav>
+<div class="production-library">
+  <aside aria-label="Library filters">
+    <h2>Library</h2><p>{total.toLocaleString()} matching photos</p>
+    <button onclick={settings}>Manage sources and scans</button>
+    <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.availability})</option>{/each}</select></label>
+    <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
+    <label>Catalog source state<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
+    <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. No source file edits, uploads or imports are enabled.</p>
+    {#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}
+  </aside>
+  <div class="photo-workspace">
+    <div class="grid-toolbar">
+      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Added / stable ID</option><option value="name">Filename</option><option value="date">Capture date (source local)</option></select></label>
+      <label>Direction<select bind:value={direction} onchange={changeFilters}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
+      <label>Thumbnail size<input type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
+      <label><input type="checkbox" bind:checked={fit}/> Fit instead of fill</label>
+      <button onclick={()=>reset(false)}>Refresh</button>
+      <button disabled={!selected.size} onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
+      <button onclick={()=>{selected=new Map();anchor=-1}}>Clear {selected.size} selected</button>
+    </div>
+    <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection survives view/filter changes. Timeline dates retain source-local precision.</p>
+    {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
+    {#if awaiting}<p role="status">Loading authoritative library window…</p>{/if}
+    {#if message}<p role="status">{message}</p>{/if}
+    <div class:list={view==='List'||view==='Details'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>
+      <div class="grid-space" style:height={`${geometry.height}px`}>
+        {#if total===0&&!awaiting}<p class="empty-grid">No matching photos. Authorize a source and run a reference scan, or change the search/filters.</p>{/if}
+        {#each rows as row(row)}
+          <div class="photo-row" role="row" style:top={`${row*geometry.rowHeight}px`} style:height={`${geometry.rowHeight}px`} style:grid-template-columns={`repeat(${geometry.columns},minmax(0,1fr))`}>
+            {#each Array.from({length:Math.min(geometry.columns,total-row*geometry.columns)},(_,column)=>row*geometry.columns+column) as index(index)}
+              {@const photo=at(index)}
+              <div class="photo-cell" role="gridcell" aria-selected={photo?selected.has(photo.id):false}>
+                {#if photo}
+                  {@const thumbnail=image(photo)}
+                  <button class="photo-button" class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
+                    <span class="thumbnail" style:height={`${view==='List'||view==='Details'?80:size}px`}>
+                      {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
+                    </span>
+                    <span class="photo-caption">{photo.description||photo.path||'Untitled'}<small>{view==='Timeline'?(photo.date||'Unknown capture date'):`${photo.format.toUpperCase()} · ${photo.status}`} · {photo.id}</small></span>
+                  </button>
+                  {#if thumbnail?.error}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
+                {:else}<span class="loading">{failures[Math.floor(index/200)*200]||'Loading library window…'}</span>{/if}
+              </div>
+            {/each}
+          </div>
+        {/each}
+      </div>
+    </div>
+    {#if view==='Details'&&selected.size}
+      {@const photo=selected.values().next().value}
+      {#if photo}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}
+    {/if}
+  </div>
+</div>
+{#if viewer}
+  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={()=>{viewer=null}} onkeydown={event=>{if(event.key==='ArrowLeft'){event.preventDefault();moveViewer(-1)}if(event.key==='ArrowRight'){event.preventDefault();moveViewer(1)}}} aria-label="Photo viewer">
+    <h2>{viewer.description||viewer.path||'Photo '+viewer.id}</h2>
+    <p>{viewer.format==='orf'?'RAW preview — embedded JPEG when available, otherwise LibRaw sensor decode; not the original RAW pixels.':'Oriented read-only preview'} · {viewer.width} x {viewer.height} · {viewer.status}</p>
+    <p>Photo {viewer.id} · File {viewer.fileId||'none'} · {viewer.date||'Unknown capture date'} · {viewer.camera}</p>
+    <div class="grid-toolbar">
+      <button onclick={()=>{viewer=null}}>Close viewer</button><button onclick={()=>moveViewer(-1)}>Previous</button><button onclick={()=>moveViewer(1)}>Next</button>
+      <button onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}>Zoom out</button><button onclick={()=>{zoom=Math.min(8,zoom*1.5)}}>Zoom in</button><button onclick={()=>{zoom=1}}>Fit preview</button>
+      {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer">Download unchanged original</a>{/if}
+    </div>
+    <p class="grid-hint">Zoom {Math.round(zoom*100)}% of the bounded 1280-pixel preview. Download preserves original bytes. Missing, changed or revoked originals are never substituted.</p>
+    {#if previewError}<p role="alert">{previewError}</p><button onclick={()=>{previewError='';previewNonce++}}>Retry preview</button>{/if}
+    {#if viewer.fileId}
+      {#key viewer.id+viewer.sourceRevision+previewNonce}
+        <div class="viewer-pan"><img class="viewer-image" src={media(viewer,'preview')} alt={`Oriented preview of ${viewer.path}`} style:width={`${zoom*100}%`} onerror={()=>{previewError='Preview unavailable: source may be missing, changed, revoked or metadata unreadable. Refresh or rescan; no substitute original is served.'}}/></div>
+      {/key}
+    {/if}
+    <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{photo.path||photo.id}</button>{/each}</div>
+    <SourceDetails {client} photo={viewer.id} {revision} onfailure={onfailure}/>
+    <PairPanel {client} photo={viewer.id} {revision} candidates={[...selected.values(),viewer]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
+  </dialog>
+{/if}
+{#if intent||browserIntent}
+  <dialog class="import-intent" bind:this={importDialog} onclose={()=>{intent=null;browserIntent=false}} oncancel={()=>{intent=null;browserIntent=false}} aria-label="Import intent">
+    <h2>{browserIntent?'Browser upload is not enabled':'Native import intent'}</h2>
+    <p>{browserIntent?'Browser drops cannot read server paths. A future explicit upload workflow will transfer selected bytes after consent; nothing was uploaded or imported.':'Files were named by the native chooser/drop only. No bytes were read, source grants created, scans started or files imported. Import execution is not implemented.'}</p>
+    {#if intent}<p>{intent.source}</p><ul>{#each intent.names as name}<li>{name}</li>{/each}</ul>{/if}
+    <button onclick={()=>{intent=null;browserIntent=false}}>Dismiss without importing</button>
+  </dialog>
+{/if}
