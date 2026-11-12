@@ -1,4 +1,5 @@
 import type {Client} from './api';
+import {checkCatalogViews} from './viewCheck';
 
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -118,6 +119,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   if(!document.querySelector<HTMLDetailsElement>('[data-library-settings]')?.open||!document.body.innerText.includes('Clear 2 selected'))throw Error('Invalidation discarded native UI state');
   await checkCatalogOrganization(client,rawPhoto.id,until,click,field,wait);
   await checkVerifiedImport(client,until,click,field,wait);
+  await checkCatalogViews(client,until,click,field);
   await client.command('desktop/quit');
 }
 

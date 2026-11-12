@@ -19,9 +19,12 @@ type MetadataDate struct {
 	Ambiguity     string `json:"ambiguity"`
 }
 type MetadataLocation struct {
-	Latitude  *float64 `json:"latitude"`
-	Longitude *float64 `json:"longitude"`
-	Altitude  *float64 `json:"altitude"`
+	Latitude         *float64 `json:"latitude"`
+	Longitude        *float64 `json:"longitude"`
+	Altitude         *float64 `json:"altitude"`
+	Place            string   `json:"place"`
+	PlaceProvider    string   `json:"placeProvider"`
+	PlaceAttribution string   `json:"placeAttribution"`
 }
 type MetadataCommand struct {
 	ExpectedPolicyRevision string            `json:"expectedPolicyRevision"`
@@ -143,7 +146,7 @@ func metadataDTO(view catalog.MetadataView) MetadataResult {
 						f.Issue = "Stored location lacks latitude/longitude; no zero coordinates were invented"
 						out.Location = nil
 					} else {
-						location := catalog.Location{Latitude: *out.Location.Latitude, Longitude: *out.Location.Longitude, Altitude: out.Location.Altitude}
+						location := catalog.Location{Latitude: *out.Location.Latitude, Longitude: *out.Location.Longitude, Altitude: out.Location.Altitude, Place: out.Location.Place, PlaceProvider: out.Location.PlaceProvider, PlaceAttribution: out.Location.PlaceAttribution}
 						if err := (catalog.MetadataEdit{Location: &location}).Validate(view.Library.Timezone); err != nil {
 							f.Issue = "Stored location needs review: " + err.Error()
 							out.Location = nil
@@ -225,7 +228,7 @@ func (l *listener) metadataRequest(w http.ResponseWriter, r *http.Request) {
 				problem(w, 400, "Location requires explicit latitude and longitude; zero is supported")
 				return
 			}
-			edit.Location = &catalog.Location{Latitude: *input.Location.Latitude, Longitude: *input.Location.Longitude, Altitude: input.Location.Altitude}
+			edit.Location = &catalog.Location{Latitude: *input.Location.Latitude, Longitude: *input.Location.Longitude, Altitude: input.Location.Altitude, Place: input.Location.Place, PlaceProvider: input.Location.PlaceProvider, PlaceAttribution: input.Location.PlaceAttribution}
 		}
 		if err := l.host.store.EditMetadata(r.Context(), id, revision, edit); err != nil {
 			if errors.Is(err, catalog.ErrInvalidMetadata) {

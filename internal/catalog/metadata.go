@@ -200,7 +200,7 @@ func (s *Store) SetTimezone(ctx context.Context, expected int64, zone string) er
 	if _, err := validateZone(zone); err != nil {
 		return err
 	}
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	return s.writeTimeout(ctx, projectionMaintenanceTimeout, func(ctx context.Context, tx *sql.Tx) error {
 		return changed(tx.ExecContext(ctx, "UPDATE library_info SET timezone=?,revision=revision+1 WHERE singleton=1 AND revision=?", zone, expected))
 	})
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { APIError, type Client } from './api';
-  import { parseBrowseResult, type BrowseItem, type BrowseResult, type RootDTO, type ImportIntent } from './contracts';
+  import { parseBrowseResult, type BrowseItem, type BrowseResult, type RootDTO, type ImportIntent,type MapProviderDTO } from './contracts';
   import { ImagePool, layout, anchoredTop } from './grid';
   import SourceDetails from './SourceDetails.svelte';
   import PairPanel from './PairPanel.svelte';
@@ -13,11 +13,16 @@
   import Versions from './Versions.svelte';
   import GroupVersions from './GroupVersions.svelte';
   import Albums from './Albums.svelte';
+  import ViewNavigator from './ViewNavigator.svelte';
+  import PeopleView from './PeopleView.svelte';
+  import MapServices from './MapServices.svelte';
   import { checkProductionLibrary } from './libraryCheck';
 
   let {client,revision,desktop,onfailure}:{client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void}=$props();
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
   let view=$state('Grid'),size=$state(160),fit=$state(true);
+  let bucket=$state(''),bounds=$state(''),noLocation=$state(false),person=$state(''),faceState=$state(''),place=$state(''),cell=$state('');
+  let mapProvider=$state<MapProviderDTO|null>(null);
   let album=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
   let width=$state(1000),height=$state(550),top=$state(0),total=$state(0);
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
@@ -37,7 +42,7 @@
   let mounted=false,generation=0,catalogRevision='',dirty=false,seenIntent='',anchor=-1;
   let refreshingRoots=false,grantStamp='';
   let debounce:ReturnType<typeof setTimeout>;
-  const positions=new Map<string,number>();
+  const positions=new Map<string,{top:number;sort:string;direction:string}>();
   const geometry=$derived(layout(total,width,height,size,top,view==='List'||view==='Details'));
   const rows=$derived(Array.from({length:Math.max(0,geometry.last-geometry.first)},(_,i)=>geometry.first+i));
   const visible=$derived.by(()=>{
@@ -55,13 +60,30 @@
   function key(photo:BrowseItem):string{return `${photo.fileId}/${photo.sourceRevision}`}
   function image(photo:BrowseItem){void poolRevision;return pool.get(key(photo))}
   function media(photo:BrowseItem,kind:'preview'|'original'):string{return `/api/v1/media/files/${encodeURIComponent(photo.fileId)}/${kind}?revision=${encodeURIComponent(photo.sourceRevision)}`}
+  function timelineDate(photo:BrowseItem):string{
+    if(!['utc','assumed_utc'].includes(photo.dateState))return photo.dateKey||photo.bucket;
+    if(photo.precision==='minute')return photo.dateKey.slice(0,16)+'Z';
+    if(photo.precision==='second')return photo.dateKey.slice(0,19)+'Z';
+    return photo.dateKey.replace(/0+Z$/,'Z').replace(/\.Z$/,'Z');
+  }
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function parameters(offset:number):URLSearchParams{
     const p=new URLSearchParams({q:search,sort,direction,format,status,root,at:String(offset),limit:'200'});
     if(catalogRevision)p.set('revision',catalogRevision);
     if(album)p.set('album',album);
+    if(bucket)p.set('bucket',bucket);
+    if(bounds)p.set('bounds',bounds);
+    if(cell)p.set('cell',cell);
+    if(noLocation)p.set('noLocation','true');
+    if(person)p.set('person',person);
+    if(faceState)p.set('faceState',faceState);
+    if(place)p.set('place',place);
     return p;
   }
+  const viewFilters=$derived.by(()=>{const p=parameters(0);p.delete('revision');p.delete('at');return p.toString()});
+  function chooseBucket(key:string):void{bucket=key;reset(true)}
+  function chooseBounds(value:string,missing:boolean,nextCell=''):void{bounds=value;noLocation=missing;cell=nextCell;reset(true)}
+  function choosePerson(value:string,state:string):void{person=value;faceState=state;reset(true)}
   function updatePages():void{
     if(!mounted)return;
     const needed=awaiting?[0]:Array.from(new Set([Math.floor(geometry.start/200)*200,Math.floor(Math.max(geometry.start,geometry.end-1)/200)*200]));
@@ -104,9 +126,12 @@
   function changeFilters():void{reset(true)}
   async function changeView(next:string):Promise<void>{
     if(next!==view&&!leaveDraft())return;
-    positions.set(view,top);view=next;
-    if(next==='Timeline'){sort='date';direction='desc';reset(true)}
-    await tick();top=positions.get(next)??0;viewport.scrollTop=top;updatePages();
+    positions.set(view,{top,sort,direction});
+    const saved=positions.get(next);view=next;
+    if(saved){sort=saved.sort==='album'&&!manualAlbum?'added':saved.sort;direction=saved.direction}
+    else if(next==='Timeline'){sort='date';direction='desc'}
+    reset(false);
+    await tick();top=saved?.top??0;viewport.scrollTop=top;updatePages();
   }
   async function resize(nextWidth:number,nextHeight:number):Promise<void>{
     const index=Math.floor(top/geometry.rowHeight)*geometry.columns,fraction=top%geometry.rowHeight/geometry.rowHeight;
@@ -150,7 +175,7 @@
       const [p,files]=await Promise.all([client.library.photo(id),client.library.files(id)]);
       if(!mounted)return;
       const file=files.files.find(x=>x.id===fileID&&x.status!=='retired');if(!file)throw Error('Paired picture has no available source instance');
-      open({id:p.id,description:p.description,revision:p.revision,fileId:file.id,fileRevision:file.revision,rootId:file.rootId,path:file.path,status:file.status,format:file.format,width:file.width,height:file.height,date:'',camera:'',sourceRevision:file.sourceRevision});
+      open({id:p.id,description:p.description,revision:p.revision,fileId:file.id,fileRevision:file.revision,rootId:file.rootId,path:file.path,status:file.status,format:file.format,width:file.width,height:file.height,date:'',camera:'',sourceRevision:file.sourceRevision,dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:''});
     }catch(cause){fail(cause)}
   }
   function moveViewer(delta:number):void{
@@ -229,7 +254,7 @@
 </header>
 <nav aria-label="Library views">
   {#each ['Grid','Timeline','List','Details','Albums','Folders','Map','People','Compare'] as destination}
-    <button disabled={['Map','People'].includes(destination)} aria-pressed={view===destination} onclick={()=>void changeView(destination)} title={['Map','People'].includes(destination)?'Planned for a later phase':destination}>{destination}</button>
+    <button aria-pressed={view===destination} onclick={()=>void changeView(destination)} title={destination}>{destination}</button>
   {/each}
 </nav>
 <div class="production-library">
@@ -241,12 +266,14 @@
     <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.availability})</option>{/each}</select></label>
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
     <label>Catalog source state<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
+    <label>Saved place name<input bind:value={place} maxlength="256" onchange={changeFilters}/></label>
+    {#if bucket||bounds||cell||noLocation||person||faceState||place}<p>View filters: {bucket} {bounds} {cell} {noLocation?'No location / review':''} {person?'Selected identity':''} {faceState} {place}</p><button onclick={()=>{bucket='';bounds='';cell='';noLocation=false;person='';faceState='';place='';reset(true)}}>Clear date/place/people filters</button>{/if}
     <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. Imports and organization require the separate verified preview and write-approval workflow below; embedded metadata is not rewritten.</p>
     {#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}
   </aside>
   <div class="photo-workspace">
     <div class="grid-toolbar">
-      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Added / stable ID</option><option value="name">Filename</option><option value="date">Capture date (source local)</option>{#if manualAlbum}<option value="album">Custom album order</option>{/if}</select></label>
+      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Added / stable ID</option><option value="name">Filename</option><option value="date">Capture date (UTC; partial precision retained)</option>{#if manualAlbum}<option value="album">Custom album order</option>{/if}</select></label>
       <label>Direction<select bind:value={direction} onchange={changeFilters}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
       <label>Thumbnail size<input type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
       <label><input type="checkbox" bind:checked={fit}/> Fit instead of fill</label>
@@ -254,15 +281,19 @@
       <button disabled={!selected.size} onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
       <button onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
     </div>
+    {#if view==='Timeline'||view==='Map'}{#key view}<ViewNavigator {client} {view} {revision} filters={viewFilters} provider={mapProvider} onbucket={chooseBucket} onbounds={chooseBounds} {onfailure}/>{/key}{/if}
+    {#if view==='Map'}<MapServices {client} photo={selected.values().next().value} ontiles={provider=>mapProvider=provider} onchanged={()=>reset(false)} {onfailure}/>{/if}
+    {#if view==='People'}<PeopleView {client} {revision} photo={selected.values().next().value} onfilter={choosePerson} onchanged={()=>reset(false)} {onfailure}/>{/if}
+    {#if view==='Map'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}{/if}{/if}
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     <FileOperations {client} {onfailure}/>
     <DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/>
     {#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}
-    <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection survives view/filter changes. Timeline dates retain source-local precision.</p>
+    <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p>
     {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
     {#if awaiting}<p role="status">Loading authoritative library window…</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
-    <div class:list={view==='List'||view==='Details'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>
+    <div id="photo-library-grid" class:list={view==='List'||view==='Details'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>
       <div class="grid-space" style:height={`${geometry.height}px`}>
         {#if total===0&&!awaiting}<p class="empty-grid">No matching photos. Authorize a source and run a reference scan, or change the search/filters.</p>{/if}
         {#each rows as row(row)}
@@ -276,7 +307,7 @@
                     <span class="thumbnail" style:height={`${view==='List'||view==='Details'?80:size}px`}>
                       {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
                     </span>
-                    <span class="photo-caption">{photo.description||photo.path||'Untitled'}<small>{view==='Timeline'?(photo.date||'Unknown capture date'):`${photo.format.toUpperCase()} · ${photo.status}`} · {photo.id}</small></span>
+                    <span class="photo-caption">{#if view==='Timeline'&&(index===0||at(index-1)?.bucket!==photo.bucket)}<strong>{photo.bucket}</strong>{/if}{photo.description||photo.path||'Untitled'}<small>{view==='Timeline'?`${timelineDate(photo)} · ${photo.precision||'unknown precision'} · ${photo.dateState}`:view==='Map'?`${photo.place||photo.locationState}${photo.locationState==='located'?` · ${photo.latitude}, ${photo.longitude}`:''}`:`${photo.format.toUpperCase()} · ${photo.status}`} · {photo.id}</small></span>
                   </button>
                   {#if thumbnail?.error}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
                 {:else}<span class="loading">{failures[Math.floor(index/200)*200]||'Loading library window…'}</span>{/if}

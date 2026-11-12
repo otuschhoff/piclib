@@ -6,11 +6,13 @@
   let view=$state<MetadataResult|null>(null),comparison=$state<MetadataResult|null>(null),error=$state(''),message=$state(''),busy=$state(false);
   let changed=$state(new Set<string>()),clear=$state(new Set<string>());
   let description=$state(''),local=$state(''),original=$state(''),precision=$state('unknown'),offset=$state(''),zone=$state(''),ambiguity=$state(''),tags=$state(''),rating=$state(''),latitude=$state(''),longitude=$state(''),altitude=$state('');
+  let place=$state('');
   let mounted=false;
   function adopt(data:MetadataResult):void{
     view=data;comparison=null;changed=new Set();clear=new Set();
     description=data.description;local=data.date?.local??'';original=data.date?.original??'';precision=data.date?.precision??'unknown';offset=data.date?.offsetMinutes?.toString()??'';zone=data.date?.zone??'';ambiguity=data.date?.ambiguity??'';
     tags=data.tags.join('\n');rating=data.rating?.toString()??'';    latitude=data.location?.latitude?.toString()??'';longitude=data.location?.longitude?.toString()??'';altitude=data.location?.altitude?.toString()??'';
+    place=data.location?.place??'';
   }
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   async function load():Promise<void>{busy=true;error='';try{const data=await client.library.metadata(photo);if(mounted)adopt(data)}catch(cause){fail(cause)}finally{busy=false}}
@@ -22,7 +24,7 @@
     try{
       let minutes:number|null=null;
       if(changed.has('capture_date')&&precision!=='unknown'&&offset.trim()){if(!/^-?\d+$/.test(offset.trim()))throw new Error('Offset must be whole minutes');minutes=numeric(offset,'Offset')}
-      const input:MetadataCommand={expectedRevision:view.revision,expectedPolicyRevision:view.policyRevision,description:changed.has('description')?description:null,date:changed.has('capture_date')?{original:original||local,local:precision==='unknown'?'':local,precision,offsetMinutes:precision==='unknown'?null:minutes,zone:precision==='unknown'?'':zone,ambiguity:precision==='unknown'?'':ambiguity}:null,tags:changed.has('tags')?(tags===''?[]:tags.split('\n')):null,rating:changed.has('rating')?numeric(rating,'Rating'):null,location:changed.has('location')?{latitude:numeric(latitude,'Latitude'),longitude:numeric(longitude,'Longitude'),altitude:altitude.trim()?numeric(altitude,'Altitude'):null}:null,clear:[...clear]};
+      const input:MetadataCommand={expectedRevision:view.revision,expectedPolicyRevision:view.policyRevision,description:changed.has('description')?description:null,date:changed.has('capture_date')?{original:original||local,local:precision==='unknown'?'':local,precision,offsetMinutes:precision==='unknown'?null:minutes,zone:precision==='unknown'?'':zone,ambiguity:precision==='unknown'?'':ambiguity}:null,tags:changed.has('tags')?(tags===''?[]:tags.split('\n')):null,rating:changed.has('rating')?numeric(rating,'Rating'):null,location:changed.has('location')?{latitude:numeric(latitude,'Latitude'),longitude:numeric(longitude,'Longitude'),altitude:altitude.trim()?numeric(altitude,'Altitude'):null,place,placeProvider:'',placeAttribution:''}:null,clear:[...clear]};
       const data=await client.library.editMetadata(photo,input);if(mounted){adopt(data);message='Catalog changes saved. Source files and sidecars are unchanged.'}
     }catch(cause){
       fail(cause);
@@ -64,6 +66,7 @@
         <label>Latitude<input bind:value={latitude} oninput={()=>mark('location')}/></label>
         <label>Longitude<input bind:value={longitude} oninput={()=>mark('location')}/></label>
         <label>Altitude (optional)<input bind:value={altitude} oninput={()=>mark('location')}/></label>
+        <label>Place name (manual, optional)<input bind:value={place} maxlength="256" oninput={()=>mark('location')}/></label>
         {#each ['capture_date','tags','rating','location'] as field}
           <label><input type="checkbox" checked={clear.has(field)} onchange={event=>reset(field,event.currentTarget.checked)}/> Reset {field} override to source (history retained)</label>
         {/each}

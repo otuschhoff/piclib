@@ -25,9 +25,12 @@ const currentMetadataQuery = `WITH current AS (SELECT *,row_number() OVER(PARTIT
 var editableFields = []string{"description", "capture_date", "tags", "rating", "location"}
 
 type Location struct {
-	Latitude  float64  `json:"latitude"`
-	Longitude float64  `json:"longitude"`
-	Altitude  *float64 `json:"altitude,omitempty"`
+	Latitude         float64  `json:"latitude"`
+	Longitude        float64  `json:"longitude"`
+	Altitude         *float64 `json:"altitude,omitempty"`
+	Place            string   `json:"place,omitempty"`
+	PlaceProvider    string   `json:"placeProvider,omitempty"`
+	PlaceAttribution string   `json:"placeAttribution,omitempty"`
 }
 
 type MetadataEdit struct {
@@ -100,6 +103,9 @@ func (input MetadataEdit) values(zone string) (map[string]json.RawMessage, error
 	}
 	if input.Location != nil {
 		l := input.Location
+		if !text(l.Place, 256) || !text(l.PlaceProvider, 256) || !text(l.PlaceAttribution, 1024) {
+			return nil, fmt.Errorf("invalid place name or provider attribution")
+		}
 		if math.IsNaN(l.Latitude) || math.IsNaN(l.Longitude) || math.IsInf(l.Latitude, 0) || math.IsInf(l.Longitude, 0) || l.Latitude < -90 || l.Latitude > 90 || l.Longitude < -180 || l.Longitude > 180 || l.Altitude != nil && (math.IsNaN(*l.Altitude) || math.IsInf(*l.Altitude, 0) || *l.Altitude < -12000 || *l.Altitude > 100000) {
 			return nil, fmt.Errorf("invalid latitude, longitude or altitude")
 		}
@@ -264,14 +270,7 @@ func metadataView(ctx context.Context, tx *sql.Tx, id ID) (view MetadataView, er
 	if err = tx.QueryRowContext(ctx, "SELECT revision FROM catalog_clock WHERE singleton=1").Scan(&view.CatalogRevision); err != nil {
 		return
 	}
-	var version, representation sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE p.id=? AND f.status!='retired' ORDER BY (v.id=p.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,(f.status='present') DESC,f.id LIMIT 1`, id).Scan(&version, &representation)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM photo_versions v LEFT JOIN representations r ON r.version_id=v.id WHERE v.photo_id=? ORDER BY (v.id=?) DESC,(r.id=v.preferred_representation_id) DESC,v.id,r.id LIMIT 1`, id, preferred).Scan(&version, &representation)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
+	version, representation, err := metadataScope(ctx, tx, id)
 	if err != nil {
 		return
 	}

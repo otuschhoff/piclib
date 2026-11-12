@@ -211,6 +211,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.metadataRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/people/") {
+		l.peopleRequest(w, r)
+		return
+	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/maps/") {
+		l.mapsRequest(w, r)
+		return
+	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/pairs") {
 		l.pairingRequest(w, r)
 		return
@@ -278,6 +286,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/duplicates/") {
 		l.duplicatesRequest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/people/") {
+		l.peopleRequest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/maps/") {
+		l.mapsRequest(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/operations/") {

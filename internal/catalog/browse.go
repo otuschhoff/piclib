@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"piclib/internal/source"
@@ -18,9 +20,56 @@ type BrowseQuery struct {
 	Album                                   ID
 	Offset, Limit                           int
 	Revision                                int64
+	Bucket, Person, FaceState, Place        string
+	Cell                                    string
+	Bounds                                  *Bounds
+	NoLocation                              bool
 }
 
 func (q BrowseQuery) Validate() error {
+	if q.Cell != "" {
+		if _, _, err := mapCell(q.Cell); err != nil {
+			return err
+		}
+		if q.Bounds != nil || q.NoLocation {
+			return fmt.Errorf("cell cannot be combined with bounds/no-location")
+		}
+	}
+	if q.Bounds != nil {
+		if err := q.Bounds.Validate(); err != nil {
+			return err
+		}
+	}
+	if q.Bounds != nil && q.NoLocation {
+		return fmt.Errorf("bounds and no-location are mutually exclusive")
+	}
+	if !text(q.Place, 256) {
+		return fmt.Errorf("invalid place")
+	}
+	if q.Person != "" {
+		if id, err := uuid.Parse(q.Person); err != nil || id.String() != q.Person {
+			return fmt.Errorf("invalid person")
+		}
+	}
+	if q.FaceState != "" && q.FaceState != "confirmed" && q.FaceState != "unknown" && q.FaceState != "ignored" && q.FaceState != "not_face" {
+		return fmt.Errorf("invalid face state")
+	}
+	if q.Bucket != "" {
+		partial := strings.HasPrefix(q.Bucket, "partial:")
+		value := strings.TrimPrefix(q.Bucket, "partial:")
+		valid := !partial && (value == "unknown" || value == "unresolved" || value == "invalid" || value == "conflict")
+		for _, layout := range []string{"2006", "2006-01", "2006-01-02"} {
+			if partial && layout == "2006-01-02" {
+				continue
+			}
+			if parsed, err := time.Parse(layout, value); err == nil && parsed.Year() > 0 {
+				valid = true
+			}
+		}
+		if !valid {
+			return fmt.Errorf("invalid timeline bucket")
+		}
+	}
 	if !utf8.ValidString(q.Search) || len(q.Search) > 256 || strings.ContainsRune(q.Search, 0) || q.Offset < 0 || q.Offset > 1_000_000 || q.Limit < 1 || q.Limit > 200 || q.Revision < 0 {
 		return fmt.Errorf("invalid browse query bounds")
 	}
@@ -61,6 +110,7 @@ type BrowseRecord struct {
 	Path, Status, Format, CaptureDate, Camera string
 	Width, Height                             int
 	Observed                                  ObservedFile
+	View                                      PhotoView
 }
 type BrowsePage struct {
 	Items         []BrowseRecord
@@ -82,7 +132,9 @@ FROM metadata_values m WHERE m.photo_id=p.id AND m.field='capture_date' AND m.ac
 ranked AS (SELECT * FROM current WHERE ordinal=1),
 chosen AS (SELECT value_json FROM ranked WHERE priority=(SELECT min(priority) FROM ranked))
 SELECT CASE WHEN count(DISTINCT value_json)=1 AND (SELECT count(*) FROM ranked)<=128 THEN json_extract(min(value_json),'$.local') ELSE '' END FROM chosen),'') AS capture_date,
-coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Make"'),'')||' '||coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Model"'),'') AS camera
+coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Make"'),'')||' '||coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Model"'),'') AS camera,
+coalesce(pv.date_key,'') AS date_key,coalesce(pv.date_bucket,'unknown') AS date_bucket,coalesce(pv.date_precision,'') AS date_precision,coalesce(pv.date_state,'unknown') AS date_state,
+coalesce(pv.latitude,0) AS latitude,coalesce(pv.longitude,0) AS longitude,coalesce(pv.location_state,'no_location') AS location_state,coalesce(pv.place,'') AS place
 FROM photos p LEFT JOIN file_instances f ON f.id=(
 SELECT fi.id FROM file_instances fi JOIN representations ri ON ri.id=fi.representation_id
 JOIN photo_versions vi ON vi.id=ri.version_id WHERE vi.photo_id=p.id AND fi.status!='retired'
@@ -90,7 +142,7 @@ ORDER BY (vi.id=p.preferred_version_id) DESC,(ri.id=vi.preferred_representation_
 LEFT JOIN representations r ON r.id=f.representation_id
 LEFT JOIN photo_versions v ON v.id=r.version_id
 LEFT JOIN file_observations o ON o.file_id=f.id
-LEFT JOIN authorized_roots a ON a.root_id=f.root_id WHERE p.deleted=0
+LEFT JOIN authorized_roots a ON a.root_id=f.root_id LEFT JOIN photo_views pv ON pv.photo_id=p.id WHERE p.deleted=0
 ) `
 
 func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err error) {
@@ -111,44 +163,9 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		if q.Revision != 0 && q.Revision != page.Revision {
 			return ErrStaleCursor
 		}
-		where := " WHERE 1=1"
-		args := []any{}
-		if q.Search != "" {
-			extra, values := searchWhere(q.Search)
-			where += extra
-			args = append(args, values...)
-		}
-		if q.Format != "" {
-			where += " AND format=?"
-			args = append(args, q.Format)
-		}
-		if q.Status != "" {
-			where += " AND status=?"
-			args = append(args, q.Status)
-		}
-		if q.Root != "" {
-			where += " AND root_id=?"
-			args = append(args, q.Root)
-		}
-		if q.Album != "" {
-			album, err := scanAlbum(tx.QueryRowContext(ctx, "SELECT "+albumColumns+" FROM albums WHERE id=? AND deleted=0", q.Album))
-			if err != nil {
-				return err
-			}
-			switch album.Kind {
-			case "manual":
-				where += " AND id IN (SELECT photo_id FROM album_photos WHERE album_id=?)"
-				args = append(args, q.Album)
-			case "smart":
-				if q.Sort == "album" {
-					return fmt.Errorf("%w: custom order requires a manual album", ErrInvariant)
-				}
-				extra, values := smartWhere(album.Rule)
-				where += extra
-				args = append(args, values...)
-			default:
-				return fmt.Errorf("%w: choose an album, not a folder", ErrInvariant)
-			}
+		where, args, err := browseWhere(ctx, tx, q)
+		if err != nil {
+			return err
 		}
 		if err := tx.QueryRowContext(ctx, browseProjection+"SELECT count(*) FROM browsing"+where, args...).Scan(&page.Total); err != nil {
 			return err
@@ -165,13 +182,13 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 			order = "path COLLATE NOCASE"
 		}
 		if q.Sort == "date" {
-			order = "capture_date"
+			order = "date_key"
 		}
 		direction := " ASC"
 		if q.Direction == "desc" {
 			direction = " DESC"
 		}
-		query := browseProjection + "SELECT id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision FROM browsing" + where + " ORDER BY " + order + direction + ",id" + direction + " LIMIT ? OFFSET ?"
+		query := browseProjection + "SELECT id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place FROM browsing" + where + " ORDER BY " + order + direction + ",id" + direction + " LIMIT ? OFFSET ?"
 		rows, err := tx.QueryContext(ctx, query, append(args, q.Limit, q.Offset)...)
 		if err != nil {
 			return err
@@ -181,7 +198,7 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 			var file, root sql.NullInt64
 			var signature, hash string
 			var revision int64
-			if err := rows.Scan(&item.Photo, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision); err != nil {
+			if err := rows.Scan(&item.Photo, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place); err != nil {
 				rows.Close()
 				return err
 			}

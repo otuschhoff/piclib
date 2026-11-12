@@ -25,6 +25,7 @@ var (
 )
 
 const operationTimeout = 5 * time.Second
+const projectionMaintenanceTimeout = 2 * time.Minute
 
 type Store struct {
 	mu      sync.RWMutex
@@ -43,7 +44,7 @@ type Info struct {
 }
 
 func Open(ctx context.Context, root string) (_ *Store, result error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, projectionMaintenanceTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -109,6 +110,11 @@ func Open(ctx context.Context, root string) (_ *Store, result error) {
 		return nil, fmt.Errorf("catalog migrations: %w", err)
 	}
 	store := &Store{db: db, lock: lock, writers: make(chan struct{}, 1), queue: make(chan struct{}, 16)}
+	// Schema upgrades backfill derived indexes once; normal catalog writes keep
+	// the five-second budget and refresh only the transaction's affected photos.
+	if err := store.writeTimeout(ctx, projectionMaintenanceTimeout, func(context.Context, *sql.Tx) error { return nil }); err != nil {
+		return nil, fmt.Errorf("catalog view backfill: %w", err)
+	}
 	libraryInfo, err := store.Info(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("catalog library identity: %w", err)
@@ -175,7 +181,11 @@ func (s *Store) read(ctx context.Context, fn func(context.Context, *sql.DB) erro
 }
 
 func (s *Store) write(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
-	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	return s.writeTimeout(ctx, operationTimeout, fn)
+}
+
+func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func(context.Context, *sql.Tx) error) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	select {
 	case s.queue <- struct{}{}:
@@ -199,6 +209,9 @@ func (s *Store) write(ctx context.Context, fn func(context.Context, *sql.Tx) err
 		return err
 	}
 	if err := fn(ctx, tx); err != nil {
+		return catalogError(errors.Join(err, rollback(tx)))
+	}
+	if err := refreshPhotoViews(ctx, tx); err != nil {
 		return catalogError(errors.Join(err, rollback(tx)))
 	}
 	if err := ctx.Err(); err != nil {

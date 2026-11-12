@@ -1,0 +1,358 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+)
+
+type PhotoView struct {
+	DateKey, Bucket, Precision, DateState string
+	Latitude, Longitude                   float64
+	LocationState, Place                  string
+}
+
+func metadataScope(ctx context.Context, tx *sql.Tx, id ID) (version, representation sql.NullInt64, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE p.id=? AND f.status!='retired' ORDER BY (v.id=p.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,(f.status='present') DESC,f.id LIMIT 1`, id).Scan(&version, &representation)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM photos p JOIN photo_versions v ON v.photo_id=p.id LEFT JOIN representations r ON r.version_id=v.id WHERE p.id=? ORDER BY (v.id=p.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,v.id,r.id LIMIT 1`, id).Scan(&version, &representation)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}
+
+func refreshPhotoViews(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "SELECT photo_id FROM view_dirty ORDER BY photo_id")
+	if err != nil {
+		return err
+	}
+	var ids []ID
+	for rows.Next() {
+		var id ID
+		if err := rows.Scan(&id); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var zone string
+	if err := tx.QueryRowContext(ctx, "SELECT timezone FROM library_info").Scan(&zone); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		v, r, err := metadataScope(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		view := PhotoView{Bucket: "unknown", DateState: "unknown", LocationState: "no_location"}
+		for _, field := range []string{"capture_date", "location"} {
+			values, err := readMetadataRows(ctx, tx, currentMetadataQuery, id, field, v, r)
+			if err != nil {
+				return err
+			}
+			selection, issue := chooseMetadata(values)
+			state := ""
+			switch {
+			case len(values) > 128:
+				state = "conflict"
+			case errors.Is(issue, ErrNotFound):
+				continue
+			case errors.Is(issue, ErrMetadataConflict):
+				state = "conflict"
+			case issue != nil:
+				return issue
+			}
+			if field == "capture_date" {
+				if state != "" {
+					view.Bucket = state
+					view.DateState = state
+					continue
+				}
+				input, err := decodeDate(selection.Value.Value)
+				if err != nil {
+					view.Bucket = "invalid"
+					view.DateState = "invalid"
+					continue
+				}
+				date, err := ResolveDate(input, zone)
+				if err != nil {
+					view.Bucket = "invalid"
+					if errors.Is(err, ErrAmbiguousTime) || errors.Is(err, ErrNonexistentTime) {
+						view.Bucket = "unresolved"
+					}
+					view.DateState = view.Bucket
+					continue
+				}
+				view.Precision = input.Precision
+				if input.Precision == "unknown" {
+					continue
+				}
+				view.DateKey = input.Local
+				view.Bucket = input.Local
+				view.DateState = "partial"
+				if date.UTC != nil {
+					instant, err := time.Parse(time.RFC3339Nano, *date.UTC)
+					if err != nil {
+						return err
+					}
+					view.DateKey = instant.Format("2006-01-02T15:04:05.000000000Z")
+					view.Bucket = (*date.UTC)[:10]
+					view.DateState = "utc"
+					if date.AssumedUTC {
+						view.DateState = "assumed_utc"
+					}
+				}
+			} else {
+				if state != "" {
+					view.LocationState = state
+					continue
+				}
+				var location Location
+				if err := json.Unmarshal(selection.Value.Value, &location); err != nil {
+					view.LocationState = "invalid"
+					continue
+				}
+				// JSON null or missing coordinates must not become an invented (0,0).
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal(selection.Value.Value, &fields); err != nil {
+					return err
+				}
+				if string(fields["latitude"]) == "null" || string(fields["longitude"]) == "null" || fields["latitude"] == nil || fields["longitude"] == nil {
+					view.LocationState = "invalid"
+					continue
+				}
+				if err := (MetadataEdit{Location: &location}).Validate(zone); err != nil {
+					view.LocationState = "invalid"
+					continue
+				}
+				view.Latitude = location.Latitude
+				view.Longitude = location.Longitude
+				view.Place = location.Place
+				view.LocationState = "located"
+			}
+		}
+		var lat, lon any
+		if view.LocationState == "located" {
+			lat = view.Latitude
+			lon = view.Longitude
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO photo_views VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(photo_id) DO UPDATE SET date_key=excluded.date_key,date_bucket=excluded.date_bucket,date_precision=excluded.date_precision,date_state=excluded.date_state,latitude=excluded.latitude,longitude=excluded.longitude,location_state=excluded.location_state,place=excluded.place`, id, view.DateKey, view.Bucket, view.Precision, view.DateState, lat, lon, view.LocationState, view.Place); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM view_dirty")
+	return err
+}
+
+type Bounds struct{ South, West, North, East float64 }
+
+func mapCell(key string) (row, column int, err error) {
+	if _, err = fmt.Sscanf(key, "%d:%d", &row, &column); err != nil || row < 0 || row > 17 || column < 0 || column > 35 || key != fmt.Sprintf("%+04d:%+04d", row, column) {
+		return 0, 0, fmt.Errorf("%w: invalid map cell", ErrInvariant)
+	}
+	return
+}
+
+func (b Bounds) Validate() error {
+	for _, v := range []float64{b.South, b.West, b.North, b.East} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("%w: nonfinite bounds", ErrInvariant)
+		}
+	}
+	if b.South < -90 || b.North > 90 || b.South > b.North || b.West < -180 || b.West > 180 || b.East < -180 || b.East > 180 {
+		return fmt.Errorf("%w: invalid geographic bounds", ErrInvariant)
+	}
+	return nil
+}
+
+func viewWhere(q BrowseQuery) (string, []any) {
+	where := ""
+	args := []any{}
+	if q.Cell != "" {
+		row, column, _ := mapCell(q.Cell)
+		north, east := "<", "<"
+		if row == 17 {
+			north = "<="
+		}
+		if column == 35 {
+			east = "<="
+		}
+		where += " AND id IN (SELECT photo_id FROM photo_views WHERE location_state='located' AND latitude>=? AND latitude" + north + "? AND longitude>=? AND longitude" + east + "?)"
+		args = append(args, row*10-90, row*10-80, column*10-180, column*10-170)
+	}
+	if q.Bucket != "" {
+		if value, partial := strings.CutPrefix(q.Bucket, "partial:"); partial {
+			where += " AND id IN (SELECT photo_id FROM photo_views WHERE date_state='partial' AND date_bucket=?)"
+			args = append(args, value)
+		} else if strings.Contains(q.Bucket, "-") || len(q.Bucket) == 4 {
+			where += " AND id IN (SELECT photo_id FROM photo_views WHERE date_bucket=? OR date_bucket LIKE ?)"
+			args = append(args, q.Bucket, q.Bucket+"-%")
+		} else {
+			where += " AND id IN (SELECT photo_id FROM photo_views WHERE date_bucket=?)"
+			args = append(args, q.Bucket)
+		}
+	}
+	if q.NoLocation {
+		where += " AND id IN (SELECT photo_id FROM photo_views WHERE location_state!='located')"
+	}
+	if q.Bounds != nil {
+		where += " AND id IN (SELECT photo_id FROM photo_views WHERE location_state='located' AND latitude BETWEEN ? AND ? AND "
+		args = append(args, q.Bounds.South, q.Bounds.North)
+		if q.Bounds.West <= q.Bounds.East {
+			where += "longitude BETWEEN ? AND ?)"
+		} else {
+			where += "(longitude>=? OR longitude<=?))"
+		}
+		args = append(args, q.Bounds.West, q.Bounds.East)
+	}
+	if q.Person != "" || q.FaceState != "" {
+		where += ` AND id IN (SELECT v.photo_id FROM faces f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id WHERE f.deleted=0`
+		if q.Person != "" {
+			where += " AND f.person_id=?"
+			args = append(args, q.Person)
+		}
+		if q.FaceState != "" {
+			where += " AND f.state=?"
+			args = append(args, q.FaceState)
+		}
+		where += ")"
+	}
+	if q.Place != "" {
+		where += " AND id IN (SELECT photo_id FROM photo_views WHERE instr(lower(place),lower(?))>0)"
+		args = append(args, q.Place)
+	}
+	return where, args
+}
+
+func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any, error) {
+	where := " WHERE 1=1"
+	args := []any{}
+	if q.Search != "" {
+		extra, values := searchWhere(q.Search)
+		where += extra
+		args = append(args, values...)
+	}
+	for _, filter := range []struct {
+		column string
+		value  string
+	}{{"format", q.Format}, {"status", q.Status}, {"root_id", string(q.Root)}} {
+		if filter.value != "" {
+			where += " AND " + filter.column + "=?"
+			args = append(args, filter.value)
+		}
+	}
+	if q.Album != "" {
+		album, err := scanAlbum(tx.QueryRowContext(ctx, "SELECT "+albumColumns+" FROM albums WHERE id=? AND deleted=0", q.Album))
+		if err != nil {
+			return "", nil, err
+		}
+		switch album.Kind {
+		case "manual":
+			where += " AND id IN (SELECT photo_id FROM album_photos WHERE album_id=?)"
+			args = append(args, q.Album)
+		case "smart":
+			if q.Sort == "album" {
+				return "", nil, fmt.Errorf("%w: custom order requires a manual album", ErrInvariant)
+			}
+			extra, values := smartWhere(album.Rule)
+			where += extra
+			args = append(args, values...)
+		default:
+			return "", nil, fmt.Errorf("%w: choose an album, not a folder", ErrInvariant)
+		}
+	}
+	extra, values := viewWhere(q)
+	return where + extra, append(args, values...), nil
+}
+
+type ViewGroup struct {
+	Key                 string
+	Count               int64
+	Latitude, Longitude float64
+}
+type ViewGroups struct {
+	Groups   []ViewGroup
+	Revision int64
+	More     bool
+}
+
+func (s *Store) ViewGroups(ctx context.Context, q BrowseQuery, kind, level, after string) (out ViewGroups, err error) {
+	if err = q.Validate(); err != nil {
+		return
+	}
+	if kind != "timeline" && kind != "places" {
+		return out, fmt.Errorf("%w: invalid view", ErrInvariant)
+	}
+	if level != "year" && level != "month" && level != "day" {
+		return out, fmt.Errorf("%w: invalid grouping", ErrInvariant)
+	}
+	if len(after) > 128 {
+		return out, fmt.Errorf("%w: invalid group cursor", ErrInvariant)
+	}
+	out.Groups = []ViewGroup{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, rollback(tx)) }()
+		if err := tx.QueryRowContext(ctx, "SELECT revision FROM catalog_clock").Scan(&out.Revision); err != nil {
+			return err
+		}
+		if q.Revision != 0 && q.Revision != out.Revision {
+			return ErrStaleCursor
+		}
+		where, args, err := browseWhere(ctx, tx, q)
+		if err != nil {
+			return err
+		}
+		length := 10
+		if level == "year" {
+			length = 4
+		}
+		if level == "month" {
+			length = 7
+		}
+		key := fmt.Sprintf("CASE WHEN date_state='partial' AND length(date_bucket)<%d THEN 'partial:'||date_bucket WHEN date_state IN ('utc','assumed_utc','partial') THEN substr(date_bucket,1,%d) ELSE date_bucket END", length, length)
+		latExpr, lonExpr := "0", "0"
+		if kind == "places" {
+			// A fixed offline atlas clusters at 10-degree cells. Bounds select the linked grid.
+			key = "CASE WHEN location_state='located' THEN printf('%+04d:%+04d',min(17,CAST(floor((latitude+90)/10) AS INTEGER)),min(35,CAST(floor((longitude+180)/10) AS INTEGER))) ELSE 'no_location' END"
+			latExpr = "avg(CASE WHEN location_state='located' THEN latitude END)"
+			lonExpr = "avg(CASE WHEN location_state='located' THEN longitude END)"
+		}
+		query := browseProjection + "SELECT group_key,n,coalesce(lat,0),coalesce(lon,0) FROM (SELECT " + key + " AS group_key,count(*) AS n," + latExpr + " AS lat," + lonExpr + " AS lon FROM browsing" + where + " GROUP BY group_key) AS groups WHERE group_key>? ORDER BY group_key LIMIT 201"
+		rows, err := tx.QueryContext(ctx, query, append(args, after)...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var group ViewGroup
+			if err := rows.Scan(&group.Key, &group.Count, &group.Latitude, &group.Longitude); err != nil {
+				return errors.Join(err, rows.Close())
+			}
+			out.Groups = append(out.Groups, group)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		out.More = len(out.Groups) > 200
+		if out.More {
+			out.Groups = out.Groups[:200]
+		}
+		return tx.Commit()
+	})
+	return
+}

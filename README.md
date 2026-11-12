@@ -69,10 +69,113 @@ and versioned perceptual candidate review. Exact bytes, lower-resolution edition
 and merely similar burst frames are separate evidence levels, never automatic
 permission to remove files or merge photo/version identities.
 
+Phase 14 adds real UTC timeline groups/navigation, precision-aware unknown and
+review groups, indexed location queries and a linked offline coordinate atlas,
+manual place names, opt-in cached map tiles/reverse geocoding, and manual people
+with representation-scoped face rectangles and reversible identity merge/split.
+Search, filters, selection and per-view sort/scroll state survive navigation.
+
 There is **no embedded metadata writing, permanent photo deletion, automatic
 recovery purge, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Timeline, places and manual people
+
+**Timeline** has year/month/day jump groups and the existing virtualized grid.
+Resolved instants group and sort in UTC, including offset-driven date/year
+boundaries and fractional seconds. Calendar-only year/month/day values retain
+their precision instead of becoming invented instants. When navigating finer
+groups, **year only** and **month only** groups select only those imprecise records,
+not more precisely dated photos in the same year/month. Unknown, conflicting,
+invalid and unresolved DST dates have explicit groups. The configured library
+timezone policy still applies to offset-less camera times; assumed UTC is
+labeled. Captions do not invent subsecond precision. Search, album/source/format/
+state and cross-view filters stay active; selection and each view's sorting and
+scroll position survive navigation, not application restarts.
+
+**Map** is an offline Mercator coordinate atlas with selectable 10-degree
+clusters and a linked grid. Enter south/west/north/east bounds; west greater
+than east crosses the date line. Cluster boundaries are half-open, except the
+outermost pole/date-line edges, so counts match the linked grid exactly.
+Coordinates at the poles are clamped only for Mercator display, not in storage
+or queries. **No location / needs review** includes absent, invalid and competing
+source locations; no coordinates are guessed. Select a photo and expand its
+catalog metadata editor to place it manually or save a place name. Saved place
+and confirmed person names also participate in global search.
+
+Online services are **off by default**, require separate explicit consent, and
+are unnecessary for any core view. In **Optional tiles / geocoding**, configure
+an XYZ PNG/JPEG URL containing literal `{z}`, `{x}`, `{y}` placeholders and/or
+a reverse-geocoder URL containing `{lat}`, `{lon}`. The geocoder must return
+JSON with a `display_name` string. Enter required provider attribution and
+confirm the disclosure before enabling either service. No request is made just
+by saving settings: **Load configured world tiles** loads four overview tiles;
+reverse geocoding additionally confirms disclosure of the selected coordinates.
+Review the returned label before applying it to the photo; coordinates are
+rechecked and provider/attribution are retained with the catalog metadata history.
+Use bounding boxes/clusters to refine the photo grid; this is a bounded overview
+atlas, not an unrestricted street-map pan/zoom client.
+
+Tiles disclose requested areas and the server's IP; reverse geocoding discloses
+coordinates (to seven decimal places). No photos, face data, session cookies or
+application credentials are sent. Providers must use HTTPS, except explicitly
+configured HTTP loopback services. Redirects and ambient HTTP proxies are not
+used; TLS verification is never disabled. Provider URL query tokens, if needed,
+remain in the private catalog/settings API: choose a provider you trust and honor
+its terms, attribution and rate limits. Requests have a five-second network
+timeout, two active slots, at most eight admitted requests and a fifteen-second
+overall budget. Tiles are limited to PNG/JPEG, 512 KiB and 1024 x 1024 pixels;
+labels to 256 UTF-8 bytes. The private persistent cache retains at most 256 tiles
+and 256 normalized geocoder results; offline hits need no network. Cache misses
+and provider errors are explicit, not successful empty results. Disabling or
+changing configuration clears these caches and invalidates old request revisions.
+
+**People** works manually without models, AI or network access. Create/rename an
+identity, select a photo, and draw a face rectangle on its actual preview or use
+the normalized numeric controls. Adjust/remove regions and choose **Unknown
+person**, **Ignore**, **Not a face**, or an explicitly confirmed identity.
+Person cards filter the same grid. Merge into a selected identity, or check face
+regions and split them into a newly named identity. Deleting an identity marks
+its faces unknown; it never deletes photos or source files.
+
+Regions belong to a representation, so photo/version grouping and its undo do
+not detach them from their pixels. Their source token, render recipe, dimensions,
+orientation and crop provenance are retained. Known mappings use upright full-image
+coordinates. Unknown orientation or RAW-preview crop mappings stay attached to
+that representation's preview and are flagged for review, never projected onto
+the full image by guessing. Source/transform changes hide stale overlays and
+require explicit redraw. Cached offline previews remain viewable, but saving new
+geometry requires a current original. Face edits use optimistic revisions.
+
+People changes have durable, conservative undo in **Recent reversible people
+changes**. Later catalog changes prevent an older undo from overwriting them.
+Ordinary backups and recoverable history retain earlier names/regions; removal is
+not a claim of biometric-data erasure. People lists are paged at 100 identities,
+group navigation at 200 groups, and face display/identity operations are bounded
+to 1000 regions with explicit overflow errors. No face data is written to originals,
+exported as face metadata, or included in application logs.
+
+Schema 11 backfills effective date/location projections, then maintains only
+affected photos inside catalog transactions. Initial upgrades and explicit
+library-timezone changes have a two-minute maintenance budget (a measured 100,000
+photo rebuild took about 23 seconds on the acceptance machine). Ordinary writes
+retain their five-second budget. Errors/cancellation roll back policy and derived
+indexes together; existing source metadata and ambiguous coordinates are preserved.
+
+Protected API additions:
+
+- `GET /api/v1/library/browse` also accepts `bucket`, `bounds`, `cell`,
+  `noLocation`, `place`, `person`, `faceState`; `groups=timeline|places`,
+  `level=year|month|day`, `after` return bounded group pages.
+  Returned `partial:YYYY` and `partial:YYYY-MM` keys select exact imprecise
+  groups; ordinary calendar keys select their complete year/month/day.
+- `GET /api/v1/people/list?after=…`, `GET /api/v1/people/photos/<id>`.
+- `POST /api/v1/people/context`, `/people/face`, `/people/edit` share the
+  authenticated CSRF-protected transport and string ID/revision contracts.
+- `GET|POST /api/v1/maps/provider`, `GET /api/v1/maps/tile`,
+  `POST /api/v1/maps/reverse`; old provider revisions and unapproved requests
+  are rejected even when a cached result exists.
 
 ### Duplicate and related-edition review
 
@@ -549,15 +652,17 @@ production-library test harness uses an already seeded disposable catalog.
 Open the app normally, authorize a read-only source, run a reference scan, then
 browse the actual catalog. The same UI works in the native window and a paired
 browser. Top global search matches descriptions, relative filenames, extracted
-camera names, source-local capture dates, and exact photo IDs. `%`, `_` and
+camera names, source-local/UTC capture dates, saved place names, confirmed person
+names, comments, version titles and exact photo IDs. `%`, `_` and
 backslash are literal search characters, not query syntax. SQLite LIKE supplies
-ASCII case-insensitivity, not Unicode case folding. Comment/version search will
-arrive with those features.
+ASCII case-insensitivity, not Unicode case folding; comment/version/title FTS uses
+the existing literal-term tokenizer.
 
-Grid, List and Details share selection; Timeline selects capture-date sorting
-and displays source-local dates without pretending unknown offsets are UTC.
+Grid, List and Details share selection; Timeline initially selects UTC capture-date
+sorting and retains explicit source precision, policy assumptions and unknown dates.
 Folders currently scopes by authorized source root, not a nested folder tree.
-Map, People and Compare remain visibly disabled. Selection and per-view scroll
+Map and manual People operate on real catalog records; Compare exposes edition/
+RAW-JPEG controls. Selection and per-view sort/scroll
 positions survive in-app navigation; they are not saved across app restarts.
 Cmd/Ctrl-click toggles, Shift-click selects a loaded range of at most 200, and
 arrows/Space/Enter provide keyboard navigation. Selection is bounded to 1,000

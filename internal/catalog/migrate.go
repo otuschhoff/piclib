@@ -17,7 +17,7 @@ var migrationFiles embed.FS
 
 const applicationID = 0x5049434c
 
-var migrationNames = []string{"001_core.sql", "002_metadata.sql", "003_access.sql", "004_jobs.sql", "005_scans.sql", "006_pairing.sql", "007_edit_indexes.sql", "008_organization.sql", "009_operations.sql", "010_similarity.sql"}
+var migrationNames = []string{"001_core.sql", "002_metadata.sql", "003_access.sql", "004_jobs.sql", "005_scans.sql", "006_pairing.sql", "007_edit_indexes.sql", "008_organization.sql", "009_operations.sql", "010_similarity.sql", "011_views_people.sql"}
 
 func checkIdentity(ctx context.Context, db *sql.DB) error {
 	var application, version int

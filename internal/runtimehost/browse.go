@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"piclib/internal/catalog"
 	"piclib/internal/scanning"
@@ -11,26 +12,45 @@ import (
 )
 
 type BrowseItem struct {
-	ID             string `json:"id"`
-	Description    string `json:"description"`
-	Revision       string `json:"revision"`
-	FileID         string `json:"fileId"`
-	FileRevision   string `json:"fileRevision"`
-	RootID         string `json:"rootId"`
-	Path           string `json:"path"`
-	Status         string `json:"status"`
-	Format         string `json:"format"`
-	Width          int64  `json:"width"`
-	Height         int64  `json:"height"`
-	Date           string `json:"date"`
-	Camera         string `json:"camera"`
-	SourceRevision string `json:"sourceRevision"`
+	ID             string  `json:"id"`
+	Description    string  `json:"description"`
+	Revision       string  `json:"revision"`
+	FileID         string  `json:"fileId"`
+	FileRevision   string  `json:"fileRevision"`
+	RootID         string  `json:"rootId"`
+	Path           string  `json:"path"`
+	Status         string  `json:"status"`
+	Format         string  `json:"format"`
+	Width          int64   `json:"width"`
+	Height         int64   `json:"height"`
+	Date           string  `json:"date"`
+	Camera         string  `json:"camera"`
+	SourceRevision string  `json:"sourceRevision"`
+	DateKey        string  `json:"dateKey"`
+	Bucket         string  `json:"bucket"`
+	Precision      string  `json:"precision"`
+	DateState      string  `json:"dateState"`
+	Latitude       float64 `json:"latitude"`
+	Longitude      float64 `json:"longitude"`
+	LocationState  string  `json:"locationState"`
+	Place          string  `json:"place"`
 }
 type BrowseResult struct {
 	Items    []BrowseItem `json:"items"`
 	Total    int64        `json:"total"`
 	Offset   int64        `json:"offset"`
 	Revision string       `json:"revision"`
+}
+type ViewGroupDTO struct {
+	Key       string  `json:"key"`
+	Count     int64   `json:"count"`
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+type ViewGroupsDTO struct {
+	Groups   []ViewGroupDTO `json:"groups"`
+	Revision string         `json:"revision"`
+	More     bool           `json:"more"`
 }
 
 func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +65,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, values := range query {
 		switch key {
-		case "q", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision":
+		case "q", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "groups", "level", "after", "cell":
 		default:
 			problem(w, 400, "Unsupported browse query")
 			return
@@ -56,6 +76,34 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	q := catalog.BrowseQuery{Search: query.Get("q"), Sort: query.Get("sort"), Direction: query.Get("direction"), Format: query.Get("format"), Status: query.Get("status"), Limit: 200}
+	q.Bucket = query.Get("bucket")
+	q.Person = query.Get("person")
+	q.FaceState = query.Get("faceState")
+	q.Place = query.Get("place")
+	q.Cell = query.Get("cell")
+	if query.Has("noLocation") {
+		if query.Get("noLocation") != "true" {
+			problem(w, 400, "Invalid no-location filter")
+			return
+		}
+		q.NoLocation = true
+	}
+	if query.Has("bounds") {
+		parts := strings.Split(query.Get("bounds"), ",")
+		if len(parts) != 4 {
+			problem(w, 400, "Bounds require south,west,north,east")
+			return
+		}
+		var values [4]float64
+		for i, part := range parts {
+			values[i], err = strconv.ParseFloat(part, 64)
+			if err != nil {
+				problem(w, 400, "Invalid coordinate bounds")
+				return
+			}
+		}
+		q.Bounds = &catalog.Bounds{South: values[0], West: values[1], North: values[2], East: values[3]}
+	}
 	if q.Sort == "" {
 		q.Sort = "added"
 	}
@@ -101,6 +149,27 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err.Error())
 		return
 	}
+	if query.Has("groups") {
+		level := query.Get("level")
+		if level == "" {
+			level = "month"
+		}
+		result, err := l.host.store.ViewGroups(r.Context(), q, query.Get("groups"), level, query.Get("after"))
+		if err != nil {
+			l.organizationProblem(w, err)
+			return
+		}
+		out := ViewGroupsDTO{Groups: []ViewGroupDTO{}, Revision: strconv.FormatInt(result.Revision, 10), More: result.More}
+		for _, g := range result.Groups {
+			out.Groups = append(out.Groups, ViewGroupDTO{g.Key, g.Count, g.Latitude, g.Longitude})
+		}
+		reply(w, 200, out)
+		return
+	}
+	if query.Has("level") || query.Has("after") {
+		problem(w, 400, "Grouping parameters require groups")
+		return
+	}
 	page, err := l.host.store.Browse(r.Context(), q)
 	if err != nil {
 		l.organizationProblem(w, err)
@@ -110,6 +179,14 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	rootStates := map[catalog.ID]string{}
 	for _, p := range page.Items {
 		item := BrowseItem{ID: string(p.Photo), Description: p.Description, Revision: strconv.FormatInt(p.Revision, 10), Path: p.Path, Status: p.Status, Format: p.Format, Width: int64(p.Width), Height: int64(p.Height), Date: p.CaptureDate, Camera: p.Camera}
+		item.DateKey = p.View.DateKey
+		item.Bucket = p.View.Bucket
+		item.Precision = p.View.Precision
+		item.DateState = p.View.DateState
+		item.Latitude = p.View.Latitude
+		item.Longitude = p.View.Longitude
+		item.LocationState = p.View.LocationState
+		item.Place = p.View.Place
 		if p.File != nil {
 			file := p.Observed
 			item.FileID = string(file.ID)
@@ -123,6 +200,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 					l.catalogProblem(w, err)
 					return
 				}
+
 				if !root.Active {
 					state = "revoked"
 				} else if err := root.Source.Available(); err != nil {

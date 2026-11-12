@@ -2913,6 +2913,81 @@ Exit: all three views operate on real catalog records and remain useful
 without network access or AI. Verify geometry against rotated/cropped
 fixtures and preserve ambiguous source coordinates rather than guessing.
 
+**Implementation (macOS ARM64):** Migration 011 adds transactional effective
+date/location projections and indexed timeline/spatial lookups, representation-
+scoped manual regions/people, reversible identity history and private optional
+provider settings/caches. Shared metadata precedence/scope selection is reused;
+dirty triggers cover extraction, overrides, preferred editions, grouping,
+file retirement and timezone changes. Initial migration and policy-wide rebuilds
+have a cancellable two-minute budget; normal writes keep their five-second budget.
+A 100,000-photo rebuild measured approximately 23 seconds. Policy/projection
+changes commit together, never as a mixed-generation index.
+
+Timeline uses real bounded catalog windows, UTC year/month/day navigation,
+precision-aware partial/unknown/review groups and correctly ordered fractional
+seconds. Captions retain known precision. Search, album/source/state/format,
+date/location/person filters and selection remain shared; each view caches its
+sort/direction and scroll position. Place/person names extend global search.
+
+Places supplies an offline Mercator atlas, selectable indexed 10-degree cells,
+date-line-crossing geographic bounds, manually editable coordinates/place names
+and a linked grid. Cells include boundary/polar points exactly once. Invalid,
+missing and competing source coordinates remain preserved and visibly distinct
+from a valid (0,0). Display-only polar clamping never rewrites coordinates.
+
+At the user's explicit scope choice, optional configured XYZ PNG/JPEG tiles and
+JSON `display_name` reverse geocoding are included, disabled by default.
+Configuration requires attribution and separate disclosure consent; saving it
+does not make a provider request. Tiles load explicitly; reverse lookup confirms
+the selected coordinates again, and applying a label rechecks current coordinates
+and retains provider attribution/history. HTTPS is required except for explicit
+loopback HTTP. No redirects, ambient proxies, photos, face data, application
+credentials or cookies accompany provider requests. Network timeouts, admission/
+concurrency, response/pixel sizes and persistent cache counts are bounded. Cached
+hits work offline; misses/errors are explicit. Reconfiguration disables old
+request revisions and clears caches. This is a bounded overview atlas and linked
+geographic photo query, not an unrestricted third-party street-map client.
+
+Manual people supports drawing/numeric adjustment/removal, unknown/ignored/
+not-a-face states, confirmed identity assignment, rename/delete, merge, selected
+face split and durable conservative undo. Identities/regions never delete photos.
+Regions remain on their representation through photo grouping/detach/undo, with
+source token and complete render provenance. Actual oriented previews supply
+their basis. Unknown orientation/crop mappings stay representation-local and
+flagged for review; stale source/recipe overlays are hidden until explicit redraw.
+Saving new geometry requires current source authorization and a live original;
+cached offline previews remain useful for browsing. IDs/revisions use the shared
+typed authenticated API, with CSRF on mutations. History/backups retain earlier
+annotations; deletion is not advertised as biometric-data erasure.
+
+**Exit evidence (macOS ARM64):**
+
+- `make check` passes formatting, generated-contract checks, 32 frontend tests,
+  all Go unit tests, production compilation and vet.
+- Catalog/API tests cover UTC rollover, fractional seconds, partial-date group
+  counts versus linked grids, DST uncertainty, policy refresh, date-line bounds,
+  exact cell edges/poles, search/smart albums and schema-10 backfill. A synthetic
+  100,000-photo projection rebuild measured 23.264 seconds.
+- Geometry is verified against actual rendered synthetic JPEG pixels for all
+  eight EXIF orientations, explicit crop mappings, unknown-crop refusal and
+  normalized-boundary round trips. Manual identity/region CRUD, source/recipe
+  staleness, grouping ownership, merge/split and conservative undo are exercised.
+- Owned loopback providers verify explicit consent, no configuration-time
+  requests or application credentials, four simultaneous overview tiles with
+  only two active fetches, corrupt-tile refusal, offline caches, reconfiguration
+  and absent/null coordinate rejection. No real external provider was contacted.
+- The packaged native browsing workflow exercises UTC timeline/month navigation,
+  offline linked places, manual identity assignment/geometry, person filtering
+  and durable assignment undo while preserving search. Native server, GUI,
+  Olympus imaging, synthetic Apple inspection and verified-operation/APFS
+  cross-device/full-disk regression gates also pass.
+- Native WebKit grid gates pass at 20,000 and 100,000 records: warm-image p95
+  34/33 ms, frame p95 18/17 ms and 42 mounted cells within a 48-cell limit.
+- Catalog, geometry, runtime APIs, scanning, operations, jobs and source packages
+  pass two repeated race-detector runs; final map/search/timeline/geometry edge
+  cases pass additional repeated race runs. Originals remain unchanged, and
+  only owned synthetic or previously licensed fixtures were used.
+
 #### Phase 15: Metadata-rich Aperture and Photos migration
 
 Prerequisites: phases 04, 10-12, and 14.
