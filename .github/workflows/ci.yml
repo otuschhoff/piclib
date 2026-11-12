@@ -59,6 +59,7 @@ jobs:
       - run: make setup
       - run: make check
       - run: make test-native
+      - run: make test-apple
       - run: make test-performance
 
   gui-smoke:

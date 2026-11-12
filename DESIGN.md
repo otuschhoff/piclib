@@ -2045,6 +2045,50 @@ exists. Unsupported schemas stay unsupported; do not invent SQL column
 names or infer successful metadata migration from readable image folders.
 This phase investigates and inspects; it does not yet import into Piclib.
 
+**Phase 04 safety-inspector handoff (2026-11-12).** A standalone
+`--inspect-apple=<package> --apple-closed-copy` command now inventories a
+user-selected package without opening its source catalog through SQLite.
+It confines read-only filesystem access, rejects symlinks/special files and
+macOS dataless entries, hashes regular file bytes and entry metadata twice,
+stages verified catalog/WAL bytes privately, validates WAL checksums, and
+opens only staged copies read-only with untrusted-schema execution disabled.
+Source SHM is never reused. Hot rollback journals and damaged/stale-tail WALs
+require an actionable clean-copy retry, not automatic repair.
+Nonempty WALs must pair with WAL-mode main databases. Report outputs that
+alias source entries, including external hardlinks, are rejected; shell/pipe
+redirection itself must remain outside the selected package.
+
+The result reports actual SQLite structural signatures/schema fingerprints,
+resource file counts and plist header-format hints. It does not interpret
+Apple rows, plist values, aliases or external/cloud references. Unknown
+schemas remain unsupported; identity, application version, logical asset
+count and required import bytes stay null with explicit field-coverage
+reasons. A verified unsupported/incomplete report exits 2; safety/I/O failures
+exit 1 without a partial success report. No native UI, server, catalog lock
+or persistent runtime state is initialized for this command.
+
+**User-approved scope adjustment:** the only authorized personal Photos
+package contained Masters/resources but no SQLite catalog. Its initial
+complete inspection verified 14,851 regular files / 63,810,598,320 bytes
+unchanged across both full hashing passes.
+Two full inspections also produced identical aggregate inventory fingerprints.
+The user explicitly chose safe inspection and incomplete/unsupported
+reporting rather than supplying another complete package. Consequently the
+safe-inspection packet is implemented, but P04.1's representative real
+Aperture/Photos schema and metadata baseline remains unverified. Do not mark
+an Apple schema supported or treat the original real-schema migration
+prerequisite as passed. No personal package, row content or path is committed.
+
+README contains the compatibility/field-coverage matrix, safety limits and
+reproducible commands. Disposable synthetic cases cover unknown schemas under
+multiple package names, known-content-but-uninterpreted records, committed
+and uncommitted WAL data, 64-KiB pages, both checksum byte orders, corruption,
+source mutation, symlinks, offline flags, cancellation, budgets and cleanup.
+`make test-apple` exercises the compiled artifact and is wired to ARM64 CI.
+Local full ARM64 build/package/unit/native/Apple/GUI/imaging/grid/performance
+gates and repeated focused race checks pass; no Phase 04 remote CI pass is
+claimed. This adds no real metadata migration or Phase 05 catalog work.
+
 Phases 02 and 04 can proceed independently after phase 00. Phase 03 still
 requires the native host and real thumbnail pipeline. Do not parallelize
 edits to shared manifests, host wiring, or fixtures without explicit ownership.

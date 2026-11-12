@@ -11,23 +11,25 @@ import (
 	"strconv"
 )
 
-const Version = "0.0.0-phase03"
+const Version = "0.0.0-phase04"
 
 type Options struct {
-	Prototype      string `json:"-"`
-	PrototypeCount int    `json:"-"`
-	GridSmoke      bool   `json:"-"`
-	Version        bool   `json:"-"`
-	SmokeTest      bool   `json:"-"`
-	Mode           string `json:"mode"`
-	Serve          bool   `json:"serve"`
-	Listen         string `json:"listen"`
-	Library        string `json:"library"`
-	Config         string `json:"-"`
-	Inspect        string `json:"-"`
-	Preview        string `json:"-"`
-	NativeDir      string `json:"-"`
-	RawDecode      bool   `json:"-"`
+	InspectApple    string `json:"-"`
+	AppleClosedCopy bool   `json:"-"`
+	Prototype       string `json:"-"`
+	PrototypeCount  int    `json:"-"`
+	GridSmoke       bool   `json:"-"`
+	Version         bool   `json:"-"`
+	SmokeTest       bool   `json:"-"`
+	Mode            string `json:"mode"`
+	Serve           bool   `json:"serve"`
+	Listen          string `json:"listen"`
+	Library         string `json:"library"`
+	Config          string `json:"-"`
+	Inspect         string `json:"-"`
+	Preview         string `json:"-"`
+	NativeDir       string `json:"-"`
+	RawDecode       bool   `json:"-"`
 }
 
 func Parse(args []string, output io.Writer) (Options, error) {
@@ -51,6 +53,8 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	flags.StringVar(&cli.Prototype, "prototype-fixtures", "", "enable memory-only photo-grid prototype using the licensed fixture directory")
 	flags.IntVar(&cli.PrototypeCount, "prototype-count", 20000, "prototype dataset: 20000 or 100000 synthetic records with real thumbnails")
 	flags.BoolVar(&cli.GridSmoke, "grid-smoke-test", false, "measure the rendered native photo grid (requires prototype and disposable library)")
+	flags.StringVar(&cli.InspectApple, "inspect-apple", "", "read-only structural inspection of one explicitly selected Apple library package copy")
+	flags.BoolVar(&cli.AppleClosedCopy, "apple-closed-copy", false, "confirm --inspect-apple is an explicitly selected closed copy, not a live Photos/Aperture library")
 	if err := flags.Parse(args); err != nil {
 		return Options{}, err
 	}
@@ -103,6 +107,19 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	options.Config, options.Version, options.SmokeTest = cli.Config, cli.Version, cli.SmokeTest
 	options.Inspect, options.Preview, options.NativeDir, options.RawDecode = cli.Inspect, cli.Preview, cli.NativeDir, cli.RawDecode
 	options.Prototype, options.PrototypeCount, options.GridSmoke = cli.Prototype, cli.PrototypeCount, cli.GridSmoke
+	options.InspectApple, options.AppleClosedCopy = cli.InspectApple, cli.AppleClosedCopy
+	if options.InspectApple != "" {
+		if !options.AppleClosedCopy || options.Inspect != "" || options.Prototype != "" || explicitCount || options.Version || options.SmokeTest || options.GridSmoke || options.Serve || options.Mode != "auto" || server || options.Library != "" || options.NativeDir != "" || options.Preview != "" || options.RawDecode {
+			return Options{}, fmt.Errorf("--inspect-apple is standalone and requires --apple-closed-copy; do not combine it with runtime, imaging, or prototype options")
+		}
+		var err error
+		options.InspectApple, err = filepath.Abs(options.InspectApple)
+		if err != nil {
+			return Options{}, err
+		}
+	} else if options.AppleClosedCopy {
+		return Options{}, fmt.Errorf("--apple-closed-copy requires --inspect-apple")
+	}
 	if options.Prototype != "" {
 		var err error
 		options.Prototype, err = filepath.Abs(options.Prototype)

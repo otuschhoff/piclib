@@ -12,8 +12,11 @@ protected browser sessions, isolated LibRaw imaging, read-only go-exif
 inspection, verified pure-Go SQLite capabilities, and a real-photo virtualized
 grid decision prototype. Without explicit prototype flags, search/view controls
 remain disabled. The prototype is not a production catalog.
+Phase 04 adds a standalone, read-only Apple package inspector and a tested
+safety/unsupported-compatibility matrix. No real Aperture or Photos catalog
+schema has a verified metadata adapter yet.
 
-There is **no scanning, import, photo catalog, photo mutation, or face
+There is **no general photo-source scanner, import, photo catalog, photo mutation, or face
 recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
@@ -267,6 +270,127 @@ repeated native runs passed. Keep the benchmark window visible; background
 webview throttling is not a valid foreground performance measurement.
 Linux/Intel and production UI/catalog features remain deferred.
 
+## Read-only Apple package inspection
+
+Quit Photos/Aperture and supply a **separate closed copy** of the whole
+package, including catalog/WAL files. Select only a package you authorize
+Piclib to read. Inspection never launches an Apple application or silently
+falls back to importing an image directory.
+
+```sh
+make build
+./bin/piclib --inspect-apple="/absolute/path/to/copied.photoslibrary" \
+  --apple-closed-copy > apple-inspection.json
+# Exit 2 means a valid inspection report with incomplete/unverified compatibility.
+# Exit 1 means an I/O, integrity, unsafe-source, budget or cancellation failure.
+make test-apple
+```
+
+The JSON report uses `formatVersion: 1`. It records:
+
+- Resource **file** counts/bytes, plist header-format hints and SHA-256s.
+  These are not logical asset counts or validated plist contents.
+- SQLite catalogs recognized by their actual header, even with unexpected
+  names/extensions; non-SQLite `.sqlite`/`.db`/`.apdb` candidates are explicitly
+  unsupported. Package extensions are hints, not schema recognition.
+- Catalog/WAL hashes, schema fingerprints, application/user version PRAGMAs,
+  table/column inventories, and index/view/trigger counts. These PRAGMAs are
+  not assumed to be the Apple application version.
+- A whole-package file-byte/entry-mode inventory fingerprint and
+  `sourceUnchanged` only after a second complete verification pass.
+- Explicit `unverified` coverage for 14 migration field groups. Library
+  identity, application version, expected asset count and required import
+  space remain **null**, not zero, when no adapter establishes them.
+
+Current statuses are `incomplete-package`, `unsupported-schema`,
+`unsupported-catalog-format`, and `unrecognized-package`. None permits
+metadata migration. No real Apple catalog row values are queried or exported.
+Inspection reports can still contain private relative filenames/table names;
+keep them local and out of Git unless deliberately sanitized. There is no
+inspection HTTP endpoint or browser ability to name arbitrary server paths.
+
+### Source and snapshot safety
+
+The source is opened through a confined Go filesystem root with read-only,
+nonfollowing/nonblocking file opens. Symlinks and special files are rejected,
+not followed; embedded aliases and referenced-original paths are not resolved.
+On macOS, dataless entries are rejected before file-content reads rather than
+intentionally triggering iCloud hydration. Permission failures are explicit;
+grant access through normal macOS Files and Folders/privacy settings rather
+than changing the source package or bypassing system protections.
+
+All regular source files are SHA-256 hashed twice; entry identity, size, mode,
+mtime and root identity are compared. Any observed change aborts inspection.
+Extended attributes/access times are not part of this proof, and a stable
+incomplete copy cannot prove historical consistency/completeness. The
+`--apple-closed-copy` declaration is a user prerequisite, not an OS-wide lock
+or an automatic guarantee that Photos/Aperture is closed.
+
+SQLite **never opens the source**. Only verified catalog and WAL bytes are
+copied into a private mode-0700 temporary directory, with mode-0600 files.
+Source SHM is not reused; SQLite can create its own private WAL index.
+The copied WAL header, page size, salts, length and running checksums are
+validated before SQLite opens the snapshot with `mode=ro`, `query_only=1`
+and `trusted_schema=0`. Committed WAL data is included; uncommitted changes
+are excluded by SQLite. Nonempty rollback journals, damaged/truncated or
+stale-tail WALs fail conservatively: obtain a clean closed copy using the
+source application, never repair/checkpoint/upgrade the source through Piclib.
+This is a **verified-closed-copy** path, not a live-library backup facility.
+Nonempty WALs must pair with a main database that declares WAL mode; an
+otherwise valid WAL is not silently ignored against a rollback-mode catalog.
+
+Redirect reports **outside the package**. Piclib refuses regular output files
+that alias a source entry, including outside hardlinks. Shell redirection can
+create/truncate a target before Piclib starts, and downstream pipe commands
+are outside Piclib's control; never point either at a source package file.
+
+Staging must be outside the source and is removed on success/failure;
+cleanup errors are failures. Cancellation is supported, with a ten-minute
+CLI deadline. Limits are 100,000 entries, depth 32, 256 GiB source bytes per
+inventory pass, 32 catalog candidates, 512 MiB per copied catalog/WAL, and
+2 GiB aggregate copied catalog/WAL bytes (plus SQLite's temporary WAL index).
+Schema inventory allows 1,000 objects, 1 MiB per DDL, 8 MiB aggregate schema
+text, and 10,000 columns. Budget failures do not produce partial success.
+Large packages incur two full sequential reads; this favors preservation
+evidence over fast discovery. Archives, external referenced roots, automatic
+downloads, metadata extraction and actual migration are not implemented.
+
+### Phase 04 compatibility matrix and fixture provenance
+
+| Evidence | Tested result | Metadata adapter |
+| --- | --- | --- |
+| Consented local partial Photos package with Masters/resources and no SQLite catalog | 14,851 regular files / 63,810,598,320 bytes; complete before/after hashes unchanged; report remains local, not bundled | Unverified |
+| Generated SQLite fixture under Photos/Aperture/migrated/renamed package names | Structural inventory; explicit `unsupported-schema`, no extension-based identification | None |
+| Generated known-content catalog (3 synthetic records, versions/albums, local/cloud/referenced/trash cases) | No row-value extraction or invented asset counts; all migration coverage unverified | None |
+| Generated WAL fixture, including committed-only schema/data and a pending transaction | Private snapshot reads committed WAL data, excludes uncommitted data; source hashes unchanged | Not an Apple schema |
+| Generated 64-KiB-page, big-endian-checksum WAL | Validated and independently read by SQLite | Not an Apple schema |
+| Malformed catalog/WAL, nonempty rollback journal, symlink, source mutation, offline flag, budget/cancellation cases | Explicit rejection; no partial compatibility success | None |
+
+Synthetic fixtures are generated in disposable test directories by
+`internal/importers/apple/*_test.go`; their table names intentionally say
+`synthetic`, not invented Apple schema names. Unit tests cover repeatability,
+read-only SQL, source hashes and path confinement. `make test-apple` drives
+the actual compiled binary, checking exit 2, strict standalone options,
+private staging cleanup, no source changes, no native GUI initialization,
+and no runtime-library state. CI uses these synthetic cases only and has no
+access to personal libraries.
+
+**Scope decision:** the only authorized personal package initially lacked
+a database directory/catalog. The user explicitly approved proceeding with
+safe inspection and incomplete/unsupported results instead of providing
+another complete package. Real Photos and Aperture schema compatibility,
+expected logical counts, metadata/resource mappings and cloud/reference
+semantics therefore remain unverified. This completes the agreed safety
+inspector packet, **not** the original real-schema compatibility prerequisite
+for Apple migration. Complete consented fixtures with independent known
+counts/metadata are still required before adding any supported adapter.
+The authorized package was inspected twice in full, with identical inventory
+fingerprints, file counts and byte totals. Full local ARM64 regressions and
+three repeated focused race runs pass. A final native grid rerun initially
+stalled when macOS reported the session locked; after the user unlocked it,
+both GUI lifecycle and 20k/100k grid gates passed again (34 ms warm p95,
+18 ms frame p95). Locked-session runs are not counted as passes.
+
 ## Runtime modes and configuration
 
 The **same** `bin/piclib` executable supports:
@@ -365,10 +489,11 @@ received session/state shapes at runtime.
 | `make test-gui` | Actual desktop/combined Svelte rendering, shared browser state after hiding the native window, listener restart, explicit quit, and bind-error survival | Working graphical session |
 | `make test-imaging` | Real Olympus embedded/sensor decode, orientation pixels, metadata, corruption/cancellation/recovery, complete native bundle and packaged CLI | `make setup-native setup-fixtures`; macOS ARM64 |
 | `make test-grid` | Actual rendered WebKit interactions, warm/scroll budgets, DOM and request bounds at 20k and 100k | `make setup-native setup-fixtures`; visible macOS ARM64 graphical session |
+| `make test-apple` | Actual packaged closed-copy inspection, unsupported exit codes, no source/state changes and staging cleanup | Generated synthetic packages; no display or personal library |
 | `make test-performance` | Named allocation/throughput benchmark for reading the embedded index | No display |
 
 The native, GUI, and performance suites use separate Go build tags
-(`integration`, `gui`, `performance`, `imaging`, `grid`) in addition to `purego,production`, and
+(`integration`, `gui`, `performance`, `imaging`, `grid`, `apple`) in addition to `purego,production`, and
 explicit Make targets. Unit-test
 success does not certify these suites. Requested GUI checks **fail**, rather
 than skip, if the binary/display is missing or the frontend fails to
@@ -421,7 +546,9 @@ are restored from lockfiles, jobs have timeouts, and permissions are
 read-only. CGO is disabled; GUI execution uses WindowServer. Missing native/display
 prerequisites fail the relevant job instead of silently reducing coverage.
 The native-imaging job also executes the real 20k/100k WebKit grid gate.
+The build-and-test job executes the packaged synthetic Apple inspection gate.
 No remote Phase 03 CI run is claimed until these changes are pushed and run.
+Likewise, Phase 04 workflow configuration is not evidence of a remote pass.
 
 Historical Ubuntu bootstrap CI used an exact-executable AppArmor `userns`
 allowance so WebKit could create its bubblewrap sandbox, without disabling

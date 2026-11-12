@@ -22,6 +22,7 @@ import (
 	"piclib"
 	"piclib/internal/bootstrap"
 	"piclib/internal/imaging"
+	"piclib/internal/importers/apple"
 	"piclib/internal/metadata"
 	"piclib/internal/prototype"
 	"piclib/internal/runtimehost"
@@ -29,6 +30,10 @@ import (
 
 func main() {
 	if err := run(); err != nil {
+		if errors.Is(err, apple.ErrUnsupported) {
+			slog.Warn("Apple inspection completed with unsupported compatibility", "error", err)
+			os.Exit(2)
+		}
 		slog.Error("Piclib stopped", "error", err)
 		os.Exit(1)
 	}
@@ -53,6 +58,13 @@ func run() (result error) {
 	if options.Version {
 		fmt.Printf("piclib %s\n", bootstrap.Version)
 		return nil
+	}
+	if options.InspectApple != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		return apple.WriteReport(ctx, options.InspectApple, options.AppleClosedCopy, os.Stdout)
 	}
 	if options.Inspect != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

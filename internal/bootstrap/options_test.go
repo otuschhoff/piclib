@@ -50,6 +50,17 @@ func TestParse(t *testing.T) {
 		{args: []string{"--prototype-fixtures=fixtures", "--prototype-count=50000"}, fail: true},
 		{args: []string{"--prototype-fixtures=fixtures", "--inspect=photo.orf"}, fail: true},
 		{args: []string{"--prototype-fixtures=fixtures", "--version"}, fail: true},
+		{args: []string{"--inspect-apple=copy.photoslibrary", "--apple-closed-copy"}, mode: "auto"},
+		{args: []string{"--inspect-apple=copy.photoslibrary"}, fail: true},
+		{args: []string{"--apple-closed-copy"}, fail: true},
+		{args: []string{"--inspect-apple=copy", "--apple-closed-copy", "--server"}, fail: true},
+		{args: []string{"--inspect-apple=copy", "--apple-closed-copy", "--serve"}, fail: true},
+		{args: []string{"--inspect-apple=copy", "--apple-closed-copy", "--library=state"}, fail: true},
+		{args: []string{"--inspect-apple=copy", "--apple-closed-copy", "--inspect=photo.orf"}, fail: true},
+		{args: []string{"--inspect-apple=copy", "--apple-closed-copy", "--prototype-fixtures=fixtures"}, fail: true},
+		{args: []string{"--inspect-apple=copy", "--apple-closed-copy", "--prototype-count=20000"}, fail: true},
+		{args: []string{"--inspect-apple=copy", "--apple-closed-copy", "--version"}, fail: true},
+		{args: []string{"--inspect-apple=copy", "--apple-closed-copy", "--native-dir=/tmp/tools"}, fail: true},
 	} {
 		t.Run(stringJoin(test.args), func(t *testing.T) {
 			got, err := Parse(test.args, new(bytes.Buffer))
