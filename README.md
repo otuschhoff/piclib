@@ -22,15 +22,20 @@ startup open it; the opt-in grid still uses disposable memory-only records.
 Phase 06 adds the versioned production catalog query/timezone API, generated
 validated TypeScript client, owner password setup/change/reset, revocable
 sessions, immediate event expiry, and direct HTTPS or loopback reverse-proxy
-deployment. The UI shows real catalog metadata without pretending that scanning
-or production image browsing exists.
+deployment. The UI shows real catalog metadata; production grid/viewer browsing
+remains deferred.
 
 Phase 07 adds persistent jobs, explicitly authorized read-only source roots,
 full-file SHA-256 verification, interruption recovery, cancellation/retry,
-and a shared desktop/browser job center. It does not scan or import photos.
+and a shared desktop/browser job center.
 
-There is **no general photo-source scanner, import, production photo-management
-UI/API beyond catalog queries/settings and read-only jobs, filesystem photo mutation, or face recognition yet**. The explicitly labeled runtime-only counter is a small
+Phase 08 adds explicit reference-only scans of authorized roots, durable per-file
+inventory/hash/extraction checkpoints, conservative rename reconciliation and
+manual review, real catalog queries, and protected on-demand cached thumbnails.
+JPEG, PNG, TIFF and Olympus ORF are supported; detected Apple packages are excluded.
+
+There is **no import, full production grid/viewer, filesystem photo mutation,
+or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
@@ -138,10 +143,11 @@ fully local. Granting access does not override macOS permissions or privacy cont
   aliases within a request are rejected. At most 64 jobs may be active, including
   retried jobs; at most 128 source configurations are retained.
 - The production I/O pool has two workers. Static internal handlers support
-  separate RAW (one), metadata (two), and inference (one) pools; no actual RAW,
-  metadata, or AI jobs are exposed yet. Inference can be interrupted for
+  separate RAW (one), metadata (two), and inference (one) pools; no standalone
+  RAW-decode or AI jobs are exposed yet. Reference scans use the metadata pool
+  and serialize actual inventory passes. Inference can be interrupted for
   interactive work without consuming a failure attempt. Visible-thumbnail
-  priority wiring belongs to Phase 08.
+  requests take priority over waiting background native image inspections.
 - Each item has a two-minute execution context and bounded streaming memory.
   Cancellation is checked between 128 KiB reads and while waiting for a per-file
   identity lock. A kernel filesystem call is not forcibly interruptible; network
@@ -306,6 +312,86 @@ After the user confirmed benchmark visibility, both repeated runs passed
 without changing the grid code, relaxing limits, or bypassing macOS settings.
 No remote CI result or deferred Intel/Linux certification is claimed.
 
+## Reference-only source scanning
+
+After explicitly authorizing a source, use **Reference-only scans** in either
+desktop or browser. Authorization alone never starts a scan. Start an incremental
+pass or select **Rehash unchanged files** to bypass signature/pipeline reuse.
+The history and paged inventory show pending/ready/cataloged/unchanged/review/
+failed/excluded counts, per-file attempts and stable error codes. The job center
+can cancel the controller; start a new incremental pass instead of retrying an
+old scan. Interrupted controllers resume their durable entry checkpoints.
+
+Scanning reads originals in place and writes only the private application
+database, including thumbnails. It never renames, copies, imports, writes EXIF,
+or deletes source files. Supported candidate extensions are `.jpg`, `.jpeg`,
+`.png`, `.tif`, `.tiff`, and `.orf`, with format/dimensions identified from bytes.
+Full SHA-256 is mandatory before initial catalog association. Incremental reuse
+requires an exact device/inode/birth/size/mtime/ctime/mode signature and successful
+extraction-pipeline match; partial metadata failures are retried on the next pass.
+Force-rehash rereads even matching files.
+
+EXIF uses the isolated compiled-in go-exif reader, including PNG eXIf chunks.
+Valid images whose EXIF cannot be interpreted remain catalogable, explicitly
+warned with null extraction; thumbnails fail rather than guess orientation.
+IPTC/XMP interpretation and MakerNotes editing remain deferred. `.xmp`, `.aae`,
+and `.thm` sidecars are hashed and recorded but not interpreted. Other known image
+formats are explicit unsupported outcomes. Apple package extensions and known
+database markers in renamed directories are excluded, not passed to an
+unverified migration adapter.
+
+Same-volume device/inode plus nonzero birth time can preserve all graph IDs
+through renames, folder moves, and rename cycles. A unique missing full-hash
+candidate can reconnect only when its old authorized root is available and the
+old path is confirmed absent. Copies get independent identities. Different
+identity at an occupied path, ambiguous missing hashes, and deleted-photo
+matches require explicit review. **Keep as new** allocates new IDs, retiring
+the old active path without transferring annotations. **Relink** requires the
+existing missing/same-path file-instance ID and preserves that graph's IDs and
+annotations; it is an explicit user identity decision even if bytes differ.
+No photo is automatically resurrected from a tombstone.
+
+Only a completely traversed, still-authorized and available root can mark absent
+files missing. Missing means a retained database record, never source deletion.
+Disconnected drives, changed roots, incomplete traversal and unsafe paths cannot
+trigger missing cleanup. Reauthorization/relinking is explicit when volume
+identity changes. Open a catalog record's **Source details and thumbnail** for
+relative paths, file-instance IDs, current availability, hash, dimensions,
+warnings and preserved extraction. Full production browsing belongs to Phase 09.
+
+Visible on-demand thumbnails precede queued background native inspections;
+an already-running native operation is not preempted. Concurrent requests for
+the same file/source/recipe revision coalesce. The private SQLite JPEG cache
+keeps at most 64 entries of at most 2 MiB each (128 MiB payload ceiling).
+Previously cached previews work while a root is unavailable; an unavailable
+original or changed signature never silently generates a fresh derivative.
+Revoked grants and deleted photos cannot serve cached bytes.
+
+Current bounds: depth 128, one million directory entries per pass, one actual
+scan at a time, two minutes and three durable attempts per file (transient
+backoff 100/200 ms), a 24-hour controller context, and at most 16 admitted
+thumbnail requests with 45-second contexts. Native-operation and uninterruptible
+kernel-call caveats still apply. The UI lists the latest 50 scans and pages
+100 inventory entries; photo source details explicitly fail rather than truncate
+above 100 instances. Extraction snapshots are capped at 3 MiB. Metadata history
+retains superseded source values; removed source tags no longer remain current.
+Valid EXIF original dates preserve subsecond precision and explicit offsets.
+
+Protected API additions (normal production mode only):
+
+- `GET /api/v1/scans`
+- `POST /api/v1/scans/start` with `rootId`, printable-ASCII `requestKey` (8-128
+  bytes), and `forceHash`
+- `GET /api/v1/scans/{jobId}/entries?after={entryId}`
+- `POST /api/v1/scans/entries/{entryId}/resolve` with `expectedRevision`,
+  `targetFileId`, and `asNew`
+- `GET /api/v1/library/photos/{photoId}/files`
+- `GET /api/v1/media/files/{fileId}/thumbnail?revision={sourceRevision}`
+
+All commands retain authentication, Origin and CSRF checks. Browser callers
+cannot choose absolute filesystem roots. Prototype/smoke modes never enable
+the scanner or production media.
+
 ## Native imaging and metadata
 
 Restore the locked host dependencies first, then explicitly build the native
@@ -323,7 +409,8 @@ make package-native
 Wails, a listener, or a library/catalog. It prints structured JSON metadata
 and preview provenance. `--preview-out` optionally creates a new 0600 JPEG,
 never overwriting an existing file or the original. No metadata-write API,
-arbitrary browser filesystem access, scanning, or photo UI is exposed.
+or arbitrary browser filesystem access is exposed by this inspection command.
+Reference scans are a separate explicitly authorized production workflow.
 
 LibRaw **0.22.0** source URL, license, and SHA-256 checksum are pinned in
 `native/dependencies.json`. Metadata uses **github.com/dsoprea/go-exif/v3
@@ -791,8 +878,9 @@ decimal strings, preserving the full signed-64-bit range in JavaScript.
 Errors contain `error`, stable `code`, and `requestId`, matching the response
 request-ID header. JSON commands reject unknown/duplicate members and bodies
 over 4096 bytes (8192 for password replacement, allowing both full-length
-passwords with JSON escaping). No production photo creation, scanning, import, or media API
-is exposed prematurely.
+passwords with JSON escaping). General photo creation/import and original-media
+access remain deferred; reference scanning and protected thumbnail APIs are
+described above.
 
 `make generate` regenerates TypeScript DTO validators and the production
 command/query client from Go definitions. Builds reject stale generated output;
@@ -807,7 +895,7 @@ runtime validators reject malformed DTO shapes without numeric ID coercion.
 | `make test` | Go unit tests and actual Svelte component rendering tests | Locked dependencies; no display |
 | `make test-native` | Actual CGO-free artifact, shared HTTP assets, same-executable server-only API/events, process lock and signal shutdown | Locked dependencies; no display |
 | `make test-gui` | Actual desktop/combined Svelte rendering, shared browser state after hiding the native window, listener restart, explicit quit, and bind-error survival | Working graphical session |
-| `make test-imaging` | Real Olympus embedded/sensor decode, orientation pixels, metadata, corruption/cancellation/recovery, complete native bundle and packaged CLI | `make setup-native setup-fixtures`; macOS ARM64 |
+| `make test-imaging` | Real Olympus embedded/sensor decode, orientation pixels, metadata, corruption/cancellation/recovery, complete native bundle, packaged CLI and executable mixed-tree reference scan/rename/restart/offline-cache/source-preservation gate | `make setup-native setup-fixtures`; macOS ARM64 |
 | `make test-grid` | Actual rendered WebKit interactions, warm/scroll budgets, DOM and request bounds at 20k and 100k | `make setup-native setup-fixtures`; visible macOS ARM64 graphical session |
 | `make test-apple` | Actual packaged closed-copy inspection, unsupported exit codes, no source/state changes and staging cleanup | Generated synthetic packages; no display or personal library |
 | `make test-performance` | Named allocation/throughput benchmark for reading the embedded index | No display |

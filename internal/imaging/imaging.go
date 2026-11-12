@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/image/draw"
+	"golang.org/x/image/tiff"
 
 	"piclib/internal/metadata"
 	"piclib/internal/worker"
@@ -69,6 +71,15 @@ type Preview struct {
 	JPEG       []byte          `json:"-"`
 	Provenance Provenance      `json:"provenance"`
 	Metadata   metadata.Result `json:"metadata"`
+}
+
+// Info describes the encoded image dimensions, before EXIF orientation.
+// When MetadataError is nonempty, Metadata is unset, not an absent-EXIF result.
+type Info struct {
+	Format        string
+	Width, Height int
+	Metadata      metadata.Result
+	MetadataError string
 }
 
 type Tools struct {
@@ -144,12 +155,141 @@ func openSource(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 512<<20 {
+	if _, err := sourceStat(file); err != nil {
 		closeErr := file.Close()
-		return nil, errors.Join(fmt.Errorf("source must be a non-empty regular file <=512 MiB: %v", err), closeErr)
+		return nil, errors.Join(err, closeErr)
 	}
 	return file, nil
+}
+
+func sourceStat(file *os.File) (os.FileInfo, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 512<<20 {
+		return nil, fmt.Errorf("source must be a non-empty regular file <=512 MiB")
+	}
+	return info, nil
+}
+
+func sourceUnchanged(file *os.File, before os.FileInfo) error {
+	after, err := sourceStat(file)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		return fmt.Errorf("source changed during image operation")
+	}
+	return nil
+}
+
+func sourceFormat(file *os.File) (string, error) {
+	var magic [8]byte
+	n, err := file.ReadAt(magic[:], 0)
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+	switch {
+	case n >= 2 && magic[0] == 0xff && magic[1] == 0xd8:
+		return "JPEG", nil
+	case n == 8 && string(magic[:]) == "\x89PNG\r\n\x1a\n":
+		return "PNG", nil
+	case n >= 4:
+		switch string(magic[:4]) {
+		case "II*\x00", "MM\x00*":
+			return "TIFF", nil
+		case "IIRO", "IIRS", "MMOR", "MMSR":
+			return "ORF", nil
+		}
+	}
+	return "", fmt.Errorf("unsupported image magic")
+}
+
+func rasterConfig(format string, input io.Reader) (image.Config, error) {
+	switch format {
+	case "JPEG":
+		return jpeg.DecodeConfig(input)
+	case "PNG":
+		return png.DecodeConfig(input)
+	case "TIFF":
+		return tiff.DecodeConfig(input)
+	}
+	return image.Config{}, fmt.Errorf("unsupported raster format %s", format)
+}
+
+type contextInput struct {
+	ctx context.Context
+	*io.SectionReader
+}
+
+func (r contextInput) Read(data []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.SectionReader.Read(data)
+}
+
+func (r contextInput) ReadAt(data []byte, offset int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.SectionReader.ReadAt(data, offset)
+}
+
+func (t *Tools) readMetadata(ctx context.Context, file *os.File) (metadata.Result, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return metadata.Result{}, fmt.Errorf("rewind metadata input: %w", err)
+	}
+	return t.Metadata.ReadFile(ctx, file)
+}
+
+// ReadFileInfo inspects an already-open source without closing it. Callers must
+// serialize operations on a shared descriptor, including inherited worker offsets.
+func (t *Tools) ReadFileInfo(ctx context.Context, file *os.File) (Info, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return Info{}, err
+	}
+	before, err := sourceStat(file)
+	if err != nil {
+		return Info{}, err
+	}
+	format, err := sourceFormat(file)
+	if err != nil {
+		return Info{}, err
+	}
+	var width, height int
+	if format == "ORF" {
+		raw, _, err := t.native(ctx, file, "identify")
+		if err != nil {
+			return Info{}, err
+		}
+		width, height = raw.ActiveWidth, raw.ActiveHeight
+	} else {
+		config, err := rasterConfig(format, contextInput{ctx, io.NewSectionReader(file, 0, before.Size())})
+		if err != nil {
+			return Info{}, fmt.Errorf("invalid %s image: %w", format, err)
+		}
+		width, height = config.Width, config.Height
+	}
+	if !validDimensions(width, height) {
+		return Info{}, fmt.Errorf("invalid or over-budget %s dimensions", format)
+	}
+	meta, metadataErr := t.readMetadata(ctx, file)
+	if err := ctx.Err(); err != nil {
+		return Info{}, err
+	}
+	if err := sourceUnchanged(file, before); err != nil {
+		return Info{}, err
+	}
+	info := Info{Format: format, Width: width, Height: height, Metadata: meta}
+	if metadataErr != nil {
+		info.Metadata = metadata.Result{}
+		info.MetadataError = metadataErr.Error()
+	}
+	return info, nil
 }
 
 // Render never writes the source. forceDecode exercises sensor decoding independently of embedded JPEGs.
@@ -157,39 +297,63 @@ func (t *Tools) Render(ctx context.Context, path string, edge int, forceDecode b
 	if edge < 32 || edge > 4096 {
 		return Preview{}, fmt.Errorf("preview edge must be between 32 and 4096 pixels")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
 	file, err := openSource(path)
 	if err != nil {
 		return Preview{}, err
 	}
 	defer file.Close()
-	before, err := file.Stat()
+	return t.RenderFile(ctx, file, edge, forceDecode)
+}
+
+// RenderFile renders an already-open source without closing it. The descriptor
+// must not be used concurrently by other readers while workers share its offset.
+func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDecode bool) (Preview, error) {
+	if edge < 32 || edge > 4096 {
+		return Preview{}, fmt.Errorf("preview edge must be between 32 and 4096 pixels")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return Preview{}, err
+	}
+	before, err := sourceStat(file)
 	if err != nil {
 		return Preview{}, err
 	}
-	meta, err := t.Metadata.ReadFile(ctx, file)
+	format, err := sourceFormat(file)
+	if err != nil {
+		return Preview{}, err
+	}
+	meta, err := t.readMetadata(ctx, file)
 	if err != nil {
 		return Preview{}, err
 	}
 	provenance := Provenance{Orientation: meta.Orientation, OrientationBasis: "EXIF IFD0"}
-	var magic [2]byte
-	if _, err := file.ReadAt(magic[:], 0); err != nil {
-		return Preview{}, err
-	}
 	var pixels image.Image
-	if magic == [2]byte{0xff, 0xd8} {
+	if format != "ORF" {
 		if forceDecode {
-			return Preview{}, fmt.Errorf("forced LibRaw sensor decode requires a RAW source, not JPEG")
+			return Preview{}, fmt.Errorf("forced LibRaw sensor decode requires a RAW source, not %s", format)
 		}
-		provenance.Format, provenance.Method, provenance.Recipe = "JPEG", "jpeg", "jpeg-orient-srgb-assumed-v1"
-		config, err := jpeg.DecodeConfig(io.NewSectionReader(file, 0, before.Size()))
+		method := strings.ToLower(format)
+		provenance.Format, provenance.Method, provenance.Recipe = format, method, method+"-orient-srgb-assumed-v1"
+		config, err := rasterConfig(format, contextInput{ctx, io.NewSectionReader(file, 0, before.Size())})
 		if err != nil || !validDimensions(config.Width, config.Height) {
-			return Preview{}, fmt.Errorf("invalid or over-budget JPEG dimensions: %v", err)
+			return Preview{}, fmt.Errorf("invalid or over-budget %s dimensions: %v", format, err)
 		}
-		pixels, err = jpeg.Decode(io.NewSectionReader(file, 0, before.Size()))
+		input := contextInput{ctx, io.NewSectionReader(file, 0, before.Size())}
+		switch format {
+		case "JPEG":
+			pixels, err = jpeg.Decode(input)
+		case "PNG":
+			pixels, err = png.Decode(input)
+		case "TIFF":
+			pixels, err = tiff.Decode(input)
+		}
 		if err != nil {
-			return Preview{}, fmt.Errorf("decode JPEG: %w", err)
+			return Preview{}, fmt.Errorf("decode %s: %w", format, err)
+		}
+		if pixels.Bounds().Dx() != config.Width || pixels.Bounds().Dy() != config.Height {
+			return Preview{}, fmt.Errorf("%s dimensions changed during decoding", format)
 		}
 		provenance.CropMappingKnown = true
 	} else {
@@ -266,9 +430,8 @@ func (t *Tools) Render(ctx context.Context, path string, edge int, forceDecode b
 	if err := ctx.Err(); err != nil {
 		return Preview{}, err
 	}
-	after, err := file.Stat()
-	if err != nil || before.Size() != after.Size() || before.ModTime() != after.ModTime() {
-		return Preview{}, fmt.Errorf("source changed while rendering: %v", err)
+	if err := sourceUnchanged(file, before); err != nil {
+		return Preview{}, err
 	}
 	provenance.Width, provenance.Height = width, height
 	return Preview{JPEG: output.Bytes(), Metadata: meta, Provenance: provenance}, nil

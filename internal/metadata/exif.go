@@ -251,9 +251,12 @@ func exifSource(file *os.File, size int64) (*io.SectionReader, bool, error) {
 	if _, err := file.ReadAt(magic[:], 0); err != nil {
 		return nil, false, fmt.Errorf("read metadata container: %w", err)
 	}
+	if magic == [2]byte{0x89, 'P'} {
+		return pngExif(file, size)
+	}
 	if magic != [2]byte{0xff, 0xd8} {
 		if string(magic[:]) != "II" && string(magic[:]) != "MM" {
-			return nil, false, fmt.Errorf("unsupported metadata container: expected JPEG, TIFF or Olympus ORF")
+			return nil, false, fmt.Errorf("unsupported metadata container: expected JPEG, PNG, TIFF or Olympus ORF")
 		}
 		return io.NewSectionReader(file, 0, size), true, nil
 	}

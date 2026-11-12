@@ -103,6 +103,7 @@ func (l *listener) capabilities(w http.ResponseWriter, r *http.Request) {
 		SecureTransport: strings.HasPrefix(l.url, "https://"),
 		PublicURL:       config.PublicURL, TLSConfigured: config.TLSCert != "",
 		ReverseProxy: config.PublicURL != "" && config.TLSCert == "",
+		CanScan:      l.host.scanner != nil, CanReadMedia: l.host.scanner != nil,
 	})
 }
 

@@ -145,6 +145,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.jobsRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && (strings.HasPrefix(r.URL.Path, "/api/v1/scans") || strings.HasPrefix(r.URL.Path, "/api/v1/media/files/") || strings.HasSuffix(r.URL.Path, "/files")) {
+		l.scansRequest(w, r)
+		return
+	}
 	if (r.URL.Path == "/api/v1/prototype" || strings.HasPrefix(r.URL.Path, "/api/v1/prototype/")) && r.Method == http.MethodGet {
 		l.prototypeRequest(w, r, session)
 		return
@@ -180,6 +184,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/account/") {
 		l.accountRequest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/scans") {
+		l.scansRequest(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/jobs/") || strings.HasPrefix(r.URL.Path, "/api/v1/roots/") || strings.HasPrefix(r.URL.Path, "/api/v1/desktop/roots/") {

@@ -359,6 +359,168 @@ export function parseAuthorizeCommand(value: unknown): AuthorizeCommand {
   };
 }
 
+export interface ScanCommand {
+  rootId: string;
+  requestKey: string;
+  forceHash: boolean;
+}
+
+export function parseScanCommand(value: unknown): ScanCommand {
+  const data = objectValue(value);
+  return {
+    rootId: stringValue(data.rootId),
+    requestKey: stringValue(data.requestKey),
+    forceHash: booleanValue(data.forceHash),
+  };
+}
+
+export interface ScanDTO {
+  id: string;
+  rootId: string;
+  state: string;
+  error: string;
+  revision: string;
+  inventoryComplete: boolean;
+  discovered: number;
+  pending: number;
+  ready: number;
+  cataloged: number;
+  unchanged: number;
+  review: number;
+  failed: number;
+  ignored: number;
+}
+
+export function parseScanDTO(value: unknown): ScanDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    rootId: stringValue(data.rootId),
+    state: stringValue(data.state),
+    error: stringValue(data.error),
+    revision: stringValue(data.revision),
+    inventoryComplete: booleanValue(data.inventoryComplete),
+    discovered: integerValue(data.discovered),
+    pending: integerValue(data.pending),
+    ready: integerValue(data.ready),
+    cataloged: integerValue(data.cataloged),
+    unchanged: integerValue(data.unchanged),
+    review: integerValue(data.review),
+    failed: integerValue(data.failed),
+    ignored: integerValue(data.ignored),
+  };
+}
+
+export interface ScanList {
+  scans: ScanDTO[];
+}
+
+export function parseScanList(value: unknown): ScanList {
+  const data = objectValue(value);
+  return {
+    scans: arrayValue(data.scans).map((item) => parseScanDTO(item)),
+  };
+}
+
+export interface DiscoveryDTO {
+  id: string;
+  path: string;
+  kind: string;
+  state: string;
+  sha256: string;
+  error: string;
+  fileId: string;
+  revision: string;
+  attempts: number;
+}
+
+export function parseDiscoveryDTO(value: unknown): DiscoveryDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    path: stringValue(data.path),
+    kind: stringValue(data.kind),
+    state: stringValue(data.state),
+    sha256: stringValue(data.sha256),
+    error: stringValue(data.error),
+    fileId: stringValue(data.fileId),
+    revision: stringValue(data.revision),
+    attempts: integerValue(data.attempts),
+  };
+}
+
+export interface DiscoveryPage {
+  items: DiscoveryDTO[];
+  nextAfter: string;
+}
+
+export function parseDiscoveryPage(value: unknown): DiscoveryPage {
+  const data = objectValue(value);
+  return {
+    items: arrayValue(data.items).map((item) => parseDiscoveryDTO(item)),
+    nextAfter: stringValue(data.nextAfter),
+  };
+}
+
+export interface ResolveCommand {
+  expectedRevision: string;
+  targetFileId: string;
+  asNew: boolean;
+}
+
+export function parseResolveCommand(value: unknown): ResolveCommand {
+  const data = objectValue(value);
+  return {
+    expectedRevision: stringValue(data.expectedRevision),
+    targetFileId: stringValue(data.targetFileId),
+    asNew: booleanValue(data.asNew),
+  };
+}
+
+export interface FileDTO {
+  id: string;
+  rootId: string;
+  path: string;
+  status: string;
+  revision: string;
+  sourceRevision: string;
+  sha256: string;
+  format: string;
+  width: number;
+  height: number;
+  metadata: string;
+  warnings: string[];
+}
+
+export function parseFileDTO(value: unknown): FileDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    rootId: stringValue(data.rootId),
+    path: stringValue(data.path),
+    status: stringValue(data.status),
+    revision: stringValue(data.revision),
+    sourceRevision: stringValue(data.sourceRevision),
+    sha256: stringValue(data.sha256),
+    format: stringValue(data.format),
+    width: integerValue(data.width),
+    height: integerValue(data.height),
+    metadata: stringValue(data.metadata),
+    warnings: arrayValue(data.warnings).map((item) => stringValue(item)),
+  };
+}
+
+export interface FileList {
+  files: FileDTO[];
+}
+
+export function parseFileList(value: unknown): FileList {
+  const data = objectValue(value);
+  return {
+    files: arrayValue(data.files).map((item) => parseFileDTO(item)),
+  };
+}
+
 
 function objectValue(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid API object');
@@ -405,6 +567,11 @@ export class LibraryClient {
   async changePassword(input: PasswordChange): Promise<OK> { return parseOK(await this.transport('account/password', 'POST', input)); }
   async logout(): Promise<OK> { return parseOK(await this.transport('session/logout', 'POST', {})); }
   async roots(): Promise<RootList> { return parseRootList(await this.transport('roots')); }
+  async scans(): Promise<ScanList> { return parseScanList(await this.transport('scans')); }
+  async scan(input: ScanCommand): Promise<JobDTO> { return parseJobDTO(await this.transport('scans/start','POST',input)); }
+  async discoveries(id:string,after=''):Promise<DiscoveryPage> { return parseDiscoveryPage(await this.transport('scans/'+encodeURIComponent(id)+'/entries'+(after?'?after='+encodeURIComponent(after):''))); }
+  async resolve(id:string,input:ResolveCommand):Promise<OK> { return parseOK(await this.transport('scans/entries/'+encodeURIComponent(id)+'/resolve','POST',input)); }
+  async files(photo:string):Promise<FileList> { return parseFileList(await this.transport('library/photos/'+encodeURIComponent(photo)+'/files')); }
   async jobs(before = ''): Promise<JobList> { return parseJobList(await this.transport('jobs' + (before ? '?before=' + encodeURIComponent(before) : ''))); }
   async job(id: string, after = 0): Promise<JobDetail> { return parseJobDetail(await this.transport('jobs/' + encodeURIComponent(id) + '?after=' + after)); }
   async verify(input: VerifyCommand): Promise<JobDTO> { return parseJobDTO(await this.transport('jobs/verify', 'POST', input)); }

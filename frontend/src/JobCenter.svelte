@@ -104,23 +104,24 @@
   <button disabled={busy || !nextBefore} onclick={() => { before = nextBefore; void load(); }}>Older jobs</button>
   <ul aria-label="Durable jobs">
     {#each jobs as job (job.id)}
-      <li><button onclick={() => { selected = job.id; detail = null; after = 0; void load(); }}>Job {job.id}</button> · {job.state} · verified {job.completed}/{job.total} · failed {job.failed} · cancelled {job.cancelled}</li>
+      <li><button onclick={() => { selected = job.id; detail = null; after = 0; void load(); }}>Job {job.id}</button> · {job.kind} · {job.state} · finished {job.completed}/{job.total} · failed {job.failed} · cancelled {job.cancelled}</li>
     {/each}
   </ul>
   {#if detail}
     <h4>Job {detail.job.id}: {detail.job.state}</h4>
     <progress aria-label="Processed items" max={detail.job.total} value={detail.job.completed + detail.job.failed + detail.job.cancelled}></progress>
-    <p>Verified {detail.job.completed}; failed {detail.job.failed}; cancelled {detail.job.cancelled}; running {detail.job.running}; total {detail.job.total}.</p>
+    <p>Finished {detail.job.completed}; failed {detail.job.failed}; cancelled {detail.job.cancelled}; running {detail.job.running}; total {detail.job.total}.</p>
+    {#if detail.job.kind==='scan-reference-v1'}<p>This job tracks an inventory pass. Per-file scan outcomes, reviews and partial failures are shown in Reference-only scans below. Start a new incremental scan rather than retrying this pass.</p>{/if}
     {#if ['queued', 'running', 'interrupted'].includes(detail.job.state)}
       <button disabled={busy} onclick={() => control(false)}>Cancel job</button>
-    {:else if ['cancelled', 'failed', 'completed_with_errors'].includes(detail.job.state)}
+    {:else if detail.job.kind!=='scan-reference-v1'&&['cancelled', 'failed', 'completed_with_errors'].includes(detail.job.state)}
       <button disabled={busy} onclick={() => control(true)}>Retry unfinished items</button>
     {/if}
     <ul aria-label="Job item outcomes">
       {#each detail.items as item (item.ordinal)}
         <li><code>{item.path}</code> · {item.state} · attempt {item.attempts} · {item.bytes} bytes
           {#if item.errorCode}<strong>{item.errorCode}{item.errorCode === 'interrupted' ? ' (resumes from item checkpoints)' : item.retryable ? ' (transient; bounded retry)' : ' (intervention required)'}</strong>{/if}
-          {#if item.sha256}<code>SHA-256 {item.sha256}</code>{/if}
+          {#if item.sha256}<code>{detail.job.kind==='scan-reference-v1'?'Run receipt':'SHA-256'} {item.sha256}</code>{/if}
         </li>
       {/each}
     </ul>

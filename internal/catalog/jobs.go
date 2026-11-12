@@ -215,6 +215,16 @@ func (s *Store) CreateJob(ctx context.Context, job Job, items []JobItem) (ID, er
 	}
 	var id ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var err error
+		id, err = createJob(ctx, tx, job, items)
+		return err
+	})
+	return id, err
+}
+
+func createJob(ctx context.Context, tx *sql.Tx, job Job, items []JobItem) (ID, error) {
+	var id ID
+	err := func() error {
 		var intent string
 		err := tx.QueryRowContext(ctx, "SELECT id,intent FROM jobs WHERE request_key=?", job.Key).Scan(&id, &intent)
 		if err == nil {
@@ -263,7 +273,7 @@ func (s *Store) CreateJob(ctx context.Context, job Job, items []JobItem) (ID, er
 			}
 		}
 		return settle(ctx, tx, id)
-	})
+	}()
 	return id, err
 }
 
@@ -310,6 +320,11 @@ func settle(ctx context.Context, tx *sql.Tx, id ID) error {
 		WHEN EXISTS(SELECT 1 FROM job_items WHERE job_id=jobs.id AND state='completed') THEN 'completed_with_errors'
 		ELSE 'failed' END,revision=revision+1,updated_ns=?
 		WHERE id=? AND NOT EXISTS(SELECT 1 FROM job_items WHERE job_id=jobs.id AND state IN ('pending','running'))`, time.Now().UnixNano(), id)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE scan_runs SET state=(SELECT state FROM jobs WHERE id=?),error_code=coalesce((SELECT error_code FROM job_items WHERE job_id=? AND error_code!='' ORDER BY ordinal LIMIT 1),''),revision=revision+1
+WHERE job_id=? AND state IN('queued','inventory','processing','reconciling','interrupted') AND (SELECT state FROM jobs WHERE id=?) IN('failed','cancelled')`, id, id, id, id)
 	return err
 }
 func settleAll(ctx context.Context, tx *sql.Tx) error {

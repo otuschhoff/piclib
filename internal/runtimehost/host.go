@@ -25,6 +25,7 @@ import (
 	"piclib/internal/catalog"
 	"piclib/internal/jobs"
 	"piclib/internal/prototype"
+	"piclib/internal/scanning"
 )
 
 type Actions struct {
@@ -42,6 +43,7 @@ type ListenerError struct {
 }
 
 type Host struct {
+	scanner      *scanning.Service
 	jobs         *jobs.Engine
 	store        *catalog.Store
 	serverConfig bootstrap.ServerConfig

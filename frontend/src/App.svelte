@@ -4,6 +4,8 @@
   import type { Session, State, Capabilities, LibraryInfo, PhotoPage } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
   import JobCenter from './JobCenter.svelte';
+  import ScanCenter from './ScanCenter.svelte';
+  import SourceDetails from './SourceDetails.svelte';
   import { prototypeInfo } from './grid';
   import type { PrototypeInfo } from './grid';
 
@@ -270,7 +272,7 @@
   <section aria-labelledby="bootstrap-heading">
     <p class="eyebrow">Shared runtime</p>
     <h2 id="bootstrap-heading">A foundation for your photo library</h2>
-    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'Sources are accessed only by explicitly authorized read-only jobs; no source files are changed.'} Scanning, imports, and production photo browsing are not implemented yet. The durable catalog and authenticated API are available.</p>
+    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'Sources are accessed only by explicitly authorized read-only jobs; no source files are changed. Reference-only scanning is available.'} Imports and production photo browsing are not implemented yet. The durable catalog and authenticated API are available.</p>
     <p role="status">{connection}{session ? ` · ${session.role} host` : ''}</p>
     {#if error}<p role="alert">{error}</p>{/if}
     {#if signedOut}
@@ -309,10 +311,13 @@
           <p>Library <code>{library.id}</code> · schema {library.schemaVersion} · timezone {library.timezone}</p>
           <label>Floating-date timezone<input bind:value={timezone} /></label>
           <button onclick={() => void updateTimezone()} disabled={busy}>Save timezone policy</button>
-          <p>Catalog records only; image browsing arrives after scanning. This page contains {catalogPage.photos.length} records, not a total library count.</p>
-          <ul>{#each catalogPage.photos as photo (photo.id)}<li><code>{photo.id}</code> {photo.description || 'Untitled'} · revision {photo.revision}</li>{/each}</ul>
+          <p>This page contains {catalogPage.photos.length} real catalog records, not a total library count. Source details expose verified scan metadata and on-demand thumbnails; full production browsing is the next phase.</p>
+          <ul>{#each catalogPage.photos as photo (photo.id)}<li><code>{photo.id}</code> {photo.description || 'Untitled'} · revision {photo.revision}
+            {#if client && capabilities?.canReadMedia}<SourceDetails {client} photo={photo.id} revision={snapshot.revision} onfailure={showFailure}/>{/if}
+          </li>{/each}</ul>
           <button onclick={() => void catalogAction()} disabled={busy}>Refresh catalog page</button>
           <button onclick={() => void catalogAction(true)} disabled={busy || !catalogPage.nextCursor}>Next catalog page</button>
+          {#if client && capabilities?.canScan}<ScanCenter {client} revision={snapshot.revision} onfailure={showFailure}/>{/if}
         </section>
       {/if}
       <h3>Shared service check</h3>

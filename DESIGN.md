@@ -2364,6 +2364,70 @@ Exit: scan a real mixed tree without changing any source bytes or names.
 Rename/move and rescan preserve IDs/annotations when evidence is sufficient;
 disconnecting a drive never triggers missing-file cleanup.
 
+Phase 08 implementation handoff (macOS ARM64 only):
+
+- Migration 005 adds atomic scan-controller creation, durable inventory entries,
+  bounded attempts, verified observations, staged absence, association-decision
+  history, and a private SQLite thumbnail cache. Existing Phase 07 jobs remain
+  compatible with signatures that predate birth-time recording.
+- Inventory is descriptor-relative/no-follow, checks opened directory identity
+  and traversal mutation, excludes unsafe aliases/private trees/Apple packages,
+  and finishes before absence reconciliation. Only a complete, available,
+  unchanged-grant inventory may mark records missing; it never deletes originals.
+  Directory failures stop cleanup and retain explicit failed/incomplete outcomes.
+- JPEG/PNG/TIFF/ORF dimensions and full hashes come from verified descriptors.
+  EXIF extraction is isolated through go-exif, including PNG eXIf. Valid images
+  with unreadable EXIF retain their graph/hash and an explicit extraction warning;
+  strict preview rendering never guesses orientation after a metadata failure.
+  Sidecars are hashed/preserved, not interpreted. Unsupported formats are explicit.
+- Incremental reuse requires exact source signature plus pipeline revision;
+  force-rehash bypasses reuse. Initial files allocate the complete independent-ID
+  photo/version/representation/file graph atomically with the observation.
+  Partial metadata failures are retried rather than permanently cached.
+  Embedded metadata history includes file/hash/pipeline provenance; removed tags
+  stop being current without discarding history or user annotations. Capture
+  dates preserve valid EXIF offsets/subseconds and the existing explicit zone policy.
+- Same-volume device/inode/nonzero-birth associations preserve IDs, including
+  atomic rename swaps/cycles. Unique missing-hash reconnection additionally
+  requires the old authorized root/path to be available/absent. Replacements,
+  ambiguous missing copies and tombstone matches require revision-guarded manual
+  relinking or explicit new IDs. Copies never automatically inherit annotations.
+- The protected generated API and shared frontend expose actual scan progress,
+  inventory paging, review, source status/hash/extraction and on-demand thumbnails.
+  Prototype/smoke modes remain fixture-only. The main production grid/viewer,
+  original-media access, RAW/JPEG pairing and drag/drop are still Phase 09.
+- Visible thumbnail work precedes waiting background native inspection, without
+  preempting an active native call. Identical concurrent misses coalesce; cache
+  identity includes file, source signature/hash and recipe revision. Cache hits
+  are reauthorized and source-checked; unavailable roots can use previous cached
+  bytes but revoked/deleted sources cannot. Cache payload is bounded to 64 JPEGs
+  of at most 2 MiB each, stored only in private app state.
+- Bounds are explicit: depth 128, one million entries/pass, one active inventory
+  pass, 24-hour controller context, two minutes/file, three persisted attempts
+  with transient 100/200 ms backoff, 16 admitted/45-second thumbnail requests,
+  latest 50 scan summaries, 100-entry inventory pages and 3 MiB extraction
+  snapshots. Kernel filesystem calls retain the Phase 07 interruption caveat.
+
+Phase 08 exit evidence: the actual packaged executable scans a mixed synthetic
+JPEG/PNG/TIFF and licensed CC0 Olympus ORF tree, extracts actual camera metadata,
+renders decodable JPEG thumbnails, and leaves source bytes/names/mtimes unchanged.
+After process restart and an external rename, all graph IDs and an annotation
+survive; disconnected-root status and persisted cached previews are verified.
+Repository/API tests cover rename cycles, unique/ambiguous missing hashes,
+replacement/manual decisions, tombstones, checkpoint recovery, bounded retries,
+revocation, strict queries/authentication and Phase 07 migration preservation.
+An isolated real Chrome session verifies 105-photo scan progress, 100/5 inventory
+paging, a decoded protected visible thumbnail, incremental unchanged=105 and
+logout. No personal libraries are used.
+
+All macOS ARM64 check/package/native/Apple/imaging/performance/GUI/grid gates
+pass. Repeated race runs cover scan/catalog/source/jobs/API, followed by ten
+scan concurrency/recovery repeats and final targeted follow-ups. Final unchanged
+20k/100k native WebKit grid gates report warm p95 34/34 ms, frame p95 18 ms,
+and 42 mounted cells against the 48 limit. These remain prototype-grid
+regressions, not Phase 09 production-grid certification. No Linux/Intel,
+physical power-loss or real Apple metadata-adapter certification is claimed.
+
 #### Phase 09: First usable read-only library
 
 Prerequisites: phases 03, 06, and 08.

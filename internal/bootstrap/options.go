@@ -11,7 +11,7 @@ import (
 	"strconv"
 )
 
-const Version = "0.0.0-phase07"
+const Version = "0.0.0-phase08"
 
 type Options struct {
 	RevokeRoots     []string     `json:"-"`

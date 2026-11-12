@@ -1,0 +1,362 @@
+package catalog
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strconv"
+
+	"piclib/internal/source"
+)
+
+const ScanKind = "scan-reference-v1"
+const ScanPipeline = "go-exif-v3.0.1-identify-v1"
+
+type Extraction struct {
+	Format   string          `json:"format"`
+	Width    int             `json:"width"`
+	Height   int             `json:"height"`
+	Metadata json.RawMessage `json:"metadata"`
+	Warnings []string        `json:"warnings"`
+}
+type Scan struct {
+	JobID, RootID                                                             ID
+	RootRevision                                                              int64
+	ForceHash                                                                 bool
+	Epoch                                                                     int64
+	State                                                                     string
+	InventoryComplete                                                         bool
+	Error                                                                     string
+	Revision                                                                  int64
+	Discovered, Pending, Ready, Cataloged, Unchanged, Review, Failed, Ignored int64
+}
+type Discovery struct {
+	ID, JobID         ID
+	Path, Kind, State string
+	Signature         source.Signature
+	SHA256            string
+	Extraction        Extraction
+	Error             string
+	FileID            *ID
+	Revision          int64
+	Attempts          int
+}
+type ObservedFile struct {
+	FileInstance
+	PhotoID          ID
+	Signature        source.Signature
+	SHA256, Pipeline string
+	Extraction       Extraction
+}
+
+func (s *Store) CreateScan(ctx context.Context, root AuthorizedRoot, key string, force bool) (ID, error) {
+	if len(key) < 8 || len(key) > 128 {
+		return "", ErrInvariant
+	}
+	for _, b := range []byte(key) {
+		if b < 33 || b > 126 {
+			return "", ErrInvariant
+		}
+	}
+	intent := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%t", ScanKind, root.ID, root.Revision, force)))
+	var id ID
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var existing int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE request_key=?", key).Scan(&existing); err != nil {
+			return err
+		}
+		if existing == 0 {
+			var active int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE root_id=? AND kind=? AND state IN ('queued','running','interrupted','cancel_requested')", root.ID, ScanKind).Scan(&active); err != nil {
+				return err
+			}
+			if active > 0 {
+				return ErrBusy
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE scan_runs SET state=(SELECT state FROM jobs WHERE id=job_id) WHERE state IN ('queued','inventory','processing','reconciling') AND job_id IN(SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled','completed_with_errors'))"); err != nil {
+			return err
+		}
+		var err error
+		id, err = createJob(ctx, tx, Job{Key: key, Intent: hex.EncodeToString(intent[:]), Kind: ScanKind, Pool: "metadata", RootID: root.ID, RootRevision: root.Revision}, []JobItem{{Path: "__inventory__"}})
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO scan_runs(job_id,root_id,root_revision,force_hash) VALUES(?,?,?,?) ON CONFLICT(job_id) DO NOTHING", id, root.ID, root.Revision, force)
+		return err
+	})
+	return id, err
+}
+
+const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,inventory_complete,error_code,revision,
+(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch),
+(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='pending'),
+(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='ready'),
+(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='cataloged'),
+(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='unchanged'),
+(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='review'),
+(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='failed'),
+(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='ignored')`
+
+func scanRun(row scanner) (r Scan, err error) {
+	err = row.Scan(&r.JobID, &r.RootID, &r.RootRevision, &r.ForceHash, &r.Epoch, &r.State, &r.InventoryComplete, &r.Error, &r.Revision, &r.Discovered, &r.Pending, &r.Ready, &r.Cataloged, &r.Unchanged, &r.Review, &r.Failed, &r.Ignored)
+	return
+}
+func (s *Store) Scan(ctx context.Context, id ID) (r Scan, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		var err error
+		r, err = scanRun(db.QueryRowContext(ctx, "SELECT "+scanColumns+" FROM scan_runs s WHERE job_id=?", id))
+		return err
+	})
+	return
+}
+func (s *Store) Scans(ctx context.Context) (result []Scan, err error) {
+	result = make([]Scan, 0)
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, "SELECT "+scanColumns+" FROM scan_runs s ORDER BY job_id DESC LIMIT 50")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r, err := scanRun(rows)
+			if err != nil {
+				return err
+			}
+			result = append(result, r)
+		}
+		return rows.Err()
+	})
+	return
+}
+func (s *Store) BeginInventory(ctx context.Context, id ID) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := changed(tx.ExecContext(ctx, "UPDATE scan_runs SET state='inventory',inventory_complete=0,epoch=epoch+1,error_code='',revision=revision+1 WHERE job_id=?", id)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM scan_absent WHERE job_id=?", id)
+		return err
+	})
+}
+func (s *Store) Discover(ctx context.Context, run Scan, entry source.Entry) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		key, err := rootPathKey(ctx, tx, run.RootID, entry.Path)
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(entry.Signature)
+		if err != nil {
+			return err
+		}
+		state := "pending"
+		if entry.Error != "" {
+			state = "failed"
+		}
+		if entry.Kind != "image" && entry.Kind != "sidecar" {
+			state = "ignored"
+		}
+		var collision bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM scan_entries WHERE job_id=? AND epoch=? AND path_key=? AND relative_path!=?)", run.JobID, run.Epoch, key, entry.Path).Scan(&collision); err != nil {
+			return err
+		}
+		if collision {
+			state = "failed"
+			entry.Error = "path_comparison_collision"
+			if _, err := tx.ExecContext(ctx, "UPDATE scan_entries SET state='failed',error_code='path_comparison_collision',revision=revision+1 WHERE job_id=? AND epoch=? AND path_key=?", run.JobID, run.Epoch, key); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO scan_entries(job_id,relative_path,path_key,epoch,kind,state,signature,error_code) VALUES(?,?,?,?,?,?,?,?)
+ON CONFLICT(job_id,relative_path) DO UPDATE SET epoch=excluded.epoch,kind=excluded.kind,
+state=CASE WHEN excluded.error_code='' AND scan_entries.signature=excluded.signature AND scan_entries.state IN ('ready','cataloged','unchanged') THEN scan_entries.state WHEN scan_entries.signature=excluded.signature AND scan_entries.attempts>=3 AND excluded.state='pending' THEN 'failed' ELSE excluded.state END,
+attempts=CASE WHEN scan_entries.signature=excluded.signature THEN scan_entries.attempts ELSE 0 END,
+signature=excluded.signature,error_code=CASE WHEN scan_entries.signature=excluded.signature AND scan_entries.attempts>=3 AND excluded.state='pending' THEN 'attempts_exhausted' ELSE excluded.error_code END,revision=scan_entries.revision+1`, run.JobID, entry.Path, key, run.Epoch, entry.Kind, state, string(data), entry.Error)
+		return err
+	})
+}
+func (s *Store) ScanStage(ctx context.Context, id ID, state, code string, complete bool) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return changed(tx.ExecContext(ctx, "UPDATE scan_runs SET state=?,error_code=?,inventory_complete=?,revision=revision+1 WHERE job_id=?", state, code, complete, id))
+	})
+}
+
+const discoveryColumns = "id,job_id,relative_path,kind,state,signature,sha256,extraction,error_code,file_id,revision,attempts"
+
+func scanDiscovery(row scanner) (e Discovery, err error) {
+	var sig, data string
+	var file sql.NullInt64
+	err = row.Scan(&e.ID, &e.JobID, &e.Path, &e.Kind, &e.State, &sig, &e.SHA256, &data, &e.Error, &file, &e.Revision, &e.Attempts)
+	if err == nil {
+		err = json.Unmarshal([]byte(sig), &e.Signature)
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(data), &e.Extraction)
+	}
+	if err == nil {
+		e.FileID, err = optionalID(file)
+	}
+	return
+}
+func (s *Store) Discoveries(ctx context.Context, id, after ID, state string) (result []Discovery, err error) {
+	result = make([]Discovery, 0)
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		query := "SELECT " + discoveryColumns + " FROM scan_entries WHERE job_id=? AND epoch=(SELECT epoch FROM scan_runs WHERE job_id=?)"
+		args := []any{id, id}
+		if after != "" {
+			query += " AND id>?"
+			args = append(args, after)
+		}
+		if state != "" {
+			query += " AND state=?"
+			args = append(args, state)
+		}
+		query += " ORDER BY id LIMIT 101"
+		rows, err := db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			e, err := scanDiscovery(rows)
+			if err != nil {
+				return err
+			}
+			result = append(result, e)
+		}
+		return rows.Err()
+	})
+	return
+}
+func (s *Store) Discovery(ctx context.Context, id ID) (e Discovery, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		var err error
+		e, err = scanDiscovery(db.QueryRowContext(ctx, "SELECT "+discoveryColumns+" FROM scan_entries WHERE id=?", id))
+		return err
+	})
+	return
+}
+func (s *Store) ProcessDiscovery(ctx context.Context, e Discovery, hash string, extraction Extraction, code string) error {
+	data, err := json.Marshal(extraction)
+	if err != nil {
+		return err
+	}
+	if len(data) > 3<<20 {
+		return ErrInvariant
+	}
+	state := "ready"
+	if code != "" {
+		state = "failed"
+	}
+	if e.Kind == "sidecar" && code == "" {
+		state = "ignored"
+		code = "sidecar_preserved_not_interpreted"
+	}
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return changed(tx.ExecContext(ctx, "UPDATE scan_entries SET state=?,sha256=?,extraction=?,error_code=?,revision=revision+1 WHERE id=? AND revision=?", state, hash, string(data), code, e.ID, e.Revision))
+	})
+}
+
+const observedColumns = `f.id,f.representation_id,f.root_id,f.relative_path,f.status,f.size_bytes,f.modified_ns,f.revision,v.photo_id,o.signature,o.sha256,o.pipeline,o.extraction`
+
+func scanObserved(row scanner) (f ObservedFile, err error) {
+	var sig, data string
+	err = row.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data)
+	if err == nil {
+		err = json.Unmarshal([]byte(sig), &f.Signature)
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(data), &f.Extraction)
+	}
+	return
+}
+
+const observedJoin = " FROM file_instances f JOIN file_observations o ON o.file_id=f.id JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id"
+
+func (s *Store) ObservedFile(ctx context.Context, id ID) (f ObservedFile, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		var err error
+		f, err = scanObserved(db.QueryRowContext(ctx, "SELECT "+observedColumns+observedJoin+" WHERE f.id=?", id))
+		return err
+	})
+	return
+}
+func (s *Store) ObservedPath(ctx context.Context, root ID, path string) (f ObservedFile, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		var sensitive bool
+		var normalization string
+		if err := db.QueryRowContext(ctx, "SELECT case_sensitive,normalization FROM roots WHERE id=?", root).Scan(&sensitive, &normalization); err != nil {
+			return err
+		}
+		key, err := pathKey(path, sensitive, normalization)
+		if err != nil {
+			return err
+		}
+		f, err = scanObserved(db.QueryRowContext(ctx, "SELECT "+observedColumns+observedJoin+" WHERE f.root_id=? AND f.path_key=? AND f.status!='retired'", root, key))
+		return err
+	})
+	return
+}
+func (s *Store) UnseenFiles(ctx context.Context, run Scan, after ID) (result []ObservedFile, err error) {
+	result = make([]ObservedFile, 0)
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		query := "SELECT " + observedColumns + observedJoin + ` WHERE f.root_id=? AND f.status!='retired' AND NOT EXISTS(SELECT 1 FROM scan_entries e WHERE e.job_id=? AND e.epoch=? AND e.path_key=f.path_key)`
+		args := []any{run.RootID, run.JobID, run.Epoch}
+		if after != "" {
+			query += " AND f.id>?"
+			args = append(args, after)
+		}
+		query += " ORDER BY f.id LIMIT 100"
+		rows, err := db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			f, err := scanObserved(rows)
+			if err != nil {
+				return err
+			}
+			result = append(result, f)
+		}
+		return rows.Err()
+	})
+	return
+}
+func (s *Store) StageAbsent(ctx context.Context, run Scan, file ID) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO scan_absent(job_id,file_id) VALUES(?,?) ON CONFLICT DO NOTHING", run.JobID, file)
+		return err
+	})
+}
+func (s *Store) FinishInventory(ctx context.Context, run Scan, available func() error) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := available(); err != nil {
+			return err
+		}
+		var active bool
+		var revision int64
+		if err := tx.QueryRowContext(ctx, "SELECT active,revision FROM authorized_roots WHERE root_id=?", run.RootID).Scan(&active, &revision); err != nil {
+			return err
+		}
+		if !active || revision != run.RootRevision {
+			return ErrConflict
+		}
+		var running bool
+		if err := tx.QueryRowContext(ctx, "SELECT state='running' FROM jobs WHERE id=?", run.JobID).Scan(&running); err != nil {
+			return err
+		}
+		if !running {
+			return ErrConflict
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE file_instances SET status='missing',revision=revision+1 WHERE status='present' AND id IN(SELECT file_id FROM scan_absent WHERE job_id=?)`, run.JobID); err != nil {
+			return err
+		}
+		return changed(tx.ExecContext(ctx, "UPDATE scan_runs SET state='reconciling',inventory_complete=1,revision=revision+1 WHERE job_id=?", run.JobID))
+	})
+}
+func identityParts(sig source.Signature) (string, string, string) {
+	return strconv.FormatUint(sig.Identity.Device, 10), strconv.FormatUint(sig.Identity.Inode, 10), strconv.FormatInt(sig.Birth, 10)
+}

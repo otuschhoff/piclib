@@ -23,6 +23,7 @@ var errInferencePaused = errors.New("inference paused for interactive work")
 
 type Handler struct {
 	Kind, Pool string
+	Timeout    time.Duration
 	Run        func(context.Context, source.Root, catalog.JobItem, func(int64) error) (source.Result, error)
 }
 type running struct {
@@ -120,6 +121,8 @@ func (e *Engine) signal() {
 		}
 	}
 }
+func (e *Engine) Notify() { e.signal() }
+
 func (e *Engine) fatal(err error) {
 	e.mu.Lock()
 	if e.err == nil {
@@ -270,6 +273,15 @@ func (e *Engine) Verify(ctx context.Context, rootID catalog.ID, paths []string, 
 	return e.store.Job(ctx, id)
 }
 func (e *Engine) Control(ctx context.Context, id catalog.ID, revision int64, retry bool) error {
+	if retry {
+		job, err := e.store.Job(ctx, id)
+		if err != nil {
+			return err
+		}
+		if job.Kind == catalog.ScanKind {
+			return ErrInvalid
+		}
+	}
 	if err := e.store.ControlJob(ctx, id, revision, retry); err != nil {
 		return err
 	}
@@ -334,7 +346,11 @@ func (e *Engine) worker(pool string) {
 }
 func (e *Engine) execute(job catalog.Job, item catalog.JobItem, handler Handler) {
 	base, stop := context.WithCancelCause(e.ctx)
-	ctx, cancel := context.WithTimeout(base, 2*time.Minute)
+	timeout := handler.Timeout
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(base, timeout)
 	e.mu.Lock()
 	e.active[item.Lease] = running{job.RootID, job.ID, handler.Pool, stop}
 	if handler.Pool == "inference" && e.interactive {

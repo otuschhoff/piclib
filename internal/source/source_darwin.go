@@ -53,6 +53,7 @@ type Identity struct {
 }
 type Signature struct {
 	Identity Identity
+	Birth    int64 `json:",omitempty"`
 	Size     int64
 	Modified int64
 	Changed  int64
@@ -93,7 +94,7 @@ func signature(info os.FileInfo) (Signature, error) {
 	if !info.Mode().IsRegular() || stat.Nlink != 1 {
 		return Signature{}, fail("unsafe_file", false)
 	}
-	return Signature{Identity{uint64(uint32(stat.Dev)), stat.Ino}, info.Size(), info.ModTime().UnixNano(), stat.Ctimespec.Nano(), uint32(stat.Mode)}, nil
+	return Signature{Identity: Identity{uint64(uint32(stat.Dev)), stat.Ino}, Birth: stat.Birthtimespec.Nano(), Size: info.Size(), Modified: info.ModTime().UnixNano(), Changed: stat.Ctimespec.Nano(), Mode: uint32(stat.Mode)}, nil
 }
 
 func directory(absolute string) (*os.File, error) {
@@ -417,7 +418,7 @@ func (v *Verifier) Verify(ctx context.Context, root Root, name string, expected 
 	if err != nil {
 		return Result{}, err
 	}
-	if actual != expected {
+	if !Matches(actual, expected) {
 		return Result{}, fail("source_changed", false)
 	}
 	if actual.Size > MaxBytes {
@@ -461,7 +462,7 @@ func (v *Verifier) Verify(ctx context.Context, root Root, name string, expected 
 	if err != nil {
 		return Result{}, err
 	}
-	if actual != expected || current != expected || result.Bytes != expected.Size {
+	if !Matches(actual, expected) || !Matches(current, expected) || result.Bytes != expected.Size {
 		return Result{}, fail("source_changed", false)
 	}
 	result.SHA256 = hex.EncodeToString(hash.Sum(nil))

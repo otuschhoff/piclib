@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -28,6 +29,8 @@ import (
 	"piclib/internal/metadata"
 	"piclib/internal/prototype"
 	"piclib/internal/runtimehost"
+	"piclib/internal/scanning"
+	"piclib/internal/source"
 )
 
 func main() {
@@ -122,11 +125,68 @@ func run() (result error) {
 		if err := jobs.ConfigureRoots(ctx, catalogStore, options.Library, options.RevokeRoots, options.AuthorizeRoots); err != nil {
 			return errors.Join(fmt.Errorf("configure source roots: %w", err), catalogStore.Close())
 		}
-		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate)
+		var toolsOnce sync.Once
+		var tools *imaging.Tools
+		var toolsErr error
+		getTools := func() (*imaging.Tools, error) {
+			toolsOnce.Do(func() {
+				directory, err := nativeDirectory("")
+				if err != nil {
+					toolsErr = err
+					return
+				}
+				tools, toolsErr = imaging.New(directory)
+			})
+			return tools, toolsErr
+		}
+		gate := &imaging.PriorityGate{}
+		scanner := scanning.New(catalogStore, func(ctx context.Context, file *os.File) (catalog.Extraction, error) {
+			release, err := gate.Acquire(ctx, false)
+			if err != nil {
+				return catalog.Extraction{}, err
+			}
+			defer release()
+			tools, err := getTools()
+			if err != nil {
+				slog.Error("image tools unavailable", "error", err)
+				return catalog.Extraction{}, &source.Failure{Code: "native_tools_unavailable"}
+			}
+			info, err := tools.ReadFileInfo(ctx, file)
+			if err != nil {
+				slog.Warn("image inspection failed", "error", err)
+				return catalog.Extraction{}, &source.Failure{Code: "image_metadata_failed"}
+			}
+			if info.MetadataError != "" {
+				slog.Warn("embedded metadata unavailable", "error", info.MetadataError)
+				return catalog.Extraction{Format: strings.ToLower(info.Format), Width: info.Width, Height: info.Height, Metadata: json.RawMessage("null"), Warnings: []string{"embedded_metadata_failed: source tags could not be interpreted; thumbnail rendering remains strict"}}, nil
+			}
+			data, err := json.Marshal(info.Metadata)
+			return catalog.Extraction{Format: strings.ToLower(info.Format), Width: info.Width, Height: info.Height, Metadata: data, Warnings: info.Metadata.Warnings}, err
+		})
+		scanner.Render = func(ctx context.Context, file *os.File) ([]byte, string, error) {
+			release, err := gate.Acquire(ctx, true)
+			if err != nil {
+				return nil, "", err
+			}
+			defer release()
+			tools, err := getTools()
+			if err != nil {
+				return nil, "", &source.Failure{Code: "native_tools_unavailable"}
+			}
+			preview, err := tools.RenderFile(ctx, file, 320, false)
+			if err != nil {
+				return nil, "", err
+			}
+			data, err := json.Marshal(preview.Provenance)
+			return preview.JPEG, string(data), err
+		}
+		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler())
 		if err != nil {
 			return errors.Join(err, catalogStore.Close())
 		}
 		host.SetJobs(scheduler)
+		scanner.Bind(scheduler)
+		host.SetScanner(scanner)
 		go func() {
 			select {
 			case err := <-scheduler.Errors:

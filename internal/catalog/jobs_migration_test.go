@@ -53,7 +53,7 @@ func TestJobsMigrationFromPhase06PreservesCatalogAndOwner(t *testing.T) {
 		t.Fatalf("unexpected migrated work: %+v %v", jobs, err)
 	}
 	info, err := store.Info(ctx)
-	if err != nil || info.SchemaVersion != 4 {
+	if err != nil || info.SchemaVersion != len(migrationNames) {
 		t.Fatalf("schema: %+v %v", info, err)
 	}
 }
