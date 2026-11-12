@@ -2110,6 +2110,73 @@ Exit: migration/restart tests preserve identity and relationships; invalid
 ownership, duplicate paths, and corrupt encodings fail explicitly. Establish
 repository contracts before adding more catalog features.
 
+**Phase 05 implementation handoff:** `internal/catalog` supplies two embedded,
+checksummed transactional migrations; stable library UUID/timezone revision;
+local/private catalog lifecycle under the shared library process lock; bounded
+single-writer repositories; SQLite foreign keys/WAL/FULL sync/fullfsync;
+independent AUTOINCREMENT photo/version/representation/file namespaces;
+canonical opaque Base32 IDs; tombstones, optimistic entity revisions,
+owner-scoped preference/metadata foreign keys; immutable metadata provenance;
+and explicit precision/UTC/timezone/DST projection policies. Both desktop and
+server initialize and close this catalog. Standalone inspections do not.
+The approved Phase 04 safety-inspector scope remains the prerequisite used
+here: **real Apple schema compatibility is still unverified**, and no Apple
+metadata migration is introduced or implied by this generic catalog.
+
+Root policies are explicit repository inputs (case sensitivity and none/NFC
+normalization), not authorization or assumed filesystem detection. Original
+paths remain unchanged; pinned full-fold comparison keys prevent duplicate
+active present/missing/offline locations within a registered root. A local
+filesystem test exposed and fixed the insufficient simple-fold comparison
+for `ß`/`ss`; regression cases exercise actual Unicode normalization and
+case-expansion collisions. Phase 07 must probe/validate actual root/volume
+policies, aliases and overlaps before source access. Unsupported filesystem
+profiles require explicit rejection or a separately tested comparison policy;
+changing the Unicode/comparison policy requires transactional re-keying, not
+silently reusing old keys.
+
+`make test-catalog` covers actual allocations across all three width
+boundaries in all four namespaces, concurrent allocations, rollback without
+published results, ID exhaustion, counter reconciliation, deletion, migration
+failure/upgrade/history mismatch, restart/online backup, ownership and path
+constraints, source/edit authority, and temporal edge cases. A killed
+subprocess verifies committed WAL recovery while excluding an in-flight
+transaction. The native suite additionally drives the actual executable
+through server/catalog restarts and verifies exclusive ownership. A race
+harness may use CGO for the detector; shipped artifacts remain CGO-free.
+No physical power-loss guarantee is inferred from a killed-process test.
+
+Local ARM64 package/check/native/Apple/imaging/performance suites and native
+desktop/combined GUI tests pass. Catalog/storage/runtime race tests pass three
+repetitions; the ID fuzz gate executes 68,269 cases. Both 20k and 100k actual
+WebKit grid gates pass twice at 33-34 ms warm p95 / 18 ms frame p95 with
+42 cells mounted (limit 48). An initial 20k animation-frame visibility failure
+is excluded, not hidden: after user-confirmed visibility, the repeats pass
+without benchmark/code/OS-setting changes. Remote CI and Intel/Linux builds
+remain unclaimed.
+
+Backup preserves UUIDs, relationships, histories and SQLite sequences, even
+when a sequence has no remaining rows. Opening reconciles stored counters
+against restored rows; `ReconcileCounters` also accepts higher recovered
+published-ID watermarks. An older backup cannot reveal later published IDs
+whose history was lost: reconcile available manifests/history before new
+writes. The user-facing restore workflow is Phase 18.
+
+Effective metadata uses latest accepted values per source and explicit
+authority; competing highest-priority values report conflicts. Valid
+unresolved local dates are preserved, with DST ambiguity/nonexistence
+surfaced on effective queries. Original precision/text, including camera NUL/space padding, never changes when
+timezone policy changes, and effective dates expose source/policy provenance,
+including filesystem fallbacks. Year/month/day/unknown dates have no
+fabricated instant. History/current-source queries have explicit bounds and
+fail rather than silently truncate.
+
+The bootstrap HTTP service and opt-in grid remain intentionally separate:
+this phase exposes no production photo mutation API, source scanner, file
+move operation, grouping/alias command, comment UI, or Apple adapter.
+The next phases supply production transport/access controls, jobs/authorized
+filesystem primitives, ingestion, and indexed timeline/search projections.
+
 #### Phase 06: Production API and access controls
 
 Prerequisites: phases 01 and 05.

@@ -11,7 +11,7 @@ import (
 	"strconv"
 )
 
-const Version = "0.0.0-phase04"
+const Version = "0.0.0-phase05"
 
 type Options struct {
 	InspectApple    string `json:"-"`

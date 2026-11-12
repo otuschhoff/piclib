@@ -15,7 +15,7 @@ func TestSQLiteCapabilitiesAndLiveBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for pragma, want := range map[string]string{"foreign_keys": "1", "journal_mode": "wal", "busy_timeout": "3000"} {
+	for pragma, want := range map[string]string{"foreign_keys": "1", "journal_mode": "wal", "busy_timeout": "3000", "synchronous": "2", "fullfsync": "1"} {
 		var got string
 		if err := db.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s = %s != %s: %v", pragma, got, want, err)

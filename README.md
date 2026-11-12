@@ -16,8 +16,13 @@ Phase 04 adds a standalone, read-only Apple package inspector and a tested
 safety/unsupported-compatibility matrix. No real Aperture or Photos catalog
 schema has a verified metadata adapter yet.
 
-There is **no general photo-source scanner, import, photo catalog, photo mutation, or face
-recognition yet**. The explicitly labeled runtime-only counter is a small
+Phase 05 adds the internal durable catalog, ownership/ID repositories,
+metadata provenance, and explicit date policies. Both desktop and server
+startup open it, but production photo browsing/mutation HTTP endpoints are
+not exposed yet; the opt-in grid still uses disposable memory-only records.
+
+There is **no general photo-source scanner, import, production photo-management
+UI/API, filesystem photo mutation, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
@@ -88,6 +93,133 @@ For frontend-only iteration, run `make dev`; this starts a loopback-only
 Vite server without a backend, so runtime connection/pairing requires the
 actual Go-served UI. Rebuild with `make run` for working native capabilities.
 Hot reload for the Wails host belongs to later work.
+
+## Durable catalog foundation
+
+Normal desktop, server, and combined startup initialize
+`<library-state>/catalog.sqlite` before any listener. `--library` is a private
+application-state directory, **not a directory of source photographs**.
+Help/version and standalone imaging/Apple inspection do not initialize it.
+
+- Catalog state must be on a local, non-cloud-synchronized filesystem with
+  reliable locking. macOS network mounts are rejected. The state directory
+  must be private (0700), the database/SQLite companions private regular files
+  (0600); symlinks, hardlinks, and dataless database files are rejected.
+  Checking local mount/availability flags does not detect every cloud sync
+  client: do not put the database in a synchronized folder.
+- A process-wide library `flock` remains held until catalog shutdown. SQLite
+  foreign keys, WAL, FULL synchronous/fullfsync, and a 3-second busy timeout
+  are explicit. One connection serializes catalog access; at most 16 writer
+  operations (including the active writer) may enter the writer queue.
+  Repository operations have a 5-second deadline; opening/migrating has a
+  15-second deadline. Cancellation/queue overflow/conflicts fail explicitly.
+- Two transactional, checksummed migrations establish the core ownership graph
+  and provenance. Known older schemas upgrade; unknown databases, newer
+  schemas, changed migration history, invalid library settings, and detected
+  integrity/foreign-key corruption fail startup instead of being adopted or
+  silently repaired. Each migration commits its DDL and ledger/version
+  together; a failed migration rolls back, retaining earlier committed ones.
+- A library has a stable UUID and revisioned timezone setting. Photo, version,
+  representation, and file-instance counters are independent positive signed
+  64-bit SQLite AUTOINCREMENT namespaces. `internal/catalog.ID` exposes only
+  canonical lowercase Crockford Base32 strings, including variable-length
+  `z` -> `10`, `zz` -> `100`, and `zzz` -> `1000`. Zero, leading zeros,
+  uppercase/ambiguous symbols, numeric JSON IDs, and overflow are rejected.
+  No ID/result is published from a failed create transaction.
+- Photo deletion retains a tombstone; it never recycles published IDs.
+  Descriptions, recorded file relocation, and preference edits retain IDs.
+  Version numbers are unique within a photo; composite foreign keys constrain
+  preferred pointers and version/representation-scoped metadata to their
+  actual owners. Expected entity revisions guard mutations. Creating a
+  descendant of a deleted photo fails. Grouping/alias histories are later
+  features, not an available grouping command in this phase.
+- Root registrations explicitly describe case comparison and `none`/NFC
+  normalization. Comparison keys use pinned Unicode full case folding where
+  insensitive; original paths remain unchanged. Active present/missing/offline
+  instances cannot occupy the same root-relative comparison key. Retired
+  instances retain history but release that location. Paths with traversal,
+  ambiguous separators, NUL, or invalid UTF-8 are rejected. Local filesystem
+  tests compare real case/normalization/expansion collisions (including
+  `ß`/`ss`) against catalog keys. Other filesystem comparison profiles are
+  not certified by these tests. Root authorization, volume identity/probing,
+  overlap checks, and safe physical file operations belong to Phase 07:
+  inserting a repository root is **not** authorization to read or move files.
+
+`internal/catalog` is the repository contract, not a new unprotected HTTP API.
+It supports point reads, revision-checked graph creation/preferences, logical
+deletion/retirement, catalog-only location changes, immutable metadata
+extraction/edit history, effective-value queries, and online backup. New
+backup destinations must not exist; backup includes committed WAL data.
+On open, counter reconciliation preserves the maximum of stored sequences
+and restored row IDs. `ReconcileCounters` can additionally advance past
+published IDs recovered from manifests/history, never lower a counter.
+Restoring an old backup cannot infer IDs published *after* that backup:
+reconcile any recovered high-water values **before** accepting new writes.
+Do not copy a live SQLite main file alone. A user-facing restore/recovery
+workflow belongs to Phase 18.
+
+### Provenance and dates
+
+Extracted metadata is separate from the effective value. Every appended value
+retains its exact timestamp text where applicable, parsed precision, source
+kind/reference/revision, acceptance state, optional confidence, and creation
+time. Version/representation scopes are explicit; no implicit inheritance is
+invented. Metadata JSON is bounded to 64 KiB and canonicalized for comparison.
+History reads are bounded to 128 values and fail, rather than truncate, if a
+paged query is needed. Effective queries select the latest **accepted** value
+per source, independently of total history length, bounded to 128 current
+sources per subject/field.
+
+Authority is user override > accepted sidecar > accepted source catalog >
+embedded > inferred > filesystem. Unaccepted later extraction does not
+displace the last accepted value. Competing highest-authority values from
+different sources return a conflict and its candidates, not an arbitrary
+winner. A generic `source_catalog` category does **not** certify an Apple
+adapter. No IPTC/XMP extraction or write capability is added here.
+
+`DateInput` preserves original text (including camera NUL/space padding),
+parsed wall-clock text, year/month/day/
+minute/second/subsecond/unknown precision, and optional source offset or
+explicit source/camera timezone. Floating dates use the library timezone,
+default UTC with `assumedUTC=true`; the machine's `Local` timezone is never
+used. Known offsets convert to UTC even across calendar boundaries.
+Year/month/day/unknown values never acquire an invented midnight instant.
+Minute ordering uses the start of the minute while retaining minute precision;
+subsecond text retains its original fractional digits.
+
+DST gaps and repeated times are never silently normalized. Valid unresolved
+source dates remain in history, but effective-date queries explicitly fail
+until the timezone/value or earlier/later choice is resolved. Tests include
+half-hour DST and a skipped date-line day. Changing a revision-checked library
+timezone recomputes effective dates without rewriting source metadata,
+renaming files, or changing identities. Effective dates include source
+provenance and policy revision, so filesystem timestamps remain explicitly
+identifiable as fallbacks, not measured capture times. Typed timeline/search
+projections and UI conflict review are later production-query/metadata work.
+
+Run the focused, display-free foundation gate with:
+
+```sh
+make test-catalog
+```
+
+The full existing `make check` includes these tests. `make test-native` also
+verifies that the actual server executable initializes, exclusively owns, and
+reopens the same durable catalog. A separate disposable subprocess test kills
+a writer with committed WAL data and an uncommitted transaction, then verifies
+identity, committed records, rollback, and counter recovery after reopening.
+This tests process-death recovery, not physical power-loss/hardware behavior.
+
+Local macOS ARM64 validation passed: `make check package-native test-native
+test-apple test-imaging test-performance`, native GUI desktop/combined tests,
+three repetitions of catalog/storage/runtime race tests, and 68,269 ID fuzz
+executions. Both actual native WebKit grid sizes passed twice with the
+benchmark kept visible: warm p95 33-34 ms, frame p95 18 ms, 42 mounted cells
+within a 48-cell limit. An earlier 20k run hit the animation-frame visibility
+guard while the session was unlocked; that run is not counted as a pass.
+After the user confirmed benchmark visibility, both repeated runs passed
+without changing the grid code, relaxing limits, or bypassing macOS settings.
+No remote CI result or deferred Intel/Linux certification is claimed.
 
 ## Native imaging and metadata
 
@@ -484,6 +616,7 @@ received session/state shapes at runtime.
 | Command | What it establishes | Required environment |
 | --- | --- | --- |
 | `make check` | Go formatting, Svelte diagnostics, TypeScript, unit tests, vet, CGO-free executable build | Locked dependencies; no C compiler or display |
+| `make test-catalog` | Catalog migrations/restart/backup/crash, ID invariants/concurrency/restoration, ownership/path constraints, provenance and date policies | macOS ARM64; no C compiler or display |
 | `make test` | Go unit tests and actual Svelte component rendering tests | Locked dependencies; no display |
 | `make test-native` | Actual CGO-free artifact, shared HTTP assets, same-executable server-only API/events, process lock and signal shutdown | Locked dependencies; no display |
 | `make test-gui` | Actual desktop/combined Svelte rendering, shared browser state after hiding the native window, listener restart, explicit quit, and bind-error survival | Working graphical session |

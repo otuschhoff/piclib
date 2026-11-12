@@ -21,6 +21,7 @@ import (
 
 	"piclib"
 	"piclib/internal/bootstrap"
+	"piclib/internal/catalog"
 	"piclib/internal/imaging"
 	"piclib/internal/importers/apple"
 	"piclib/internal/metadata"
@@ -84,30 +85,30 @@ func run() (result error) {
 		}
 		options.Library = filepath.Join(configDir, "piclib", "library")
 	}
-	lock, err := runtimehost.LockLibrary(options.Library)
+	catalogStore, err := catalog.Open(ctx, options.Library)
 	if err != nil {
 		return err
 	}
 	assets, err := piclib.Frontend()
 	if err != nil {
-		return errors.Join(err, lock.Close())
+		return errors.Join(err, catalogStore.Close())
 	}
 	host := runtimehost.New(assets, options.Library, options.Listen, options.SmokeTest)
 	if options.Prototype != "" {
 		nativeDir, err := nativeDirectory(options.NativeDir)
 		if err != nil {
-			return errors.Join(err, lock.Close())
+			return errors.Join(err, catalogStore.Close())
 		}
 		tools, err := imaging.New(nativeDir)
 		if err != nil {
-			return errors.Join(err, lock.Close())
+			return errors.Join(err, catalogStore.Close())
 		}
 		library, err := prototype.Load(ctx, options.Prototype, options.PrototypeCount, func(ctx context.Context, path string) ([]byte, error) {
 			preview, err := tools.Render(ctx, path, 1024, true)
 			return preview.JPEG, err
 		})
 		if err != nil {
-			return errors.Join(err, lock.Close())
+			return errors.Join(err, catalogStore.Close())
 		}
 		library.Smoke = options.GridSmoke
 		host.SetPrototype(library)
@@ -115,7 +116,7 @@ func run() (result error) {
 	var once sync.Once
 	var cleanupErr error
 	cleanup := func() {
-		once.Do(func() { cleanupErr = errors.Join(host.Close(), lock.Close()) })
+		once.Do(func() { cleanupErr = errors.Join(host.Close(), catalogStore.Close()) })
 	}
 	defer func() {
 		cleanup()

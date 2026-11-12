@@ -36,6 +36,10 @@ are pinned in go.mod/go.sum. Metadata parsing uses an internal child mode of
 that same host executable. No ExifTool distribution or Perl is required.
 EXIF parsing is not equivalent to full IPTC/XMP or vendor MakerNote support.
 
+golang.org/x/text v0.44.0 is compiled into the host for explicit catalog
+Unicode NFC and full case-folding policies. Its BSD-3-Clause license is
+included as LICENSE.x-text; its version/checksums are pinned in go.mod/go.sum.
+
 Native test photographs are NOT shipped in application packages. The separate
 test fixture manifest records CC0-1.0 public-domain source entries and hashes.
 They are fetched only by the explicit fixture setup command.
