@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { APIError, Client, request, sessionFrom, stateFrom } from './api';
-  import type { Session, State } from './contracts';
+  import type { Session, State, Capabilities, LibraryInfo, PhotoPage } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
   import { prototypeInfo } from './grid';
   import type { PrototypeInfo } from './grid';
@@ -15,6 +15,17 @@
   let error = $state('');
   let connection = $state('Connecting');
   let code = $state('');
+  let loginMethod = $state('password');
+  let ownerPassword = $state('');
+  let currentPassword = $state('');
+  let capabilities = $state<Capabilities | null>(null);
+  let library = $state<LibraryInfo | null>(null);
+  let catalogPage = $state<PhotoPage | null>(null);
+  let timezone = $state('UTC');
+  let confirmRemote = $state(false);
+  let publicURL = $state('');
+  let tlsCert = $state('');
+  let tlsKey = $state('');
   let listen = $state('127.0.0.1:8080');
   let busy = $state(false);
   let signedOut = $state(false);
@@ -24,15 +35,17 @@
   let eventWork = Promise.resolve();
 
   async function command(path: string, body: object = {}): Promise<void> {
-    if (!client) throw new Error('Sign in required');
-    snapshot = await client.command(path, body);
+    const active = client;
+    if (!active) throw new Error('Sign in required');
+    const value = await active.command(path, body);
+    if (client === active) snapshot = value;
   }
 
   async function act(path: string, body: object = {}): Promise<void> {
     busy = true;
     error = '';
-    try { await command(path, body); }
-    catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
+    try { await command(path, body); if (client) capabilities = await client.library.capabilities(); }
+    catch (cause) { showFailure(cause); }
     finally { busy = false; }
   }
 
@@ -44,12 +57,17 @@
     await command('desktop/close');
   }
 
-  async function acceptState(value: unknown): Promise<void> {
-    if (!client) return;
+  async function acceptState(value: unknown, active: Client): Promise<void> {
+    if (client !== active) return;
     // Events are invalidations; always requery the authoritative snapshot.
     stateFrom(value);
-    snapshot = await client.state();
-    prototype = prototypeInfo(await request('prototype'));
+    const [state, caps, info] = await Promise.all([active.state(), active.library.capabilities(), request('prototype')]);
+    if (client !== active) return;
+    snapshot = state;
+    capabilities = caps;
+    if (capabilities.catalogAvailable) await refreshCatalog();
+    if (client !== active) return;
+    prototype = prototypeInfo(info);
     if (session?.role === 'desktop' && !readySent) {
       readySent = true;
       await command('desktop/ready');
@@ -68,29 +86,43 @@
   }
 
   async function connect(): Promise<void> {
+    events?.close();
     session = sessionFrom(await request('session'));
     client = new Client(session);
-    snapshot = await client.state();
+    const active = client;
+    const caps = await active.library.capabilities();
+    if (client !== active) return;
+    capabilities = caps;
+    if (capabilities.catalogAvailable) {
+      await refreshCatalog();
+      timezone = library?.timezone ?? 'UTC';
+    }
+    const state = await active.state();
+    if (client !== active) return;
+    snapshot = state;
     listen = snapshot.browser.listen;
     signedOut = false;
     events?.close();
-    events = new EventSource('/api/v1/events');
-    events.addEventListener('state', (event: MessageEvent<string>) => {
+    const source = new EventSource('/api/v1/events');
+    events = source;
+    source.addEventListener('state', (event: MessageEvent<string>) => {
+      if (events !== source || client !== active) return;
       connection = 'Connected';
-      eventWork = eventWork.then(() => acceptState(JSON.parse(event.data))).catch((cause: unknown) => {
-        error = cause instanceof Error ? cause.message : String(cause);
+      eventWork = eventWork.then(() => acceptState(JSON.parse(event.data), active)).catch((cause: unknown) => {
+        if (client === active) showFailure(cause);
       });
     });
-    events.onerror = () => {
+    source.onerror = () => {
+      if (events !== source || client !== active) return;
       connection = 'Disconnected; reconnecting';
       void request('session').catch((cause: unknown) => {
+        if (events !== source || client !== active) return;
         if (cause instanceof APIError && cause.status === 401) {
           events?.close();
           signedOut = cause.host === 'browser';
-          session = null;
-          client = null;
-          prototype = null;
-          connection = signedOut ? 'Session ended; pair again' : 'Desktop session ended';
+          endBrowserSession('');
+          signedOut = cause.host === 'browser';
+          connection = signedOut ? 'Session ended; sign in again' : 'Desktop session ended';
           error = signedOut ? '' : cause.message;
         } else {
           error = `Connection lost: ${String(cause)}`;
@@ -103,14 +135,93 @@
     busy = true;
     error = '';
     try {
-      await request('session/login', 'POST', { code });
+      await request('session/login', 'POST', loginMethod === 'password' ? { password: code } : { code });
       code = '';
       await connect();
-    } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
+    } catch (cause) { showFailure(cause); }
     finally { busy = false; }
   }
 
   function openDialog(node: HTMLDialogElement): void { node.showModal(); }
+
+  async function refreshCatalog(): Promise<void> {
+    const active = client;
+    if (!active) return;
+    const [info, page] = await Promise.all([active.library.info(), active.library.photos()]);
+    if (client === active) { library = info; catalogPage = page; }
+  }
+
+  function endBrowserSession(message: string): void {
+    events?.close();
+    events = null;
+    client = null; session = null; snapshot = null; prototype = null;
+    capabilities = null; library = null; catalogPage = null;
+    ownerPassword = ''; currentPassword = ''; code = '';
+    loginMethod = 'password';
+    signedOut = true; connection = message;
+  }
+
+  function showFailure(cause: unknown): void {
+    if (cause instanceof APIError && cause.status === 401 && cause.code === 'unauthenticated') {
+      endBrowserSession('Session ended; sign in again');
+      signedOut = cause.host === 'browser';
+    }
+    error = cause instanceof Error ? cause.message : String(cause);
+  }
+
+  async function ownerAction(setup: boolean): Promise<void> {
+    const active = client;
+    const role = session?.role;
+    if (!active) return;
+    busy = true; error = '';
+    try {
+      if (setup) await active.library.setupOwner({ password: ownerPassword });
+      else await active.library.changePassword({ currentPassword, newPassword: ownerPassword });
+      ownerPassword = ''; currentPassword = '';
+      if (role === 'browser') {
+        if (client === active || client === null) endBrowserSession('Password saved; sign in again');
+      } else if (client === active) {
+        const caps = await active.library.capabilities();
+        if (client === active) capabilities = caps;
+      }
+    } catch (cause) { showFailure(cause); }
+    finally { busy = false; }
+  }
+
+  async function logout(): Promise<void> {
+    if (!client) return;
+    busy = true; error = '';
+    try { await client.library.logout(); endBrowserSession('Signed out'); }
+    catch (cause) { showFailure(cause); }
+    finally { busy = false; }
+  }
+
+  async function catalogAction(next = false): Promise<void> {
+    const active = client;
+    if (!active) return;
+    busy = true; error = '';
+    try {
+      if (next) {
+        const page = await active.library.photos(60, catalogPage?.nextCursor ?? '');
+        if (client === active) catalogPage = page;
+      }
+      else { await refreshCatalog(); timezone = library?.timezone ?? 'UTC'; }
+    } catch (cause) { showFailure(cause); }
+    finally { busy = false; }
+  }
+
+  async function updateTimezone(): Promise<void> {
+    const active = client;
+    if (!active || !library) return;
+    busy = true; error = '';
+    try {
+      const info = await active.library.timezone({ expectedRevision: library.revision, zone: timezone });
+      if (client !== active) return;
+      library = info;
+      await refreshCatalog();
+    } catch (cause) { showFailure(cause); }
+    finally { busy = false; }
+  }
 
   onMount(() => {
     const fragment = new URLSearchParams(location.hash.slice(1));
@@ -158,30 +269,71 @@
   <section aria-labelledby="bootstrap-heading">
     <p class="eyebrow">Shared runtime</p>
     <h2 id="bootstrap-heading">A foundation for your photo library</h2>
-    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'No photos have been read or changed.'} Scanning, imports, and the photo catalog are not implemented yet.</p>
+    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'No photos have been read or changed.'} Scanning, imports, and production photo browsing are not implemented yet. The durable catalog and authenticated API are available.</p>
     <p role="status">{connection}{session ? ` · ${session.role} host` : ''}</p>
     {#if error}<p role="alert">{error}</p>{/if}
     {#if signedOut}
       <form onsubmit={(event) => { event.preventDefault(); void login(); }}>
-        <h3>Pair this browser</h3>
-        <p>Read the one-time code from the private browser-access.json file in the server's library state directory. Codes are never included in the URL or application log.</p>
-        <label>One-time access code<input type="password" bind:value={code} required autocomplete="off" /></label>
+        <h3>Sign in as the library owner</h3>
+        <p>Use your owner password. Initial setup or local pairing requires the private browser-access.json code on the server. Pairing is unavailable on remote HTTPS listeners. Credentials are never included in URLs or logs.</p>
+        <label>Authentication<select bind:value={loginMethod}><option value="password">Owner password</option><option value="pair">Private local pairing code</option></select></label>
+        <label>{loginMethod === 'password' ? 'Owner password' : 'One-time local access code'}<input type="password" bind:value={code} required autocomplete={loginMethod === 'password' ? 'current-password' : 'off'} /></label>
         <button type="submit" disabled={busy}>Sign in</button>
       </form>
     {/if}
     {#if session && snapshot}
+      {#if session.role === 'browser'}<button onclick={() => void logout()} disabled={busy}>Sign out this browser</button>{/if}
+      {#if capabilities?.canSetupOwner}
+        <form onsubmit={(event) => { event.preventDefault(); void ownerAction(true); }}>
+          <h3>Set up the single library owner</h3>
+          <p>Required before remote exposure. This password survives restart; sessions do not. Saving revokes browser sessions.</p>
+          <label>New owner password<input type="password" bind:value={ownerPassword} minlength="12" maxlength="1024" autocomplete="new-password" required /></label>
+          <button type="submit" disabled={busy}>Create owner password</button>
+        </form>
+      {:else if capabilities?.ownerConfigured}
+        <details><summary>Change owner password</summary>
+          <form onsubmit={(event) => { event.preventDefault(); void ownerAction(false); }}>
+            {#if session.role === 'browser'}
+              <label>Current password<input type="password" bind:value={currentPassword} autocomplete="current-password" required /></label>
+            {:else}<p>The trusted local desktop can reset the password. All browser sessions will be revoked.</p>{/if}
+            <label>New password<input type="password" bind:value={ownerPassword} minlength="12" maxlength="1024" autocomplete="new-password" required /></label>
+            <button type="submit" disabled={busy}>Save password and revoke browser sessions</button>
+          </form>
+        </details>
+      {/if}
+      {#if library && catalogPage}
+        <section aria-label="Production catalog transport">
+          <h3>Durable catalog</h3>
+          <p>Library <code>{library.id}</code> · schema {library.schemaVersion} · timezone {library.timezone}</p>
+          <label>Floating-date timezone<input bind:value={timezone} /></label>
+          <button onclick={() => void updateTimezone()} disabled={busy}>Save timezone policy</button>
+          <p>Catalog records only; image browsing arrives after scanning. This page contains {catalogPage.photos.length} records, not a total library count.</p>
+          <ul>{#each catalogPage.photos as photo (photo.id)}<li><code>{photo.id}</code> {photo.description || 'Untitled'} · revision {photo.revision}</li>{/each}</ul>
+          <button onclick={() => void catalogAction()} disabled={busy}>Refresh catalog page</button>
+          <button onclick={() => void catalogAction(true)} disabled={busy || !catalogPage.nextCursor}>Next catalog page</button>
+        </section>
+      {/if}
       <h3>Shared service check</h3>
       <p>Runtime-only checks: {snapshot.checks}. This in-memory counter proves that desktop and browser use one service; it is not photo data.</p>
       <button onclick={() => void act('probe')} disabled={busy}>Check shared service</button>
       {#if session.role === 'desktop'}
         <h3>Browser access / Server</h3>
-        <p>Loopback only · owner pairing required · HTTP (no TLS; remote access is disabled)</p>
+        <p>Owner authentication required · {capabilities?.tlsConfigured ? 'Direct TLS configured' : capabilities?.reverseProxy ? 'HTTPS via loopback reverse proxy' : 'Private loopback HTTP only'}</p>
+        <p>Remote exposure requires a configured owner, HTTPS deployment settings, and explicit confirmation. Configure HTTPS at startup or while browser access is stopped.</p>
         <p>{snapshot.browser.running ? 'Running' : 'Stopped'} · {snapshot.browser.connections} active event connections</p>
         {#if snapshot.browser.url}<p><a href={snapshot.browser.url} target="_blank" rel="noreferrer">{snapshot.browser.url}</a></p>{/if}
-        {#if snapshot.browser.accessFile}<p>One-time code file: <code>{snapshot.browser.accessFile}</code></p>{/if}
+        {#if snapshot.browser.accessFile}<p>Private connection information: <code>{snapshot.browser.accessFile}</code></p>{/if}
         {#if snapshot.browser.error}<p role="alert">{snapshot.browser.error}</p>{/if}
         <label>Listen address<input bind:value={listen} disabled={snapshot.browser.running || busy} /></label>
-        <button onclick={() => void act('desktop/browser/start', { listen })} disabled={snapshot.browser.running || busy}>Start browser access</button>
+        <label><input type="checkbox" bind:checked={confirmRemote} disabled={snapshot.browser.running || busy} />Confirm configured remote HTTPS exposure</label>
+        <details><summary>HTTPS settings for this process (desktop only)</summary>
+          <p>These fields replace all HTTPS settings; empty fields clear them. Private key/certificate paths stay on this Mac; key bytes are never uploaded. Persist settings in an explicit startup config for restart.</p>
+          <label>Public HTTPS origin<input bind:value={publicURL} placeholder="https://photos.example.test" disabled={snapshot.browser.running || busy} /></label>
+          <label>Certificate chain path (empty for loopback reverse proxy)<input bind:value={tlsCert} disabled={snapshot.browser.running || busy} /></label>
+          <label>Private key path<input bind:value={tlsKey} disabled={snapshot.browser.running || busy} /></label>
+          <button onclick={() => void act('desktop/browser/configure', { listen, publicURL, tlsCert, tlsKey, confirmRemote })} disabled={snapshot.browser.running || busy}>Apply stopped-listener settings</button>
+        </details>
+        <button onclick={() => void act('desktop/browser/start', { listen, confirmRemote })} disabled={snapshot.browser.running || busy}>Start browser access</button>
         <button onclick={() => void act('desktop/browser/stop')} disabled={!snapshot.browser.running || busy}>Stop browser access</button>
         <button onclick={() => void act('desktop/close')} disabled={busy}>Close desktop window</button>
         <button onclick={() => void act('desktop/quit')} disabled={busy}>Quit everything</button>

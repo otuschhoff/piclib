@@ -29,7 +29,7 @@ func TestBundleContents(t *testing.T) {
 	for _, file := range []string{
 		"piclib-raw-worker", "raw_worker.cpp", "raw_worker.o", "libraw_r.a", "LibRaw-source.tar.gz",
 		"LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL", "COPYRIGHT.LibRaw", "NOTICE.txt",
-		"components.json", "LICENSE.go-exif", "LICENSE.x-text",
+		"components.json", "LICENSE.go-exif", "LICENSE.x-text", "LICENSE.auth",
 	} {
 		info, err := os.Stat(filepath.Join(root, file))
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {

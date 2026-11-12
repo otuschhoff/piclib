@@ -94,6 +94,8 @@ func run() (result error) {
 		return errors.Join(err, catalogStore.Close())
 	}
 	host := runtimehost.New(assets, options.Library, options.Listen, options.SmokeTest)
+	host.SetCatalog(catalogStore)
+	host.SetServerConfig(options.Server)
 	if options.Prototype != "" {
 		nativeDir, err := nativeDirectory(options.NativeDir)
 		if err != nil {

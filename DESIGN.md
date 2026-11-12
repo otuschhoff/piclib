@@ -2194,6 +2194,55 @@ Exit: automated route-coverage tests reject unauthenticated/expired access,
 including active event connections. Wrong Host/Origin and direct unprotected
 listener access fail. Non-loopback use remains blocked until this passes.
 
+**Phase 06 implementation handoff:** schema migration 003 adds a revisioned
+owner credential and a catalog change clock with checksummed SQL triggers.
+`internal/runtimehost` now serves real library/photo-summary queries and a CAS
+timezone command with string revisions, HMAC-signed ten-minute seek cursors,
+structured errors/request IDs, and generated TypeScript validators/client.
+Photo creation, scanning, import, and media content remain later-phase work;
+capabilities explicitly report them unavailable and the grid stays a separate
+memory-only feasibility prototype.
+
+Owner hashes use alexedwards/argon2id (64 MiB, three iterations, two lanes).
+Gorilla signed/encrypted cookies carry only opaque identifiers into independent
+bounded desktop/browser registries. Sessions have eight-hour absolute expiry;
+logout, password replacement, and listener stop revoke active event streams.
+First setup requires private local pairing or the trusted native desktop;
+browsers must provide the old password for changes, whereas the OS-authenticated
+desktop can recover/reset it. Password replacement revokes all browser sessions.
+Credentials persist in private SQLite; cookie/cursor keys do not survive restart.
+Authentication work/session/event counts and request bodies are bounded.
+
+The user selected both direct TLS and loopback-only reverse-proxy deployments.
+Direct non-loopback exposure requires a configured owner, an exact canonical
+public HTTPS origin, a valid matching certificate/key, TLS 1.3, and fresh CLI
+or native confirmation. Reverse-proxy backends must bind literal loopback,
+preserve the public Host/Origin, and still enforce application authentication;
+forwarded headers never authorize requests. Pairing is disabled for either
+public-origin profile. HTTPS settings can change only with the browser listener
+stopped, without reopening the catalog or native host. Settings changes are
+process-local unless explicitly supplied in a startup config. README documents
+first-owner setup, recovery, TLS files/certificate reload, Caddy proxy deployment,
+and precise API/error/pagination behavior.
+
+Verification includes the v2-to-v3 migration, credential persistence through
+actual executable restart, all-method anonymous/expired route coverage,
+native-cookie transplantation rejection, signed/stale/expired/cross-library
+cursor checks, exact active-event expiry/revocation, and real loopback TLS and
+HTTPS reverse-proxy authentication. Native shutdown releases the command lock
+before waiting for native HTTP handlers; repeated and race-instrumented tests
+exercise a configuration request completing during Quit. Event termination
+refreshes the bounded final-write deadline even after an idle period, avoiding
+truncated chunked responses. Cancellation remains an explicit non-success,
+not an internal-error log during expected shutdown.
+
+The ARM64 release gates include frontend diagnostics/tests, Go tests/vet/races,
+CGO-free packaged binary/native imaging/Apple inspection regressions, rendered
+native desktop/combined lifecycle, and visible 20k/100k WebKit grid checks.
+Certificate trust and proxy authentication were verified locally with disposable
+test certificates; public DNS/ACME, Linux/Intel builds, multi-user access, and
+the unverified real Apple catalog adapter are not certified by these gates.
+
 #### Phase 07: Persistent jobs and safe filesystem primitives
 
 Prerequisites: phases 05 and 06.

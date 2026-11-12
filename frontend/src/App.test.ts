@@ -7,7 +7,8 @@ describe('bootstrap interface', () => {
     const { body } = render(App);
     expect(body).toContain('<h1>Piclib</h1>');
     expect(body).toContain('No photos have been read or changed.');
-    expect(body).toContain('the photo catalog are not implemented yet.');
+    expect(body).toContain('production photo browsing are not implemented yet.');
+    expect(body).toContain('durable catalog and authenticated API are available');
   });
 
   it('exposes top search and view navigation without fake working controls', () => {

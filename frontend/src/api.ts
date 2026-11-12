@@ -1,12 +1,17 @@
 import type { Session, State } from './contracts';
+import { LibraryClient } from './contracts';
 
 export class APIError extends Error {
   readonly status: number;
   readonly host: string;
-  constructor(message: string, status: number, host: string) {
+  readonly code: string;
+  readonly requestID: string;
+  constructor(message: string, status: number, host: string, code = '', requestID = '') {
     super(message);
     this.status = status;
     this.host = host;
+    this.code = code;
+    this.requestID = requestID;
   }
 }
 
@@ -62,14 +67,18 @@ export async function request(path: string, method = 'GET', body?: object, csrf?
   const value: unknown = await response.json();
   if (!response.ok) {
     const data = record(value);
-    throw new APIError(typeof data.error === 'string' ? data.error : `HTTP ${response.status}`, response.status, response.headers.get('X-Piclib-Host') ?? '');
+    throw new APIError(typeof data.error === 'string' ? data.error : `HTTP ${response.status}`, response.status, response.headers.get('X-Piclib-Host') ?? '', typeof data.code === 'string' ? data.code : '', typeof data.requestId === 'string' ? data.requestId : '');
   }
   return value;
 }
 
 export class Client {
   readonly session: Session;
-  constructor(session: Session) { this.session = session; }
+  readonly library: LibraryClient;
+  constructor(session: Session) {
+    this.session = session;
+    this.library = new LibraryClient((path, method, body) => request(path, method, body, this.session.csrf));
+  }
   async state(): Promise<State> { return stateFrom(await request('state')); }
   async command(path: string, body: object = {}): Promise<State> {
     return stateFrom(await request(path, 'POST', body, this.session.csrf));

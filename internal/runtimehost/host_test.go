@@ -85,6 +85,9 @@ func (c *testClient) login(code string, desktop bool) {
 	if len(cookie) != 1 || !cookie[0].HttpOnly || cookie[0].SameSite != http.SameSiteStrictMode {
 		c.t.Fatal("session cookie is not protected")
 	}
+	if cookie[0].Secure != strings.HasPrefix(c.base, "https://") || cookie[0].Path != "/" || cookie[0].Domain != "" {
+		c.t.Fatal("session cookie transport/scope is incorrect")
+	}
 	res.Body.Close()
 	res = c.call("GET", "/api/v1/session", "", 200)
 	defer res.Body.Close()

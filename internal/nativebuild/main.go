@@ -49,7 +49,7 @@ func run() error {
 		return err
 	}
 	keyInput := append(data, source...)
-	for _, path := range []string{"internal/nativebuild/main.go", "internal/nativebuild/download.go", "native/NOTICE.txt", "native/LICENSE.go-exif", "native/LICENSE.x-text"} {
+	for _, path := range []string{"internal/nativebuild/main.go", "internal/nativebuild/download.go", "native/NOTICE.txt", "native/LICENSE.go-exif", "native/LICENSE.x-text", "native/LICENSE.auth"} {
 		content, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -63,7 +63,7 @@ func run() error {
 	}
 	if stamp, err := os.ReadFile(filepath.Join(bundle, "build-stamp")); err == nil && string(stamp) == key {
 		complete := true
-		for _, path := range []string{"piclib-raw-worker", "LICENSE.go-exif", "LICENSE.x-text", "raw_worker.cpp", "raw_worker.o", "libraw_r.a",
+		for _, path := range []string{"piclib-raw-worker", "LICENSE.go-exif", "LICENSE.x-text", "LICENSE.auth", "raw_worker.cpp", "raw_worker.o", "libraw_r.a",
 			"LibRaw-source.tar.gz", "LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL",
 			"COPYRIGHT.LibRaw", "NOTICE.txt", "components.json"} {
 			if info, err := os.Stat(filepath.Join(bundle, path)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
@@ -110,6 +110,7 @@ func run() error {
 		"native/raw_worker.cpp": "raw_worker.cpp", "native/NOTICE.txt": "NOTICE.txt",
 		"native/LICENSE.go-exif":              "LICENSE.go-exif",
 		"native/LICENSE.x-text":               "LICENSE.x-text",
+		"native/LICENSE.auth":                 "LICENSE.auth",
 		"native/dependencies.json":            "components.json",
 		filepath.Join(libraw, "LICENSE.LGPL"): "LICENSE.LibRaw.LGPL",
 		filepath.Join(libraw, "LICENSE.CDDL"): "LICENSE.LibRaw.CDDL",

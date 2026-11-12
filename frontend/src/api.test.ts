@@ -1,9 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { request, sessionFrom, stateFrom } from './api';
+import { Client, request, sessionFrom, stateFrom } from './api';
+import { parseLibraryInfo, parsePhotoPage } from './contracts';
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('typed API contract validation', () => {
+  it('keeps canonical catalog counters as strings, including beyond JavaScript precision', () => {
+    const revision = '9223372036854775807';
+    expect(parseLibraryInfo({ id: 'library', schemaVersion: 3, timezone: 'UTC', revision }).revision).toBe(revision);
+    expect(() => parseLibraryInfo({ id: 'library', schemaVersion: 3, timezone: 'UTC', revision: 1 })).toThrow();
+    expect(parsePhotoPage({ photos: [{ id: '7zzzzzzzzzzzz', description: '', preferredVersion: null, revision }], revision, nextCursor: '' }).photos[0]?.id).toBe('7zzzzzzzzzzzz');
+    expect(() => parsePhotoPage({ photos: [{ id: 1 }], revision, nextCursor: '' })).toThrow();
+  });
+  it('uses the generated command transport with CSRF and structured conflict errors', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ error: 'Refresh before retrying', code: 'revision_conflict', requestId: 'request' }),
+      { status: 409, headers: { 'X-Piclib-Host': 'browser', 'Content-Type': 'application/json' } },
+    ));
+    vi.stubGlobal('fetch', fetch);
+    const client = new Client({ role: 'browser', csrf: 'csrf-fixture', smoke: false });
+    await expect(client.library.timezone({ expectedRevision: '1', zone: 'UTC' })).rejects.toMatchObject({ status: 409, code: 'revision_conflict', requestID: 'request' });
+    expect(fetch).toHaveBeenCalledWith('/api/v1/library/timezone', expect.objectContaining({ method: 'POST', credentials: 'same-origin', headers: expect.objectContaining({ 'X-Piclib-CSRF': 'csrf-fixture' }) }));
+  });
   it('rejects invalid roles, malformed state, and imprecise counters', () => {
     expect(() => sessionFrom(null)).toThrow();
     expect(() => sessionFrom({ role: 'admin', csrf: 'x', smoke: false })).toThrow();

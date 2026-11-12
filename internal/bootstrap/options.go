@@ -11,25 +11,26 @@ import (
 	"strconv"
 )
 
-const Version = "0.0.0-phase05"
+const Version = "0.0.0-phase06"
 
 type Options struct {
-	InspectApple    string `json:"-"`
-	AppleClosedCopy bool   `json:"-"`
-	Prototype       string `json:"-"`
-	PrototypeCount  int    `json:"-"`
-	GridSmoke       bool   `json:"-"`
-	Version         bool   `json:"-"`
-	SmokeTest       bool   `json:"-"`
-	Mode            string `json:"mode"`
-	Serve           bool   `json:"serve"`
-	Listen          string `json:"listen"`
-	Library         string `json:"library"`
-	Config          string `json:"-"`
-	Inspect         string `json:"-"`
-	Preview         string `json:"-"`
-	NativeDir       string `json:"-"`
-	RawDecode       bool   `json:"-"`
+	Server          ServerConfig `json:"server"`
+	InspectApple    string       `json:"-"`
+	AppleClosedCopy bool         `json:"-"`
+	Prototype       string       `json:"-"`
+	PrototypeCount  int          `json:"-"`
+	GridSmoke       bool         `json:"-"`
+	Version         bool         `json:"-"`
+	SmokeTest       bool         `json:"-"`
+	Mode            string       `json:"mode"`
+	Serve           bool         `json:"serve"`
+	Listen          string       `json:"listen"`
+	Library         string       `json:"library"`
+	Config          string       `json:"-"`
+	Inspect         string       `json:"-"`
+	Preview         string       `json:"-"`
+	NativeDir       string       `json:"-"`
+	RawDecode       bool         `json:"-"`
 }
 
 func Parse(args []string, output io.Writer) (Options, error) {
@@ -44,6 +45,10 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	flags.BoolVar(&server, "server", false, "alias for --mode=server")
 	flags.BoolVar(&cli.Serve, "serve", false, "start browser access alongside desktop")
 	flags.StringVar(&cli.Listen, "listen", options.Listen, "loopback IP:port for browser access; port 0 explicitly requests an available port")
+	flags.StringVar(&cli.Server.PublicURL, "public-url", "", "canonical HTTPS origin for direct TLS or a strictly loopback reverse proxy")
+	flags.StringVar(&cli.Server.TLSCert, "tls-cert", "", "PEM certificate chain for direct browser HTTPS")
+	flags.StringVar(&cli.Server.TLSKey, "tls-key", "", "PEM private key for direct browser HTTPS (never exposed in API)")
+	flags.BoolVar(&cli.Server.AllowRemote, "allow-remote", false, "explicitly confirm a configured non-loopback HTTPS listener for this startup")
 	flags.StringVar(&cli.Library, "library", "", "library state directory (not a photo source)")
 	flags.StringVar(&cli.Config, "config", "", "read saved settings from a JSON file")
 	flags.StringVar(&cli.Inspect, "inspect", "", "read-only native imaging/metadata inspection of one explicit local file")
@@ -100,11 +105,18 @@ func Parse(args []string, output io.Writer) (Options, error) {
 			options.Listen = cli.Listen
 		case "library":
 			options.Library = cli.Library
+		case "public-url":
+			options.Server.PublicURL = cli.Server.PublicURL
+		case "tls-cert":
+			options.Server.TLSCert = cli.Server.TLSCert
+		case "tls-key":
+			options.Server.TLSKey = cli.Server.TLSKey
 		case "prototype-count":
 			explicitCount = true
 		}
 	})
 	options.Config, options.Version, options.SmokeTest = cli.Config, cli.Version, cli.SmokeTest
+	options.Server.AllowRemote = cli.Server.AllowRemote
 	options.Inspect, options.Preview, options.NativeDir, options.RawDecode = cli.Inspect, cli.Preview, cli.NativeDir, cli.RawDecode
 	options.Prototype, options.PrototypeCount, options.GridSmoke = cli.Prototype, cli.PrototypeCount, cli.GridSmoke
 	options.InspectApple, options.AppleClosedCopy = cli.InspectApple, cli.AppleClosedCopy
@@ -150,7 +162,10 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	if options.Inspect == "" && (options.Preview != "" || (options.NativeDir != "" && options.Prototype == "") || options.RawDecode) {
 		return Options{}, fmt.Errorf("--preview-out, --native-dir and --raw-decode require --inspect")
 	}
-	if err := ValidateListen(options.Listen); err != nil {
+	if (options.Inspect != "" || options.InspectApple != "" || options.Version) && (options.Server.PublicURL != "" || options.Server.TLSCert != "" || options.Server.TLSKey != "" || options.Server.AllowRemote) {
+		return Options{}, fmt.Errorf("server exposure settings cannot be combined with standalone informational/inspection modes")
+	}
+	if err := options.Server.Validate(options.Listen, options.Server.AllowRemote); err != nil {
 		return Options{}, err
 	}
 	if options.SmokeTest && (options.Library == "" || options.Mode == "server") {
@@ -185,7 +200,7 @@ func ValidateListen(address string) error {
 	ip := net.ParseIP(host)
 	n, err := strconv.Atoi(port)
 	if ip == nil || !ip.IsLoopback() || err != nil || n < 0 || n > 65535 {
-		return fmt.Errorf("invalid listen address %q: only literal loopback IPs and ports 0-65535 are allowed until phase 06", address)
+		return fmt.Errorf("invalid listen address %q: private listeners require literal loopback IPs and ports 0-65535", address)
 	}
 	return nil
 }

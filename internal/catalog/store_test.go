@@ -61,7 +61,7 @@ func TestCatalogMigrationsRestartAndBackup(t *testing.T) {
 	ctx := context.Background()
 	store, root := testStore(t)
 	info, err := store.Info(ctx)
-	if err != nil || info.SchemaVersion != 2 || len(info.UUID) != 36 || info.UUID[14] != '4' || info.Timezone != "UTC" {
+	if err != nil || info.SchemaVersion != len(migrationNames) || len(info.UUID) != 36 || info.UUID[14] != '4' || info.Timezone != "UTC" {
 		t.Fatalf("initial identity: %+v %v", info, err)
 	}
 	photo, version, representation, source, file := testGraph(t, store)
@@ -183,7 +183,7 @@ func TestMigrationUpgradeFailureAndUnknownIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := store.Info(ctx)
-	if err != nil || info.SchemaVersion != 2 || info.UUID != uuid {
+	if err != nil || info.SchemaVersion != len(migrationNames) || info.UUID != uuid {
 		t.Fatalf("upgrade lost identity: %+v %v", info, err)
 	}
 	photo, err := store.Photo(ctx, "100")

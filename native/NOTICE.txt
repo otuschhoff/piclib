@@ -43,3 +43,10 @@ included as LICENSE.x-text; its version/checksums are pinned in go.mod/go.sum.
 Native test photographs are NOT shipped in application packages. The separate
 test fixture manifest records CC0-1.0 public-domain source entries and hashes.
 They are fetched only by the explicit fixture setup command.
+
+Owner authentication compiles github.com/alexedwards/argon2id v1.0.0 (MIT),
+github.com/gorilla/sessions v1.4.0 and gorilla/securecookie v1.1.2 (BSD-3-Clause),
+and golang.org/x/crypto v0.57.0 (BSD-3-Clause) into the CGO-free host.
+Canonical origin validation also uses golang.org/x/net v0.60.0 (BSD-3-Clause).
+Their complete license texts are included in LICENSE.auth; exact versions and
+module checksums are pinned in go.mod/go.sum.

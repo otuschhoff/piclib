@@ -3,6 +3,7 @@ package runtimehost
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,11 +14,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/gorilla/sessions"
+
 	"piclib/internal/bootstrap"
+	"piclib/internal/catalog"
 	"piclib/internal/prototype"
 )
 
@@ -36,31 +41,41 @@ type ListenerError struct {
 }
 
 type Host struct {
-	prototype   *prototype.Library
-	opMu        sync.Mutex
-	mu          sync.Mutex
-	assets      fs.FS
-	root        string
-	listen      string
-	smoke       bool
-	closed      bool
-	desktop     *listener
-	browser     *listener
-	browserErr  string
-	revision    int64
-	checks      int64
-	closeAsked  bool
-	actions     Actions
-	subscribers map[chan struct{}]struct{}
-	Errors      chan ListenerError
+	store        *catalog.Store
+	serverConfig bootstrap.ServerConfig
+	cursorKey    []byte
+	authMu       sync.Mutex
+	authWork     chan struct{}
+	prototype    *prototype.Library
+	opMu         sync.Mutex
+	closeMu      sync.Mutex
+	mu           sync.Mutex
+	assets       fs.FS
+	root         string
+	listen       string
+	smoke        bool
+	closed       bool
+	desktop      *listener
+	browser      *listener
+	browserErr   string
+	revision     int64
+	checks       int64
+	closeAsked   bool
+	actions      Actions
+	subscribers  map[chan struct{}]struct{}
+	Errors       chan ListenerError
 }
 
 type ownerSession struct {
 	csrf    string
 	expires time.Time
+	revoked chan struct{}
+	token   string
 }
 
 type listener struct {
+	cookies     *sessions.CookieStore
+	remote      bool
 	host        *Host
 	desktop     bool
 	url         string
@@ -79,7 +94,10 @@ type listener struct {
 }
 
 func New(assets fs.FS, root, listen string, smoke bool) *Host {
+	key := make([]byte, 32)
+	rand.Read(key)
 	return &Host{
+		cursorKey: key, authWork: make(chan struct{}, 2),
 		assets: assets, root: root, listen: listen, smoke: smoke,
 		subscribers: make(map[chan struct{}]struct{}), Errors: make(chan ListenerError, 2),
 	}
@@ -106,7 +124,7 @@ func (h *Host) StartDesktop() (string, error) {
 	if h.closed || h.desktop != nil {
 		return "", fmt.Errorf("desktop transport is already started or closed")
 	}
-	l, err := h.start("127.0.0.1:0", true)
+	l, err := h.start("127.0.0.1:0", true, bootstrap.ServerConfig{})
 	if err != nil {
 		return "", err
 	}
@@ -115,9 +133,20 @@ func (h *Host) StartDesktop() (string, error) {
 }
 
 func (h *Host) StartBrowser(address string) error {
+	return h.StartBrowserConfirmed(address, h.ServerConfig().AllowRemote)
+}
+
+func (h *Host) SetServerConfig(config bootstrap.ServerConfig) {
+	h.mu.Lock()
+	h.serverConfig = config
+	h.mu.Unlock()
+}
+
+func (h *Host) StartBrowserConfirmed(address string, confirmed bool) error {
 	h.opMu.Lock()
 	defer h.opMu.Unlock()
-	if err := bootstrap.ValidateListen(address); err != nil {
+	config := h.ServerConfig()
+	if err := config.Validate(address, confirmed); err != nil {
 		return h.browserFailure(err)
 	}
 	h.mu.Lock()
@@ -126,7 +155,20 @@ func (h *Host) StartBrowser(address string) error {
 		return fmt.Errorf("browser access is already running or host is closed")
 	}
 	h.mu.Unlock()
-	l, err := h.start(address, false)
+	remote, _ := bootstrap.ListenRemote(address)
+	if remote || config.PublicURL != "" {
+		if h.store == nil {
+			return h.browserFailure(fmt.Errorf("owner setup is required before remote exposure"))
+		}
+		owner, err := h.store.Owner(context.Background())
+		if err != nil {
+			return h.browserFailure(err)
+		}
+		if owner.Hash == "" {
+			return h.browserFailure(fmt.Errorf("set up the owner through private local access before remote exposure"))
+		}
+	}
+	l, err := h.start(address, false, config)
 	if err != nil {
 		return h.browserFailure(fmt.Errorf("start browser access at %s: %w", address, err))
 	}
@@ -179,17 +221,20 @@ func (h *Host) stopBrowser() error {
 }
 
 func (h *Host) Close() error {
+	h.closeMu.Lock()
+	defer h.closeMu.Unlock()
 	h.opMu.Lock()
-	defer h.opMu.Unlock()
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
+		h.opMu.Unlock()
 		return nil
 	}
 	h.closed = true
 	desktop := h.desktop
 	h.mu.Unlock()
 	err := h.stopBrowser()
+	h.opMu.Unlock()
 	if desktop != nil {
 		err = errors.Join(err, desktop.stop())
 	}
@@ -231,17 +276,38 @@ func (h *Host) changedLocked() {
 	}
 }
 
-func (h *Host) start(address string, desktop bool) (*listener, error) {
+func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig) (*listener, error) {
+	tlsConfig, err := validateTLS(config, address)
+	if err != nil {
+		return nil, err
+	}
 	socket, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &listener{
-		host: h, desktop: desktop, url: "http://" + socket.Addr().String(),
+		cookies: cookieStore(),
+		host:    h, desktop: desktop, url: "http://" + socket.Addr().String(),
 		cookie: "piclib_" + secret(), ctx: ctx, cancel: cancel, socket: socket,
 		code: secret(), codeExpires: time.Now().Add(time.Minute),
 		sessions: make(map[string]ownerSession),
+	}
+	if tlsConfig != nil {
+		socket = tls.NewListener(socket, tlsConfig)
+		l.socket = socket
+		l.url = "https://" + socket.Addr().String()
+	}
+	if config.PublicURL != "" {
+		l.url = config.PublicURL
+	}
+	remote, _ := bootstrap.ListenRemote(address)
+	l.remote = !desktop && (remote || config.PublicURL != "")
+	if l.remote {
+		l.code = ""
+	}
+	if strings.HasPrefix(l.url, "https://") {
+		l.cookie = "__Host-" + l.cookie
 	}
 	l.server = &http.Server{
 		Handler: l, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second,
@@ -272,7 +338,9 @@ func (h *Host) start(address string, desktop bool) (*listener, error) {
 func (l *listener) stop() error {
 	l.cancel()
 	l.mu.Lock()
-	clear(l.sessions)
+	for token := range l.sessions {
+		l.revokeLocked(token)
+	}
 	l.code = ""
 	l.mu.Unlock()
 	l.server.SetKeepAlivesEnabled(false)

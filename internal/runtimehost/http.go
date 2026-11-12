@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"piclib/internal/bootstrap"
 )
 
 func reply(w http.ResponseWriter, status int, value any) {
@@ -22,9 +25,16 @@ func reply(w http.ResponseWriter, status int, value any) {
 }
 
 func problem(w http.ResponseWriter, status int, message string) {
-	reply(w, status, struct {
-		Error string `json:"error"`
-	}{message})
+	codes := map[int]string{400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found", 405: "method_not_allowed", 409: "conflict", 415: "unsupported_media_type", 429: "rate_limited", 500: "internal_error", 503: "unavailable"}
+	code, ok := codes[status]
+	if !ok {
+		code = "request_failed"
+	}
+	problemCode(w, status, code, message)
+}
+
+func problemCode(w http.ResponseWriter, status int, code, message string) {
+	reply(w, status, APIProblem{message, code, w.Header().Get("X-Piclib-Request-ID")})
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
@@ -33,12 +43,20 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 		problem(w, http.StatusUnsupportedMediaType, "application/json required")
 		return false
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
-	if err != nil || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '{' {
-		problem(w, http.StatusBadRequest, "request must be a JSON object of at most 4096 bytes")
+	limit := int64(4096)
+	if r.URL.Path == "/api/v1/account/password" {
+		limit = 8192
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil || !utf8.Valid(data) || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '{' {
+		problem(w, http.StatusBadRequest, fmt.Sprintf("request must be a JSON object of at most %d bytes", limit))
 		return false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
+	if err := uniqueKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
+		problem(w, 400, "Duplicate or invalid JSON members")
+		return false
+	}
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		problem(w, http.StatusBadRequest, "invalid JSON request")
@@ -57,12 +75,17 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		role = "desktop"
 	}
 	w.Header().Set("X-Piclib-Host", role)
+	w.Header().Set("X-Piclib-Request-ID", secret())
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-	if r.Host != strings.TrimPrefix(l.url, "http://") {
+	authority := strings.TrimPrefix(strings.TrimPrefix(l.url, "http://"), "https://")
+	if strings.HasPrefix(l.url, "https://") {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
+	if r.Host != authority {
 		problem(w, http.StatusForbidden, "invalid Host")
 		return
 	}
@@ -75,7 +98,11 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "listener stopped")
 		return
 	}
-	if !strings.HasPrefix(r.URL.Path, "/api/") {
+	protected := strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api"
+	for _, prefix := range []string{"/media", "/downloads", "/uploads"} {
+		protected = protected || r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/")
+	}
+	if !protected {
 		if strings.HasPrefix(r.URL.Path, "/wails") {
 			http.NotFound(w, r)
 			return
@@ -103,6 +130,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		problem(w, 404, "Resource route is unavailable")
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/capabilities" {
+		l.capabilities(w, r)
+		return
+	}
 	if (r.URL.Path == "/api/v1/prototype" || strings.HasPrefix(r.URL.Path, "/api/v1/prototype/")) && r.Method == http.MethodGet {
 		l.prototypeRequest(w, r, session)
 		return
@@ -120,7 +155,11 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/api/v1/events":
 			l.events(w, r, session)
 		default:
-			http.NotFound(w, r)
+			if r.URL.Path == "/api/v1/library" || strings.HasPrefix(r.URL.Path, "/api/v1/library/") {
+				l.catalogRequest(w, r)
+				return
+			}
+			problem(w, 404, "API route not found")
 		}
 		return
 	}
@@ -132,18 +171,52 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/account/") {
+		l.accountRequest(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/session/logout" {
+		if !decode(w, r, &struct{}{}) {
+			return
+		}
+		l.logout(w, r, session)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/library/") {
+		l.catalogRequest(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/prototype/") {
 		l.prototypeRequest(w, r, session)
 		return
 	}
-	if r.URL.Path == "/api/v1/desktop/browser/start" {
+	if r.URL.Path == "/api/v1/desktop/browser/configure" {
 		var input struct {
-			Listen string `json:"listen"`
+			Listen        string `json:"listen"`
+			PublicURL     string `json:"publicURL"`
+			TLSCert       string `json:"tlsCert"`
+			TLSKey        string `json:"tlsKey"`
+			ConfirmRemote bool   `json:"confirmRemote"`
 		}
 		if !decode(w, r, &input) {
 			return
 		}
-		if err := l.host.StartBrowser(input.Listen); err != nil {
+		if err := l.host.ConfigureServer(input.Listen, bootstrap.ServerConfig{PublicURL: input.PublicURL, TLSCert: input.TLSCert, TLSKey: input.TLSKey}, input.ConfirmRemote); err != nil {
+			problem(w, 409, err.Error())
+			return
+		}
+		reply(w, 200, l.host.State(true))
+		return
+	}
+	if r.URL.Path == "/api/v1/desktop/browser/start" {
+		var input struct {
+			Listen        string `json:"listen"`
+			ConfirmRemote bool   `json:"confirmRemote"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if err := l.host.StartBrowserConfirmed(input.Listen, input.ConfirmRemote); err != nil {
 			problem(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -205,15 +278,16 @@ func (l *listener) authenticate(w http.ResponseWriter, r *http.Request) (ownerSe
 	if l.desktop {
 		message = "desktop session unavailable or expired; quit and reopen Piclib"
 	}
-	cookie, err := r.Cookie(l.cookie)
+	cookie, err := l.cookies.Get(r, l.cookie)
 	if err != nil {
 		problem(w, http.StatusUnauthorized, message)
 		return ownerSession{}, false
 	}
+	token, _ := cookie.Values["id"].(string)
 	l.mu.Lock()
-	session, ok := l.sessions[cookie.Value]
-	if ok && time.Now().After(session.expires) {
-		delete(l.sessions, cookie.Value)
+	session, ok := l.sessions[token]
+	if ok && !time.Now().Before(session.expires) {
+		l.revokeLocked(token)
 		ok = false
 	}
 	l.mu.Unlock()
@@ -229,30 +303,69 @@ func (l *listener) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Code string `json:"code"`
+		Code     string `json:"code"`
+		Password string `json:"password"`
 	}
 	if !decode(w, r, &input) {
 		return
 	}
+	if input.Code != "" && input.Password != "" {
+		problem(w, 400, "Choose pairing or password, not both")
+		return
+	}
+	select {
+	case l.host.authWork <- struct{}{}:
+		defer func() { <-l.host.authWork }()
+	default:
+		problem(w, 429, "Authentication busy; retry later")
+		return
+	}
+	l.host.authMu.Lock()
+	defer l.host.authMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if now.Sub(l.failSince) >= time.Minute {
-		l.failSince, l.failures = now, 0
-	}
-	if l.failures >= 10 {
-		w.Header().Set("Retry-After", "60")
-		problem(w, http.StatusTooManyRequests, "too many pairing attempts; retry in one minute")
+	if !l.allowAttempt(w) {
 		return
 	}
-	l.failures++
+	if !l.desktop && input.Password != "" {
+		if len(input.Password) > 1024 || l.host.store == nil {
+			problem(w, 401, "Invalid credentials")
+			return
+		}
+		owner, err := l.host.store.Owner(r.Context())
+		if err != nil {
+			l.catalogProblem(w, err)
+			return
+		}
+		if owner.Hash == "" {
+			problem(w, 401, "Invalid credentials")
+			return
+		}
+		match, err := checkPassword(input.Password, owner.Hash)
+		if err != nil {
+			slog.Error("verify owner hash", "error", err)
+			problem(w, 500, "Stored credential is invalid")
+			return
+		}
+		if !match {
+			problem(w, 401, "Invalid credentials")
+			return
+		}
+		l.issue(w, r)
+		return
+	}
+	if l.remote {
+		problem(w, 401, "Password authentication required")
+		return
+	}
 	if l.code == "" || (l.desktop && now.After(l.codeExpires)) || subtle.ConstantTimeCompare([]byte(input.Code), []byte(l.code)) != 1 || l.ctx.Err() != nil {
 		problem(w, http.StatusUnauthorized, "invalid or expired one-time access code")
 		return
 	}
 	for token, session := range l.sessions {
 		if now.After(session.expires) {
-			delete(l.sessions, token)
+			l.revokeLocked(token)
 		}
 	}
 	if len(l.sessions) >= 32 {
@@ -270,15 +383,7 @@ func (l *listener) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	token := secret()
-	l.sessions[token] = ownerSession{csrf: secret(), expires: now.Add(8 * time.Hour)}
-	http.SetCookie(w, &http.Cookie{
-		Name: l.cookie, Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, MaxAge: 8 * 60 * 60,
-	})
-	reply(w, http.StatusOK, struct {
-		OK bool `json:"ok"`
-	}{true})
+	l.issue(w, r)
 }
 
 func (l *listener) events(w http.ResponseWriter, r *http.Request, session ownerSession) {
@@ -303,10 +408,17 @@ func (l *listener) events(w http.ResponseWriter, r *http.Request, session ownerS
 	}()
 	w.Header().Set("Content-Type", "text/event-stream")
 	controller := http.NewResponseController(w)
+	defer func() {
+		if err := controller.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			slog.Debug("set event closing deadline", "error", err)
+		}
+	}()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	expiry := time.NewTimer(time.Until(session.expires))
+	defer expiry.Stop()
 	for {
-		if time.Now().After(session.expires) || l.ctx.Err() != nil || r.Context().Err() != nil {
+		if !l.active(session) || l.ctx.Err() != nil || r.Context().Err() != nil {
 			return
 		}
 		state, err := json.Marshal(h.State(l.desktop))
@@ -333,6 +445,44 @@ func (l *listener) events(w http.ResponseWriter, r *http.Request, session ownerS
 			return
 		case <-r.Context().Done():
 			return
+		case <-session.revoked:
+			return
+		case <-expiry.C:
+			return
 		}
 	}
+}
+
+func uniqueKeys(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	keys := make(map[string]bool)
+	for decoder.More() {
+		if delim == '{' {
+			key, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			name, ok := key.(string)
+			if !ok {
+				return fmt.Errorf("invalid member")
+			}
+			name = strings.ToLower(name)
+			if keys[name] {
+				return fmt.Errorf("duplicate member")
+			}
+			keys[name] = true
+		}
+		if err := uniqueKeys(decoder); err != nil {
+			return err
+		}
+	}
+	_, err = decoder.Token()
+	return err
 }

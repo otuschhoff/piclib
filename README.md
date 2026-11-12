@@ -18,11 +18,15 @@ schema has a verified metadata adapter yet.
 
 Phase 05 adds the internal durable catalog, ownership/ID repositories,
 metadata provenance, and explicit date policies. Both desktop and server
-startup open it, but production photo browsing/mutation HTTP endpoints are
-not exposed yet; the opt-in grid still uses disposable memory-only records.
+startup open it; the opt-in grid still uses disposable memory-only records.
+Phase 06 adds the versioned production catalog query/timezone API, generated
+validated TypeScript client, owner password setup/change/reset, revocable
+sessions, immediate event expiry, and direct HTTPS or loopback reverse-proxy
+deployment. The UI shows real catalog metadata without pretending that scanning
+or production image browsing exists.
 
 There is **no general photo-source scanner, import, production photo-management
-UI/API, filesystem photo mutation, or face recognition yet**. The explicitly labeled runtime-only counter is a small
+UI/API beyond catalog queries/settings, filesystem photo mutation, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
@@ -554,7 +558,7 @@ Wayland-only environments, but further Linux feature work remains deferred.
 
 Explicit CLI values (including `--serve=false`) override that file, which
 overrides defaults. Unknown settings, invalid JSON, contradictory mode flags,
-and malformed/non-loopback addresses fail explicitly. `--server` overrides
+and malformed/unsafe exposure settings fail explicitly. `--server` overrides
 a saved mode but conflicts with an explicit non-server `--mode`. No config
 file is loaded implicitly and UI changes are not persisted to it.
 Relative library paths resolve against the process working directory.
@@ -564,12 +568,13 @@ plus `piclib/library` (on macOS, `~/Library/Application Support/piclib/library`)
 `--library` names **application state, not a folder of photos**. It is created
 with mode 0700; an existing group/world-accessible state directory is rejected.
 An OS-held advisory lock prevents a second Piclib process from opening the
-same library. There is no photo database yet. Help/version do not create state.
+same library. The durable SQLite catalog resides here. Help/version do not create state.
 
 ### Browser access and authentication
 
-Browser access defaults to `127.0.0.1:8080`. Only literal loopback IPs are
-accepted until phase 06. Port `0` explicitly requests an OS-assigned port;
+Browser access defaults to private HTTP at `127.0.0.1:8080`. Only literal IP
+bind addresses are accepted. Remote access requires the HTTPS gates below.
+Port `0` explicitly requests an OS-assigned port on private listeners;
 ordinary bind failures never silently select another address/port. A
 server-only bind failure exits nonzero. A combined-mode failure is reported
 in the UI while the desktop remains usable.
@@ -584,16 +589,36 @@ retains the process; reopen it from the Dock. Without browser access, closing
 the window quits. Explicit Quit or SIGINT/SIGTERM gracefully closes listeners,
 event streams, sessions, and the library lock.
 
-Open the reported browser URL and enter the one-time `code` from
+For first setup, run the desktop or a private loopback server. Open the reported
+browser URL, select **Private local pairing code**, and enter the one-time `code` from
 `browser-access.json` in the private library state directory. This mode-0600
 file also records the URL. Each successful pairing consumes its code and
 atomically publishes a fresh one for another browser. Codes are never printed
 in application logs or included in browser URLs. Stop/shutdown removes the
 file and revokes sessions; the next library owner removes stale codes left
-by an ungraceful exit. Session cookies expire after eight hours. Browser
+by an ungraceful exit. Session cookies have an eight-hour absolute lifetime. Browser
 sessions can pair again using the current private file; an expired desktop
 session explicitly requests quitting/reopening Piclib, not browser pairing.
-Pairing is rate-limited and sessions bounded.
+Pairing/login/account operations are limited to ten attempts per minute per
+listener. There are at most 32 sessions per listener and two admitted
+authentication operations process-wide (one actual password KDF at a time).
+
+Use **Create owner password** to save an Argon2id password hash in the catalog.
+Passwords require at least 12 Unicode characters and at most 1024 UTF-8 bytes.
+No plaintext password is stored. Subsequent browsers can select **Owner
+password**; remote listeners never accept pairing codes or initial setup.
+Local pairing remains an explicit OS-file-possession alternative, not a bypass
+available to remote clients. Browser password changes require the old password.
+All browser sessions and active event streams are revoked on password changes;
+logout revokes only the current session. Sessions and cursor-signing keys are
+ephemeral and never survive listener/process restart; the owner hash does.
+Successful re-login retires the prior session from that browser.
+
+For forgotten-password recovery, stop the server, then open the same library
+with `./bin/piclib --mode=desktop --library=/absolute/private/state`
+(without a remote saved config). The trusted local desktop can reset the owner
+password without the old password. Local OS access is the recovery authority;
+there is no remote recovery endpoint or password-in-CLI option.
 
 The desktop instead receives a single-use 60-second bootstrap code in a URL
 fragment, removes the fragment immediately, and exchanges it for its own
@@ -603,13 +628,94 @@ a session-bound CSRF token. Host checks block DNS rebinding; events require
 authentication. Browser listeners do not expose desktop bootstrap, native
 window commands, or `/wails` bindings.
 
-Both listeners use **HTTP on loopback only**, not TLS. This is not a remote
-access deployment: do not expose it through a reverse proxy or port forward.
-Remote authentication/TLS and production hardening remain phase 06 work.
+Cookies use gorilla/sessions signed/encrypted envelopes plus a bounded
+server-side revocation registry, not self-authorizing cookie contents.
+HTTPS cookies are Secure and `__Host-` scoped. Authentication also covers the
+reserved `/media`, `/uploads`, and `/downloads` trees; they return authenticated
+404s until implemented. Expiry/logout closes already-open SSE connections.
 
-`make generate` regenerates TypeScript response contracts from the Go DTOs.
-Builds fail if those contracts are stale; the frontend client also validates
-received session/state shapes at runtime.
+### Direct HTTPS deployment
+
+Configure the owner privately **before** starting an externally reachable
+listener. Use a valid certificate chain for the exact public hostname; clients
+must trust its issuer. The key must be owner-only (0600 or stricter).
+TLS files are regular files bounded to 1 MiB, and the leaf certificate must be
+currently valid and match the configured origin. Minimum TLS version is 1.3.
+
+```sh
+./bin/piclib --server --library=/absolute/private/state \
+  --listen=0.0.0.0:8443 --public-url=https://photos.example.test:8443 \
+  --tls-cert=/absolute/fullchain.pem --tls-key=/absolute/privkey.pem \
+  --allow-remote
+```
+
+Non-loopback binds require explicit `--allow-remote` on **each launch**;
+confirmation cannot be persisted in JSON. The public origin must be canonical:
+lowercase ASCII/punycode host, no trailing slash/dot, user info, query or fragment,
+no explicit `:443`, and no leading-zero ports. Direct TLS ports must match.
+There is no automatic certificate issuance or live certificate reload; restart
+browser access after renewing the certificate.
+
+Saved settings may include
+`"server":{"publicURL":"https://photos.example.test:8443","tlsCert":"/absolute/fullchain.pem","tlsKey":"/absolute/privkey.pem"}`.
+CLI flags override these fields individually. Native **Apply stopped-listener
+settings** replaces all HTTPS fields for the current process only; empty fields
+clear them. Changing settings is refused while browser access is running.
+Stopping/reconfiguring/restarting it leaves desktop and catalog state alive.
+The native Start confirmation checkbox authorizes non-loopback exposure for
+that start; it is not permanent consent.
+
+### HTTPS reverse proxy with a loopback-only backend
+
+Terminate trusted HTTPS at a proxy and bind Piclib **only** to literal loopback:
+
+```sh
+./bin/piclib --server --library=/absolute/private/state \
+  --listen=127.0.0.1:8080 --public-url=https://photos.example.test
+```
+
+Example Caddy configuration (DNS and certificate issuance must work):
+
+```caddyfile
+photos.example.test {
+    reverse_proxy 127.0.0.1:8080 {
+        header_up Host photos.example.test
+        flush_interval -1
+    }
+}
+```
+
+Preserve the public Host and browser Origin; do not strip/replace Origin.
+Proxy `/api/v1/events` without buffering or short read timeouts. Do not mount
+under a subpath, rewrite cookie paths, or add permissive CORS.
+Piclib validates its configured public authority/origin exactly and ignores
+forwarded headers for authorization. Direct requests with the backend Host fail.
+Even requests carrying the public Host still require owner authentication and
+CSRF: proxy authentication is never a substitute. The backend must never be
+published or forwarded to another machine. Private local pairing is disabled
+on this deployment profile. The native desktop remains a separate private host.
+
+### Production API contract
+
+Authenticated `/api/v1/capabilities` advertises supported operations.
+`GET /api/v1/library`, `GET /api/v1/library/photos?limit=60&cursor=...`, and
+`GET /api/v1/library/photos/{id}` query real catalog metadata, never file paths.
+Page limits are 1-200; pagination uses a signed, ten-minute, library-bound
+seek cursor. Catalog changes return 409 `stale_cursor`; refresh from the first
+page instead of silently skipping or duplicating records. Restart invalidates
+cursors. `POST /api/v1/library/timezone` accepts
+`{"expectedRevision":"1","zone":"Europe/Berlin"}`; a stale revision returns
+409 `revision_conflict`. IDs are canonical Base32 strings and revisions are
+decimal strings, preserving the full signed-64-bit range in JavaScript.
+Errors contain `error`, stable `code`, and `requestId`, matching the response
+request-ID header. JSON commands reject unknown/duplicate members and bodies
+over 4096 bytes (8192 for password replacement, allowing both full-length
+passwords with JSON escaping). No production photo creation, scanning, import, or media API
+is exposed prematurely.
+
+`make generate` regenerates TypeScript DTO validators and the production
+command/query client from Go definitions. Builds reject stale generated output;
+runtime validators reject malformed DTO shapes without numeric ID coercion.
 
 ## Validation suites
 

@@ -9,11 +9,33 @@ export interface BrowserStatus {
   accessFile: string;
 }
 
+export function parseBrowserStatus(value: unknown): BrowserStatus {
+  const data = objectValue(value);
+  return {
+    running: booleanValue(data.running),
+    url: stringValue(data.url),
+    listen: stringValue(data.listen),
+    connections: integerValue(data.connections),
+    error: stringValue(data.error),
+    accessFile: stringValue(data.accessFile),
+  };
+}
+
 export interface State {
   revision: number;
   checks: number;
   browser: BrowserStatus;
   closeRequested: boolean;
+}
+
+export function parseState(value: unknown): State {
+  const data = objectValue(value);
+  return {
+    revision: integerValue(data.revision),
+    checks: integerValue(data.checks),
+    browser: parseBrowserStatus(data.browser),
+    closeRequested: booleanValue(data.closeRequested),
+  };
 }
 
 export interface Session {
@@ -22,3 +44,209 @@ export interface Session {
   smoke: boolean;
 }
 
+export function parseSession(value: unknown): Session {
+  const data = objectValue(value);
+  return {
+    role: stringValue(data.role),
+    csrf: stringValue(data.csrf),
+    smoke: booleanValue(data.smoke),
+  };
+}
+
+export interface APIProblem {
+  error: string;
+  code: string;
+  requestId: string;
+}
+
+export function parseAPIProblem(value: unknown): APIProblem {
+  const data = objectValue(value);
+  return {
+    error: stringValue(data.error),
+    code: stringValue(data.code),
+    requestId: stringValue(data.requestId),
+  };
+}
+
+export interface Capabilities {
+  apiVersion: string;
+  role: string;
+  catalogAvailable: boolean;
+  ownerConfigured: boolean;
+  canSetupOwner: boolean;
+  canResetOwnerPassword: boolean;
+  canControlServer: boolean;
+  canChooseFiles: boolean;
+  canScan: boolean;
+  canImport: boolean;
+  canReadMedia: boolean;
+  secureTransport: boolean;
+  publicURL: string;
+  tlsConfigured: boolean;
+  reverseProxy: boolean;
+}
+
+export function parseCapabilities(value: unknown): Capabilities {
+  const data = objectValue(value);
+  return {
+    apiVersion: stringValue(data.apiVersion),
+    role: stringValue(data.role),
+    catalogAvailable: booleanValue(data.catalogAvailable),
+    ownerConfigured: booleanValue(data.ownerConfigured),
+    canSetupOwner: booleanValue(data.canSetupOwner),
+    canResetOwnerPassword: booleanValue(data.canResetOwnerPassword),
+    canControlServer: booleanValue(data.canControlServer),
+    canChooseFiles: booleanValue(data.canChooseFiles),
+    canScan: booleanValue(data.canScan),
+    canImport: booleanValue(data.canImport),
+    canReadMedia: booleanValue(data.canReadMedia),
+    secureTransport: booleanValue(data.secureTransport),
+    publicURL: stringValue(data.publicURL),
+    tlsConfigured: booleanValue(data.tlsConfigured),
+    reverseProxy: booleanValue(data.reverseProxy),
+  };
+}
+
+export interface LibraryInfo {
+  id: string;
+  schemaVersion: number;
+  timezone: string;
+  revision: string;
+}
+
+export function parseLibraryInfo(value: unknown): LibraryInfo {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    schemaVersion: integerValue(data.schemaVersion),
+    timezone: stringValue(data.timezone),
+    revision: stringValue(data.revision),
+  };
+}
+
+export interface PhotoSummary {
+  id: string;
+  description: string;
+  preferredVersion: string | null;
+  revision: string;
+}
+
+export function parsePhotoSummary(value: unknown): PhotoSummary {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    description: stringValue(data.description),
+    preferredVersion: data.preferredVersion === null ? null : stringValue(data.preferredVersion),
+    revision: stringValue(data.revision),
+  };
+}
+
+export interface PhotoPage {
+  photos: PhotoSummary[];
+  revision: string;
+  nextCursor: string;
+}
+
+export function parsePhotoPage(value: unknown): PhotoPage {
+  const data = objectValue(value);
+  return {
+    photos: arrayValue(data.photos).map((item) => parsePhotoSummary(item)),
+    revision: stringValue(data.revision),
+    nextCursor: stringValue(data.nextCursor),
+  };
+}
+
+export interface TimezoneCommand {
+  expectedRevision: string;
+  zone: string;
+}
+
+export function parseTimezoneCommand(value: unknown): TimezoneCommand {
+  const data = objectValue(value);
+  return {
+    expectedRevision: stringValue(data.expectedRevision),
+    zone: stringValue(data.zone),
+  };
+}
+
+export interface PasswordSetup {
+  password: string;
+}
+
+export function parsePasswordSetup(value: unknown): PasswordSetup {
+  const data = objectValue(value);
+  return {
+    password: stringValue(data.password),
+  };
+}
+
+export interface PasswordChange {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export function parsePasswordChange(value: unknown): PasswordChange {
+  const data = objectValue(value);
+  return {
+    currentPassword: stringValue(data.currentPassword),
+    newPassword: stringValue(data.newPassword),
+  };
+}
+
+export interface OK {
+  ok: boolean;
+}
+
+export function parseOK(value: unknown): OK {
+  const data = objectValue(value);
+  return {
+    ok: booleanValue(data.ok),
+  };
+}
+
+
+function objectValue(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid API object');
+  return value as Record<string, unknown>;
+}
+function stringValue(value: unknown): string {
+  if (typeof value !== 'string') throw new Error('Invalid API string');
+  return value;
+}
+function booleanValue(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new Error('Invalid API boolean');
+  return value;
+}
+function integerValue(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error('Invalid API integer');
+  return value;
+}
+function arrayValue(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error('Invalid API array');
+  return value;
+}
+export type Transport = (path: string, method?: string, body?: object) => Promise<unknown>;
+export class LibraryClient {
+  private readonly transport: Transport;
+  constructor(transport: Transport) { this.transport = transport; }
+  async capabilities(): Promise<Capabilities> {
+    const result = parseCapabilities(await this.transport('capabilities'));
+    if (result.apiVersion !== 'v1') throw new Error('Unsupported API version');
+    return result;
+  }
+  async info(): Promise<LibraryInfo> { return parseLibraryInfo(await this.transport('library')); }
+  async photos(limit = 60, cursor = ''): Promise<PhotoPage> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set('cursor', cursor);
+    return parsePhotoPage(await this.transport('library/photos?' + query));
+  }
+  async photo(id: string): Promise<PhotoSummary> {
+    return parsePhotoSummary(await this.transport('library/photos/' + encodeURIComponent(id)));
+  }
+  async timezone(input: TimezoneCommand): Promise<LibraryInfo> {
+    return parseLibraryInfo(await this.transport('library/timezone', 'POST', input));
+  }
+  async setupOwner(input: PasswordSetup): Promise<OK> { return parseOK(await this.transport('account/setup', 'POST', input)); }
+  async changePassword(input: PasswordChange): Promise<OK> { return parseOK(await this.transport('account/password', 'POST', input)); }
+  async logout(): Promise<OK> { return parseOK(await this.transport('session/logout', 'POST', {})); }
+}
