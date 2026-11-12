@@ -52,9 +52,6 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 	if err != nil {
 		return result, err
 	}
-	if op.State == "undone" || op.State == "completed" && op.Mode != "undo" {
-		return operationResult(), nil
-	}
 	activeOrdinal := 0
 	defer func() {
 		if err != nil {
@@ -75,6 +72,12 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 			err = errors.Join(err, e.Store.OperationStatus(statusCtx, op.ID, "needs_review", detail))
 		}
 	}()
+	if op.State == "undone" || op.State == "completed" && op.Mode != "undo" {
+		if op.Plan.Migration != "" && op.State == "completed" {
+			return operationResult(), e.completeMigration(ctx, op)
+		}
+		return operationResult(), nil
+	}
 	if err = e.Store.OperationStatus(ctx, op.ID, "running", ""); err != nil {
 		return result, err
 	}
@@ -257,7 +260,61 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 	if err = e.Store.OperationStatus(ctx, op.ID, "completed", ""); err != nil {
 		return result, err
 	}
+	if op.Plan.Migration != "" {
+		if err = e.point("migration_before_finalize", 0); err != nil {
+			return result, err
+		}
+		if err = e.completeMigration(ctx, op); err != nil {
+			return result, err
+		}
+	}
 	return operationResult(), nil
+}
+func (e *Engine) completeMigration(ctx context.Context, op catalog.Operation) error {
+	run, err := e.Store.MigrationRun(ctx, op.Plan.Migration)
+	if err != nil {
+		return err
+	}
+	if run.State == "completed" || run.State == "completed_with_gaps" {
+		return nil
+	}
+	entries, err := e.Store.OperationEntries(ctx, op.ID)
+	if err != nil {
+		return err
+	}
+	if len(entries) != len(op.Plan.Files) {
+		return catalog.ErrInvariant
+	}
+	for i, entry := range entries {
+		if entry.State != "cataloged" || entry.Published == nil {
+			return catalog.ErrConflict
+		}
+		f := op.Plan.Files[i]
+		result, err := (&source.Verifier{}).Verify(ctx, op.Plan.Destination.Source, f.Destination, *entry.Published, nil)
+		if err != nil {
+			return err
+		}
+		if result.SHA256 != f.SHA256 {
+			return fmt.Errorf("%w: migration publication changed before annotation commit", catalog.ErrConflict)
+		}
+	}
+	for _, check := range op.Plan.MigrationChecks {
+		grant, err := e.Store.AuthorizedRoot(ctx, check.Root)
+		if err != nil {
+			return err
+		}
+		if !grant.Active || grant.Revision != check.Revision {
+			return catalog.ErrConflict
+		}
+		result, err := (&source.Verifier{}).Verify(ctx, grant.Source, check.Path, check.Signature, nil)
+		if err != nil {
+			return err
+		}
+		if result.SHA256 != check.SHA256 {
+			return fmt.Errorf("%w: normalized migration resource changed before finalization", catalog.ErrConflict)
+		}
+	}
+	return e.Store.CompleteMigration(ctx, op.Plan.Migration)
 }
 func operationResult() source.Result {
 	sum := sha256.Sum256(nil)

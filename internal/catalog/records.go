@@ -193,7 +193,7 @@ func (s *Store) Version(ctx context.Context, id ID) (Version, error) {
 	var version Version
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var preferred sql.NullInt64
-		if err := db.QueryRowContext(ctx, "SELECT id,photo_id,number,title,preferred_representation_id,revision FROM photo_versions WHERE id=?", id).
+		if err := db.QueryRowContext(ctx, "SELECT id,photo_id,number,title,preferred_representation_id,revision FROM migration_visible_versions WHERE id=?", id).
 			Scan(&version.ID, &version.PhotoID, &version.Number, &version.Title, &preferred, &version.Revision); err != nil {
 			return err
 		}
@@ -230,7 +230,7 @@ func (s *Store) AddRepresentation(ctx context.Context, version ID, expected int6
 func (s *Store) Representation(ctx context.Context, id ID) (Representation, error) {
 	var representation Representation
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, "SELECT id,version_id,role,format,width,height,revision FROM representations WHERE id=?", id).
+		return db.QueryRowContext(ctx, "SELECT id,version_id,role,format,width,height,revision FROM migration_visible_representations WHERE id=?", id).
 			Scan(&representation.ID, &representation.VersionID, &representation.Role, &representation.Format, &representation.Width, &representation.Height, &representation.Revision)
 	})
 	return representation, err

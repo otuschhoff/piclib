@@ -18,7 +18,8 @@ import (
 const OperationKind = "verified-publication-v1"
 
 type OperationFile struct {
-	SourceRoot             *ID `json:",omitempty"`
+	MigrationResource      string `json:",omitempty"`
+	SourceRoot             *ID    `json:",omitempty"`
 	SourceRevision         int64
 	Source                 string
 	OriginalName           string
@@ -46,6 +47,8 @@ type OperationFile struct {
 	PublishedPhotoRevision int64
 }
 type OperationPlan struct {
+	Migration       string           `json:",omitempty"`
+	MigrationChecks []MigrationCheck `json:",omitempty"`
 	Destination     AuthorizedRoot
 	Files           []OperationFile
 	RetireSources   bool
@@ -157,6 +160,8 @@ func validateOperation(op Operation) error {
 	if len(op.Plan.Files) < 1 || len(op.Plan.Files) > 1000 {
 		return ErrInvariant
 	}
+	destinations := map[string]bool{}
+	sources := map[string]bool{}
 	for _, f := range op.Plan.Files {
 		if !canonicalHash(f.SHA256) || f.Signature.Size < 0 || f.Signature.Size > source.MaxBytes {
 			return ErrInvariant
@@ -168,6 +173,25 @@ func validateOperation(op Operation) error {
 		}
 		if path.Dir(f.Destination) != path.Dir(f.Temporary) || f.SourceRoot == nil && f.Upload == "" || op.Mode == "move" && f.SourceRoot == nil {
 			return ErrInvariant
+		}
+		key, err := pathKey(f.Destination, false, "NFC")
+		if err != nil {
+			return err
+		}
+		if destinations[key] {
+			return fmt.Errorf("%w: duplicate publication destination", ErrInvariant)
+		}
+		destinations[key] = true
+		if op.Mode == "move" && f.SourceRoot != nil {
+			key, err := pathKey(f.Source, false, "NFC")
+			if err != nil {
+				return err
+			}
+			key = string(*f.SourceRoot) + ":" + key
+			if sources[key] {
+				return fmt.Errorf("%w: a move cannot retire one source twice", ErrInvariant)
+			}
+			sources[key] = true
 		}
 	}
 	return nil
@@ -192,6 +216,14 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 		}
 		if err := checkClock(ctx, tx, expected); err != nil {
 			return err
+		}
+		if op.Plan.Migration != "" {
+			if op.Plan.Migration != op.ID || op.Mode != "copy" {
+				return ErrInvariant
+			}
+			if err := approveMigration(ctx, tx, op.ID); err != nil {
+				return err
+			}
 		}
 		if err := operationDestinationAuthority(ctx, tx, op); err != nil {
 			return err
@@ -241,8 +273,15 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 				if err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, "INSERT INTO mutation_locks VALUES(?,?,?)", lock.root, key, op.ID); err != nil {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO mutation_locks VALUES(?,?,?) ON CONFLICT(root_id,path_key) DO NOTHING", lock.root, key, op.ID); err != nil {
 					return err
+				}
+				var owner string
+				if err := tx.QueryRowContext(ctx, "SELECT operation_id FROM mutation_locks WHERE root_id=? AND path_key=?", lock.root, key).Scan(&owner); err != nil {
+					return err
+				}
+				if owner != op.ID {
+					return ErrBusy
 				}
 			}
 			if _, err := tx.ExecContext(ctx, "INSERT INTO operation_entries(operation_id,ordinal) VALUES(?,?)", op.ID, i+1); err != nil {
@@ -375,7 +414,7 @@ func (s *Store) OperationStatus(ctx context.Context, id, state, detail string) e
 			return err
 		}
 		if state == "completed" || state == "undone" {
-			_, err := tx.ExecContext(ctx, "DELETE FROM mutation_locks WHERE operation_id=?", id)
+			_, err := tx.ExecContext(ctx, "DELETE FROM mutation_locks WHERE operation_id=? AND NOT EXISTS(SELECT 1 FROM migration_runs WHERE id=? AND state='approved')", id, id)
 			return err
 		}
 		return nil
@@ -436,6 +475,10 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 						return err
 					}
 					photo = *f.TargetPhoto
+				} else if op.Plan.Migration != "" {
+					if err := migrationPublication(ctx, tx, op, f); err != nil {
+						return err
+					}
 				} else {
 					if err := changed(tx.ExecContext(ctx, "UPDATE photos SET deleted=0,revision=revision+1 WHERE id=? AND deleted=1", photo)); err != nil {
 						return err
@@ -449,7 +492,11 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 			if f.File == nil {
 				file, err = allocate(ctx, tx, "file_instances", "INSERT INTO file_instances(representation_id,root_id,relative_path,path_key,status,size_bytes,modified_ns) VALUES(?,?,?,?,'present',?,?)", rep, op.Plan.Destination.ID, f.Destination, key, sig.Size, sig.Modified)
 			} else {
-				_, err = tx.ExecContext(ctx, "UPDATE file_instances SET relative_path=?,path_key=?,status='present',size_bytes=?,modified_ns=?,revision=revision+1 WHERE id=? AND status='retired'", f.Destination, key, sig.Size, sig.Modified, file)
+				status := "present"
+				if op.Plan.Migration != "" {
+					status = "retired"
+				}
+				_, err = tx.ExecContext(ctx, "UPDATE file_instances SET relative_path=?,path_key=?,status=?,size_bytes=?,modified_ns=?,revision=revision+1 WHERE id=? AND status='retired'", f.Destination, key, status, sig.Size, sig.Modified, file)
 			}
 			if err != nil {
 				return err
@@ -613,6 +660,9 @@ func (s *Store) QueueOperationUndo(ctx context.Context, id string) (Operation, e
 		}
 		if op.Mode == "undo" {
 			return nil
+		}
+		if op.Plan.Migration != "" {
+			return fmt.Errorf("%w: migration annotations and shared mappings require migration-aware rollback; generic file undo is disabled", ErrInvariant)
 		}
 		if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
 			return err

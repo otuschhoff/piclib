@@ -45,6 +45,9 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 		return false
 	}
 	limit := int64(4096)
+	if r.URL.Path == "/api/v1/migrations/preview" {
+		limit = 1 << 20
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/annotations/") {
 		limit = 512 << 10
 	}
@@ -181,6 +184,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.browseRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && (r.URL.Path == "/api/v1/migrations" || strings.HasPrefix(r.URL.Path, "/api/v1/migrations/")) {
+		l.migrationsRequest(w, r, session)
+		return
+	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/duplicates/") {
 		l.duplicatesRequest(w, r)
 		return
@@ -282,6 +289,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/imports/") {
 		l.importsRequest(w, r, session)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/migrations/") {
+		l.migrationsRequest(w, r, session)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/duplicates/") {

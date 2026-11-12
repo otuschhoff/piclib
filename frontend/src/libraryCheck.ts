@@ -1,5 +1,6 @@
 import type {Client} from './api';
 import {checkCatalogViews} from './viewCheck';
+import {checkNormalizedMigration} from './migrationCheck';
 
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -120,6 +121,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await checkCatalogOrganization(client,rawPhoto.id,until,click,field,wait);
   await checkVerifiedImport(client,until,click,field,wait);
   await checkCatalogViews(client,until,click,field);
+  await checkNormalizedMigration(client,until,click,field);
   await client.command('desktop/quit');
 }
 

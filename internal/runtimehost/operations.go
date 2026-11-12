@@ -70,6 +70,9 @@ func operationDTO(op catalog.Operation) OperationDTO {
 		job = string(*op.Job)
 	}
 	mode := op.Mode
+	if op.Plan.Migration != "" {
+		mode = "migration-copy"
+	}
 	if op.Plan.Cleanup != nil && mode != "undo" {
 		mode = "exact-cleanup"
 	}

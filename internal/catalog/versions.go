@@ -55,7 +55,7 @@ func readPhoto(ctx context.Context, tx *sql.Tx, id ID) (p Photo, err error) {
 }
 func readEditions(ctx context.Context, tx *sql.Tx, photo ID) (out []Edition, err error) {
 	out = []Edition{}
-	rows, err := tx.QueryContext(ctx, "SELECT "+editionColumns+" FROM photo_versions v WHERE v.photo_id=? ORDER BY v.position,v.number,v.id LIMIT 201", photo)
+	rows, err := tx.QueryContext(ctx, "SELECT "+editionColumns+" FROM migration_visible_versions v WHERE v.photo_id=? ORDER BY v.position,v.number,v.id LIMIT 201", photo)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,7 @@ func (s *Store) EditVersion(ctx context.Context, photo, version ID, expected int
 		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", photo, expected)); err != nil {
 			return err
 		}
-		if err := changed(tx.ExecContext(ctx, "UPDATE photo_versions SET title=?,revision=revision+1 WHERE id=? AND photo_id=?", title, version, photo)); err != nil {
+		if err := changed(tx.ExecContext(ctx, "UPDATE photo_versions SET title=?,revision=revision+1 WHERE id=? AND photo_id=? AND id IN (SELECT id FROM migration_visible_versions)", title, version, photo)); err != nil {
 			return err
 		}
 		if preferred {
@@ -132,14 +132,14 @@ func (s *Store) EditVersion(ctx context.Context, photo, version ID, expected int
 		}
 		if len(order) > 0 {
 			var count int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM photo_versions WHERE photo_id=?", photo).Scan(&count); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM migration_visible_versions WHERE photo_id=?", photo).Scan(&count); err != nil {
 				return err
 			}
 			if count != len(order) {
 				return ErrConflict
 			}
 			for i, id := range order {
-				if err := changed(tx.ExecContext(ctx, "UPDATE photo_versions SET position=?,revision=revision+1 WHERE id=? AND photo_id=?", i+1, id, photo)); err != nil {
+				if err := changed(tx.ExecContext(ctx, "UPDATE photo_versions SET position=?,revision=revision+1 WHERE id=? AND photo_id=? AND id IN (SELECT id FROM migration_visible_versions)", i+1, id, photo)); err != nil {
 					return err
 				}
 			}

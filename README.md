@@ -75,10 +75,149 @@ manual place names, opt-in cached map tiles/reverse geocoding, and manual people
 with representation-scoped face rectangles and reversible identity merge/split.
 Search, filters, selection and per-view sort/scroll state survive navigation.
 
+Phase 15's **user-approved shared infrastructure scope** adds bounded normalized
+migration previews, verified copy/recovery, durable source mappings, missing-file
+completion, explicit reuse, metadata conflict review and saved preservation
+reports. **Real Aperture/Photos schema adapters and the full Phase 15 exit remain
+blocked** pending complete, consented, fixture-backed schema verification.
+
 There is **no embedded metadata writing, permanent photo deletion, automatic
 recovery purge, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Normalized migration infrastructure (Phase 15 subset)
+
+In the production library, expand **Normalized migration infrastructure - Apple
+adapters blocked**. This developer/adapter boundary accepts a normalized JSON
+file or pasted JSON, **not an Apple package, an Apple database, or an arbitrary
+folder**. `/api/v1/migrations/adapters` explicitly reports Apple support as false.
+Unknown adapter formats are rejected; there is no file-only success fallback.
+No personal library was inspected to implement or validate this infrastructure.
+
+Authorize source roots explicitly and separately approve a destination for
+writes in **Verified imports**. Source and destination roots must be disjoint;
+neither may contain the other. Present resources require a read-authorized root
+ID, safe relative path and expected full-file SHA-256. Piclib verifies resource
+bytes independently and rechecks source/reused-target signatures and grant
+revisions at approval and finalization. It does not infer a grant from a path,
+resolve aliases by basename, fetch cloud originals, or write source bytes.
+
+For example, replace **all** illustrative identity, hash and root values below
+with values for your own explicitly authorized fixture. `snapshot` is the
+adapter's asserted source-catalog fingerprint; it is **not** independently
+verified against an Apple database. `sha256` is independently verified against
+the actual resource bytes.
+
+```json
+{
+  "format": "piclib-normalized-v1",
+  "library": "11111111-1111-4111-8111-111111111111",
+  "application": "Owned normalized export",
+  "schema": "my-export-v1",
+  "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "assets": [{
+    "id": "source-asset-1",
+    "title": "Original caption",
+    "fields": [
+      {"name": "rating", "value": 4},
+      {"name": "tags", "value": ["holiday"]},
+      {"name": "source.favorite", "value": true}
+    ],
+    "versions": [{
+      "id": "source-version-1",
+      "title": "Camera original",
+      "resources": [{
+        "id": "source-resource-1",
+        "kind": "media",
+        "availability": "present",
+        "root": "REPLACE_WITH_AUTHORIZED_SOURCE_ROOT_ID",
+        "path": "camera/original.jpg",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "format": "jpeg",
+        "role": "original"
+      }],
+      "preserved": {"proprietaryRecipe": {"uninterpreted": true}}
+    }]
+  }],
+  "albums": [{
+    "id": "source-album-1",
+    "name": "Holiday",
+    "kind": "manual",
+    "assets": ["source-asset-1"]
+  }]
+}
+```
+
+Keep the library UUID and per-kind source object IDs stable across batches and
+reimports. Use a new resource ID when bytes, kind, role or format change, and a
+new version ID for a distinct source version. JPEG/PNG/TIFF/ORF media can retain
+separate original/raw/rendered/preview representations. `artifact` and
+`companion` resources preserve arbitrary binary data durably, outside thumbnail
+caches, under `Migration artifacts/<library>/`. Unsupported image formats may be
+preserved as artifacts rather than falsely advertised as viewable media.
+`missing`, `cloud_only`, `unresolved_reference` and `unsupported` remain explicit
+availability states. A known expected hash remains binding when an unavailable
+original later becomes present.
+
+Asset titles map to descriptions. Valid `capture_date`, `tags`, `rating` and
+`location` fields use existing catalog metadata/date rules; native null values
+are rejected, not invented as empty/zero metadata. Unknown source fields and
+opaque `preserved` JSON at manifest, asset, version, resource and album scopes
+remain in source snapshots/reports. People/geometry, favorites, proprietary
+recipes and source-specific relationships are **preserved, not claimed as
+native mappings**. Album parents must be preceding folders and members must
+belong to this batch.
+
+Prepare does not copy files. It reserves stable IDs without exposing new photos,
+versions or representations in ordinary browsing/search; abandoned IDs are not
+recycled. Review the snapshot, counts, unavailable resources and explicit reuse
+choices, then confirm approval. Ten-minute prepared leases and one unfinished
+migration per source library prevent overlapping source plans. Expired previews
+must be prepared again; an unexpired persisted preview can be resumed after a
+restart with a freshly session-bound token. Changes after preview require fresh
+approval rather than silently accepting a stale catalog plan.
+
+Copies run through the existing verified operation/job engine. Retry interrupted
+or failed jobs in **Verified imports**, then refresh migration history. New file
+associations and reserved graphs become visible with annotation finalization;
+completed file checkpoints survive abrupt process death and resume without
+duplicate mappings. Cancellation retains recovery state and can be retried; an
+approved unfinished source migration continues to block another source plan.
+**Generic file undo is deliberately disabled for migration jobs** because it
+cannot roll back annotations/shared mappings safely. Migration-aware rollback
+and abandonment of an approved migration are not implemented.
+
+Identical reimport does not copy already verified mapped bytes. Missing-original
+completion keeps existing identities and adds only newly available resources.
+There is no automatic hash-based photo identity collapse. An explicit
+`reuseFile` selects an existing catalog file with matching verified bytes for a
+single-version, single-media asset; this shares the existing logical photo and
+representation, retains its native role, and keeps independent source provenance
+and annotation review. It is not a physical copy into the selected destination.
+
+Existing version/album titles and hierarchy stay local on reimport, album
+memberships are additive, and source removals never delete native objects.
+Deleted mapped objects or regrouped versions must be restored before reimport;
+a changed source album kind requires a new source album ID rather than an
+impossible in-place conversion of the local album.
+Conflicting changed source metadata never silently replaces local edits.
+**Keep local** records the decision; **Use source** explicitly creates a
+photo-wide user override that can affect every version and retains metadata
+history. Saved completion reports remain immutable after review decisions.
+Reports contain the complete normalized snapshot, stable mappings, batch
+asset/version/resource/availability/copy/reuse/field counts and initial conflicts.
+Counts reconcile the supplied batch, **not independently audited Apple totals**;
+native-field counts describe supported inputs, not forced application of
+conflicting values. Current conflict decisions are available separately.
+
+Limits: strict UTF-8/known structural properties, one JSON value, 768 KiB input,
+1-100 assets, at most 200 versions/resources, 512 fields and 100 albums per batch;
+the HTTP command envelope is limited to 1 MiB and the durable publication plan
+to 8 MiB. A photo cannot exceed the existing 200-edition action limit, even across
+batches. Split larger exports into stable-ID batches. Authentication,
+Origin/CSRF checks, bounded inspection and explicit write consent apply equally
+in desktop and server modes. Local acceptance is macOS ARM64 only.
 
 ### Timeline, places and manual people
 
@@ -747,6 +886,9 @@ upload endpoint. Dismiss/Escape closes the focus-trapped intent dialog.
 real reference scan of two generated JPEGs and a licensed CC0 ORF, then checks
 the actual native WebKit UI: DOM file-drop intent, selection/list, pairing/
 expansion/unpair, RAW viewing/zoom/original access, search and invalidation state.
+It also exercises actual normalized migration UI preview, explicit approval,
+verified copy, immutable report display and idempotent no-copy reimport, while
+asserting that Apple adapters remain unsupported.
 `--library-smoke-test` is only for that explicitly seeded disposable harness,
 not a mode for a personal catalog. OS native-drop callbacks additionally have
 transport tests; this gate does not simulate Finder's OS drag gesture.

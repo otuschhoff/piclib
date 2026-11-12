@@ -8,6 +8,7 @@
   import MetadataEditor from './MetadataEditor.svelte';
   import OrganizationPreview from './OrganizationPreview.svelte';
   import FileOperations from './FileOperations.svelte';
+  import Migrations from './Migrations.svelte';
   import DuplicateReview from './DuplicateReview.svelte';
   import Comments from './Comments.svelte';
   import Versions from './Versions.svelte';
@@ -287,6 +288,7 @@
     {#if view==='Map'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}{/if}{/if}
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     <FileOperations {client} {onfailure}/>
+    <Migrations {client} {onfailure}/>
     <DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/>
     {#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}
     <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p>

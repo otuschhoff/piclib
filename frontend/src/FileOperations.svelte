@@ -118,7 +118,7 @@
         <a href={'/api/v1/operations/'+encodeURIComponent(op.id)+'/manifest'} download={'piclib-operation-'+op.id+'.json'}>Export recovery manifest</a>
         <button disabled={busy} onclick={()=>void control(op,'cancel')}>Request safe cancellation</button>
         <button disabled={busy} onclick={()=>void control(op,'retry')}>Resume / retry after resolving errors</button>
-        <button disabled={busy||!undoApproved||op.state==='undone'} onclick={()=>void undo(op)}>Queue conditional undo / restore</button>
+        <button disabled={busy||!undoApproved||op.state==='undone'||op.mode==='migration-copy'} onclick={()=>void undo(op)}>Queue conditional undo / restore</button>
       </details>
     {/each}
     <button disabled={busy} onclick={()=>void refresh()}>Refresh operations and write grants</button>

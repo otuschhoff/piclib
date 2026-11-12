@@ -2992,6 +2992,40 @@ annotations; deletion is not advertised as biometric-data erasure.
 
 Prerequisites: phases 04, 10-12, and 14.
 
+Implementation handoff (user-approved infrastructure-only scope):
+
+- P15.1 and the shared engine/review portion of P15.4 are implemented through
+  the bounded `piclib-normalized-v1` developer/adapter contract. This is not
+  an Apple schema reader, catalog compatibility claim or folder-only fallback.
+- Durable source-scoped asset/version/resource/album mappings, native metadata
+  provenance, opaque source snapshots and immutable reconciled batch reports
+  survive backup/reopen. Missing/cloud/unresolved/unsupported resources stay
+  explicit; declared hashes remain binding on later completion.
+- Preview reserves stable hidden graphs; separate authenticated approval and
+  current read/write authority are required. Verified publication, durable
+  artifacts/companions, source/reused-target/final-destination rechecks,
+  abrupt-death retry, no-copy reimport and missing-original completion reuse
+  the operation engine. New files/graphs are exposed atomically at finalization.
+- Explicit whole-asset single-version/single-media reuse may share an existing
+  logical photo/representation without discarding independent source annotations.
+  Changed local metadata is reviewed; source resolution is explicitly photo-wide.
+  Existing version/album titles and hierarchy stay local, album membership is
+  additive, and source removals never delete native objects. Generic file undo
+  is disabled; migration-aware rollback/approved-plan abandonment remain absent.
+- Unknown fields, people geometry, proprietary recipes and source relationships
+  are preserved rather than misrepresented as native mappings. Reports count
+  the supplied normalized batch and freeze initial conflicts; they do not
+  independently verify Apple source catalog totals or mutate after decisions.
+- Strict input/plan limits and the developer UI/API are documented in README.
+  Owned synthetic fixtures exercise real protected API, native WebKit
+  preview/copy/report/reimport, changed/revoked inputs, local review, hidden
+  reimport additions, backup/reopen and four abrupt process-death boundaries.
+  Platform acceptance remains macOS ARM64 only.
+- **P15.2, P15.3, Apple-fixture count reconciliation and the full Phase 15 exit
+  are blocked:** no complete, consented Aperture/Photos schema fixture has
+  been verified. Do not mark the original phase/release gate complete or claim
+  Apple migration/Linux support from normalized synthetic acceptance.
+
 - **P15.1:** Implement normalized source objects, provenance, stable source
   mappings, import plans, original/reference availability, and the saved
   preservation report. Reuse the verified operation engine for copying.

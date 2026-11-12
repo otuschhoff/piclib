@@ -142,5 +142,5 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 			t.Fatalf("native browsing changed source %s", name)
 		}
 	}
-	t.Log("actual native WebKit: JPEG/ORF browsing, metadata/comments/versions/albums, verified operations and exact/perceptual review; real UTC timeline groups, linked offline places with opt-in services disabled, retained global search, manual representation-scoped face geometry, people/grid filtering and durable assignment undo; original read-only source inventory, hashes and modification times unchanged")
+	t.Log("actual native WebKit: JPEG/ORF browsing, metadata/comments/versions/albums, verified operations and exact/perceptual review; real UTC timeline groups, linked offline places with opt-in services disabled, retained global search, manual representation-scoped face geometry, people/grid filtering and durable assignment undo; normalized migration UI preview/approval, verified copy, immutable report and idempotent reimport with Apple adapters explicitly unsupported; original read-only source inventory, hashes and modification times unchanged")
 }

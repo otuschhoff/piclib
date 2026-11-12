@@ -20,7 +20,7 @@ type PhotoView struct {
 func metadataScope(ctx context.Context, tx *sql.Tx, id ID) (version, representation sql.NullInt64, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE p.id=? AND f.status!='retired' ORDER BY (v.id=p.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,(f.status='present') DESC,f.id LIMIT 1`, id).Scan(&version, &representation)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM photos p JOIN photo_versions v ON v.photo_id=p.id LEFT JOIN representations r ON r.version_id=v.id WHERE p.id=? ORDER BY (v.id=p.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,v.id,r.id LIMIT 1`, id).Scan(&version, &representation)
+		err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM photos p JOIN migration_visible_versions v ON v.photo_id=p.id LEFT JOIN migration_visible_representations r ON r.version_id=v.id WHERE p.id=? ORDER BY (v.id=p.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,v.id,r.id LIMIT 1`, id).Scan(&version, &representation)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
