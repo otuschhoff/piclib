@@ -2790,6 +2790,39 @@ Exit: real copies/imports/organization work end to end; no overwrite or
 unverified source retirement is possible in the tested failure matrix.
 Permanent deletion remains separately confirmed, never automatic.
 
+**Implementation and exit evidence (macOS ARM64):** Migration 009 journals
+operations/items, current-grant write consent, durable normalized path locks,
+import reservations/previews and checksummed resumable staging. The existing
+bounded job scheduler executes verified sibling-temp copies, F_FULLFSYNC,
+read-back hashes, exclusive no-replace publication, atomic catalog association
+and root-local source retirement. Scans and mutation plans exclude one another.
+Both authenticated host modes expose approved organization, explicit source/
+upload imports, skip/separate/exact-reuse/add-as-version decisions, progress,
+actionable failures, safe cancellation/retry and downloadable recovery manifests.
+Conditional undo restores moved sources and saves publications/owned partials in
+destination recovery; later catalog changes, changed bytes/inodes, stale grants
+and occupied paths refuse automatic undo rather than overwriting data.
+
+Boundary-return and abrupt process-death tests verify replay around ownership,
+verification, publication, catalog association and source retirement. Synthetic
+APFS disk-image tests exercise actual cross-device move/restore and ENOSPC;
+the original remains available and a partial copy is never published. Actual
+native WebKit additionally exercises incremental browser hashing, streamed
+staging, separate write approval, approved import, undo and explicit staging
+cleanup. The complete ARM64 native/server/imaging/GUI/browsing/grid/Apple/
+performance suite and repeated affected-package races pass. Originals in the
+read-only fixture root retain their inventory, hashes and modification times.
+
+Recovery counters report journal-tracked bytes and 30-day eligibility, never
+automatic purge. Staging is bounded to 8 GiB/file, 16 sessions/16 GiB total,
+8 MiB/chunk and 24-hour expiry with explicit disposal; actual formats/dimensions
+and full-file checksums are verified. Unowned crash leftovers require manual
+review and are not adopted by equal content. Abandoned import preparations keep
+hidden identity tombstones. Filesystem namespace races cannot be made atomic
+against arbitrary external programs; failed identity/hash checks preserve data
+for review. Linux/Intel, embedded metadata rewriting and permanent-photo-delete/
+recovery-purge workflows remain outside this phase. No personal photos accessed.
+
 #### Phase 13: Duplicate and derivative review
 
 Prerequisites: phases 08, 11, and 12.

@@ -69,7 +69,11 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 		return result
 	}
 	before := inspect()
-	server := testutil.StartRuntime(t, "--server", "--authorize-root="+source)
+	managed := filepath.Join(t.TempDir(), "native-managed")
+	if err := os.Mkdir(managed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	server := testutil.StartRuntime(t, "--server", "--authorize-root="+source, "--authorize-root="+managed)
 	client := testutil.PairRuntime(t, server.Access(t))
 	response := client.Request(t, "GET", "/api/v1/roots", "", 200)
 	var roots runtimehost.RootList
@@ -77,10 +81,19 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Body.Close()
-	if len(roots.Roots) != 1 {
+	if len(roots.Roots) != 2 {
 		t.Fatalf("roots: %+v", roots)
 	}
-	command, _ := json.Marshal(runtimehost.ScanCommand{RootID: roots.Roots[0].ID, RequestKey: "native-production-library"})
+	var sourceID string
+	for _, root := range roots.Roots {
+		if root.Name == "photos" {
+			sourceID = root.ID
+		}
+	}
+	if sourceID == "" {
+		t.Fatal("synthetic read-only source missing")
+	}
+	command, _ := json.Marshal(runtimehost.ScanCommand{RootID: sourceID, RequestKey: "native-production-library"})
 	response = client.Request(t, "POST", "/api/v1/scans/start", string(command), 200)
 	var job runtimehost.JobDTO
 	if err := json.NewDecoder(response.Body).Decode(&job); err != nil {
@@ -129,5 +142,5 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 			t.Fatalf("native browsing changed source %s", name)
 		}
 	}
-	t.Log("actual native WebKit: scanned JPEG/ORF, drop intent, selection/views, pair/expand/unpair, zoom, exact originals, metadata/date/conflict drafts, naming previews, safe Markdown/comment conflicts, album membership drop, grouping/compare/undo, edition title/preference/order/detach/undo; source inventory, hashes and modification times unchanged")
+	t.Log("actual native WebKit: JPEG/ORF browsing, metadata/comments/versions/albums, explicit write consent, incremental browser hashing, streamed staging, approved import copy, conditional undo, explicit staging cleanup; original read-only source inventory, hashes and modification times unchanged")
 }

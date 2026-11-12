@@ -115,6 +115,13 @@ func (s *Store) CommitDiscovery(ctx context.Context, e Discovery, target *Observ
 		if !active || revision != grant || state == "cancel_requested" || state == "cancelled" {
 			return ErrConflict
 		}
+		var mutations int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM mutation_locks WHERE root_id=?", runRoot).Scan(&mutations); err != nil {
+			return err
+		}
+		if mutations > 0 {
+			return ErrBusy
+		}
 		key, err := rootPathKey(ctx, tx, runRoot, e.Path)
 		if err != nil {
 			return err

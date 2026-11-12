@@ -69,6 +69,13 @@ func (s *Store) CreateScan(ctx context.Context, root AuthorizedRoot, key string,
 			return err
 		}
 		if existing == 0 {
+			var mutations int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM mutation_locks WHERE root_id=?", root.ID).Scan(&mutations); err != nil {
+				return err
+			}
+			if mutations > 0 {
+				return ErrBusy
+			}
 			var active int
 			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE root_id=? AND kind=? AND state IN ('queued','running','interrupted','cancel_requested')", root.ID, ScanKind).Scan(&active); err != nil {
 				return err

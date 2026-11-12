@@ -96,7 +96,7 @@ func TestMetadataOrganizationAPIAndStalePreviews(t *testing.T) {
 	if len(preview.Items[0].Errors) == 0 {
 		t.Fatal("existing destination collision missed")
 	}
-	client.call("POST", "/api/v1/organization/apply", encoded(t, input), 404)
+	client.call("POST", "/api/v1/organization/apply", encoded(t, input), 400)
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != string(photoBytes) {
 		t.Fatal("catalog/preview modified original")

@@ -40,6 +40,7 @@ type OrganizationItem struct {
 	SidecarSource      string   `json:"sidecarSource"`
 	SidecarDestination string   `json:"sidecarDestination"`
 	SidecarSignature   string   `json:"sidecarSignature"`
+	SidecarSHA256      string   `json:"sidecarSha256"`
 	Bytes              string   `json:"bytes"`
 	SidecarBytes       string   `json:"sidecarBytes"`
 	Signature          string   `json:"signature"`
@@ -115,6 +116,10 @@ func (h *Host) parsePlan(token string) (value planToken, err error) {
 	return value, nil
 }
 func (l *listener) organizationRequest(w http.ResponseWriter, r *http.Request, session ownerSession) {
+	if r.URL.Path == "/api/v1/organization/apply" {
+		l.applyOrganization(w, r, session)
+		return
+	}
 	if l.host.scanner == nil || l.host.store == nil {
 		problem(w, 503, "Production planning unavailable")
 		return
@@ -350,6 +355,11 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 				return out, "", err
 			}
 			dto.SidecarSignature = string(data)
+			verified, err := (&source.Verifier{}).Verify(ctx, grants[item.File.Root].Source, item.File.Sidecar.Path, item.File.Sidecar.Signature, nil)
+			if err != nil {
+				return out, "", err
+			}
+			dto.SidecarSHA256 = verified.SHA256
 			dto.SidecarBytes = strconv.FormatInt(item.File.Sidecar.Signature.Size, 10)
 		}
 		dto.Bytes = strconv.FormatInt(item.File.Signature.Size, 10)
@@ -418,6 +428,16 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 	out.AvailableBytes = strconv.FormatInt(state.AvailableBytes, 10)
 	out.ReadOnly = state.ReadOnly
 	out.DestinationRoot = input.RootID
+	approved, err := store.WriteApproved(ctx, dest)
+	if err != nil {
+		return out, "", err
+	}
+	out.CanApply = approved && !state.ReadOnly && len(out.Errors) == 0
+	for _, item := range out.Items {
+		if len(item.Errors) > 0 {
+			out.CanApply = false
+		}
+	}
 	stableState := state
 	stableState.AvailableBytes = 0
 	fingerprint, err = digest(struct {

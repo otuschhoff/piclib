@@ -16,6 +16,7 @@ import (
 
 	"piclib/internal/catalog"
 	"piclib/internal/jobs"
+	"piclib/internal/operations"
 	"piclib/internal/scanning"
 )
 
@@ -31,7 +32,9 @@ func productionMediaHost(t *testing.T) (*Host, *catalog.Store, *testClient, *job
 		return data, `{}`, err
 	}
 	scanner.Render = scanner.RenderPreview
-	engine, err := jobs.New(context.Background(), store, h.root, h.Invalidate, scanner.Handler())
+	fileOperations := &operations.Engine{Store: store, Library: h.root}
+	h.SetOperations(fileOperations)
+	engine, err := jobs.New(context.Background(), store, h.root, h.Invalidate, scanner.Handler(), fileOperations.Handler())
 	if err != nil {
 		t.Fatal(err)
 	}

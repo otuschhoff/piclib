@@ -63,6 +63,9 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if strings.HasSuffix(r.URL.Path, "/metadata") || strings.HasPrefix(r.URL.Path, "/api/v1/organization/") {
 		limit = 32 << 10
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/imports/") {
+		limit = 128 << 10
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil || !utf8.Valid(data) || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '{' {
 		problem(w, http.StatusBadRequest, fmt.Sprintf("request must be a JSON object of at most %d bytes", limit))
@@ -178,6 +181,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.browseRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && (r.URL.Path == "/api/v1/operations" || strings.HasPrefix(r.URL.Path, "/api/v1/operations/")) {
+		l.operationsRequest(w, r)
+		return
+	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/uploads/") {
+		l.uploadsRequest(w, r)
+		return
+	}
 	if r.Method == "GET" {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/annotations/") {
 			l.annotationsRequest(w, r)
@@ -251,6 +262,18 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if r.URL.Path == "/api/v1/uploads" || strings.HasPrefix(r.URL.Path, "/api/v1/uploads/") {
+		l.uploadsRequest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/imports/") {
+		l.importsRequest(w, r, session)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/operations/") {
+		l.operationsRequest(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/annotations/") {

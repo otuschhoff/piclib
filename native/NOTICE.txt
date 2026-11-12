@@ -64,6 +64,10 @@ github.com/yuin/goldmark v1.7.17 renders catalog Markdown comments under its
 MIT license (LICENSE.goldmark). Raw HTML is disabled; Piclib's renderer blocks
 image loading and restricts link destinations. Rendering never fetches URLs.
 
+@noble/hashes 2.0.1 supplies incremental SHA-256 for bounded browser file
+staging. It is embedded in the frontend under its MIT license
+(LICENSE.noble-hashes); it does not fetch files or send data to third parties.
+
 Owner authentication compiles github.com/alexedwards/argon2id v1.0.0 (MIT),
 github.com/gorilla/sessions v1.4.0 and gorilla/securecookie v1.1.2 (BSD-3-Clause),
 and golang.org/x/crypto v0.57.0 (BSD-3-Clause). Canonical origin validation uses

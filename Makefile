@@ -7,7 +7,7 @@ BUILD_TAGS := purego,production
 NATIVE_DIR := $(CURDIR)/bin/native/$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)
 export CGO_ENABLED := 0
 
-.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-apple test-catalog package-native target-check
+.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-apple test-catalog test-operations package-native target-check
 
 help:
 	@printf '%s\n' \
@@ -28,6 +28,7 @@ help:
 	  'make test-browsing     Real native production library/viewer/pair/drop gate (macOS)' \
 	  'make test-apple        Read-only packaged Apple inspection/safety gate (synthetic)' \
 	  'make test-catalog      Durable catalog, migrations, IDs and date/provenance tests' \
+	  'make test-operations   Restart/undo matrix and owned APFS cross-device/full-disk tests' \
 	  'make package-native    Stage standalone host and rebuild sources/licenses'
 
 setup:
@@ -97,6 +98,9 @@ test-gui: build
 
 test-performance: frontend
 	$(GO) test -tags="$(BUILD_TAGS),performance" -run='^$$' -bench=. -benchmem -count=1 ./tests/performance
+
+test-operations:
+	CGO_ENABLED=0 $(GO) test -tags="$(BUILD_TAGS),operationvolume" -count=1 -timeout=120s -v ./internal/operations
 
 check: fmt-check test-unit build
 	$(GO) vet -tags="$(BUILD_TAGS)" ./...

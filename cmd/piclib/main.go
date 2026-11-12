@@ -27,6 +27,7 @@ import (
 	"piclib/internal/importers/apple"
 	"piclib/internal/jobs"
 	"piclib/internal/metadata"
+	"piclib/internal/operations"
 	"piclib/internal/prototype"
 	"piclib/internal/runtimehost"
 	"piclib/internal/scanning"
@@ -181,7 +182,9 @@ func run() (result error) {
 		}
 		scanner.Render = render(320)
 		scanner.RenderPreview = render(1280)
-		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler())
+		fileOperations := &operations.Engine{Store: catalogStore, Library: options.Library}
+		host.SetOperations(fileOperations)
+		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler(), fileOperations.Handler())
 		if err != nil {
 			return errors.Join(err, catalogStore.Close())
 		}

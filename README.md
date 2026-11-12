@@ -45,7 +45,7 @@ format/state filters, sorting, selection, grid/list/details/timeline navigation,
 protected zoomable viewing and unchanged-original downloads. Durable manual and
 conservative automatic RAW/JPEG links can be expanded without merging identities.
 Desktop chooser/drop opens a named-files-only import intent; browser drop explains
-future upload without transferring bytes.
+the separate explicit staging workflow without automatically transferring bytes.
 
 Phase 10 adds catalog-only description/date/tag/rating/location editing with
 provenance and revision-conflict drafts, plus read-only UTC organization/naming
@@ -58,8 +58,13 @@ side-by-side comparison, restorative detach and conditional undo; and manual/
 smart albums, nested folders, custom order and internal-ID membership drops.
 These are shared catalog operations in both desktop and authenticated server mode.
 
-There is **no import execution, filesystem photo mutation, embedded metadata writing,
-or face recognition yet**. The explicitly labeled runtime-only counter is a small
+Phase 12 adds approved verified copy imports and physical organization, recoverable
+source-retiring moves, resumable/checksummed browser staging, explicit duplicate
+and add-as-version decisions, durable operation manifests, and conditional undo.
+Write consent is separate from read-root authorization and is never implicit.
+
+There is **no embedded metadata writing, permanent photo deletion, automatic
+recovery purge, or face recognition yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
@@ -595,8 +600,8 @@ an arbitrary conflicting date.
 
 Select photos and expand **Organization and naming preview**. Choose an existing
 authorized destination root and a safe relative folder. This is read-only
-inspection, **not write authorization or an executable plan**. No Apply
-button/endpoint exists. Previews include every non-retired physical instance
+inspection, **not write authorization or execution by itself**. Phase 12 adds
+separately approved copy/move execution described below. Previews include every non-retired physical instance
 across the selected photos' versions and representations; limits are 100 photos,
 500 pictures and 1,000 picture/XMP destination paths. The planner retains full
 variable-length IDs, readable case/spaces, UTC calendar rollover, partial/unknown
@@ -625,8 +630,8 @@ and are invalid after process restart. **Recheck preview** regenerates the
 snapshot; catalog/policy/grant/source/sidecar/destination changes return 409.
 Inputs/selection changes invalidate the UI preview; catalog changes are
 authoritatively detected on recheck. Volatile free-space fluctuations alone do
-not invalidate a token, but a change in space sufficiency does. There is no
-approval/execution or durable operation journal in this phase.
+not invalidate a token, but a change in space sufficiency does. Approval and
+the durable operation journal are supplied by Phase 12, below.
 
 Protected API (both host modes; POST retains Origin and CSRF checks):
 
@@ -645,6 +650,94 @@ editing, UTC minute naming, retained revision-conflict drafts, preview/recheck
 and stale-plan handling, and verifies unchanged source inventory, hashes and
 modification times. Linux/Intel and personal-library certification remain
 deferred.
+
+## Verified imports, physical organization and recovery (Phase 12)
+
+The active target is macOS ARM64. Open **Verified imports, write approvals and
+recovery**. Authorizing a root for reference scans does **not** authorize writes:
+explicitly approve each destination root, and also each source root for moves.
+Consent is tied to the current read-grant revision. Revocation or replacement
+invalidates the consent and stops operations at their next safe checkpoint.
+
+Organization defaults to copying. Generate/recheck a naming preview, review all
+image/XMP paths and hashes, then approve the exact copy. Moving requires a second
+source-retirement confirmation. Existing full-filename XMP is copied byte-for-byte;
+ambiguous sidecars block execution. Reserved Piclib namespaces cannot be chosen
+as destination prefixes. No EXIF, XMP or original-image content is rewritten.
+
+For an explicit import, choose a source root and safe relative filename, or use
+a completed browser upload ID. **Inspect only** shows dimensions, actual format,
+full SHA-256 and exact existing matches. Then explicitly choose **Skip**, a
+**separate photo**, another file on an **exact existing representation**, or a
+new **version** of a selected photo. Prepare the preview and separately approve
+the verified copy. There is no implicit duplicate collapse or deletion.
+Abandoned preparations retain hidden tombstoned reservation IDs; IDs and version
+number high-water marks are never recycled.
+
+Browser staging hashes the selected file incrementally, then streams chunks of
+at most 8 MiB with individual checksums. The server persists offsets only after
+durable writes, checks the expected full-file hash and actual decoded dimensions/
+format, and never loads a whole ORF into memory for upload. Resume with the saved
+upload ID and the same selected file/checksum; an uncommitted tail is rewritten
+only on the owned inode. Limits are 8 GiB/file, 16 sessions and 16 GiB reserved
+staging. Sessions expire after 24 hours; explicitly discard expired/completed
+staging to reclaim quota. Staging pinned by an incomplete operation cannot be
+discarded. Upload disposal never removes originals or recovery files.
+
+The publication protocol streams into an exclusively created sibling temporary,
+flushes/F_FULLFSYNCs it, rereads its hash, rechecks identities/grants and publishes
+with Darwin's exclusive no-replace rename. The catalog association and item
+checkpoint commit together. All destinations must verify before a move retires
+any source. Retirement is an exclusive verified rename into that source root's
+`.piclib-recovery/<operation-id>/source/`, including across-volume operations:
+publication copies across devices, but recovery renames stay root-local.
+Unsupported durability, ENOSPC, changed files, symlinks, conflicts, revocation
+and cancellation retain data and report errors instead of claiming success.
+Reads/writes cannot atomically lock out arbitrary external filesystem programs;
+identity/hash checks bracket mutations, and detected races retain data for review.
+
+Recent operations show durable item progress, actual job state, errors and
+downloadable JSON manifests (all original names/paths, hashes, grants and
+owned-inode checkpoints). Cancel safely, resolve the reported problem and retry,
+or approve conditional undo. Undo restores moved sources without replacing an
+occupied path, and renames published/partial owned copies into destination-local
+recovery rather than unlinking them. Undo is deliberately conservative: later
+catalog changes, stale grants, changed file identities/content or occupied
+restoration paths block it. Resolve retained-path conflicts using the manifest;
+do not bypass ownership checks or delete originals to force a retry. A crash
+before an inode's first ownership checkpoint requires manual review; an unrelated
+equal-content file is never adopted or deleted.
+
+Recovery counters are journal-tracked bytes, not a physical disk-usage scan.
+Retention eligibility begins at the recorded recovery checkpoint and defaults
+to 30 days. Nothing is automatically purged, and no permanent-photo-delete
+endpoint is enabled. Library backup/restore and a separately confirmed
+recovery-purge workflow remain later phases.
+
+Additional owner-authenticated API routes (same Origin/CSRF policy):
+
+- `GET /api/v1/operations/roots`, `POST /api/v1/operations/approval`
+- `POST /api/v1/organization/apply`: signed `preview`, canonical UUID `requestId`,
+  `copy`/`move` mode and explicit `confirmed`
+- `POST /api/v1/imports/preview`, `POST /api/v1/imports/apply`
+- `POST /api/v1/uploads`, `GET /api/v1/uploads/{id}`,
+  `POST /api/v1/uploads/{id}/chunk`, `/complete`, `/expire`
+- `GET /api/v1/operations`, `GET /api/v1/operations/{id}/manifest`,
+  `POST /api/v1/operations/undo`; existing job cancellation/retry routes apply
+
+Import JSON is bounded to 128 KiB; organization JSON to 32 KiB. Chunk POST uses
+`application/octet-stream`, exact Content-Length, `X-Piclib-Offset`,
+`X-Piclib-SHA256` and the session CSRF header. Upload creation requires a full
+expected SHA-256. UUID replay is idempotent; reuse with changed intent conflicts.
+Durable path locks prevent conflicting operations and scans from racing
+publication/catalog association; unsuccessful operations retain their locks.
+
+`make test-operations` runs the restart/undo/ownership matrix and mounts only an
+owned disposable 128 MiB APFS image for real cross-device and ENOSPC tests, then
+detaches it. `make test-browsing` includes actual WebKit write consent, incremental
+browser hashing, staged import, conditional undo and explicit staging cleanup;
+the original read-only fixture inventory/hashes/mtimes must stay unchanged.
+Only synthetic/public licensed fixtures are used, not personal photos.
 
 ## Pure-Go ORF imaging and metadata
 

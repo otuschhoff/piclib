@@ -1,5 +1,5 @@
 import type { Session, State } from './contracts';
-import { LibraryClient } from './contracts';
+import { LibraryClient,parseUploadDTO,type UploadDTO } from './contracts';
 
 export class APIError extends Error {
   readonly status: number;
@@ -80,6 +80,12 @@ export class Client {
     this.library = new LibraryClient((path, method, body) => request(path, method, body, this.session.csrf));
   }
   async state(): Promise<State> { return stateFrom(await request('state')); }
+  async uploadChunk(id:string,offset:string,chunk:Blob,hash:string):Promise<UploadDTO>{
+    const response=await fetch('/api/v1/uploads/'+encodeURIComponent(id)+'/chunk',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream','X-Piclib-CSRF':this.session.csrf,'X-Piclib-Offset':offset,'X-Piclib-SHA256':hash},body:chunk});
+    const value:unknown=await response.json();
+    if(!response.ok){const data=record(value);throw new APIError(typeof data.error==='string'?data.error:`HTTP ${response.status}`,response.status,response.headers.get('X-Piclib-Host')??'')}
+    return parseUploadDTO(value);
+  }
   async command(path: string, body: object = {}): Promise<State> {
     return stateFrom(await request(path, 'POST', body, this.session.csrf));
   }

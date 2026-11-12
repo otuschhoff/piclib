@@ -156,6 +156,10 @@ func Build(files []File, options Options) (Plan, error) {
 			return result, err
 		}
 		for _, part := range strings.Split(options.Prefix, "/") {
+			key := CollisionKey(part)
+			if key == ".piclib" || key == ".piclib-cache" || key == ".piclib-recovery" || strings.HasPrefix(key, ".piclib-copy-") {
+				return result, fmt.Errorf("destination prefix uses a reserved Piclib namespace")
+			}
 			if len(part) > 255 || strings.TrimRight(part, ". ") != part || reservedName(part) || strings.ContainsAny(part, `<>:"\|?*`) || strings.ContainsFunc(part, unicode.IsControl) {
 				return result, fmt.Errorf("destination prefix contains an unsafe or reserved component")
 			}

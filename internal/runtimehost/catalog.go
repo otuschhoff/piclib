@@ -104,6 +104,7 @@ func (l *listener) capabilities(w http.ResponseWriter, r *http.Request) {
 		PublicURL:       config.PublicURL, TLSConfigured: config.TLSCert != "",
 		ReverseProxy: config.PublicURL != "" && config.TLSCert == "",
 		CanScan:      l.host.scanner != nil, CanReadMedia: l.host.scanner != nil,
+		CanImport: l.host.operations != nil && l.host.scanner != nil && l.host.jobs != nil,
 	})
 }
 

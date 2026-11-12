@@ -1,0 +1,737 @@
+package catalog
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"strconv"
+
+	"github.com/google/uuid"
+	"piclib/internal/source"
+)
+
+const OperationKind = "verified-publication-v1"
+
+type OperationFile struct {
+	SourceRoot             *ID `json:",omitempty"`
+	SourceRevision         int64
+	Source                 string
+	OriginalName           string
+	Signature              source.Signature
+	SHA256                 string
+	Destination            string
+	Temporary              string
+	Recovery               string
+	UndoRecovery           string
+	SourceFile             *ID `json:",omitempty"`
+	SourceFileRevision     int64
+	File                   *ID `json:",omitempty"`
+	Representation         *ID `json:",omitempty"`
+	Photo                  *ID `json:",omitempty"`
+	Version                *ID `json:",omitempty"`
+	TargetPhoto            *ID `json:",omitempty"`
+	TargetRevision         int64
+	VersionNumber          int
+	Extraction             Extraction
+	Description            string
+	Upload                 string
+	Sidecar                bool
+	PublishedFileRevision  int64
+	PublishedPhoto         *ID `json:",omitempty"`
+	PublishedPhotoRevision int64
+}
+type OperationPlan struct {
+	Destination     AuthorizedRoot
+	Files           []OperationFile
+	RetireSources   bool
+	CatalogRevision int64
+	Warnings        []string
+}
+type Operation struct {
+	ID, RequestHash, Mode, State, Error, CreatedAt, UpdatedAt string
+	JobState                                                  string
+	Processed, Total                                          int64
+	Job                                                       *ID `json:",omitempty"`
+	Plan                                                      OperationPlan
+}
+type OperationEntry struct {
+	Ordinal                               int
+	State, Error                          string
+	Temporary, Published, Recovered, Undo *source.Signature
+	RecoveredAt, UndoAt                   int64
+}
+
+func (s *Store) SetWriteAuthority(ctx context.Context, root ID, revision int64, active bool) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var current int64
+		if err := tx.QueryRowContext(ctx, "SELECT revision FROM authorized_roots WHERE root_id=? AND active=1", root).Scan(&current); err != nil {
+			return err
+		}
+		if current != revision {
+			return ErrConflict
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO write_authorities VALUES(?,?,?) ON CONFLICT(root_id) DO UPDATE SET root_revision=excluded.root_revision,active=excluded.active`, root, revision, active)
+		return err
+	})
+}
+func writeAuthority(ctx context.Context, tx *sql.Tx, id ID, revision int64) error {
+	var allowed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM authorized_roots a JOIN write_authorities w ON w.root_id=a.root_id WHERE a.root_id=? AND a.active=1 AND w.active=1 AND a.revision=? AND w.root_revision=a.revision)`, id, revision).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return fmt.Errorf("%w: explicit current write approval required for root %s", ErrInvariant, id)
+	}
+	return nil
+}
+func scanOperation(row scanner) (out Operation, err error) {
+	var job sql.NullInt64
+	var plan string
+	err = row.Scan(&out.ID, &out.RequestHash, &job, &out.Mode, &out.State, &plan, &out.Error, &out.CreatedAt, &out.UpdatedAt, &out.JobState, &out.Processed, &out.Total)
+	if err == nil {
+		out.Job, err = optionalID(job)
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(plan), &out.Plan)
+	}
+	return
+}
+
+const operationColumns = `id,request_hash,job_id,mode,state,plan,error,created_at,updated_at,
+coalesce((SELECT state FROM jobs WHERE id=operations.job_id),''),
+(SELECT count(*) FROM operation_entries e WHERE e.operation_id=operations.id AND CASE WHEN operations.mode='undo' THEN e.state='undone' ELSE e.state IN ('cataloged','retiring','retired') END),
+(SELECT count(*) FROM operation_entries e WHERE e.operation_id=operations.id)`
+
+func (s *Store) Operation(ctx context.Context, id string) (out Operation, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		out, err = scanOperation(db.QueryRowContext(ctx, "SELECT "+operationColumns+" FROM operations WHERE id=?", id))
+		return err
+	})
+	return
+}
+func (s *Store) Operations(ctx context.Context) (out []Operation, err error) {
+	out = []Operation{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, "SELECT "+operationColumns+" FROM operations ORDER BY created_at DESC,id DESC LIMIT 50")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			op, err := scanOperation(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, op)
+		}
+		return rows.Err()
+	})
+	return
+}
+func validateOperation(op Operation) error {
+	if id, err := uuid.Parse(op.ID); err != nil || id.String() != op.ID || !canonicalHash(op.RequestHash) {
+		return ErrInvariant
+	}
+	if op.Mode != "copy" && op.Mode != "move" {
+		return ErrInvariant
+	}
+	if len(op.Plan.Files) < 1 || len(op.Plan.Files) > 1000 {
+		return ErrInvariant
+	}
+	for _, f := range op.Plan.Files {
+		if !canonicalHash(f.SHA256) || f.Signature.Size < 0 || f.Signature.Size > source.MaxBytes {
+			return ErrInvariant
+		}
+		for _, p := range []string{f.Source, f.Destination, f.Temporary, f.Recovery, f.UndoRecovery} {
+			if err := source.Relative(p); err != nil {
+				return errors.Join(ErrInvariant, err)
+			}
+		}
+		if path.Dir(f.Destination) != path.Dir(f.Temporary) || f.SourceRoot == nil && f.Upload == "" || op.Mode == "move" && f.SourceRoot == nil {
+			return ErrInvariant
+		}
+	}
+	return nil
+}
+func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int64) (Operation, error) {
+	if err := validateOperation(op); err != nil {
+		return Operation{}, err
+	}
+	op.Plan.RetireSources = op.Mode == "move"
+	op.Plan.CatalogRevision = expected
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var prior string
+		err := tx.QueryRowContext(ctx, "SELECT request_hash FROM operations WHERE id=?", op.ID).Scan(&prior)
+		if err == nil {
+			if prior != op.RequestHash {
+				return ErrConflict
+			}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := checkClock(ctx, tx, expected); err != nil {
+			return err
+		}
+		if err := writeAuthority(ctx, tx, op.Plan.Destination.ID, op.Plan.Destination.Revision); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(op.Plan)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO operations(id,request_hash,mode,plan) VALUES(?,?,?,?)", op.ID, op.RequestHash, op.Mode, string(encoded)); err != nil {
+			return err
+		}
+		for i, f := range op.Plan.Files {
+			if f.SourceRoot != nil {
+				var revision int64
+				if err := tx.QueryRowContext(ctx, "SELECT revision FROM authorized_roots WHERE root_id=? AND active=1", *f.SourceRoot).Scan(&revision); err != nil {
+					return err
+				}
+				if revision != f.SourceRevision {
+					return ErrConflict
+				}
+				if op.Mode == "move" {
+					if err := writeAuthority(ctx, tx, *f.SourceRoot, revision); err != nil {
+						return err
+					}
+				}
+			}
+			locks := []struct {
+				root ID
+				name string
+			}{{op.Plan.Destination.ID, f.Destination}}
+			if f.SourceRoot != nil {
+				locks = append(locks, struct {
+					root ID
+					name string
+				}{*f.SourceRoot, f.Source})
+			}
+			for _, lock := range locks {
+				if err := noActiveScan(ctx, tx, lock.root); err != nil {
+					return err
+				}
+				key, err := pathKey(lock.name, false, "NFC")
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, "INSERT INTO mutation_locks VALUES(?,?,?)", lock.root, key, op.ID); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO operation_entries(operation_id,ordinal) VALUES(?,?)", op.ID, i+1); err != nil {
+				return err
+			}
+		}
+		sum := sha256.Sum256(encoded)
+		job, err := createJob(ctx, tx, Job{Key: "operation:" + op.ID, Intent: hex.EncodeToString(sum[:]), Kind: OperationKind, Pool: "io", RootID: op.Plan.Destination.ID, RootRevision: op.Plan.Destination.Revision}, []JobItem{{Path: op.ID}})
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE operations SET job_id=? WHERE id=?", job, op.ID)
+		return err
+	})
+	if err != nil {
+		return Operation{}, err
+	}
+	return s.Operation(ctx, op.ID)
+}
+func (s *Store) OperationEntries(ctx context.Context, id string) (out []OperationEntry, err error) {
+	out = []OperationEntry{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, "SELECT ordinal,state,temporary,published,recovered,undo_signature,error,recovered_at,undo_at FROM operation_entries WHERE operation_id=? ORDER BY ordinal", id)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e OperationEntry
+			var temp, pub, rec, undo string
+			if err := rows.Scan(&e.Ordinal, &e.State, &temp, &pub, &rec, &undo, &e.Error, &e.RecoveredAt, &e.UndoAt); err != nil {
+				return err
+			}
+			for _, x := range []struct {
+				data string
+				dst  **source.Signature
+			}{{temp, &e.Temporary}, {pub, &e.Published}, {rec, &e.Recovered}, {undo, &e.Undo}} {
+				if err := json.Unmarshal([]byte(x.data), x.dst); err != nil {
+					return err
+				}
+			}
+			out = append(out, e)
+		}
+		return rows.Err()
+	})
+	return
+}
+func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
+	return s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, rollback(tx)) }()
+		var jobState string
+		if err := tx.QueryRowContext(ctx, "SELECT j.state FROM operations o JOIN jobs j ON j.id=o.job_id WHERE o.id=?", op.ID).Scan(&jobState); err != nil {
+			return err
+		}
+		if jobState == "cancel_requested" || jobState == "cancelled" {
+			return context.Canceled
+		}
+		if err := writeAuthority(ctx, tx, op.Plan.Destination.ID, op.Plan.Destination.Revision); err != nil {
+			return err
+		}
+		for _, f := range op.Plan.Files {
+			if f.SourceRoot != nil {
+				var revision int64
+				if err := tx.QueryRowContext(ctx, "SELECT revision FROM authorized_roots WHERE root_id=? AND active=1", *f.SourceRoot).Scan(&revision); err != nil {
+					return err
+				}
+				if revision != f.SourceRevision {
+					return ErrConflict
+				}
+				if op.Mode == "move" || op.Mode == "undo" && op.Plan.RetireSources {
+					if err := writeAuthority(ctx, tx, *f.SourceRoot, revision); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return tx.Commit()
+	})
+}
+func (s *Store) OperationCheckpoint(ctx context.Context, id string, ordinal int, state string, sig source.Signature) error {
+	column := ""
+	switch state {
+	case "temporary", "verified":
+		column = "temporary"
+	case "published":
+		column = "published"
+	case "retire_verified", "restored":
+		column = "recovered"
+	case "undo_saved":
+		column = "undo_signature"
+	default:
+		return ErrInvariant
+	}
+	if state == "retire_verified" {
+		state = "retiring"
+	}
+	encoded, err := json.Marshal(sig)
+	if err != nil {
+		return err
+	}
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		stamp := ""
+		if state == "retiring" {
+			stamp = ",recovered_at=CASE WHEN recovered_at=0 THEN unixepoch() ELSE recovered_at END"
+		}
+		if state == "undo_saved" {
+			stamp = ",undo_at=CASE WHEN undo_at=0 THEN unixepoch() ELSE undo_at END"
+		}
+		return changed(tx.ExecContext(ctx, "UPDATE operation_entries SET state=?,error='',"+column+"=?"+stamp+" WHERE operation_id=? AND ordinal=?", state, string(encoded), id, ordinal))
+	})
+}
+func (s *Store) OperationStatus(ctx context.Context, id, state, detail string) error {
+	if !text(detail, 4096) {
+		return ErrInvariant
+	}
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := changed(tx.ExecContext(ctx, "UPDATE operations SET state=?,error=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?", state, detail, id)); err != nil {
+			return err
+		}
+		if state == "completed" || state == "undone" {
+			_, err := tx.ExecContext(ctx, "DELETE FROM mutation_locks WHERE operation_id=?", id)
+			return err
+		}
+		return nil
+	})
+}
+
+// CommitPublication associates the verified inode and durable checkpoint in one
+// transaction. Recovery may repeat it; an already cataloged item is idempotent.
+func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int, sig source.Signature) (ID, error) {
+	var file ID
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		f := op.Plan.Files[ordinal-1]
+		var state string
+		if err := tx.QueryRowContext(ctx, "SELECT state FROM operation_entries WHERE operation_id=? AND ordinal=?", op.ID, ordinal).Scan(&state); err != nil {
+			return err
+		}
+		if f.File != nil {
+			file = *f.File
+		}
+		if state == "cataloged" || state == "retired" || state == "restored" {
+			return nil
+		}
+		if state != "published" {
+			return ErrConflict
+		}
+		if err := writeAuthority(ctx, tx, op.Plan.Destination.ID, op.Plan.Destination.Revision); err != nil {
+			return err
+		}
+		if !f.Sidecar {
+			var rep, photo, version ID
+			if f.SourceFile != nil {
+				var revision int64
+				if err := tx.QueryRowContext(ctx, "SELECT f.revision,f.representation_id,v.photo_id,v.id FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE f.id=? AND f.status='present' AND p.deleted=0", *f.SourceFile).Scan(&revision, &rep, &photo, &version); err != nil {
+					return err
+				}
+				if revision != f.SourceFileRevision {
+					return ErrConflict
+				}
+			} else {
+				if f.Representation == nil || f.Photo == nil || f.Version == nil || f.File == nil {
+					return ErrInvariant
+				}
+				rep, photo, version = *f.Representation, *f.Photo, *f.Version
+				if f.TargetPhoto != nil {
+					if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND deleted=0 AND revision=? AND next_version_number=?", *f.TargetPhoto, f.TargetRevision, f.VersionNumber)); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "UPDATE photos SET preferred_version_id=NULL WHERE id=?", photo); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "UPDATE photo_versions SET photo_id=?,number=?,position=?,revision=revision+1 WHERE id=?", *f.TargetPhoto, f.VersionNumber, f.VersionNumber, version); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "INSERT INTO photo_id_aliases VALUES(?,?)", photo, *f.TargetPhoto); err != nil {
+						return err
+					}
+					photo = *f.TargetPhoto
+				} else {
+					if err := changed(tx.ExecContext(ctx, "UPDATE photos SET deleted=0,revision=revision+1 WHERE id=? AND deleted=1", photo)); err != nil {
+						return err
+					}
+				}
+			}
+			key, err := rootPathKey(ctx, tx, op.Plan.Destination.ID, f.Destination)
+			if err != nil {
+				return err
+			}
+			if f.File == nil {
+				file, err = allocate(ctx, tx, "file_instances", "INSERT INTO file_instances(representation_id,root_id,relative_path,path_key,status,size_bytes,modified_ns) VALUES(?,?,?,?,'present',?,?)", rep, op.Plan.Destination.ID, f.Destination, key, sig.Size, sig.Modified)
+			} else {
+				_, err = tx.ExecContext(ctx, "UPDATE file_instances SET relative_path=?,path_key=?,status='present',size_bytes=?,modified_ns=?,revision=revision+1 WHERE id=? AND status='retired'", f.Destination, key, sig.Size, sig.Modified, file)
+			}
+			if err != nil {
+				return err
+			}
+			data, err := json.Marshal(sig)
+			if err != nil {
+				return err
+			}
+			extraction, err := json.Marshal(f.Extraction)
+			if err != nil {
+				return err
+			}
+			device, inode, birth := identityParts(sig)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO file_observations(file_id,device,inode,birth,signature,sha256,pipeline,extraction) VALUES(?,?,?,?,?,?,?,?)`, file, device, inode, birth, string(data), f.SHA256, ScanPipeline, string(extraction)); err != nil {
+				return err
+			}
+			if err := putExtraction(ctx, tx, file, photo, version, rep, f.SHA256+":"+ScanPipeline, f.Extraction); err != nil {
+				return err
+			}
+			// Persist the allocated destination ID for conditional undo.
+			op.Plan.Files[ordinal-1].File = &file
+			op.Plan.Files[ordinal-1].PublishedPhoto = &photo
+			if err := tx.QueryRowContext(ctx, "SELECT revision FROM file_instances WHERE id=?", file).Scan(&op.Plan.Files[ordinal-1].PublishedFileRevision); err != nil {
+				return err
+			}
+			if err := tx.QueryRowContext(ctx, "SELECT revision FROM photos WHERE id=?", photo).Scan(&op.Plan.Files[ordinal-1].PublishedPhotoRevision); err != nil {
+				return err
+			}
+			if err := tx.QueryRowContext(ctx, "SELECT revision FROM catalog_clock WHERE singleton=1").Scan(&op.Plan.CatalogRevision); err != nil {
+				return err
+			}
+			plan, err := json.Marshal(op.Plan)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE operations SET plan=? WHERE id=?", string(plan), op.ID); err != nil {
+				return err
+			}
+		}
+		return changed(tx.ExecContext(ctx, "UPDATE operation_entries SET state='cataloged' WHERE operation_id=? AND ordinal=?", op.ID, ordinal))
+	})
+	return file, err
+}
+func (s *Store) RetireOperationSource(ctx context.Context, op Operation, ordinal int) error {
+	f := op.Plan.Files[ordinal-1]
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if f.SourceFile != nil {
+			if err := changed(tx.ExecContext(ctx, "UPDATE file_instances SET status='retired',revision=revision+1 WHERE id=? AND revision=? AND status='present'", *f.SourceFile, f.SourceFileRevision)); err != nil {
+				return err
+			}
+		}
+		if err := operationClock(ctx, tx, op.ID); err != nil {
+			return err
+		}
+		return changed(tx.ExecContext(ctx, "UPDATE operation_entries SET state='retired' WHERE operation_id=? AND ordinal=?", op.ID, ordinal))
+	})
+}
+func (s *Store) ReserveImport(ctx context.Context, destination ID, description string, x Extraction, target *ID) (OperationFile, error) {
+	var f OperationFile
+	if !text(description, 65536) || x.Width <= 0 || x.Height <= 0 {
+		return f, ErrInvariant
+	}
+	f.Extraction = x
+	f.Description = description
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		p, err := allocate(ctx, tx, "photos", "INSERT INTO photos(description,deleted) VALUES(?,1)", description)
+		if err != nil {
+			return err
+		}
+		v, err := allocate(ctx, tx, "photo_versions", "INSERT INTO photo_versions(photo_id,number,title,position) VALUES(?,1,'Imported original',1)", p)
+		if err != nil {
+			return err
+		}
+		role := "original"
+		if x.Format == "orf" {
+			role = "raw"
+		}
+		r, err := allocate(ctx, tx, "representations", "INSERT INTO representations(version_id,role,format,width,height) VALUES(?,?,?,?,?)", v, role, x.Format, x.Width, x.Height)
+		if err != nil {
+			return err
+		}
+		id, err := allocate(ctx, tx, "file_instances", "INSERT INTO file_instances(representation_id,root_id,relative_path,path_key,status,size_bytes,modified_ns) VALUES(?,?,?,?,'retired',0,0)", r, destination, "Reserved/"+string(r), "Reserved/"+string(r))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE photos SET preferred_version_id=? WHERE id=?", v, p); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE photo_versions SET preferred_representation_id=? WHERE id=?", r, v); err != nil {
+			return err
+		}
+		f.Photo = &p
+		f.Version = &v
+		f.Representation = &r
+		f.File = &id
+		f.VersionNumber = 1
+		if target != nil {
+			var next int
+			if err := tx.QueryRowContext(ctx, "SELECT revision,next_version_number FROM photos WHERE id=? AND deleted=0", *target).Scan(&f.TargetRevision, &next); err != nil {
+				return err
+			}
+			if next > 2147483447 {
+				return ErrInvariant
+			}
+			f.TargetPhoto = target
+			f.VersionNumber = next
+		}
+		return nil
+	})
+	return f, err
+}
+func (s *Store) ExactFiles(ctx context.Context, hash string) (out []ObservedFile, err error) {
+	if !canonicalHash(hash) {
+		return nil, ErrInvariant
+	}
+	out = []ObservedFile{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE o.sha256=? AND p.deleted=0 AND f.status='present' ORDER BY f.id LIMIT 20", hash)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			f, err := scanObserved(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, f)
+		}
+		return rows.Err()
+	})
+	return
+}
+func (s *Store) OperationForJob(ctx context.Context, job ID) (Operation, error) {
+	var id string
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		return db.QueryRowContext(ctx, "SELECT id FROM operations WHERE job_id=?", job).Scan(&id)
+	})
+	if err != nil {
+		return Operation{}, err
+	}
+	return s.Operation(ctx, id)
+}
+func OperationTemporary(destination, id string, ordinal int) string {
+	return path.Join(path.Dir(destination), ".piclib-copy-"+id+"-"+strconv.Itoa(ordinal))
+}
+
+func (s *Store) QueueOperationUndo(ctx context.Context, id string) (Operation, error) {
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		op, err := scanOperation(tx.QueryRowContext(ctx, "SELECT "+operationColumns+" FROM operations WHERE id=?", id))
+		if err != nil {
+			return err
+		}
+		if op.Mode == "undo" {
+			return nil
+		}
+		if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
+			return err
+		}
+		var state string
+		if err := tx.QueryRowContext(ctx, "SELECT state FROM jobs WHERE id=?", *op.Job).Scan(&state); err != nil {
+			return err
+		}
+		if state == "queued" || state == "running" || state == "interrupted" || state == "cancel_requested" {
+			return ErrBusy
+		}
+		if err := writeAuthority(ctx, tx, op.Plan.Destination.ID, op.Plan.Destination.Revision); err != nil {
+			return err
+		}
+		for _, f := range op.Plan.Files {
+			locks := []struct {
+				root ID
+				name string
+			}{{op.Plan.Destination.ID, f.Destination}}
+			if f.SourceRoot != nil {
+				locks = append(locks, struct {
+					root ID
+					name string
+				}{*f.SourceRoot, f.Source})
+				if op.Plan.RetireSources {
+					if err := writeAuthority(ctx, tx, *f.SourceRoot, f.SourceRevision); err != nil {
+						return err
+					}
+				}
+			}
+			for _, lock := range locks {
+				if err := noActiveScan(ctx, tx, lock.root); err != nil {
+					return err
+				}
+				key, err := pathKey(lock.name, false, "NFC")
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, "INSERT INTO mutation_locks VALUES(?,?,?) ON CONFLICT(root_id,path_key) DO NOTHING", lock.root, key, id); err != nil {
+					return err
+				}
+				var owner string
+				if err := tx.QueryRowContext(ctx, "SELECT operation_id FROM mutation_locks WHERE root_id=? AND path_key=?", lock.root, key).Scan(&owner); err != nil {
+					return err
+				}
+				if owner != id {
+					return ErrBusy
+				}
+			}
+		}
+		job, err := createJob(ctx, tx, Job{Key: "undo:" + id, Intent: op.RequestHash, Kind: OperationKind, Pool: "io", RootID: op.Plan.Destination.ID, RootRevision: op.Plan.Destination.Revision}, []JobItem{{Path: id}})
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE operations SET mode='undo',state='undo_queued',job_id=?,error='' WHERE id=?", job, id)
+		return err
+	})
+	if err != nil {
+		return Operation{}, err
+	}
+	return s.Operation(ctx, id)
+}
+
+func checkUndoAssociation(ctx context.Context, tx *sql.Tx, f OperationFile) error {
+	if f.Sidecar || f.PublishedFileRevision == 0 {
+		return nil
+	}
+	if f.File == nil || f.PublishedPhoto == nil {
+		return ErrInvariant
+	}
+	var revision, photoRevision int64
+	if err := tx.QueryRowContext(ctx, "SELECT f.revision,p.revision FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE f.id=? AND f.status='present' AND p.id=?", *f.File, *f.PublishedPhoto).Scan(&revision, &photoRevision); err != nil {
+		return err
+	}
+	if revision != f.PublishedFileRevision || photoRevision != f.PublishedPhotoRevision {
+		return ErrConflict
+	}
+	return nil
+}
+func (s *Store) CheckOperationUndoFile(ctx context.Context, op Operation, f OperationFile) error {
+	return s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, rollback(tx)) }()
+		if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
+			return err
+		}
+		if err := checkUndoAssociation(ctx, tx, f); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+}
+func (s *Store) CommitOperationUndo(ctx context.Context, op Operation, ordinal int, restored *source.Signature) error {
+	f := op.Plan.Files[ordinal-1]
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var state string
+		if err := tx.QueryRowContext(ctx, "SELECT state FROM operation_entries WHERE operation_id=? AND ordinal=?", op.ID, ordinal).Scan(&state); err != nil {
+			return err
+		}
+		if state == "undone" {
+			return nil
+		}
+		if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
+			return err
+		}
+		if err := checkUndoAssociation(ctx, tx, f); err != nil {
+			return err
+		}
+		if restored != nil && f.SourceFile != nil {
+			if err := changed(tx.ExecContext(ctx, "UPDATE file_instances SET status='present',revision=revision+1,size_bytes=?,modified_ns=? WHERE id=? AND ((status='retired' AND revision=?) OR (status='present' AND revision=?))", restored.Size, restored.Modified, *f.SourceFile, f.SourceFileRevision+1, f.SourceFileRevision)); err != nil {
+				return err
+			}
+			encoded, err := json.Marshal(restored)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE file_observations SET signature=? WHERE file_id=?", string(encoded), *f.SourceFile); err != nil {
+				return err
+			}
+		}
+		if f.PublishedFileRevision > 0 && !f.Sidecar {
+			if err := changed(tx.ExecContext(ctx, "UPDATE file_instances SET status='retired',revision=revision+1 WHERE id=? AND revision=?", *f.File, f.PublishedFileRevision)); err != nil {
+				return err
+			}
+			if f.SourceFile == nil {
+				if f.TargetPhoto == nil {
+					if _, err := tx.ExecContext(ctx, "UPDATE photos SET deleted=1,revision=revision+1 WHERE id=?", *f.Photo); err != nil {
+						return err
+					}
+				} else {
+					if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "UPDATE photo_versions SET photo_id=?,number=1,position=1,revision=revision+1 WHERE id=?", *f.Photo, *f.Version); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "UPDATE metadata_values SET photo_id=? WHERE version_id=?", *f.Photo, *f.Version); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "DELETE FROM photo_id_aliases WHERE alias_id=? AND photo_id=?", *f.Photo, *f.TargetPhoto); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=?", *f.TargetPhoto); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if err := operationClock(ctx, tx, op.ID); err != nil {
+			return err
+		}
+		return changed(tx.ExecContext(ctx, "UPDATE operation_entries SET state='undone' WHERE operation_id=? AND ordinal=?", op.ID, ordinal))
+	})
+}

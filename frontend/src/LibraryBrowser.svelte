@@ -7,6 +7,7 @@
   import PairPanel from './PairPanel.svelte';
   import MetadataEditor from './MetadataEditor.svelte';
   import OrganizationPreview from './OrganizationPreview.svelte';
+  import FileOperations from './FileOperations.svelte';
   import Comments from './Comments.svelte';
   import Versions from './Versions.svelte';
   import GroupVersions from './GroupVersions.svelte';
@@ -238,7 +239,7 @@
     <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.availability})</option>{/each}</select></label>
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
     <label>Catalog source state<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
-    <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. No source file edits, uploads or imports are enabled.</p>
+    <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. Imports and organization require the separate verified preview and write-approval workflow below; embedded metadata is not rewritten.</p>
     {#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}
   </aside>
   <div class="photo-workspace">
@@ -252,6 +253,7 @@
       <button onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
     </div>
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
+    <FileOperations {client} {onfailure}/>
     {#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}
     <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection survives view/filter changes. Timeline dates retain source-local precision.</p>
     {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
@@ -312,8 +314,8 @@
 {/if}
 {#if intent||browserIntent}
   <dialog class="import-intent" bind:this={importDialog} onclose={()=>{intent=null;browserIntent=false}} oncancel={()=>{intent=null;browserIntent=false}} aria-label="Import intent">
-    <h2>{browserIntent?'Browser upload is not enabled':'Native import intent'}</h2>
-    <p>{browserIntent?'Browser drops cannot read server paths. A future explicit upload workflow will transfer selected bytes after consent; nothing was uploaded or imported.':'Files were named by the native chooser/drop only. No bytes were read, source grants created, scans started or files imported. Import execution is not implemented.'}</p>
+    <h2>{browserIntent?'Explicit browser upload':'Native import intent'}</h2>
+    <p>{browserIntent?'Browser drops cannot read server paths and do not upload automatically. Use Private browser staging under Verified imports, then review and approve an import copy. Nothing was uploaded or imported by this drop.':'Files were named by the native chooser/drop only. No bytes were read, source grants created, scans started or files imported. Authorize the containing source root separately, then enter its relative file under Verified imports to inspect and approve a copy.'}</p>
     {#if intent}<p>{intent.source}</p><ul>{#each intent.names as name}<li>{name}</li>{/each}</ul>{/if}
     <button onclick={()=>{intent=null;browserIntent=false}}>Dismiss without importing</button>
   </dialog>

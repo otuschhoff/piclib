@@ -117,7 +117,70 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await wait(1800);
   if(!document.querySelector<HTMLDetailsElement>('[data-library-settings]')?.open||!document.body.innerText.includes('Clear 2 selected'))throw Error('Invalidation discarded native UI state');
   await checkCatalogOrganization(client,rawPhoto.id,until,click,field,wait);
+  await checkVerifiedImport(client,until,click,field,wait);
   await client.command('desktop/quit');
+}
+
+async function checkVerifiedImport(client:Client,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{
+  const panel=document.querySelector<HTMLDetailsElement>('[data-file-operations]');
+  if(!panel)throw Error('Verified import/recovery panel missing');
+  panel.open=true;
+  await until(()=>[...panel.querySelectorAll('label')].some(x=>x.textContent?.includes('native-managed')));
+  const roots=await client.library.operationRoots(),destination=roots.roots.find(x=>x.root.name==='native-managed');
+  if(!destination)throw Error('Synthetic native managed root missing');
+  const consent=[...panel.querySelectorAll('label')].find(x=>x.textContent?.includes('Allow verified publications')&&x.textContent.includes('native-managed'))?.querySelector<HTMLInputElement>('input');
+  if(!consent||consent.checked)throw Error('Write authority must start unapproved');
+  consent.click();
+  await until(()=>!panel.querySelector<HTMLFieldSetElement>('fieldset')?.disabled);
+  if(!(await client.library.operationRoots()).roots.find(x=>x.root.id===destination.root.id)?.writeApproved)throw Error('Native explicit write consent not saved');
+  const jpeg=(await client.library.browse(new URLSearchParams({format:'jpeg'}))).items.find(x=>x.format==='jpeg');
+  if(!jpeg)throw Error('Synthetic JPEG unavailable');
+  const original=await fetch('/api/v1/media/files/'+encodeURIComponent(jpeg.fileId)+'/original?revision='+encodeURIComponent(jpeg.sourceRevision));
+  if(!original.ok)throw Error('Native staged fixture download failed: '+await original.text());
+  const bytes=await original.arrayBuffer(),input=panel.querySelector<HTMLInputElement>('input[type=file]');
+  if(!input)throw Error('Browser staging file control missing');
+  const transfer=new DataTransfer();transfer.items.add(new File([bytes],'native-browser.jpg',{type:'image/jpeg'}));
+  input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+  field(panel,'Upload/resume ID','');
+  await until(()=>![...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Stage or resume selected file')?.disabled);
+  click('Stage or resume selected file');
+  await until(()=>panel.textContent?.includes('Staging verified:')===true);
+  field(panel,'Destination root',destination.root.id);
+  field(panel,'Description','Native staged copy');
+  field(panel,'Explicit import decision','separate');
+  click('Inspect / prepare verified copy preview');
+  await until(()=>!!panel.querySelector('[aria-label="Verified import preview"] input[type=checkbox]'));
+  const apply=[...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Approve verified import copy');
+  if(!apply?.disabled)throw Error('Unconfirmed native import unexpectedly enabled');
+  panel.querySelector<HTMLInputElement>('[aria-label="Verified import preview"] input[type=checkbox]')!.click();
+  await until(()=>!apply.disabled);
+  click('Approve verified import copy');
+  await until(()=>panel.textContent?.includes('Verified copy queued:')===true);
+  let operation='';
+  const deadline=Date.now()+20000;
+  while(Date.now()<deadline){
+    const list=await client.library.operations(),op=list.operations[0];
+    if(op?.state==='needs_review')throw Error('Native staged publication failed: '+op.error);
+    if(op?.state==='completed'){operation=op.id;break}
+    await wait(50);
+  }
+  if(!operation)throw Error('Native verified copy did not complete');
+  click('Refresh operations and write grants');
+  await until(()=>panel.textContent?.includes(operation)===true);
+  const recovery=panel.querySelector<HTMLElement>('[aria-label="File operation recovery"]');
+  if(!recovery)throw Error('Recovery controls missing');
+  recovery.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+  const row=[...recovery.querySelectorAll<HTMLDetailsElement>('details')].find(x=>x.querySelector('summary')?.textContent?.includes(operation));
+  if(!row)throw Error('Published native operation missing');row.open=true;
+  await until(()=>![...row.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Queue conditional undo / restore')?.disabled);
+  click('Queue conditional undo / restore');
+  await until(()=>panel.textContent?.includes('undo undone:')===true);
+  field(panel,'Upload/resume ID',panel.querySelector<HTMLInputElement>('input[placeholder="Blank creates a new session"]')?.value??'');
+  const cleanup=[...panel.querySelectorAll('label')].find(x=>x.textContent?.includes('Discard only this private upload'))?.querySelector<HTMLInputElement>('input');
+  if(!cleanup)throw Error('Explicit staging cleanup missing');cleanup.click();
+  await until(()=>![...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Discard private staging')?.disabled);
+  click('Discard private staging');
+  await until(()=>panel.textContent?.includes('Private upload staging discarded')===true);
 }
 
 async function checkCatalogOrganization(client:Client,photo:string,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{

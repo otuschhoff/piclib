@@ -24,6 +24,7 @@ import (
 	"piclib/internal/bootstrap"
 	"piclib/internal/catalog"
 	"piclib/internal/jobs"
+	"piclib/internal/operations"
 	"piclib/internal/prototype"
 	"piclib/internal/scanning"
 )
@@ -45,11 +46,14 @@ type ListenerError struct {
 
 type Host struct {
 	planSlots      chan struct{}
+	uploadMu       sync.Mutex
+	importMu       sync.Mutex
 	originalSlots  chan struct{}
 	importIntent   ImportIntent
 	intentRevision int64
 	scanner        *scanning.Service
 	jobs           *jobs.Engine
+	operations     *operations.Engine
 	store          *catalog.Store
 	serverConfig   bootstrap.ServerConfig
 	cursorKey      []byte

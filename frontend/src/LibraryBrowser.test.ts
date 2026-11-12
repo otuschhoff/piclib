@@ -11,7 +11,7 @@ describe('production reference-only browsing',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{}}});
     for(const text of ['Global search','Timeline','List','Details','Folders','Filename','Capture date','All formats','All states','Open selected','About browser upload'])expect(body).toContain(text);
     expect(body).toContain('role="grid"');expect(body).not.toContain('Choose files for import intent');
-    expect(body).toContain('No source file edits, uploads or imports are enabled');
+    expect(body).toContain('separate verified preview and write-approval workflow');
   });
   it('offers a native-only non-executing file intent',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:true,onfailure:()=>{}}});
@@ -28,7 +28,7 @@ describe('production reference-only browsing',()=>{
     const metadata=render(MetadataEditor,{props:{client,photo:'1',onfailure:()=>{}}}).body;
     expect(metadata).toContain('Catalog metadata editor and provenance');expect(metadata).toContain('sidecars are never written');
     const preview=render(OrganizationPreview,{props:{client,photos:['1'],onfailure:()=>{}}}).body;
-    expect(preview).toContain('No Apply operation exists');expect(preview).toContain('100 photos / 500 files');
+    expect(preview).toContain('explicit approval');expect(preview).toContain('100 photos / 500 files');
     expect(preview).toContain('Generate organization preview');expect(preview).not.toContain('>Apply<');
   });
 });
