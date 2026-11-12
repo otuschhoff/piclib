@@ -336,7 +336,18 @@
         const start = performance.now();
         warmWall = true; await tick();
         const images = Array.from(document.querySelectorAll<HTMLImageElement>('.warm-wall img'));
-        if (images.length !== 100 || images.some((img) => { const r = img.getBoundingClientRect(); return r.width <= 0 || r.height <= 0 || r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth; })) throw new Error('Warm sample must contain 100 actually visible images');
+        const visibleImages = images.filter((img) => {
+          const r = img.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+        });
+        if (images.length !== 100 || visibleImages.length !== 100) {
+          const details = {
+            visible: visibleImages.length, mounted: images.length, viewport: `${innerWidth}x${innerHeight}`,
+            wall: images[0]?.parentElement?.getBoundingClientRect(),
+            first: images[0]?.getBoundingClientRect(), last: images.at(-1)?.getBoundingClientRect(),
+          };
+          throw new Error(`Warm sample must contain 100 actually visible images (${JSON.stringify(details)})`);
+        }
         await bounded(Promise.all(images.map((img) => img.decode())), 'Cached image decode');
         await nextFrame(); await nextFrame();
         warm.push(performance.now()-start);

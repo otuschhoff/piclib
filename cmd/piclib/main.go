@@ -153,8 +153,12 @@ func run() (result error) {
 			}
 		},
 	})
+	height := 850
+	if options.GridSmoke {
+		height = 640
+	}
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name: "piclib", Title: "Piclib", Width: 1100, Height: 850, URL: url,
+		Name: "piclib", Title: "Piclib", Width: 1100, Height: height, URL: url,
 		EnableFileDrop: options.Prototype != "",
 	})
 	recordFiles := func(paths []string, source string) {
