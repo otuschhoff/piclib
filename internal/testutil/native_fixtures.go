@@ -2,28 +2,21 @@ package testutil
 
 import (
 	"bytes"
-	"embed"
 	"encoding/binary"
-	"encoding/json"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"os"
 	"path/filepath"
 	"testing"
-)
 
-//go:embed native/manifest.json
-var nativeManifest embed.FS
+	"piclib/internal/fixturedata"
+)
 
 func NativeFixture(t testing.TB, name string) string {
 	t.Helper()
-	data, err := nativeManifest.ReadFile("native/manifest.json")
+	manifest, err := fixturedata.Manifest()
 	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest map[string]struct{ SHA256, License, Origin string }
-	if err := json.Unmarshal(data, &manifest); err != nil {
 		t.Fatal(err)
 	}
 	entry, ok := manifest[name]
@@ -38,7 +31,7 @@ func NativeFixture(t testing.TB, name string) string {
 	if err := VerifySHA256(source, entry.SHA256); err != nil {
 		t.Fatalf("native fixture unavailable or corrupt; run make setup-fixtures: %v", err)
 	}
-	data, err = os.ReadFile(source)
+	data, err := os.ReadFile(source)
 	if err != nil {
 		t.Fatal(err)
 	}

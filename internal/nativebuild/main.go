@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"piclib/internal/fixturedata"
 )
 
 func main() {
@@ -136,14 +138,8 @@ func command(directory string, env []string, name string, args ...string) error 
 }
 
 func restoreFixtures(root, cache string) error {
-	data, err := os.ReadFile(filepath.Join(root, "internal/testutil/native/manifest.json"))
+	fixtures, err := fixturedata.Manifest()
 	if err != nil {
-		return err
-	}
-	var fixtures map[string]struct {
-		URL, SHA256, License string
-	}
-	if err := json.Unmarshal(data, &fixtures); err != nil {
 		return err
 	}
 	for name, fixture := range fixtures {

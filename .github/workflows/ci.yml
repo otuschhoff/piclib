@@ -35,6 +35,8 @@ jobs:
       - run: make setup
       - run: make setup-native setup-fixtures
       - run: make test-imaging
+      - name: Real WebKit photo-grid decision gate (20k and 100k)
+        run: make test-grid
       - name: Verify SQLite capabilities and worker budgets without CGO
         run: go test -tags=purego,production -count=1 -v ./internal/storage ./internal/worker ./internal/imaging ./internal/metadata
 

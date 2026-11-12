@@ -61,7 +61,7 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	if r.Host != strings.TrimPrefix(l.url, "http://") {
 		problem(w, http.StatusForbidden, "invalid Host")
 		return
@@ -103,6 +103,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if (r.URL.Path == "/api/v1/prototype" || strings.HasPrefix(r.URL.Path, "/api/v1/prototype/")) && r.Method == http.MethodGet {
+		l.prototypeRequest(w, r, session)
+		return
+	}
 	if r.Method == http.MethodGet {
 		switch r.URL.Path {
 		case "/api/v1/session":
@@ -126,6 +130,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/prototype/") {
+		l.prototypeRequest(w, r, session)
 		return
 	}
 	if r.URL.Path == "/api/v1/desktop/browser/start" {

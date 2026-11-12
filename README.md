@@ -6,11 +6,12 @@ phases.
 
 ## Current scope
 
-Phases 00-02 supply a reproducible CGO-free Wails application, embedded Svelte
+Phases 00-03 supply a reproducible CGO-free Wails application, embedded Svelte
 UI, one shared Go HTTP service, runtime desktop/server/combined selection,
 protected browser sessions, isolated LibRaw imaging, read-only go-exif
-inspection, verified pure-Go SQLite capabilities, and a test harness. The disabled search/view
-controls show the intended layout, not implemented photo-management features.
+inspection, verified pure-Go SQLite capabilities, and a real-photo virtualized
+grid decision prototype. Without explicit prototype flags, search/view controls
+remain disabled. The prototype is not a production catalog.
 
 There is **no scanning, import, photo catalog, photo mutation, or face
 recognition yet**. The explicitly labeled runtime-only counter is a small
@@ -185,6 +186,87 @@ separate writer transaction. Failed/cancelled backups remove partial
 destinations and existing files cannot be overwritten. This establishes
 capabilities only; production catalog schema/migrations belong to phase 05.
 
+## Photo-grid decision prototype
+
+```sh
+make setup-native setup-fixtures
+make build
+./bin/piclib --prototype-fixtures="$PWD/.native-cache/fixtures"
+# Same frontend and authenticated API, in a browser:
+./bin/piclib --server --listen=127.0.0.1:8080 \
+  --prototype-fixtures="$PWD/.native-cache/fixtures" --prototype-count=100000
+make test-grid
+```
+
+Pair browser clients as described below. The prototype defaults to 20,000
+synthetic records; only 20,000 and 100,000 are accepted. It verifies both CC0
+ORFs before/after rendering, then uses six real-image derivatives (center
+landscape, portrait and panorama crops of each source), not 100,000 distinct
+photographs. Versions cycle these fixture derivatives. Fixture IDs are
+prototype-only base36 ordinals, not the later production ID allocator.
+Nothing scans directories, imports files, writes photo metadata, or creates
+a durable photo catalog. Album/selection state disappears on shutdown.
+
+The shared authenticated API serves at most 200 records per page, with
+query/revision-bound cursors and bounded random-window seeks. Expired cursor
+conflicts explicitly trigger a fresh seek, not an empty success. Selection
+is stable-ID, session-isolated, and supports ranges across unloaded pages.
+Grid/List, query, scope, selection and scroll state survive in-app navigation;
+preferences are not persisted across reloads. Other view destinations are
+visibly disabled. Keyboard arrows/Home/End, Space, Command/Ctrl modifiers,
+Enter and Escape supplement pointer interaction and modal focus return.
+Alt+A adds selected fixtures to Review album; Alt+O chooses files.
+
+Grid cells use fixed slots, with aspect-preserving letterboxing or square
+cropping. Two rows of overscan above/below bound mounted cells to
+`(ceil(viewportHeight / rowHeight) + 5) * columns`, independent of dataset
+size. The client keeps at most six DTO pages, two active page requests, six
+active image requests and 240 cached object URLs in tested viewports.
+Grid requests use 320-pixel JPEGs, viewer requests 1024-pixel derivatives;
+no endpoint accepts source paths or serves originals. Obsolete requests are
+aborted; errors/timeouts expose retry controls; evicted URLs are revoked.
+Internal album drops and external names-only intents are implemented.
+Desktop chooser/drop paths remain in Go and are reduced to basenames;
+browsers use file inputs/File objects without pretending to have local paths.
+
+**Decision: retain Svelte 5.** Local production-artifact results on
+2026-11-12, Apple M1 Max (10 cores, 64 GiB), macOS 26.6.2:
+
+| Host / viewport | Records | Warm 100 visible JPEGs p95 | Scroll frame p95 | Max mounted / bound |
+| --- | ---: | ---: | ---: | ---: |
+| Wails purego WebKit / 1100x850 window | 20,000 | 35 ms | 18 ms | 42 / 48 |
+| Wails purego WebKit / 1100x850 window | 100,000 | 34 ms | 18 ms | 42 / 48 |
+| VS Code browser Chromium 150 / 1280x900 | 20,000 | 20.4 ms | 9.3 ms | 64 / 72 |
+| VS Code browser Chromium 150 / 1280x900 | 100,000 | 30.3 ms | 9.1 ms | 64 / 72 |
+
+Each gate samples five actual 100-image mounts through JPEG decode and two
+animation frames, plus 200 scrolling frames with 13-14 simulated progress
+updates and 14 catalog invalidations received. It checks row continuity, resize anchor, query/scope/
+view state, cross-page range selection, keyboard viewer/focus, version stacks,
+DOM drag/drop intents, cancellations and resource bounds. Native final gates
+also passed three consecutive runs per dataset (warm p95 33-35 ms, frame
+p95 18 ms). All runs remain below 1,000 ms warm / 33 ms frame limits.
+The 100k filtered first-page benchmark measured 7.67 ms (20k: 1.58 ms),
+well below the 300 ms search budget; this is a fixture linear scan, not
+production indexing evidence.
+
+Browser fault injection confirmed visible HTTP 503 page/thumbnail errors
+and successful user retries. Actual browser keyboard selection and viewer
+focus return were also exercised. ARIA grid indices, roving focus, modal
+dialogs, labels, dark styling and responsive sizing are included; automated
+Svelte accessibility diagnostics are clean, but no screen-reader audit is
+claimed. No extra grid/component dependency or React prototype was needed.
+
+Limits: these are loopback results on a more powerful machine than the
+design's 8-core/16-GiB reference, not reference-LAN or broad Safari/Firefox
+certification. Native OS Finder drag delivery and physical chooser interaction
+are wired but not certified by synthetic DOM drop tests. A pre-instrumentation
+native launch stalled without a report; bounded frame/decode waits and native
+stage diagnostics now make stalls explicit; the final full gate and six
+repeated native runs passed. Keep the benchmark window visible; background
+webview throttling is not a valid foreground performance measurement.
+Linux/Intel and production UI/catalog features remain deferred.
+
 ## Runtime modes and configuration
 
 The **same** `bin/piclib` executable supports:
@@ -282,10 +364,11 @@ received session/state shapes at runtime.
 | `make test-native` | Actual CGO-free artifact, shared HTTP assets, same-executable server-only API/events, process lock and signal shutdown | Locked dependencies; no display |
 | `make test-gui` | Actual desktop/combined Svelte rendering, shared browser state after hiding the native window, listener restart, explicit quit, and bind-error survival | Working graphical session |
 | `make test-imaging` | Real Olympus embedded/sensor decode, orientation pixels, metadata, corruption/cancellation/recovery, complete native bundle and packaged CLI | `make setup-native setup-fixtures`; macOS ARM64 |
+| `make test-grid` | Actual rendered WebKit interactions, warm/scroll budgets, DOM and request bounds at 20k and 100k | `make setup-native setup-fixtures`; visible macOS ARM64 graphical session |
 | `make test-performance` | Named allocation/throughput benchmark for reading the embedded index | No display |
 
 The native, GUI, and performance suites use separate Go build tags
-(`integration`, `gui`, `performance`, `imaging`) in addition to `purego,production`, and
+(`integration`, `gui`, `performance`, `imaging`, `grid`) in addition to `purego,production`, and
 explicit Make targets. Unit-test
 success does not certify these suites. Requested GUI checks **fail**, rather
 than skip, if the binary/display is missing or the frontend fails to
@@ -300,10 +383,9 @@ native window is hidden. Native completion has a 35-second deadline; a
 zero-exit process without all acknowledgements is not a pass. `--help` and
 `--version` do not open a window or create library state.
 
-The bootstrap benchmark is **not** a photo-grid performance claim. The
-20,000-photo grid, Apple schema compatibility,
-and release performance budgets are later
-phase gates.
+The bootstrap benchmark is **not** a photo-grid performance claim. See the
+separate prototype results above. Apple schema compatibility and production
+release performance certification remain later gates.
 
 ## Safe test data
 
@@ -321,7 +403,7 @@ phase gates.
 The embedded fixture manifest records provenance and integrity. Updating a
 fixture means reviewing both its content and hash, not regenerating expected
 hashes during a test. No personal photographs or proprietary Apple packages
-are bundled. The separate `internal/testutil/native/manifest.json` pins two
+are bundled. The shared `internal/fixturedata/manifest.json` pins two
 real CC0 Olympus ORFs from raw.pixls.us (C7070WZ and E-P3), with source-entry
 provenance and hashes. `make setup-fixtures` explicitly fetches them into
 ignored `.native-cache/fixtures`; `NativeFixture` protects temporary copies
@@ -338,6 +420,8 @@ pinned to immutable commit hashes, toolchains are explicit, dependencies
 are restored from lockfiles, jobs have timeouts, and permissions are
 read-only. CGO is disabled; GUI execution uses WindowServer. Missing native/display
 prerequisites fail the relevant job instead of silently reducing coverage.
+The native-imaging job also executes the real 20k/100k WebKit grid gate.
+No remote Phase 03 CI run is claimed until these changes are pushed and run.
 
 Historical Ubuntu bootstrap CI used an exact-executable AppArmor `userns`
 allowance so WebKit could create its bubblewrap sandbox, without disabling

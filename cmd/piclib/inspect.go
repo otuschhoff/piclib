@@ -14,19 +14,9 @@ import (
 )
 
 func inspect(ctx context.Context, options bootstrap.Options) error {
-	directory := options.NativeDir
-	if directory == "" {
-		executable, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		directory = filepath.Dir(executable)
-		if _, err := os.Stat(filepath.Join(directory, "piclib-raw-worker")); err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			directory = filepath.Join(directory, "native", runtime.GOOS+"-"+runtime.GOARCH)
-		}
+	directory, err := nativeDirectory(options.NativeDir)
+	if err != nil {
+		return err
 	}
 	tools, err := imaging.New(directory)
 	if err != nil {
@@ -42,6 +32,23 @@ func inspect(ctx context.Context, options bootstrap.Options) error {
 		}
 	}
 	return json.NewEncoder(os.Stdout).Encode(preview)
+}
+
+func nativeDirectory(directory string) (string, error) {
+	if directory == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		directory = filepath.Dir(executable)
+		if _, err := os.Stat(filepath.Join(directory, "piclib-raw-worker")); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+			directory = filepath.Join(directory, "native", runtime.GOOS+"-"+runtime.GOARCH)
+		}
+	}
+	return directory, nil
 }
 
 func writePreview(path string, data []byte) (result error) {

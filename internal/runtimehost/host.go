@@ -18,9 +18,12 @@ import (
 	"time"
 
 	"piclib/internal/bootstrap"
+	"piclib/internal/prototype"
 )
 
 type Actions struct {
+	ChooseFiles  func()
+	GridResult   func(GridReport, error)
 	Ready        func()
 	RequestClose func()
 	Keep         func()
@@ -33,6 +36,7 @@ type ListenerError struct {
 }
 
 type Host struct {
+	prototype   *prototype.Library
 	opMu        sync.Mutex
 	mu          sync.Mutex
 	assets      fs.FS

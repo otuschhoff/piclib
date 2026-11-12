@@ -38,6 +38,18 @@ func TestParse(t *testing.T) {
 		{args: []string{"--inspect=photo.orf", "--serve"}, fail: true},
 		{args: []string{"--inspect=photo.orf", "--version"}, fail: true},
 		{args: []string{"--inspect=photo.orf", "--smoke-test"}, fail: true},
+		{args: []string{"--prototype-fixtures=fixtures"}, mode: "auto"},
+		{args: []string{"--prototype-fixtures=fixtures", "--server", "--prototype-count=100000"}, mode: "server"},
+		{args: []string{"--prototype-fixtures=fixtures", "--native-dir=/tmp/tools"}, mode: "auto"},
+		{args: []string{"--prototype-fixtures=fixtures", "--library=temp", "--grid-smoke-test"}, mode: "auto"},
+		{args: []string{"--prototype-count=20000"}, fail: true},
+		{args: []string{"--prototype-count=100000"}, fail: true},
+		{args: []string{"--grid-smoke-test"}, fail: true},
+		{args: []string{"--prototype-fixtures=fixtures", "--grid-smoke-test"}, fail: true},
+		{args: []string{"--prototype-fixtures=fixtures", "--library=temp", "--grid-smoke-test", "--server"}, fail: true},
+		{args: []string{"--prototype-fixtures=fixtures", "--prototype-count=50000"}, fail: true},
+		{args: []string{"--prototype-fixtures=fixtures", "--inspect=photo.orf"}, fail: true},
+		{args: []string{"--prototype-fixtures=fixtures", "--version"}, fail: true},
 	} {
 		t.Run(stringJoin(test.args), func(t *testing.T) {
 			got, err := Parse(test.args, new(bytes.Buffer))

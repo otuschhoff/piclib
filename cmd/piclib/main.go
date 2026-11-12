@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,7 +21,9 @@ import (
 
 	"piclib"
 	"piclib/internal/bootstrap"
+	"piclib/internal/imaging"
 	"piclib/internal/metadata"
+	"piclib/internal/prototype"
 	"piclib/internal/runtimehost"
 )
 
@@ -56,8 +59,10 @@ func run() (result error) {
 		defer stop()
 		return inspect(ctx, options)
 	}
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	mode := bootstrap.Resolve(options.Mode, runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY"))
-	if options.SmokeTest && mode != "desktop" {
+	if (options.SmokeTest || options.GridSmoke) && mode != "desktop" {
 		return fmt.Errorf("native smoke test requires desktop mode")
 	}
 	if options.Library == "" {
@@ -76,6 +81,25 @@ func run() (result error) {
 		return errors.Join(err, lock.Close())
 	}
 	host := runtimehost.New(assets, options.Library, options.Listen, options.SmokeTest)
+	if options.Prototype != "" {
+		nativeDir, err := nativeDirectory(options.NativeDir)
+		if err != nil {
+			return errors.Join(err, lock.Close())
+		}
+		tools, err := imaging.New(nativeDir)
+		if err != nil {
+			return errors.Join(err, lock.Close())
+		}
+		library, err := prototype.Load(ctx, options.Prototype, options.PrototypeCount, func(ctx context.Context, path string) ([]byte, error) {
+			preview, err := tools.Render(ctx, path, 1024, true)
+			return preview.JPEG, err
+		})
+		if err != nil {
+			return errors.Join(err, lock.Close())
+		}
+		library.Smoke = options.GridSmoke
+		host.SetPrototype(library)
+	}
 	var once sync.Once
 	var cleanupErr error
 	cleanup := func() {
@@ -85,8 +109,6 @@ func run() (result error) {
 		cleanup()
 		result = errors.Join(result, cleanupErr)
 	}()
-	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
 	slog.Info("runtime mode selected", "mode", mode)
 	if mode == "server" {
 		if err := host.StartBrowser(options.Listen); err != nil {
@@ -125,7 +147,7 @@ func run() (result error) {
 				slog.Error("runtime shutdown failed", "error", cleanupErr)
 				os.Exit(1)
 			}
-			if options.SmokeTest && (!ready.Load() || !complete.Load()) {
+			if (options.SmokeTest || options.GridSmoke) && (!ready.Load() || !complete.Load()) {
 				slog.Error("GUI smoke exited before completing shared transport and lifecycle checks")
 				os.Exit(1)
 			}
@@ -133,6 +155,20 @@ func run() (result error) {
 	})
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "piclib", Title: "Piclib", Width: 1100, Height: 850, URL: url,
+		EnableFileDrop: options.Prototype != "",
+	})
+	recordFiles := func(paths []string, source string) {
+		names := make([]string, 0, len(paths))
+		for _, path := range paths {
+			names = append(names, filepath.Base(path))
+		}
+		if err := host.PrototypeFiles(names, source); err != nil {
+			slog.Error("prototype file intent", "error", err)
+			app.Dialog.Error().SetMessage(err.Error()).Show()
+		}
+	}
+	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		recordFiles(event.Context().DroppedFiles(), "native desktop drop")
 	})
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		event.Cancel()
@@ -144,6 +180,27 @@ func run() (result error) {
 		window.Show()
 	})
 	host.SetActions(runtimehost.Actions{
+		ChooseFiles: func() {
+			paths, err := app.Dialog.OpenFile().AttachToWindow(window).CanChooseFiles(true).CanChooseDirectories(false).SetTitle("Prototype intent only - files will not be imported").PromptForMultipleSelection()
+			if err != nil {
+				slog.Error("prototype file chooser", "error", err)
+				app.Dialog.Error().SetMessage(err.Error()).Show()
+				return
+			}
+			if len(paths) > 0 {
+				recordFiles(paths, "native chooser")
+			}
+		},
+		GridResult: func(report runtimehost.GridReport, err error) {
+			data, encodeErr := json.Marshal(report)
+			if err != nil || encodeErr != nil {
+				failed.Store(true)
+				slog.Error("grid decision gate", "error", errors.Join(err, encodeErr))
+			}
+			fmt.Printf("PICLIB_GRID_REPORT %s\n", data)
+			complete.Store(err == nil && encodeErr == nil)
+			app.Quit()
+		},
 		Ready: func() {
 			if ready.CompareAndSwap(false, true) {
 				slog.Info("desktop frontend ready")
@@ -167,6 +224,10 @@ func run() (result error) {
 			app.Quit()
 		},
 	})
+	if options.GridSmoke {
+		timer := time.AfterFunc(50*time.Second, func() { failed.Store(true); slog.Error("grid gate timed out"); app.Quit() })
+		defer timer.Stop()
+	}
 	if options.SmokeTest {
 		timer := time.AfterFunc(35*time.Second, func() {
 			slog.Error("GUI smoke timed out waiting for shared transport/lifecycle completion")

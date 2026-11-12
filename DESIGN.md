@@ -1972,8 +1972,8 @@ worker isolation. See section 6.4 for limitations and later IPTC/XMP gates.
 Local ARM64 package/check/native/GUI/real-imaging and repeated focused race
 gates pass for the revision; no new remote CI results are recorded for it.
 
-Phase 03 is not started. There is still no production photo catalog,
-scanning/import, photo-management UI, metadata writing, or Apple migration.
+Phase 03 now supplies an explicitly opt-in fixture grid; there is still no
+production photo catalog, scanning/import, metadata writing, or Apple migration.
 
 #### Phase 03: Decide Svelte using the photo-grid prototype
 
@@ -1994,6 +1994,40 @@ Exit: record Svelte pass/fail with measurements. Diagnose non-framework
 bottlenecks first. Compare React only for a remaining Svelte-specific blocker
 against the same tests; choose one frontend and retire the other prototype.
 Do not implement the broader production UI before this gate passes.
+
+**Implementation handoff (2026-11-12): retain Svelte 5.** The same compiled
+CGO-free ARM64 executable serves an authenticated, memory-only 20k/100k
+prototype in desktop WebKit and browser modes. Two licensed ORFs produce six
+real landscape/portrait/panorama crop derivatives; repeated records and version
+images are synthetic feasibility data, not a production photo library.
+The paged API, fixed two-row overscan, stable selection across unloaded pages,
+keyboard/viewer focus, scope/view state, resize/aspect modes, version stacks,
+DOM drop intents and native chooser/drop adapters are implemented. Unsupported
+views remain disabled. No additional UI framework/component dependencies
+were necessary.
+
+Local M1 Max/64-GiB/macOS 26.6.2 results: native 20k warm-100 p95 35 ms,
+100k 34 ms / scrolling p95 18 ms for both; Chromium 150 browser 20k
+20.4/9.3 ms, 100k 30.3/9.1 ms. Native mounted cells max 42 <= bound 48; browser 64 <=72,
+independent of dataset size. Both retain <=6 active images, <=2 active DTO
+pages, <=240 image URLs and <=6 cached pages. Five warm mounts include real
+decode and two animation frames; 200 scrolling frames overlap 13-14 received
+progress updates and 14 catalog invalidations. Three consecutive final native
+runs per dataset pass (warm 33-35 ms, frame 18 ms). Cursor-expiry races and unbound
+browser fetch invocation were found and fixed; HTTP 503 retry behavior was
+validated in the actual browser. `make test-grid` persists native acceptance
+and is wired into ARM64 CI; the complete existing regression/package gates
+also pass locally.
+
+See README's prototype section for commands, geometry, exact environment,
+measurements, accessibility and maintenance notes. These results establish
+the local Svelte feasibility decision, not certification on the weaker
+reference hardware, real LAN, all browser engines, OS Finder drag delivery,
+physical chooser interaction or a screen reader. Native OS adapters are
+wired; DOM synthetic drops do not prove OS delivery. Those manual/release
+matrix checks remain explicitly unclaimed. Preferences persist through
+in-app navigation, not reloads; album/selection state is intentionally
+memory-only. No Phase 03 remote run has yet been recorded.
 
 #### Phase 04: Establish Apple migration fixtures and compatibility
 

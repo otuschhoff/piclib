@@ -11,20 +11,23 @@ import (
 	"strconv"
 )
 
-const Version = "0.0.0-phase02"
+const Version = "0.0.0-phase03"
 
 type Options struct {
-	Version   bool   `json:"-"`
-	SmokeTest bool   `json:"-"`
-	Mode      string `json:"mode"`
-	Serve     bool   `json:"serve"`
-	Listen    string `json:"listen"`
-	Library   string `json:"library"`
-	Config    string `json:"-"`
-	Inspect   string `json:"-"`
-	Preview   string `json:"-"`
-	NativeDir string `json:"-"`
-	RawDecode bool   `json:"-"`
+	Prototype      string `json:"-"`
+	PrototypeCount int    `json:"-"`
+	GridSmoke      bool   `json:"-"`
+	Version        bool   `json:"-"`
+	SmokeTest      bool   `json:"-"`
+	Mode           string `json:"mode"`
+	Serve          bool   `json:"serve"`
+	Listen         string `json:"listen"`
+	Library        string `json:"library"`
+	Config         string `json:"-"`
+	Inspect        string `json:"-"`
+	Preview        string `json:"-"`
+	NativeDir      string `json:"-"`
+	RawDecode      bool   `json:"-"`
 }
 
 func Parse(args []string, output io.Writer) (Options, error) {
@@ -43,8 +46,11 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	flags.StringVar(&cli.Config, "config", "", "read saved settings from a JSON file")
 	flags.StringVar(&cli.Inspect, "inspect", "", "read-only native imaging/metadata inspection of one explicit local file")
 	flags.StringVar(&cli.Preview, "preview-out", "", "write a new JPEG derivative for --inspect (never overwrites)")
-	flags.StringVar(&cli.NativeDir, "native-dir", "", "absolute bundled native tool directory for --inspect")
+	flags.StringVar(&cli.NativeDir, "native-dir", "", "absolute bundled native tool directory for --inspect or --prototype-fixtures")
 	flags.BoolVar(&cli.RawDecode, "raw-decode", false, "force LibRaw sensor decoding rather than embedded preview for --inspect")
+	flags.StringVar(&cli.Prototype, "prototype-fixtures", "", "enable memory-only photo-grid prototype using the licensed fixture directory")
+	flags.IntVar(&cli.PrototypeCount, "prototype-count", 20000, "prototype dataset: 20000 or 100000 synthetic records with real thumbnails")
+	flags.BoolVar(&cli.GridSmoke, "grid-smoke-test", false, "measure the rendered native photo grid (requires prototype and disposable library)")
 	if err := flags.Parse(args); err != nil {
 		return Options{}, err
 	}
@@ -79,6 +85,7 @@ func Parse(args []string, output io.Writer) (Options, error) {
 		}
 	}
 	explicitMode := false
+	explicitCount := false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "mode":
@@ -89,10 +96,28 @@ func Parse(args []string, output io.Writer) (Options, error) {
 			options.Listen = cli.Listen
 		case "library":
 			options.Library = cli.Library
+		case "prototype-count":
+			explicitCount = true
 		}
 	})
 	options.Config, options.Version, options.SmokeTest = cli.Config, cli.Version, cli.SmokeTest
 	options.Inspect, options.Preview, options.NativeDir, options.RawDecode = cli.Inspect, cli.Preview, cli.NativeDir, cli.RawDecode
+	options.Prototype, options.PrototypeCount, options.GridSmoke = cli.Prototype, cli.PrototypeCount, cli.GridSmoke
+	if options.Prototype != "" {
+		var err error
+		options.Prototype, err = filepath.Abs(options.Prototype)
+		if err != nil {
+			return Options{}, err
+		}
+		if options.Inspect != "" || options.Version || options.SmokeTest || (options.PrototypeCount != 20000 && options.PrototypeCount != 100000) {
+			return Options{}, fmt.Errorf("prototype requires 20000/100000 records and cannot be combined with inspect/version/runtime smoke")
+		}
+	} else if options.GridSmoke || explicitCount {
+		return Options{}, fmt.Errorf("prototype options require --prototype-fixtures")
+	}
+	if options.GridSmoke && (options.Library == "" || options.Mode == "server" || server) {
+		return Options{}, fmt.Errorf("grid smoke requires desktop and an explicit disposable --library")
+	}
 	if server {
 		if explicitMode && options.Mode != "server" {
 			return Options{}, fmt.Errorf("--server conflicts with --mode=%s", options.Mode)
@@ -105,7 +130,7 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	if options.Inspect != "" && (options.Version || options.SmokeTest || options.Serve || options.Mode != "auto") {
 		return Options{}, fmt.Errorf("--inspect is a standalone read-only command, not a desktop/server startup mode")
 	}
-	if options.Inspect == "" && (options.Preview != "" || options.NativeDir != "" || options.RawDecode) {
+	if options.Inspect == "" && (options.Preview != "" || (options.NativeDir != "" && options.Prototype == "") || options.RawDecode) {
 		return Options{}, fmt.Errorf("--preview-out, --native-dir and --raw-decode require --inspect")
 	}
 	if err := ValidateListen(options.Listen); err != nil {

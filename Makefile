@@ -7,7 +7,7 @@ BUILD_TAGS := purego,production
 NATIVE_DIR := $(CURDIR)/bin/native/$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)
 export CGO_ENABLED := 0
 
-.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging package-native target-check
+.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid package-native target-check
 
 help:
 	@printf '%s\n' \
@@ -24,6 +24,7 @@ help:
 	@printf '%s\n' 'make setup-native      Build pinned LibRaw worker and stage licenses (macOS ARM64)' \
 	  'make setup-fixtures    Download checksum-pinned CC0 Olympus test samples' \
 	  'make test-imaging      Real native imaging/metadata fixture gate (macOS)' \
+	  'make test-grid         Real WebKit 20k/100k photo-grid decision gate (macOS)' \
 	  'make package-native    Stage host and native tools with source/licenses'
 
 setup:
@@ -43,6 +44,9 @@ setup-fixtures:
 test-imaging: build
 	cp "$(BIN)" "$(NATIVE_DIR)/piclib"
 	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_DIR="$(NATIVE_DIR)" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),imaging" -count=1 -timeout=180s -v ./tests/imaging
+
+test-grid: build
+	PICLIB_TEST_BINARY="$(BIN)" PICLIB_NATIVE_DIR="$(NATIVE_DIR)" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),grid" -count=1 -timeout=180s -v ./tests/grid
 
 package-native: build setup-native
 	cp "$(BIN)" "$(NATIVE_DIR)/piclib"

@@ -2,10 +2,14 @@
   import { onMount } from 'svelte';
   import { APIError, Client, request, sessionFrom, stateFrom } from './api';
   import type { Session, State } from './contracts';
+  import PhotoLibrary from './PhotoLibrary.svelte';
+  import { prototypeInfo } from './grid';
+  import type { PrototypeInfo } from './grid';
 
   const views = ['Grid', 'Timeline', 'List', 'Map', 'People', 'Folders', 'Compare'];
   let session = $state<Session | null>(null);
   let snapshot = $state<State | null>(null);
+  let prototype = $state<PrototypeInfo | null>(null);
   let client: Client | null = null;
   let events: EventSource | null = null;
   let error = $state('');
@@ -45,6 +49,7 @@
     // Events are invalidations; always requery the authoritative snapshot.
     stateFrom(value);
     snapshot = await client.state();
+    prototype = prototypeInfo(await request('prototype'));
     if (session?.role === 'desktop' && !readySent) {
       readySent = true;
       await command('desktop/ready');
@@ -84,6 +89,7 @@
           signedOut = cause.host === 'browser';
           session = null;
           client = null;
+          prototype = null;
           connection = signedOut ? 'Session ended; pair again' : 'Desktop session ended';
           error = signedOut ? '' : cause.message;
         } else {
@@ -126,6 +132,7 @@
   <meta name="description" content="Piclib personal photo library" />
 </svelte:head>
 
+{#if !prototype?.enabled}
 <header class="application-bar">
   <h1>Piclib</h1>
   <label>
@@ -139,12 +146,19 @@
     <button type="button" disabled title="Photo views are not implemented yet">{view}</button>
   {/each}
 </nav>
+{/if}
+
+{#if prototype?.enabled && session && snapshot}
+  <PhotoLibrary role={session.role} csrf={session.csrf} revision={snapshot.revision} initial={prototype} />
+{/if}
 
 <main>
+  <details open={!prototype?.enabled}>
+  <summary>Runtime and browser access</summary>
   <section aria-labelledby="bootstrap-heading">
-    <p class="eyebrow">Phase 01 / Shared runtime</p>
+    <p class="eyebrow">Shared runtime</p>
     <h2 id="bootstrap-heading">A foundation for your photo library</h2>
-    <p>No photos have been read or changed. Scanning, imports, and the photo catalog are not implemented yet.</p>
+    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'No photos have been read or changed.'} Scanning, imports, and the photo catalog are not implemented yet.</p>
     <p role="status">{connection}{session ? ` · ${session.role} host` : ''}</p>
     {#if error}<p role="alert">{error}</p>{/if}
     {#if signedOut}
@@ -174,6 +188,7 @@
       {/if}
     {/if}
   </section>
+  </details>
   {#if session?.role === 'desktop' && snapshot?.closeRequested}
     <dialog use:openDialog aria-labelledby="close-heading" class="close-prompt" oncancel={(event) => { event.preventDefault(); void act('desktop/cancel-close'); }}>
       <h2 id="close-heading">Browser access is still running</h2>
