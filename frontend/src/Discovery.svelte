@@ -1,5 +1,7 @@
 <script lang="ts">
   import {onMount,untrack} from 'svelte';
+  import Collections from './Collections.svelte';
+  import Archives from './Archives.svelte';
   import type {Client} from './api';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO} from './contracts';
   let {client,revision,desktop,photos,onfailure,onchanged=()=>{}}:{client:Client;revision:number;desktop:boolean;photos:string[];onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>}=$props();
@@ -70,6 +72,8 @@
   <summary>Sources: discover in place and import selected discoveries ({photos.length} photos)</summary>
   <p>Unmanaged directories are read-only sources. Albums, tags, comments and duplicate review organize the catalog, not your original folders. Configure managed storage only when ready to import.</p>
   <p>Manage sources and scans shows detailed inventory progress, unsupported files, errors and identity review.</p>
+  {#if client.isOwner}<Collections {client} {onfailure}/>{/if}
+  {#if client.isOwner}<Archives {client} {onfailure}/>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
   {#if client.isOwner && desktop}

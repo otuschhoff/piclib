@@ -74,6 +74,13 @@ func (s *Store) ConfigureRoot(ctx context.Context, id ID, revision int64, kind s
 			return ErrConflict
 		}
 		if kind == "managed" {
+			staged, err := archiveRoot(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if staged {
+				return ErrArchiveStage
+			}
 			if err := checkRootOverlap(ctx, tx, name, sensitive); err != nil {
 				return err
 			}

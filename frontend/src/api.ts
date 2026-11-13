@@ -1,5 +1,5 @@
 import type { Capabilities, JobDTO, Session, State } from './contracts';
-import { LibraryClient,parseUploadDTO,type UploadDTO } from './contracts';
+import { LibraryClient,parseUploadDTO,type UploadDTO,parseArchiveDTO,type ArchiveDTO } from './contracts';
 import { createSubscriber } from 'svelte/reactivity';
 import { prototypeInfo, type PrototypeInfo } from './grid';
 
@@ -71,7 +71,7 @@ export async function request(path: string, method = 'GET', body?: object, csrf?
   const value: unknown = await response.json();
   if (!response.ok) {
     const data = record(value);
-    throw new APIError(typeof data.error === 'string' ? data.error : `HTTP ${response.status}`, response.status, response.headers.get('X-Piclib-Host') ?? '', typeof data.code === 'string' ? data.code : '', typeof data.requestId === 'string' ? data.requestId : '',data.progress);
+    throw new APIError(typeof data.error === 'string' ? data.error : `HTTP ${response.status}`, response.status, response.headers.get('X-Piclib-Host') ?? '', typeof data.code === 'string' ? data.code : '', typeof data.requestId === 'string' ? data.requestId : '',data.progress??(path.startsWith('archives/')&&typeof data.state==='string'?value:undefined));
   }
   return value;
 }
@@ -110,6 +110,17 @@ export class Client {
     const value:unknown=await response.json();
     if(!response.ok){const data=record(value);throw new APIError(typeof data.error==='string'?data.error:`HTTP ${response.status}`,response.status,response.headers.get('X-Piclib-Host')??'')}
     return parseUploadDTO(value);
+  }
+  async archiveParts(id:string,parts:{number:number;file:File}[]):Promise<ArchiveDTO>{
+    const body=new FormData();
+    for(const part of parts)body.append('part-'+part.number,part.file);
+    const response=await fetch('/api/v1/archives/'+encodeURIComponent(id)+'/parts',{method:'POST',credentials:'same-origin',headers:{'X-Piclib-CSRF':this.session.csrf},body});
+    const value:unknown=await response.json();
+    if(!response.ok){
+      const data=record(value);
+      throw new APIError(typeof data.error==='string'?data.error:`HTTP ${response.status}`,response.status,response.headers.get('X-Piclib-Host')??'','','',typeof data.state==='string'?value:undefined);
+    }
+    return parseArchiveDTO(value);
   }
   async command(path: string, body: object = {}): Promise<State> {
     return stateFrom(await request(path, 'POST', body, this.session.csrf));

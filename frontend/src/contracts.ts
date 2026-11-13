@@ -371,6 +371,213 @@ export function parseRootManageCommand(value: unknown): RootManageCommand {
   };
 }
 
+export interface CollectionDTO {
+  staged: boolean;
+  id: string;
+  rootId: string;
+  path: string;
+  type: string;
+  state: string;
+  namespace: string;
+  classifier: string;
+  evidence: string;
+  fingerprint: string;
+  revision: string;
+  rootRevision: string;
+  scanJob: string;
+}
+
+export function parseCollectionDTO(value: unknown): CollectionDTO {
+  const data = objectValue(value);
+  return {
+    staged: booleanValue(data.staged),
+    id: stringValue(data.id),
+    rootId: stringValue(data.rootId),
+    path: stringValue(data.path),
+    type: stringValue(data.type),
+    state: stringValue(data.state),
+    namespace: stringValue(data.namespace),
+    classifier: stringValue(data.classifier),
+    evidence: stringValue(data.evidence),
+    fingerprint: stringValue(data.fingerprint),
+    revision: stringValue(data.revision),
+    rootRevision: stringValue(data.rootRevision),
+    scanJob: stringValue(data.scanJob),
+  };
+}
+
+export interface CollectionsDTO {
+  collections: CollectionDTO[];
+}
+
+export function parseCollectionsDTO(value: unknown): CollectionsDTO {
+  const data = objectValue(value);
+  return {
+    collections: arrayValue(data.collections).map((item) => parseCollectionDTO(item)),
+  };
+}
+
+export interface CollectionCommand {
+  id: string;
+  revision: string;
+  fingerprint: string;
+  confirmed: boolean;
+}
+
+export function parseCollectionCommand(value: unknown): CollectionCommand {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    revision: stringValue(data.revision),
+    fingerprint: stringValue(data.fingerprint),
+    confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface TakeoutChoiceDTO {
+  sidecar: string;
+  media: string;
+}
+
+export function parseTakeoutChoiceDTO(value: unknown): TakeoutChoiceDTO {
+  const data = objectValue(value);
+  return {
+    sidecar: stringValue(data.sidecar),
+    media: stringValue(data.media),
+  };
+}
+
+export interface TakeoutPreviewCommand {
+  mode: string;
+  id: string;
+  choices: TakeoutChoiceDTO[];
+  selection: string[];
+}
+
+export function parseTakeoutPreviewCommand(value: unknown): TakeoutPreviewCommand {
+  const data = objectValue(value);
+  return {
+    mode: stringValue(data.mode),
+    id: stringValue(data.id),
+    choices: arrayValue(data.choices).map((item) => parseTakeoutChoiceDTO(item)),
+    selection: arrayValue(data.selection).map((item) => stringValue(item)),
+  };
+}
+
+export interface TakeoutAssociationDTO {
+  sidecar: string;
+  media: string;
+  method: string;
+  status: string;
+  candidates: string[];
+}
+
+export function parseTakeoutAssociationDTO(value: unknown): TakeoutAssociationDTO {
+  const data = objectValue(value);
+  return {
+    sidecar: stringValue(data.sidecar),
+    media: stringValue(data.media),
+    method: stringValue(data.method),
+    status: stringValue(data.status),
+    candidates: arrayValue(data.candidates).map((item) => stringValue(item)),
+  };
+}
+
+export interface TakeoutPreviewDTO {
+  mode: string;
+  collection: CollectionDTO;
+  snapshot: string;
+  ready: boolean;
+  complete: boolean;
+  assets: number;
+  albums: number;
+  reused: number;
+  associations: TakeoutAssociationDTO[];
+  report: string;
+  manifest: string;
+}
+
+export function parseTakeoutPreviewDTO(value: unknown): TakeoutPreviewDTO {
+  const data = objectValue(value);
+  return {
+    mode: stringValue(data.mode),
+    collection: parseCollectionDTO(data.collection),
+    snapshot: stringValue(data.snapshot),
+    ready: booleanValue(data.ready),
+    complete: booleanValue(data.complete),
+    assets: integerValue(data.assets),
+    albums: integerValue(data.albums),
+    reused: integerValue(data.reused),
+    associations: arrayValue(data.associations).map((item) => parseTakeoutAssociationDTO(item)),
+    report: stringValue(data.report),
+    manifest: stringValue(data.manifest),
+  };
+}
+
+export interface TakeoutPrepareCommand {
+  id: string;
+  snapshot: string;
+  requestId: string;
+  destinationRoot: string;
+  confirmed: boolean;
+}
+
+export function parseTakeoutPrepareCommand(value: unknown): TakeoutPrepareCommand {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    snapshot: stringValue(data.snapshot),
+    requestId: stringValue(data.requestId),
+    destinationRoot: stringValue(data.destinationRoot),
+    confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface TakeoutFilesCommand {
+  id: string;
+  after: string;
+}
+
+export function parseTakeoutFilesCommand(value: unknown): TakeoutFilesCommand {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    after: stringValue(data.after),
+  };
+}
+
+export interface TakeoutFileDTO {
+  path: string;
+  kind: string;
+  bytes: string;
+  error: string;
+}
+
+export function parseTakeoutFileDTO(value: unknown): TakeoutFileDTO {
+  const data = objectValue(value);
+  return {
+    path: stringValue(data.path),
+    kind: stringValue(data.kind),
+    bytes: stringValue(data.bytes),
+    error: stringValue(data.error),
+  };
+}
+
+export interface TakeoutFilesDTO {
+  files: TakeoutFileDTO[];
+  next: string;
+  total: number;
+}
+
+export function parseTakeoutFilesDTO(value: unknown): TakeoutFilesDTO {
+  const data = objectValue(value);
+  return {
+    files: arrayValue(data.files).map((item) => parseTakeoutFileDTO(item)),
+    next: stringValue(data.next),
+    total: integerValue(data.total),
+  };
+}
+
 export interface OperationItemDTO {
   ordinal: number;
   sourceFile: string;
@@ -691,6 +898,121 @@ export function parseSourceVerificationsDTO(value: unknown): SourceVerifications
   const data = objectValue(value);
   return {
     samples: arrayValue(data.samples).map((item) => parseSourceVerificationDTO(item)),
+  };
+}
+
+export interface ArchiveClassificationCommand {
+  archiveId: string;
+  confirmed: boolean;
+}
+
+export function parseArchiveClassificationCommand(value: unknown): ArchiveClassificationCommand {
+  const data = objectValue(value);
+  return {
+    archiveId: stringValue(data.archiveId),
+    confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface ArchiveStartCommand {
+  id: string;
+  expectedParts: number;
+  confirmed: boolean;
+}
+
+export function parseArchiveStartCommand(value: unknown): ArchiveStartCommand {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    expectedParts: integerValue(data.expectedParts),
+    confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface ArchiveActionCommand {
+  confirmed: boolean;
+}
+
+export function parseArchiveActionCommand(value: unknown): ArchiveActionCommand {
+  const data = objectValue(value);
+  return {
+    confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface ArchivePartDTO {
+  number: number;
+  state: string;
+  bytes: string;
+  sha256: string;
+}
+
+export function parseArchivePartDTO(value: unknown): ArchivePartDTO {
+  const data = objectValue(value);
+  return {
+    number: integerValue(data.number),
+    state: stringValue(data.state),
+    bytes: stringValue(data.bytes),
+    sha256: stringValue(data.sha256),
+  };
+}
+
+export interface ArchiveEntryDTO {
+  path: string;
+  directory: boolean;
+  part: number;
+  bytes: string;
+  sha256: string;
+}
+
+export function parseArchiveEntryDTO(value: unknown): ArchiveEntryDTO {
+  const data = objectValue(value);
+  return {
+    path: stringValue(data.path),
+    directory: booleanValue(data.directory),
+    part: integerValue(data.part),
+    bytes: stringValue(data.bytes),
+    sha256: stringValue(data.sha256),
+  };
+}
+
+export interface ArchiveDTO {
+  id: string;
+  expectedParts: number;
+  state: string;
+  revision: string;
+  rootId: string;
+  error: string;
+  manifestSha256: string;
+  expandedBytes: string;
+  parts: ArchivePartDTO[];
+  entries: ArchiveEntryDTO[];
+}
+
+export function parseArchiveDTO(value: unknown): ArchiveDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    expectedParts: integerValue(data.expectedParts),
+    state: stringValue(data.state),
+    revision: stringValue(data.revision),
+    rootId: stringValue(data.rootId),
+    error: stringValue(data.error),
+    manifestSha256: stringValue(data.manifestSha256),
+    expandedBytes: stringValue(data.expandedBytes),
+    parts: arrayValue(data.parts).map((item) => parseArchivePartDTO(item)),
+    entries: arrayValue(data.entries).map((item) => parseArchiveEntryDTO(item)),
+  };
+}
+
+export interface ArchivesDTO {
+  archives: ArchiveDTO[];
+}
+
+export function parseArchivesDTO(value: unknown): ArchivesDTO {
+  const data = objectValue(value);
+  return {
+    archives: arrayValue(data.archives).map((item) => parseArchiveDTO(item)),
   };
 }
 
@@ -3240,6 +3562,19 @@ export type Transport = (path: string, method?: string, body?: object) => Promis
 export class LibraryClient {
   private readonly transport: Transport;
   constructor(transport: Transport) { this.transport = transport; }
+  async collections():Promise<CollectionsDTO>{return parseCollectionsDTO(await this.transport('collections'));}
+  async archives():Promise<ArchivesDTO>{return parseArchivesDTO(await this.transport('archives'));}
+  async archive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)));}
+  async startArchive(input:ArchiveStartCommand):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/start','POST',input));}
+  async extractArchive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)+'/extract','POST',{confirmed:true}));}
+  async discardArchive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)+'/discard','POST',{confirmed:true}));}
+  async classifyArchive(input:ArchiveClassificationCommand):Promise<JobDTO>{return parseJobDTO(await this.transport('collections/archive','POST',input));}
+  async reviewCollection(input:CollectionCommand):Promise<CollectionDTO>{return parseCollectionDTO(await this.transport('collections/review','POST',input));}
+  async discoverCollection(input:CollectionCommand):Promise<JobDTO>{return parseJobDTO(await this.transport('collections/discover','POST',input));}
+  async takeoutFiles(input:TakeoutFilesCommand):Promise<TakeoutFilesDTO>{return parseTakeoutFilesDTO(await this.transport('collections/files','POST',input));}
+  async previewTakeout(input:TakeoutPreviewCommand):Promise<TakeoutPreviewDTO>{return parseTakeoutPreviewDTO(await this.transport('collections/preview','POST',input));}
+  async takeoutPreview(id:string):Promise<TakeoutPreviewDTO>{return parseTakeoutPreviewDTO(await this.transport('collections/'+encodeURIComponent(id)));}
+  async prepareTakeout(input:TakeoutPrepareCommand):Promise<MigrationDTO>{return parseMigrationDTO(await this.transport('collections/prepare','POST',input));}
   async accessSettings():Promise<AccessSettingsDTO>{return parseAccessSettingsDTO(await this.transport('access'));}
   async issueToken(input:TokenIssueCommand):Promise<TokenIssuedDTO>{return parseTokenIssuedDTO(await this.transport('access/tokens/issue','POST',input));}
   async rotateToken(input:TokenRotateCommand):Promise<TokenIssuedDTO>{return parseTokenIssuedDTO(await this.transport('access/tokens/rotate','POST',input));}

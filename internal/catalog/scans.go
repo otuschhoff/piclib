@@ -23,9 +23,11 @@ type Extraction struct {
 	Warnings []string        `json:"warnings"`
 }
 type Scan struct {
+	CollectionID, CollectionPath                                              string
 	JobID, RootID                                                             ID
 	RootRevision                                                              int64
 	ForceHash                                                                 bool
+	ClassificationOnly                                                        bool
 	Epoch                                                                     int64
 	State                                                                     string
 	InventoryComplete                                                         bool
@@ -53,6 +55,21 @@ type ObservedFile struct {
 }
 
 func (s *Store) CreateScan(ctx context.Context, root AuthorizedRoot, key string, force bool) (ID, error) {
+	return s.createScan(ctx, root, key, force, CollectionScope{}, false)
+}
+
+func (s *Store) CreateCollectionScan(ctx context.Context, root AuthorizedRoot, key string, scope CollectionScope) (ID, error) {
+	if scope.Type != "google_photos_takeout" || scope.State != "reviewed" || scope.RootID != root.ID || scope.RootRevision != root.Revision {
+		return "", ErrConflict
+	}
+	return s.createScan(ctx, root, key, false, scope, false)
+}
+
+func (s *Store) CreateArchiveClassification(ctx context.Context, root AuthorizedRoot, key string) (ID, error) {
+	return s.createScan(ctx, root, key, false, CollectionScope{}, true)
+}
+
+func (s *Store) createScan(ctx context.Context, root AuthorizedRoot, key string, force bool, scope CollectionScope, classificationOnly bool) (ID, error) {
 	if len(key) < 8 || len(key) > 128 {
 		return "", ErrInvariant
 	}
@@ -61,9 +78,37 @@ func (s *Store) CreateScan(ctx context.Context, root AuthorizedRoot, key string,
 			return "", ErrInvariant
 		}
 	}
-	intent := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%t", ScanKind, root.ID, root.Revision, force)))
+	intentData := fmt.Sprintf("%s:%s:%d:%t", ScanKind, root.ID, root.Revision, force)
+	if scope.ID != "" || classificationOnly {
+		intentData += fmt.Sprintf(":%s:%t", scope.ID, classificationOnly)
+	}
+	intent := sha256.Sum256([]byte(intentData))
 	var id ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		staged, err := archiveRoot(ctx, tx, root.ID)
+		if err != nil {
+			return err
+		}
+		if staged != classificationOnly {
+			return ErrArchiveStage
+		}
+		if staged {
+			if _, err := archivePrincipal(ctx, tx); err != nil {
+				return err
+			}
+			if err := archiveGrantAccess(ctx, tx, root); err != nil {
+				return err
+			}
+		}
+		if scope.ID != "" {
+			var valid bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM collection_scopes c JOIN authorized_roots a ON a.root_id=c.root_id WHERE c.id=? AND c.revision=? AND c.fingerprint=? AND c.relative_path=? AND c.state='reviewed' AND c.type='google_photos_takeout' AND c.root_id=? AND c.root_revision=? AND a.active=1 AND a.revision=c.root_revision)`, scope.ID, scope.Revision, scope.Fingerprint, scope.Path, root.ID, root.Revision).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return ErrConflict
+			}
+		}
 		if err := checkRootOverlap(ctx, tx, root.Source.Path, root.Source.CaseSensitive); err != nil {
 			return err
 		}
@@ -90,18 +135,17 @@ func (s *Store) CreateScan(ctx context.Context, root AuthorizedRoot, key string,
 		if _, err := tx.ExecContext(ctx, "UPDATE scan_runs SET state=(SELECT state FROM jobs WHERE id=job_id) WHERE state IN ('queued','inventory','processing','reconciling') AND job_id IN(SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled','completed_with_errors'))"); err != nil {
 			return err
 		}
-		var err error
 		id, err = createJob(ctx, tx, Job{Key: key, Intent: hex.EncodeToString(intent[:]), Kind: ScanKind, Pool: "metadata", RootID: root.ID, RootRevision: root.Revision}, []JobItem{{Path: "__inventory__"}})
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO scan_runs(job_id,root_id,root_revision,force_hash) VALUES(?,?,?,?) ON CONFLICT(job_id) DO NOTHING", id, root.ID, root.Revision, force)
+		_, err = tx.ExecContext(ctx, "INSERT INTO scan_runs(job_id,root_id,root_revision,force_hash,collection_id,collection_path,classification_only) VALUES(?,?,?,?,?,?,?) ON CONFLICT(job_id) DO NOTHING", id, root.ID, root.Revision, force, scope.ID, scope.Path, classificationOnly)
 		return err
 	})
 	return id, err
 }
 
-const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,inventory_complete,error_code,revision,
+const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,inventory_complete,error_code,revision,collection_id,collection_path,classification_only,
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch),
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='pending'),
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='ready'),
@@ -112,7 +156,7 @@ const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,invento
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='ignored')`
 
 func scanRun(row scanner) (r Scan, err error) {
-	err = row.Scan(&r.JobID, &r.RootID, &r.RootRevision, &r.ForceHash, &r.Epoch, &r.State, &r.InventoryComplete, &r.Error, &r.Revision, &r.Discovered, &r.Pending, &r.Ready, &r.Cataloged, &r.Unchanged, &r.Review, &r.Failed, &r.Ignored)
+	err = row.Scan(&r.JobID, &r.RootID, &r.RootRevision, &r.ForceHash, &r.Epoch, &r.State, &r.InventoryComplete, &r.Error, &r.Revision, &r.CollectionID, &r.CollectionPath, &r.ClassificationOnly, &r.Discovered, &r.Pending, &r.Ready, &r.Cataloged, &r.Unchanged, &r.Review, &r.Failed, &r.Ignored)
 	return
 }
 func (s *Store) Scan(ctx context.Context, id ID) (r Scan, err error) {

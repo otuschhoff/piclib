@@ -1,0 +1,134 @@
+package source
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+func TestCollectionGoogleSignatureClaimsLargeAlbumUniverseWithoutCrossProbes(t *testing.T) {
+	base := t.TempDir()
+	for i := 0; i < 40; i++ {
+		album := filepath.Join(base, "Google Photos", "Album "+strconv.Itoa(i))
+		if err := os.MkdirAll(album, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := os.WriteFile(filepath.Join(album, "photo.jpg"), []byte("owned signature fixture"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(album, "photo.jpg.json"), []byte(`{"title":"photo.jpg","photoTakenTime":{"timestamp":"0"},"creationTime":{"timestamp":"1"}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	root, err := Authorize(base, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := root.InspectCollection(context.Background(), "Google Photos")
+	if err != nil || scope == nil || scope.Type != "google_photos_takeout" {
+		t.Fatal("verified witness was hidden by unrelated album count", scope, err)
+	}
+}
+
+func TestCollectionBoundariesOwnTheirSubtrees(t *testing.T) {
+	root, _, _ := fixture(t)
+	files := map[string]string{
+		"ordinary/photo.jpg":                                            "ordinary",
+		"Takeout/Google Calendar/events.json":                           "{}",
+		"Takeout/Google Photos/Photos from 2024/photo.jpg":              "photo",
+		"Takeout/Google Photos/Photos from 2024/photo.jpg.json":         `{"title":"photo.jpg","photoTakenTime":{"timestamp":"0"},"creationTime":{"timestamp":"1"}}`,
+		"Takeout/Google Photos/nested/database/Photos.sqlite":           "misleading Apple marker",
+		"Takeout/Google Photos/Photos from 2024/database/Photos.sqlite": "misleading marker beside verified Takeout evidence",
+		"closed.aplibrary/Google Photos/photo.jpg.json":                 `{"title":"x"}`,
+		"renamed/database/Photos.sqlite":                                "closed schema not opened",
+		"renamed/Google Photos/photo.jpg":                               "never visited",
+		"Google Photos/no-evidence.jpg":                                 "ambiguous",
+	}
+	for name, data := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root.Path, name)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root.Path, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	collections := map[string]Collection{}
+	entries := map[string]Entry{}
+	visit := func(entry Entry) error {
+		entries[entry.Path] = entry
+		if entry.Collection != nil {
+			collections[entry.Path] = *entry.Collection
+		}
+		return nil
+	}
+	if err := root.WalkCollections(context.Background(), visit); err != nil {
+		t.Fatal(err)
+	}
+	for name, kind := range map[string]string{"Takeout/Google Photos": "google_photos_takeout", "closed.aplibrary": "aperture", "renamed": "apple", "Google Photos": "ambiguous"} {
+		if collections[name].Type != kind {
+			t.Fatalf("%s: %+v", name, collections)
+		}
+	}
+	if entries["ordinary/photo.jpg"].Kind != "image" || entries["Takeout/Google Calendar/events.json"].Kind != "ignored" {
+		t.Fatal("ordinary/product siblings were lost", entries)
+	}
+	if _, ownedWrapper := collections["Takeout"]; ownedWrapper {
+		t.Fatal("multi-product wrapper claimed")
+	}
+	for _, entry := range entries {
+		if entry.Path != "Takeout/Google Photos" && len(entry.Path) > len("Takeout/Google Photos/") && entry.Path[:len("Takeout/Google Photos/")] == "Takeout/Google Photos/" {
+			t.Fatal("owned subtree recursively classified", entry)
+		}
+	}
+	first := collections["Takeout/Google Photos"].Fingerprint
+	boundary, err := root.InspectCollection(context.Background(), "Takeout/Google Photos")
+	if err != nil || boundary == nil || boundary.Fingerprint != first {
+		t.Fatal("classification was not deterministic", boundary, err)
+	}
+	inherited := map[string]Entry{}
+	if err := root.WalkTakeout(context.Background(), "Takeout/Google Photos", func(e Entry) error { inherited[e.Path] = e; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if inherited["Takeout/Google Photos/Photos from 2024/photo.jpg.json"].Kind != "metadata" || inherited["Takeout/Google Photos/nested/database/Photos.sqlite"].Kind != "unsupported" {
+		t.Fatal("inherited adapter switched to Apple", inherited)
+	}
+	for _, e := range inherited {
+		if e.Collection != nil {
+			t.Fatal("inherited inventory probed another collection", e)
+		}
+	}
+}
+
+func TestCollectionEvidenceChangeAndUnsafeScope(t *testing.T) {
+	root, _, _ := fixture(t)
+	for name, data := range map[string]string{"photo.jpg": "photo", "photo.jpg.json": `{"title":"photo.jpg","photoTakenTime":{},"creationTime":{}}`} {
+		if err := os.WriteFile(filepath.Join(root.Path, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := root.InspectCollection(context.Background(), "")
+	if err != nil || before == nil || before.Type != "google_photos_takeout" {
+		t.Fatal(before, err)
+	}
+	if err := os.WriteFile(filepath.Join(root.Path, "photo.jpg.json"), []byte(`{"title":"changed","photoTakenTime":{},"creationTime":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	after, err := root.InspectCollection(context.Background(), "")
+	if err != nil || after == nil || before.Fingerprint == after.Fingerprint {
+		t.Fatal("changed evidence reused old fingerprint", after, err)
+	}
+	for _, bad := range []string{"../outside", "/absolute", "a/../b", "unsafe.aplibrary"} {
+		if err := root.WalkTakeout(context.Background(), bad, func(Entry) error { t.Fatal("unsafe scope visited"); return nil }); err == nil {
+			t.Fatal("unsafe scope accepted", bad)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := root.WalkCollections(ctx, func(Entry) error { return nil }); err == nil {
+		t.Fatal("cancelled inventory succeeded")
+	}
+}

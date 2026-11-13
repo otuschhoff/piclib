@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/jpeg"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,18 +47,45 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(source, "licensed-olympus.orf"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
+	takeoutMedia := filepath.Join(source, "Takeout", "Google Photos", "Photos from 2024", "phase21-takeout.jpg")
+	if err := os.MkdirAll(filepath.Dir(takeoutMedia), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var takeoutImage bytes.Buffer
+	if err := jpeg.Encode(&takeoutImage, image.NewRGBA(image.Rect(0, 0, 23, 17)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(takeoutMedia, takeoutImage.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"Takeout/Google Photos/Photos from 2024/phase21-takeout.jpg.json": `{"title":"phase21-takeout.jpg","description":"Owned native Takeout metadata","photoTakenTime":{"timestamp":"1388758853"},"creationTime":{"timestamp":"1515521977"},"nativeOwnedProvenance":true}`,
+		"Takeout/Google Photos/Photos from 2024/database/Photos.sqlite":   "owned misleading internal marker; never open a nested Apple adapter",
+		"Takeout/Google Calendar/events.json":                             "{}",
+		"Legacy.aplibrary/database/Aperture.apdb":                         "owned unsupported Apple schema",
+	} {
+		name = filepath.Join(source, name)
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	type fingerprint struct {
 		Hash     [32]byte
 		Modified time.Time
 	}
 	inspect := func() map[string]fingerprint {
 		result := make(map[string]fingerprint)
-		entries, err := os.ReadDir(source)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			data, err := os.ReadFile(filepath.Join(source, entry.Name()))
+		err := filepath.WalkDir(source, func(name string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			data, err := os.ReadFile(name)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,7 +93,15 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result[entry.Name()] = fingerprint{sha256.Sum256(data), info.ModTime()}
+			relative, err := filepath.Rel(source, name)
+			if err != nil {
+				return err
+			}
+			result[relative] = fingerprint{sha256.Sum256(data), info.ModTime()}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 		return result
 	}
@@ -176,5 +212,7 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 	}
 	t.Log("Phase 18 native WebKit: starts without managed storage; explicit managed/default role selection; unmanaged discover-in-place, exact selected-file copy and separately confirmed repeated verified reuse; both source inventories, hashes and mtimes unchanged")
 	t.Log("Phase 20 native WebKit: explicit principal/viewer approval of a real browser-bound request, ordinary HTTP number matching and session exchange, show-once token issue/rotation/revocation Settings; no credential HTTP bridge or credential logging")
+	t.Log("Phase 21 native WebKit: one mixed parent identifies ordinary/unsupported Apple/Google Photos boundaries; inherited scope ignores a misleading nested Apple marker; explicit evidence review, scoped discover-in-place, selected partial-batch association/provenance preview, reference commit without copies, separately approved managed promotion preserving logical identity, verified repeat reuse; full recursive source inventory, hashes and mtimes unchanged")
+	t.Log("Phase 21 native archive WebKit: explicit two-part declaration, actual File/FormData uploads, incomplete-set extraction disabled, separately approved verified private extraction, inherited collection-only classification and owned discard; no permanent stage references or complete-import claim")
 	t.Log("actual native WebKit: JPEG/ORF browsing, metadata/comments/versions/albums, verified operations and exact/perceptual review; real UTC timeline groups, linked offline places with opt-in services disabled, retained global search, manual representation-scoped face geometry, people/grid filtering and durable assignment undo; normalized migration UI preview/approval, verified copy, immutable report and idempotent reimport with Apple adapters explicitly unsupported; exact rendered photo identity, nonmutating XMP preview, separate consent, recoverable sidecar publication/undo, settled portable file jobs and download, separately consented private backup/isolated restore verification and explicit saved-artifact deletion; original read-only source inventory, hashes and modification times unchanged")
 }

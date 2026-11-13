@@ -4088,6 +4088,36 @@ unchanged, reimport is idempotent and ambiguous metadata never silently lands
 on the wrong picture. Archive ingestion has real extraction/budget tests.
 Absent real fixture evidence blocks the corresponding format-support claim.
 
+Delivered on macOS ARM64: migrations 018/019 persist collection evidence,
+namespaces, review/coverage and principal-bound archive journals. Collection-only
+archive jobs never catalog temporary media; ordinary/scoped reference scans and
+reference imports reject private stages. Fixture-backed bounded legacy and
+supplemental JSON normalization preserves exact raw metadata and reports gaps.
+The owner desktop/browser workflow separately approves classification,
+associations, reference/managed mode, destination writes and commit. Managed
+promotion retains discovered graph identity/local edits; verified reimport
+reuses mapped bytes. Independent ZIP parts require a complete declared set,
+bounded private extraction and a separate managed import. Unsupported Apple
+schemas, ZIP64/encrypted/split ZIPs and unevidenced Takeout variants remain
+explicitly unsupported. Selected batches disable title-only inference and
+never claim full-collection coverage. Native acceptance uses generated owned
+media plus licensed RAW fixtures; metadata parser evidence includes pinned MIT
+upstream JSON. See README for exact bounds and operator steps. Linux/Intel
+native certification and Google Drive synchronization are not claimed here.
+
+Verification: `make check` passed with 115 frontend tests, all Go packages,
+generated contracts, vet and the CGO-free build. Complete catalog/runtime/
+scanning/source/Takeout/archive/operation race suites passed, with additional
+targeted races covering final signature budgets and JSON changes after prepare.
+The packaged native production workflow passed three consecutive runs
+(18.89 s, 18.32 s, 21.59 s), including real multipart File/FormData uploads,
+incomplete-set gates, verified extraction/classification/discard, inherited
+mixed-parent review, reference commit, identity-preserving managed promotion
+and verified repeat reuse. Full recursive source inventories/hashes/mtimes
+remained unchanged. Packaged headless enrollment/restart, portable/backup
+restore, desktop/combined lifecycle and real APFS cross-device/ENOSPC gates
+also passed.
+
 #### Phase 22: Two-way Google Drive synchronization of managed subdirectories
 
 Prerequisites: phases 12 and 17 plus phases 18-20. Use normalized Takeout

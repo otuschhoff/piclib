@@ -106,10 +106,89 @@ Phase 20 adds scoped enrollment/API tokens, persistent revocable browser devices
 a configurable 30-day absolute session lifetime, and trusted desktop approval
 with browser-bound three-number matching. Native bootstrap remains separate.
 
+Phase 21 adds persisted mixed-source collection boundaries, inherited Google
+Photos Takeout JSON interpretation, reviewed reference/managed-copy imports,
+and owner-private, bounded multipart ZIP staging. Unsupported Apple packages
+remain isolated boundaries; this does not add an Apple schema adapter.
+
 There is **no permanent photo deletion or automatic recovery purge yet**.
 ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Google Photos Takeout and mixed sources (Phase 21)
+
+In **Sources and managed storage**, discover an authorized parent, then open
+**Mixed collections and Google Photos Takeout**. Ordinary branches, unsupported
+Aperture/Photos/iPhoto packages, ambiguous Google-named directories and verified
+Google Photos collections have separate persisted scopes. A multi-product
+`Takeout` wrapper is not itself Google Photos. Collection ownership is inherited:
+once claimed, descendants are never switched to a different adapter, including
+misleading internal Apple database markers. Changed signature evidence needs
+rediscovery and fresh explicit review; namespaces survive unchanged reimports.
+No browser-supplied path grants filesystem access.
+Signature probing is bounded to 4,096 entries per directory and 32 immediate
+album candidates beneath a Google Photos hint. A verified signature establishes
+ownership without probing the remainder; exhausting those bounds without
+evidence stays explicitly ambiguous and requires a narrower authorized source.
+
+Approve current collection evidence before inventory or metadata interpretation.
+**Discover this collection in place** indexes supported media without moving
+originals. Reference-mode metadata imports require independently verified,
+already indexed media and do not require a managed destination. Managed mode
+requires separately write-approved storage and really copies unmanaged media;
+it never silently treats an unmanaged original as a managed copy. Promotion
+retains an already indexed photo/representation and its local annotations.
+Unambiguous verified managed bytes may be reused, and repeated source mappings
+are idempotent. Different logical duplicate candidates are not arbitrarily
+collapsed; source annotations and conflicts remain independently preserved.
+
+The bounded adapter supports fixture-evidenced legacy `photo.jpg.json` and
+`photo.jpg.supplemental-metadata.json`, conservative title fallback in a complete
+bounded inventory, and explicit manual sidecar/media choices for ambiguous or
+truncated names. Capture time comes from `photoTakenTime`, never upload
+`creationTime`; valid supported dates/locations and description map to catalog
+metadata. Raw JSON, hashes, unsupported fields, ambiguity and album/folder
+provenance remain in saved coverage and normalized preservation reports.
+Conflicting native values are reviewed under **Portable migration**, not silently
+overwritten. Byte-for-byte source JSON and image originals remain untouched.
+Fixture provenance and full upstream MIT licenses are retained in the
+[Takeout adapter](internal/importers/takeout/): pinned metadata examples from
+`KRaffael/google-photo-takeout-exif` (`a0566cb43a2c29a3b571865de4a9b2bbfc752fa1`)
+and `paultuckey/ptsync` (`f3c13d6c313fa116d6fdd02e754d1e0a2c0b986e`).
+These examples are format evidence, not a claim of compatibility with every
+past/future Takeout export, video format or proprietary relationship.
+
+Each normalized batch supports at most 100 assets, 400 inventoried files,
+64 KiB per JSON sidecar and 512 KiB cumulative JSON. List media 50 paths at a
+time and explicitly select up to 100 for larger collections. Selected batches
+disable title-only inference because omitted candidates could make a title
+appear falsely unique. They always report **partial/batch coverage**, never
+complete-collection coverage. Review the saved associations, raw provenance,
+reuse and every gap, prepare the exact batch/mode, then separately commit it.
+All selected source signatures, hashes, grants and JSON are fenced through
+approval and apply. Copy jobs use existing recovery/retry and immutable reports;
+the existing migration-aware-undo limitation still applies.
+
+**Privately stage multipart Takeout ZIP archives** separately declares a
+numbered set, streams explicitly mapped files, and requires another approval
+before extraction. Missing/interrupted/failed sets stay visibly incomplete or
+failed and never become completed imports. Limits are 16 independent ZIP files,
+64 MiB per file, 128 MiB compressed total, 512 MiB expanded, four active sets
+globally and two per owner. ZIP64, encrypted/split-disk ZIPs, links, traversal,
+case/Unicode collisions, duplicate names, invalid CRCs and excessive
+entry/depth/expansion budgets are rejected. Larger exports must be independently
+extracted into an authorized source directory; this is deliberately not an
+unbounded archive service.
+
+Verified private extraction is **not photo import**. Explicitly classify the
+stage using the same inherited discovery, refresh detected collections, review
+the Takeout evidence/coverage, and choose managed mode. Stages cannot become
+managed destinations or permanent references, and shared editors/viewers cannot
+adopt them. Explicit discard deletes only the owned journaled private stage and
+revokes its source grant; active copies block discard. Already managed copies
+and immutable reports remain. Staging is neither sync nor backup; Google Drive
+synchronization is the next, separate Phase 22.
 
 ### Shared users (Phase 19)
 

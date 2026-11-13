@@ -67,7 +67,7 @@ func commentDTO(c catalog.Comment) (CommentDTO, error) {
 	return CommentDTO{c.ID, string(c.Photo), string(c.Origin), version, c.Source, html, c.Format, c.Author, strconv.FormatInt(c.Revision, 10), c.Deleted, c.CreatedAt, c.UpdatedAt}, err
 }
 func (l *listener) organizationProblem(w http.ResponseWriter, err error) {
-	if errors.Is(err, catalog.ErrUnmanaged) || errors.Is(err, catalog.ErrRootOverlap) {
+	if errors.Is(err, catalog.ErrUnmanaged) || errors.Is(err, catalog.ErrRootOverlap) || errors.Is(err, catalog.ErrArchiveStage) {
 		l.jobProblem(w, err)
 		return
 	}

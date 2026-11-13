@@ -43,10 +43,19 @@ func (s *Service) Bind(engine *jobs.Engine) {
 func (s *Service) Handler() jobs.Handler {
 	return jobs.Handler{Kind: catalog.ScanKind, Pool: "metadata", Timeout: 24 * time.Hour, Run: s.run}
 }
+func (s *Service) ClassifyArchive(ctx context.Context, root catalog.AuthorizedRoot, key string) (catalog.Job, error) {
+	id, err := s.Store.CreateArchiveClassification(ctx, root, key)
+	if err != nil {
+		return catalog.Job{}, err
+	}
+	s.changed()
+	return s.Store.Job(ctx, id)
+}
 func (s *Service) Start(ctx context.Context, rootID catalog.ID, key string, force bool) (catalog.Job, error) {
 	if s.Extract == nil {
 		return catalog.Job{}, fmt.Errorf("image processor unavailable")
 	}
+
 	root, err := s.Store.AuthorizedRoot(ctx, rootID)
 	if err != nil {
 		return catalog.Job{}, err
@@ -64,6 +73,29 @@ func (s *Service) Start(ctx context.Context, rootID catalog.ID, key string, forc
 	s.changed()
 	return s.Store.Job(ctx, id)
 }
+func (s *Service) StartCollection(ctx context.Context, scope catalog.CollectionScope, key string) (catalog.Job, error) {
+	root, err := s.Store.AuthorizedRoot(ctx, scope.RootID)
+	if err != nil {
+		return catalog.Job{}, err
+	}
+	if !root.Active || s.Extract == nil {
+		return catalog.Job{}, catalog.ErrConflict
+	}
+	boundary, err := root.Source.InspectCollection(ctx, scope.Path)
+	if err != nil {
+		return catalog.Job{}, err
+	}
+	if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
+		return catalog.Job{}, fmt.Errorf("%w: collection evidence changed; rediscover and review", catalog.ErrConflict)
+	}
+	id, err := s.Store.CreateCollectionScan(ctx, root, key, scope)
+	if err != nil {
+		return catalog.Job{}, err
+	}
+	s.changed()
+	return s.Store.Job(ctx, id)
+}
+
 func (s *Service) changed() {
 	s.notifyMu.RLock()
 	notify := s.notify
@@ -104,13 +136,76 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 	if err != nil {
 		return
 	}
-	if err = root.Walk(ctx, func(entry source.Entry) error {
+	var boundaries []source.Collection
+	visit := func(entry source.Entry) error {
+		if entry.Collection != nil {
+			boundaries = append(boundaries, *entry.Collection)
+			return s.Store.ObserveCollection(ctx, run, *entry.Collection)
+		}
+		if run.ClassificationOnly {
+			return nil
+		}
+		if entry.Kind == "metadata" {
+			return nil
+		}
 		if err := s.Store.Discover(ctx, run, entry); err != nil {
 			return err
 		}
 		s.changed()
 		return nil
-	}); err != nil {
+	}
+	if run.CollectionID != "" {
+		scope, lookup := s.Store.Collection(ctx, run.CollectionID)
+		if lookup != nil {
+			return result, lookup
+		}
+		if scope.State != "reviewed" || scope.RootRevision != run.RootRevision || scope.RootID != run.RootID || scope.Path != run.CollectionPath {
+			return result, catalog.ErrConflict
+		}
+		boundary, probeErr := root.InspectCollection(ctx, scope.Path)
+		if probeErr != nil {
+			return result, probeErr
+		}
+		if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
+			return result, catalog.ErrConflict
+		}
+		err = root.WalkTakeout(ctx, run.CollectionPath, visit)
+		if err == nil {
+			boundary, err = root.InspectCollection(ctx, scope.Path)
+			if err == nil && (boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint) {
+				err = catalog.ErrConflict
+			}
+		}
+	} else {
+		err = root.WalkCollections(ctx, visit)
+		if err == nil {
+			rootOwned := false
+			for _, boundary := range boundaries {
+				rootOwned = rootOwned || boundary.Path == ""
+			}
+			if !rootOwned {
+				fingerprint := sha256.Sum256([]byte(source.CollectionClassifier + ":ordinary"))
+				err = s.Store.ObserveCollection(ctx, run, source.Collection{Path: "", Type: "ordinary", Classifier: source.CollectionClassifier, Evidence: "Unclaimed ordinary branches; nested collections are excluded", Fingerprint: hex.EncodeToString(fingerprint[:])})
+			}
+		}
+		if err == nil {
+			err = s.Store.FinishCollectionInventory(ctx, run)
+		}
+	}
+	if err != nil {
+		return
+	}
+	if run.ClassificationOnly {
+		current, lookup := s.Store.AuthorizedRoot(ctx, run.RootID)
+		if lookup != nil {
+			return result, lookup
+		}
+		if !current.Active || current.Revision != run.RootRevision {
+			return result, catalog.ErrConflict
+		}
+		err = s.Store.ScanStage(ctx, item.JobID, "completed", "", true)
+		sum := sha256.Sum256([]byte(fmt.Sprintf("collections:%s:%d", run.JobID, run.Epoch)))
+		result.SHA256 = hex.EncodeToString(sum[:])
 		return
 	}
 	if err = s.Store.ScanStage(ctx, item.JobID, "processing", "", false); err != nil {
@@ -191,6 +286,20 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 			break
 		}
 		for _, file := range files {
+			after = file.ID
+			if run.CollectionID != "" && !catalog.WithinCollection(file.RelativePath, run.CollectionPath) {
+				continue
+			}
+			owned := false
+			for _, boundary := range boundaries {
+				if catalog.WithinCollection(file.RelativePath, boundary.Path) {
+					owned = true
+					break
+				}
+			}
+			if owned {
+				continue
+			}
 			if err = root.Available(); err != nil {
 				return
 			}
@@ -206,7 +315,6 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 			if err = s.Store.StageAbsent(ctx, run, file.ID); err != nil {
 				return
 			}
-			after = file.ID
 		}
 	}
 	if err = s.Store.FinishInventory(ctx, run, root.Available); err != nil {

@@ -83,7 +83,7 @@ func jobDTO(job catalog.Job) JobDTO {
 	return JobDTO{string(job.ActorID), job.ActorName, string(job.ID), string(job.RootID), job.Kind, job.State, strconv.FormatInt(job.Revision, 10), int64(job.Total), int64(job.Completed), int64(job.Failed), int64(job.Cancelled), int64(job.Running)}
 }
 func (l *listener) jobProblem(w http.ResponseWriter, err error) {
-	if errors.Is(err, catalog.ErrUnmanaged) || errors.Is(err, catalog.ErrRootOverlap) {
+	if errors.Is(err, catalog.ErrUnmanaged) || errors.Is(err, catalog.ErrRootOverlap) || errors.Is(err, catalog.ErrArchiveStage) {
 		problemCode(w, 409, "root_policy", err.Error())
 		return
 	}

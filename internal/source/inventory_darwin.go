@@ -72,6 +72,7 @@ func (v *Verifier) WithFile(ctx context.Context, root Root, name string, expecte
 type Entry struct {
 	Path, Kind, Error string
 	Signature         Signature
+	Collection        *Collection
 }
 
 func appleDirectory(file *os.File) bool {
@@ -108,10 +109,27 @@ func appleDirectory(file *os.File) bool {
 }
 
 func (root Root) Walk(ctx context.Context, visit func(Entry) error) error {
+	return root.walk(ctx, "plain", "", visit)
+}
+
+func (root Root) WalkCollections(ctx context.Context, visit func(Entry) error) error {
+	return root.walk(ctx, "collections", "", visit)
+}
+
+func (root Root) WalkTakeout(ctx context.Context, prefix string, visit func(Entry) error) error {
+	if prefix != "" {
+		if err := Relative(prefix); err != nil {
+			return err
+		}
+	}
+	return root.walk(ctx, "takeout", prefix, visit)
+}
+
+func (root Root) walk(ctx context.Context, mode, prefix string, visit func(Entry) error) error {
 	if err := root.Available(); err != nil {
 		return err
 	}
-	top, err := directory(root.Path)
+	top, err := root.collectionDirectory(prefix)
 	if err != nil {
 		return err
 	}
@@ -121,7 +139,7 @@ func (root Root) Walk(ctx context.Context, visit func(Entry) error) error {
 		return err
 	}
 	pinned, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || root.Identity != (Identity{Device: uint64(uint32(pinned.Dev)), Inode: pinned.Ino}) {
+	if !ok || uint64(uint32(pinned.Dev)) != root.Identity.Device || prefix == "" && root.Identity.Inode != pinned.Ino {
 		return fail("root_changed", false)
 	}
 	if pinned.Flags&unix.SF_DATALESS != 0 {
@@ -132,6 +150,15 @@ func (root Root) Walk(ctx context.Context, visit func(Entry) error) error {
 	walk = func(dir *os.File, relative string, depth int) error {
 		if depth > 128 {
 			return fail("inventory_depth_limit", false)
+		}
+		if mode == "collections" {
+			boundary, err := collectionAt(ctx, dir, relative)
+			if err != nil {
+				return err
+			}
+			if boundary != nil {
+				return visit(Entry{Path: relative, Kind: "collection", Collection: boundary})
+			}
 		}
 		before, err := dir.Stat()
 		if err != nil {
@@ -149,6 +176,14 @@ func (root Root) Walk(ctx context.Context, visit func(Entry) error) error {
 				}
 				name := path.Join(relative, entry.Name())
 				item := Entry{Path: name, Kind: "ignored"}
+				if mode == "collections" && namedApple(entry.Name()) != "" {
+					boundary := collectionEvidence(name, namedApple(entry.Name()), []string{"Apple package extension; schema unsupported"})
+					item.Kind, item.Collection = "collection", &boundary
+					if err := visit(item); err != nil {
+						return err
+					}
+					continue
+				}
 				if err := Relative(name); err != nil {
 					item.Error = Classify(err).Code
 					if item.Error == "apple_package_requires_inspection" {
@@ -195,7 +230,7 @@ func (root Root) Walk(ctx context.Context, visit func(Entry) error) error {
 						child.Close()
 						return fail("inventory_changed", true)
 					}
-					if appleDirectory(child) {
+					if mode == "plain" && appleDirectory(child) {
 						item.Kind = "apple"
 						item.Error = "apple_package_requires_inspection"
 						err = visit(item)
@@ -214,14 +249,21 @@ func (root Root) Walk(ctx context.Context, visit func(Entry) error) error {
 					item.Kind = "image"
 				case ".xmp", ".aae", ".thm":
 					item.Kind = "sidecar"
+				case ".json":
+					if mode == "takeout" {
+						item.Kind = "metadata"
+					}
 				case ".heic", ".heif", ".webp", ".gif", ".avif", ".dng", ".cr2", ".nef", ".arw":
 					item.Kind = "unsupported"
 					item.Error = "unsupported_format"
 				}
+				if mode == "takeout" && item.Kind == "ignored" && stat.Mode&unix.S_IFMT == unix.S_IFREG {
+					item.Kind = "unsupported"
+				}
 				if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
 					item.Kind = "ignored"
 					item.Error = "unsafe_file"
-				} else if item.Kind == "image" || item.Kind == "sidecar" {
+				} else if item.Kind == "image" || item.Kind == "sidecar" || item.Kind == "metadata" {
 					item.Signature, err = root.Inspect(name)
 					if err != nil {
 						item.Error = Classify(err).Code
@@ -249,10 +291,10 @@ func (root Root) Walk(ctx context.Context, visit func(Entry) error) error {
 		}
 		return nil
 	}
-	if appleDirectory(top) {
+	if mode == "plain" && appleDirectory(top) {
 		return fail("apple_package_requires_inspection", false)
 	}
-	if err := walk(top, "", 0); err != nil {
+	if err := walk(top, prefix, 0); err != nil {
 		return err
 	}
 	return root.Available()

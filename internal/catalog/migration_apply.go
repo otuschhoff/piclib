@@ -50,6 +50,9 @@ func saveMigrationReport(ctx context.Context, tx *sql.Tx, run MigrationRun, stat
 		"Explicit byte reuse shares the existing logical photo and representation; source provenance and conflicting annotations remain separate.",
 		"This immutable completion report records the source snapshot. Conflict decisions are retained separately in migration review history.",
 	}}
+	if run.Manifest.Application == "Google Photos Takeout" && run.Manifest.Schema == "takeout-json-v1" {
+		report.Coverage[0] = "Bounded Google Photos Takeout JSON adapter. Source inventory, association decisions, raw JSON and unsupported fields are preserved in manifest provenance; selected batches do not verify whole-export counts. No Apple schema support is claimed."
+	}
 	copied := map[string]bool{}
 	for _, f := range run.Plan.Files {
 		copied[f.MigrationResource] = true
@@ -304,8 +307,14 @@ func completeMigration(ctx context.Context, tx *sql.Tx, run MigrationRun) error 
 	if run.State != "approved" {
 		return ErrConflict
 	}
-	if err := writeAuthority(ctx, tx, run.Plan.Destination.ID, run.Plan.Destination.Revision); err != nil {
-		return err
+	if run.Plan.Destination.ID == "" {
+		if len(run.Plan.Files) != 0 || len(run.Plan.MigrationChecks) == 0 {
+			return fmt.Errorf("%w: reference migration cannot publish files", ErrInvariant)
+		}
+	} else {
+		if err := writeAuthority(ctx, tx, run.Plan.Destination.ID, run.Plan.Destination.Revision); err != nil {
+			return err
+		}
 	}
 	for _, check := range run.Plan.MigrationChecks {
 		var active bool

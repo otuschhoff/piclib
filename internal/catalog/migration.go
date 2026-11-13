@@ -25,10 +25,11 @@ type MigrationObject struct {
 	Photo, Version, Representation, File, Album *ID
 }
 type MigrationProbe struct {
-	Resource string
-	File     OperationFile
-	Reuse    *ObservedFile
-	Checks   []MigrationCheck
+	Resource    string
+	File        OperationFile
+	Reuse       *ObservedFile
+	SourceGraph *ObservedFile
+	Checks      []MigrationCheck
 }
 type MigrationCheck struct {
 	Root         ID
@@ -184,8 +185,26 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 		if err := checkClock(ctx, tx, p.Revision); err != nil {
 			return err
 		}
-		if err := writeAuthority(ctx, tx, p.Plan.Destination.ID, p.Plan.Destination.Revision); err != nil {
-			return err
+		if p.Plan.Destination.ID == "" {
+			if len(probes) == 0 {
+				return fmt.Errorf("%w: reference migration requires verified existing media", ErrInvariant)
+			}
+			for _, probe := range probes {
+				if probe.Reuse == nil || probe.File.SourceRoot == nil {
+					return fmt.Errorf("%w: reference migration cannot publish unobserved files", ErrInvariant)
+				}
+				staged, err := archiveRoot(ctx, tx, *probe.File.SourceRoot)
+				if err != nil {
+					return err
+				}
+				if staged {
+					return ErrArchiveStage
+				}
+			}
+		} else {
+			if err := writeAuthority(ctx, tx, p.Plan.Destination.ID, p.Plan.Destination.Revision); err != nil {
+				return err
+			}
 		}
 		for _, album := range p.Manifest.Albums {
 			o, err := migrationObject(ctx, tx, p.Manifest.Library, "album", album.ID)
@@ -242,16 +261,22 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 				return lookup
 			}
 			var reuse *ObservedFile
+			var sourceGraph *ObservedFile
 			if len(asset.Versions) == 1 && len(asset.Versions[0].Resources) == 1 {
 				r := asset.Versions[0].Resources[0]
 				probe := probeByID[r.ID]
 				reuse = probe.Reuse
+				sourceGraph = probe.SourceGraph
+			}
+			graph := reuse
+			if graph == nil {
+				graph = sourceGraph
 			}
 			if errors.Is(lookup, sql.ErrNoRows) {
 				var id ID
 				var err error
-				if reuse != nil {
-					id = reuse.PhotoID
+				if graph != nil {
+					id = graph.PhotoID
 				} else {
 					id, err = allocate(ctx, tx, "photos", "INSERT INTO photos(description,deleted) VALUES(?,1)", asset.Title)
 				}
@@ -259,7 +284,7 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 					return err
 				}
 				state := "reserved"
-				if reuse != nil {
+				if graph != nil {
 					state = "linked"
 				}
 				a = MigrationObject{Kind: "asset", Source: asset.ID, Photo: &id, State: state}
@@ -274,7 +299,7 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 				if deleted && a.State != "reserved" {
 					return fmt.Errorf("%w: mapped photo was deleted; restore it before reimport", ErrConflict)
 				}
-				if reuse != nil && *a.Photo != reuse.PhotoID {
+				if graph != nil && *a.Photo != graph.PhotoID {
 					return ErrConflict
 				}
 			}
@@ -287,7 +312,7 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 				if lookup != nil && !errors.Is(lookup, sql.ErrNoRows) {
 					return lookup
 				}
-				if reuse == nil && (errors.Is(lookup, sql.ErrNoRows) || v.State == "reserved") {
+				if graph == nil && (errors.Is(lookup, sql.ErrNoRows) || v.State == "reserved") {
 					visibleVersions++
 					if visibleVersions > 200 {
 						return fmt.Errorf("%w: migration would exceed 200 native editions for one photo", ErrInvariant)
@@ -296,8 +321,8 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 				if errors.Is(lookup, sql.ErrNoRows) {
 					var id ID
 					var err error
-					if reuse != nil {
-						err = tx.QueryRowContext(ctx, "SELECT version_id FROM representations WHERE id=?", reuse.RepresentationID).Scan(&id)
+					if graph != nil {
+						err = tx.QueryRowContext(ctx, "SELECT version_id FROM representations WHERE id=?", graph.RepresentationID).Scan(&id)
 					} else {
 						var next int
 						if err := tx.QueryRowContext(ctx, "SELECT next_version_number FROM photos WHERE id=?", *a.Photo).Scan(&next); err != nil {
@@ -309,7 +334,7 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 						return err
 					}
 					state := "reserved"
-					if reuse != nil {
+					if graph != nil {
 						state = "linked"
 					}
 					v = MigrationObject{Kind: "version", Source: version.ID, Parent: asset.ID, Photo: a.Photo, Version: &id, State: state}
@@ -339,8 +364,8 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 						o = MigrationObject{Kind: "resource", Source: resource.ID, Parent: version.ID, Photo: a.Photo, Version: v.Version, State: "reserved", ResourceKind: resource.Kind, Role: resource.Role, Format: resource.Format}
 						if resource.Kind == "media" {
 							var id ID
-							if reuse != nil {
-								id = reuse.RepresentationID
+							if graph != nil {
+								id = graph.RepresentationID
 							} else {
 								var err error
 								id, err = allocate(ctx, tx, "representations", "INSERT INTO representations(version_id,role,format,width,height) VALUES(?,?,?,0,0)", *v.Version, resource.Role, resource.Format)
@@ -365,6 +390,12 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 					if resource.Availability == "present" {
 						if probe.File.SHA256 != resource.SHA256 || probe.File.SourceRoot == nil {
 							return ErrInvariant
+						}
+						if o.State == "reused" && probe.SourceGraph != nil && probe.Reuse == nil && p.Plan.Destination.ID != "" {
+							if o.File == nil || *o.File != probe.SourceGraph.ID {
+								return fmt.Errorf("%w: reference promotion graph changed", ErrConflict)
+							}
+							o.State, o.File = "reserved", nil
 						}
 						if o.State == "copied" || o.State == "reused" {
 							if o.File != nil {

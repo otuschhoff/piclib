@@ -16,7 +16,7 @@ import (
 )
 
 type AuthorizedRoot struct {
-	ID        ID
+	ID        ID `json:",omitempty"`
 	Source    source.Root
 	Revision  int64
 	Active    bool
@@ -27,50 +27,54 @@ type AuthorizedRoot struct {
 func (s *Store) AuthorizeRoot(ctx context.Context, root source.Root) (AuthorizedRoot, error) {
 	var result AuthorizedRoot
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path {
-			return ErrInvariant
-		}
-		if err := checkRootOverlap(ctx, tx, root.Path, root.CaseSensitive); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO roots(path,kind,case_sensitive,normalization) VALUES(?,'reference',?,'NFC') ON CONFLICT(path) DO NOTHING", root.Path, root.CaseSensitive); err != nil {
-			return err
-		}
-		var caseSensitive bool
-		var normalization string
-		if err := tx.QueryRowContext(ctx, "SELECT id,case_sensitive,normalization,kind,forgotten FROM roots WHERE path=?", root.Path).Scan(&result.ID, &caseSensitive, &normalization, &result.Kind, &result.Forgotten); err != nil {
-			return err
-		}
-		if caseSensitive != root.CaseSensitive || normalization != "NFC" {
-			return ErrConflict
-		}
-		var device, inode string
-		err := tx.QueryRowContext(ctx, "SELECT device,inode,revision,active FROM authorized_roots WHERE root_id=?", result.ID).Scan(&device, &inode, &result.Revision, &result.Active)
-		if err == nil && result.Active {
-			if device != strconv.FormatUint(root.Identity.Device, 10) || inode != strconv.FormatUint(root.Identity.Inode, 10) {
-				return ErrConflict
-			}
-			result.Source = root
-			return nil
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO authorized_roots(root_id,device,inode) VALUES(?,?,?)
-			ON CONFLICT(root_id) DO UPDATE SET device=excluded.device,inode=excluded.inode,active=1,revision=authorized_roots.revision+1`, result.ID, strconv.FormatUint(root.Identity.Device, 10), strconv.FormatUint(root.Identity.Inode, 10))
-		if err != nil {
-			return err
-		}
-		result.Source = root
-		result.Active = true
-		result.Forgotten = false
-		if _, err := tx.ExecContext(ctx, "UPDATE roots SET forgotten=0 WHERE id=?", result.ID); err != nil {
-			return err
-		}
-		result.Revision++
-		return nil
+		return authorizeRoot(ctx, tx, root, &result)
 	})
 	return result, err
+}
+
+func authorizeRoot(ctx context.Context, tx *sql.Tx, root source.Root, result *AuthorizedRoot) error {
+	if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path {
+		return ErrInvariant
+	}
+	if err := checkRootOverlap(ctx, tx, root.Path, root.CaseSensitive); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO roots(path,kind,case_sensitive,normalization) VALUES(?,'reference',?,'NFC') ON CONFLICT(path) DO NOTHING", root.Path, root.CaseSensitive); err != nil {
+		return err
+	}
+	var caseSensitive bool
+	var normalization string
+	if err := tx.QueryRowContext(ctx, "SELECT id,case_sensitive,normalization,kind,forgotten FROM roots WHERE path=?", root.Path).Scan(&result.ID, &caseSensitive, &normalization, &result.Kind, &result.Forgotten); err != nil {
+		return err
+	}
+	if caseSensitive != root.CaseSensitive || normalization != "NFC" {
+		return ErrConflict
+	}
+	var device, inode string
+	err := tx.QueryRowContext(ctx, "SELECT device,inode,revision,active FROM authorized_roots WHERE root_id=?", result.ID).Scan(&device, &inode, &result.Revision, &result.Active)
+	if err == nil && result.Active {
+		if device != strconv.FormatUint(root.Identity.Device, 10) || inode != strconv.FormatUint(root.Identity.Inode, 10) {
+			return ErrConflict
+		}
+		result.Source = root
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO authorized_roots(root_id,device,inode) VALUES(?,?,?)
+			ON CONFLICT(root_id) DO UPDATE SET device=excluded.device,inode=excluded.inode,active=1,revision=authorized_roots.revision+1`, result.ID, strconv.FormatUint(root.Identity.Device, 10), strconv.FormatUint(root.Identity.Inode, 10))
+	if err != nil {
+		return err
+	}
+	result.Source = root
+	result.Active = true
+	result.Forgotten = false
+	if _, err := tx.ExecContext(ctx, "UPDATE roots SET forgotten=0 WHERE id=?", result.ID); err != nil {
+		return err
+	}
+	result.Revision++
+	return nil
 }
 
 func roots(ctx context.Context, db *sql.DB) ([]AuthorizedRoot, error) {
@@ -109,6 +113,11 @@ func (s *Store) AuthorizedRoot(ctx context.Context, id ID) (AuthorizedRoot, erro
 	}
 	for _, root := range list {
 		if root.ID == id {
+			if err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+				return archiveGrantAccess(ctx, db, root)
+			}); err != nil {
+				return AuthorizedRoot{}, err
+			}
 			return root, nil
 		}
 	}

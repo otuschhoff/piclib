@@ -30,9 +30,11 @@ const testPassword = "public fixture password, not a production credential"
 func productionHost(t *testing.T, libraries ...string) (*Host, *catalog.Store, *testClient) {
 	t.Helper()
 	h, address := testHost(t)
-	library := filepath.Join(t.TempDir(), "library")
+	library := h.root
 	if len(libraries) > 0 {
 		library = libraries[0]
+	} else if err := os.Chmod(library, 0700); err != nil {
+		t.Fatal(err)
 	}
 	store, err := catalog.Open(context.Background(), library)
 	if err != nil {

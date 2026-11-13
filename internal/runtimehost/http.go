@@ -54,6 +54,9 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if r.URL.Path == "/api/v1/migrations/preview" {
 		limit = 1 << 20
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/collections/") {
+		limit = 1 << 20
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/annotations/") {
 		limit = 512 << 10
 	}
@@ -229,6 +232,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.preservationRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && (r.URL.Path == "/api/v1/archives" || strings.HasPrefix(r.URL.Path, "/api/v1/archives/")) {
+		l.archivesRequest(w, r, session)
+		return
+	}
+	if r.Method == "GET" && (r.URL.Path == "/api/v1/collections" || strings.HasPrefix(r.URL.Path, "/api/v1/collections/")) {
+		l.collectionsRequest(w, r, session)
+		return
+	}
 	if r.Method == "GET" && (r.URL.Path == "/api/v1/migrations" || strings.HasPrefix(r.URL.Path, "/api/v1/migrations/")) {
 		l.migrationsRequest(w, r, session)
 		return
@@ -324,12 +335,16 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if r.Method != http.MethodPost {
+	if r.Method != http.MethodPost && !(r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/archives/")) {
 		problem(w, http.StatusMethodNotAllowed, "GET or POST required")
 		return
 	}
 	if !session.bearer && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if r.URL.Path == "/api/v1/archives" || strings.HasPrefix(r.URL.Path, "/api/v1/archives/") {
+		l.archivesRequest(w, r, session)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/access/") {
@@ -358,6 +373,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/imports/") {
 		l.importsRequest(w, r, session)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/collections/") {
+		l.collectionsRequest(w, r, session)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/migrations/") {

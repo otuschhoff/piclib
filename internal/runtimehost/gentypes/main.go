@@ -23,11 +23,15 @@ func main() {
 		runtimehost.ConnectionAnswerCommand{}, runtimehost.ConnectionDecisionCommand{}, runtimehost.ConnectionDTO{}, runtimehost.DesktopConnectionDTO{}, runtimehost.DesktopConnectionsDTO{},
 		runtimehost.PrincipalDTO{}, runtimehost.PrincipalList{}, runtimehost.PrincipalCommand{}, runtimehost.AuditEventDTO{}, runtimehost.AuditList{},
 		runtimehost.RootManageCommand{},
+		runtimehost.CollectionDTO{}, runtimehost.CollectionsDTO{}, runtimehost.CollectionCommand{},
+		runtimehost.TakeoutChoiceDTO{}, runtimehost.TakeoutPreviewCommand{}, runtimehost.TakeoutAssociationDTO{}, runtimehost.TakeoutPreviewDTO{}, runtimehost.TakeoutPrepareCommand{},
+		runtimehost.TakeoutFilesCommand{}, runtimehost.TakeoutFileDTO{}, runtimehost.TakeoutFilesDTO{},
 		runtimehost.OperationItemDTO{}, runtimehost.OperationItemsDTO{},
 		runtimehost.PreservationArtifactsDTO{}, runtimehost.PreservationDeleteCommand{}, runtimehost.PortableResumeCommand{},
 		runtimehost.MetadataSyncCommand{}, runtimehost.MetadataSyncDTO{}, runtimehost.MetadataSyncApplyCommand{},
 		runtimehost.PortableExportCommand{}, runtimehost.PortableExportDTO{},
 		runtimehost.BackupCommand{}, runtimehost.PreservationDTO{}, runtimehost.BackupVerifyCommand{}, runtimehost.BackupVerificationDTO{}, runtimehost.SourceVerifyCommand{}, runtimehost.SourceVerificationDTO{}, runtimehost.SourceVerificationsDTO{},
+		runtimehost.ArchiveClassificationCommand{}, runtimehost.ArchiveStartCommand{}, runtimehost.ArchiveActionCommand{}, runtimehost.ArchivePartDTO{}, runtimehost.ArchiveEntryDTO{}, runtimehost.ArchiveDTO{}, runtimehost.ArchivesDTO{},
 		runtimehost.MigrationPreviewCommand{}, runtimehost.MigrationDTO{}, runtimehost.MigrationListDTO{}, runtimehost.MigrationConflictDTO{}, runtimehost.MigrationDetailDTO{}, runtimehost.MigrationResolveCommand{}, runtimehost.MigrationAdaptersDTO{},
 		runtimehost.MapProviderDTO{}, runtimehost.MapProviderCommand{}, runtimehost.GeocodeCommand{}, runtimehost.GeocodeDTO{},
 		runtimehost.PersonDTO{}, runtimehost.FaceDTO{}, runtimehost.PeopleHistoryDTO{}, runtimehost.PeopleDTO{}, runtimehost.FacesDTO{}, runtimehost.PeopleCommand{}, runtimehost.FaceCommand{}, runtimehost.FaceContextCommand{}, runtimehost.FaceContextDTO{}, runtimehost.PeopleChangeDTO{}, runtimehost.ViewGroupDTO{}, runtimehost.ViewGroupsDTO{},
@@ -89,6 +93,19 @@ export type Transport = (path: string, method?: string, body?: object) => Promis
 export class LibraryClient {
   private readonly transport: Transport;
   constructor(transport: Transport) { this.transport = transport; }
+  async collections():Promise<CollectionsDTO>{return parseCollectionsDTO(await this.transport('collections'));}
+  async archives():Promise<ArchivesDTO>{return parseArchivesDTO(await this.transport('archives'));}
+  async archive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)));}
+  async startArchive(input:ArchiveStartCommand):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/start','POST',input));}
+  async extractArchive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)+'/extract','POST',{confirmed:true}));}
+  async discardArchive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)+'/discard','POST',{confirmed:true}));}
+  async classifyArchive(input:ArchiveClassificationCommand):Promise<JobDTO>{return parseJobDTO(await this.transport('collections/archive','POST',input));}
+  async reviewCollection(input:CollectionCommand):Promise<CollectionDTO>{return parseCollectionDTO(await this.transport('collections/review','POST',input));}
+  async discoverCollection(input:CollectionCommand):Promise<JobDTO>{return parseJobDTO(await this.transport('collections/discover','POST',input));}
+  async takeoutFiles(input:TakeoutFilesCommand):Promise<TakeoutFilesDTO>{return parseTakeoutFilesDTO(await this.transport('collections/files','POST',input));}
+  async previewTakeout(input:TakeoutPreviewCommand):Promise<TakeoutPreviewDTO>{return parseTakeoutPreviewDTO(await this.transport('collections/preview','POST',input));}
+  async takeoutPreview(id:string):Promise<TakeoutPreviewDTO>{return parseTakeoutPreviewDTO(await this.transport('collections/'+encodeURIComponent(id)));}
+  async prepareTakeout(input:TakeoutPrepareCommand):Promise<MigrationDTO>{return parseMigrationDTO(await this.transport('collections/prepare','POST',input));}
   async accessSettings():Promise<AccessSettingsDTO>{return parseAccessSettingsDTO(await this.transport('access'));}
   async issueToken(input:TokenIssueCommand):Promise<TokenIssuedDTO>{return parseTokenIssuedDTO(await this.transport('access/tokens/issue','POST',input));}
   async rotateToken(input:TokenRotateCommand):Promise<TokenIssuedDTO>{return parseTokenIssuedDTO(await this.transport('access/tokens/rotate','POST',input));}

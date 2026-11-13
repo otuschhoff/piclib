@@ -4,6 +4,8 @@ import {checkNormalizedMigration} from './migrationCheck';
 import {checkPreservation} from './preservationCheck';
 import {checkDiscovery,configureManagedDiscovery} from './discoveryCheck';
 import {checkNativeRemoteAccess} from './accessCheck';
+import {checkTakeoutCollections} from './collectionCheck';
+import {checkNativeArchives} from './archiveCheck';
 
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -138,6 +140,8 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await client.command('probe');
   await checkPreservation(client,until,click);
   await checkDiscovery(client,until,click);
+  await checkTakeoutCollections(client,until,click,field);
+  await checkNativeArchives(client,until,click,field);
   await client.command('desktop/quit');
 }
 

@@ -222,12 +222,16 @@ func (l *listener) verifyMigrationFile(ctx context.Context, f catalog.ObservedFi
 	return nil
 }
 func (l *listener) prepareMigration(w http.ResponseWriter, r *http.Request, session ownerSession) {
-	l.host.importMu.Lock()
-	defer l.host.importMu.Unlock()
 	var input MigrationPreviewCommand
 	if !decode(w, r, &input) {
 		return
 	}
+	l.prepareMigrationInput(w, r, session, input, nil, false)
+}
+
+func (l *listener) prepareMigrationInput(w http.ResponseWriter, r *http.Request, session ownerSession, input MigrationPreviewCommand, checks []catalog.MigrationCheck, retainSourceGraph bool) {
+	l.host.importMu.Lock()
+	defer l.host.importMu.Unlock()
 	if id, err := uuid.Parse(input.RequestID); err != nil || id.String() != input.RequestID {
 		problem(w, 400, "Canonical request UUID required")
 		return
@@ -271,28 +275,32 @@ func (l *listener) prepareMigration(w http.ResponseWriter, r *http.Request, sess
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	destination, err := catalog.ParseID(input.DestinationRoot)
-	if err != nil {
-		problem(w, 400, "Authorized managed destination root required")
-		return
-	}
-	dest, err := l.host.store.AuthorizedRoot(ctx, destination)
-	if err != nil {
-		l.jobProblem(w, err)
-		return
-	}
-	if !dest.Active {
-		problem(w, 400, "Active destination required")
-		return
-	}
-	approved, err := l.host.store.WriteApproved(ctx, dest)
-	if err != nil {
-		l.jobProblem(w, err)
-		return
-	}
-	if !approved {
-		problem(w, 400, "Separate current destination write approval required")
-		return
+	var destination catalog.ID
+	var dest catalog.AuthorizedRoot
+	if input.DestinationRoot != "" {
+		destination, err = catalog.ParseID(input.DestinationRoot)
+		if err != nil {
+			problem(w, 400, "Authorized managed destination root required")
+			return
+		}
+		dest, err = l.host.store.AuthorizedRoot(ctx, destination)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		if !dest.Active {
+			problem(w, 400, "Active destination required")
+			return
+		}
+		approved, err := l.host.store.WriteApproved(ctx, dest)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		if !approved {
+			problem(w, 400, "Separate current destination write approval required")
+			return
+		}
 	}
 	info, err := l.host.store.Info(ctx)
 	if err != nil {
@@ -336,11 +344,26 @@ func (l *listener) prepareMigration(w http.ResponseWriter, r *http.Request, sess
 					l.jobProblem(w, err)
 					return
 				}
+				if destination == "" {
+					staged, lookup := l.host.store.ArchiveRoot(ctx, grant.ID)
+					if lookup != nil {
+						l.jobProblem(w, lookup)
+						return
+					}
+					if staged {
+						problem(w, 409, "Private archive stages cannot become permanent references")
+						return
+					}
+				}
 				if !grant.Active {
 					problem(w, 409, "Source root revoked")
 					return
 				}
-				for _, paths := range [][2]string{{grant.Source.Path, dest.Source.Path}, {dest.Source.Path, grant.Source.Path}} {
+				overlaps := [][2]string{}
+				if destination != "" {
+					overlaps = [][2]string{{grant.Source.Path, dest.Source.Path}, {dest.Source.Path, grant.Source.Path}}
+				}
+				for _, paths := range overlaps {
 					a, b := paths[0], paths[1]
 					if !grant.Source.CaseSensitive || !dest.Source.CaseSensitive {
 						a, b = strings.ToLower(a), strings.ToLower(b)
@@ -408,6 +431,26 @@ func (l *listener) prepareMigration(w http.ResponseWriter, r *http.Request, sess
 				if exists && (o.State == "copied" || o.State == "reused") {
 					if o.File != nil {
 						reuse = string(*o.File)
+						if retainSourceGraph && destination != "" && o.State == "reused" {
+							old, err := l.host.store.ObservedFile(ctx, *o.File)
+							if err != nil {
+								l.jobProblem(w, err)
+								return
+							}
+							oldRoot, err := l.host.store.AuthorizedRoot(ctx, old.RootID)
+							if err != nil {
+								l.jobProblem(w, err)
+								return
+							}
+							if oldRoot.Kind == "reference" {
+								if err := l.verifyMigrationFile(ctx, old); err != nil {
+									l.uploadFailure(w, err)
+									return
+								}
+								probe.SourceGraph, reuse = &old, ""
+								probe.Checks = append(probe.Checks, catalog.MigrationCheck{Root: old.RootID, Revision: oldRoot.Revision, Path: old.RelativePath, SHA256: old.SHA256, Signature: old.Signature})
+							}
+						}
 					} else {
 						publication, err := l.host.store.MigrationPublication(ctx, manifest.Library, resource.ID)
 						if err != nil {
@@ -462,6 +505,20 @@ func (l *listener) prepareMigration(w http.ResponseWriter, r *http.Request, sess
 					}
 					probe.Checks = append(probe.Checks, catalog.MigrationCheck{Root: target.ID, Revision: target.Revision, Path: f.RelativePath, SHA256: f.SHA256, Signature: f.Signature})
 				}
+				if retainSourceGraph && destination != "" && resource.Kind == "media" && probe.Reuse == nil && probe.SourceGraph == nil {
+					observed, err := l.host.store.ObservedPath(ctx, grant.ID, resource.Path)
+					if err != nil && !errors.Is(err, catalog.ErrNotFound) {
+						l.jobProblem(w, err)
+						return
+					}
+					if err == nil && observed.SHA256 == resource.SHA256 {
+						if err := l.verifyMigrationFile(ctx, observed); err != nil {
+							l.uploadFailure(w, err)
+							return
+						}
+						probe.SourceGraph = &observed
+					}
+				}
 				probes = append(probes, probe)
 			}
 		}
@@ -471,7 +528,7 @@ func (l *listener) prepareMigration(w http.ResponseWriter, r *http.Request, sess
 		l.jobProblem(w, err)
 		return
 	}
-	p, err := l.host.store.PrepareMigration(ctx, catalog.MigrationRun{ID: input.RequestID, RequestHash: hash, Manifest: manifest, Plan: catalog.OperationPlan{Destination: dest}, Revision: revision, Expires: time.Now().Add(10 * time.Minute).Unix()}, probes, func(f catalog.OperationFile) (string, error) {
+	p, err := l.host.store.PrepareMigration(ctx, catalog.MigrationRun{ID: input.RequestID, RequestHash: hash, Manifest: manifest, Plan: catalog.OperationPlan{Destination: dest, MigrationChecks: checks}, Revision: revision, Expires: time.Now().Add(10 * time.Minute).Unix()}, probes, func(f catalog.OperationFile) (string, error) {
 		if f.Sidecar {
 			return fmt.Sprintf("Migration artifacts/%s/%x.bin", manifest.Library, sha256.Sum256([]byte(f.MigrationResource))), nil
 		}

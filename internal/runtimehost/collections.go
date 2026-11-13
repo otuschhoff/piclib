@@ -1,0 +1,669 @@
+package runtimehost
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"piclib/internal/catalog"
+	"piclib/internal/importers/migration"
+	"piclib/internal/importers/takeout"
+	"piclib/internal/source"
+)
+
+type CollectionDTO struct {
+	Staged       bool   `json:"staged"`
+	ID           string `json:"id"`
+	RootID       string `json:"rootId"`
+	Path         string `json:"path"`
+	Type         string `json:"type"`
+	State        string `json:"state"`
+	Namespace    string `json:"namespace"`
+	Classifier   string `json:"classifier"`
+	Evidence     string `json:"evidence"`
+	Fingerprint  string `json:"fingerprint"`
+	Revision     string `json:"revision"`
+	RootRevision string `json:"rootRevision"`
+	ScanJob      string `json:"scanJob"`
+}
+type CollectionsDTO struct {
+	Collections []CollectionDTO `json:"collections"`
+}
+type ArchiveClassificationCommand struct {
+	ArchiveID string `json:"archiveId"`
+	Confirmed bool   `json:"confirmed"`
+}
+type CollectionCommand struct {
+	ID          string `json:"id"`
+	Revision    string `json:"revision"`
+	Fingerprint string `json:"fingerprint"`
+	Confirmed   bool   `json:"confirmed"`
+}
+type TakeoutChoiceDTO struct {
+	Sidecar string `json:"sidecar"`
+	Media   string `json:"media"`
+}
+type TakeoutPreviewCommand struct {
+	Mode      string             `json:"mode"`
+	ID        string             `json:"id"`
+	Choices   []TakeoutChoiceDTO `json:"choices"`
+	Selection []string           `json:"selection"`
+}
+type TakeoutAssociationDTO struct {
+	Sidecar    string   `json:"sidecar"`
+	Media      string   `json:"media"`
+	Method     string   `json:"method"`
+	Status     string   `json:"status"`
+	Candidates []string `json:"candidates"`
+}
+type TakeoutPreviewDTO struct {
+	Mode         string                  `json:"mode"`
+	Collection   CollectionDTO           `json:"collection"`
+	Snapshot     string                  `json:"snapshot"`
+	Ready        bool                    `json:"ready"`
+	Complete     bool                    `json:"complete"`
+	Assets       int                     `json:"assets"`
+	Albums       int                     `json:"albums"`
+	Reused       int                     `json:"reused"`
+	Associations []TakeoutAssociationDTO `json:"associations"`
+	Report       string                  `json:"report"`
+	Manifest     string                  `json:"manifest"`
+}
+type TakeoutPrepareCommand struct {
+	ID              string `json:"id"`
+	Snapshot        string `json:"snapshot"`
+	RequestID       string `json:"requestId"`
+	DestinationRoot string `json:"destinationRoot"`
+	Confirmed       bool   `json:"confirmed"`
+}
+type TakeoutFilesCommand struct {
+	ID    string `json:"id"`
+	After string `json:"after"`
+}
+type TakeoutFileDTO struct {
+	Path  string `json:"path"`
+	Kind  string `json:"kind"`
+	Bytes string `json:"bytes"`
+	Error string `json:"error"`
+}
+type TakeoutFilesDTO struct {
+	Files []TakeoutFileDTO `json:"files"`
+	Next  string           `json:"next"`
+	Total int              `json:"total"`
+}
+
+func collectionDTO(scope catalog.CollectionScope) CollectionDTO {
+	return CollectionDTO{scope.Staged, scope.ID, string(scope.RootID), scope.Path, scope.Type, scope.State, scope.Namespace, scope.Classifier, scope.Evidence, scope.Fingerprint, strconv.FormatInt(scope.Revision, 10), strconv.FormatInt(scope.RootRevision, 10), string(scope.ScanJob)}
+}
+
+func (l *listener) collectionsRequest(w http.ResponseWriter, r *http.Request, session ownerSession) {
+	if l.host.store == nil || l.host.scanner == nil {
+		problem(w, 503, "Collection discovery is unavailable")
+		return
+	}
+	if r.URL.RawQuery != "" {
+		problem(w, 400, "Collection routes do not accept query parameters")
+		return
+	}
+	part := strings.TrimPrefix(r.URL.Path, "/api/v1/collections")
+	if r.Method == "GET" && part == "" {
+		scopes, err := l.host.store.Collections(r.Context())
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		out := CollectionsDTO{Collections: []CollectionDTO{}}
+		for _, scope := range scopes {
+			if scope.Staged {
+				if _, err := l.host.store.AuthorizedRoot(r.Context(), scope.RootID); errors.Is(err, catalog.ErrForbidden) {
+					continue
+				} else if err != nil {
+					l.jobProblem(w, err)
+					return
+				}
+			}
+			out.Collections = append(out.Collections, collectionDTO(scope))
+		}
+		reply(w, 200, out)
+		return
+	}
+	if r.Method == "GET" {
+		id := strings.TrimPrefix(part, "/")
+		if value, err := uuid.Parse(id); err != nil || value.String() != id {
+			problem(w, 400, "Canonical collection UUID required")
+			return
+		}
+		scope, err := l.host.store.Collection(r.Context(), id)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		if scope.Staged {
+			if _, err := l.host.store.AuthorizedRoot(r.Context(), scope.RootID); err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+		}
+		preview, err := l.host.store.CollectionPreview(r.Context(), id)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		var report takeout.Report
+		if err := json.Unmarshal([]byte(preview.Report), &report); err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		reply(w, 200, takeoutPreviewDTO(scope, preview, report))
+		return
+	}
+	if r.Method != "POST" {
+		problem(w, 405, "POST required")
+		return
+	}
+	if part == "/preview" {
+		l.previewTakeout(w, r)
+		return
+	}
+	if part == "/archive" {
+		var input ArchiveClassificationCommand
+		if !decode(w, r, &input) {
+			return
+		}
+		if !input.Confirmed {
+			problem(w, 400, "Explicit private archive classification approval required")
+			return
+		}
+		root, err := l.host.store.ArchiveReadyRoot(r.Context(), input.ArchiveID)
+		if err != nil {
+			l.archiveProblem(w, err)
+			return
+		}
+		job, err := l.host.scanner.ClassifyArchive(r.Context(), root, uuid.NewString())
+		if err != nil {
+			l.archiveProblem(w, err)
+			return
+		}
+		l.host.Invalidate()
+		reply(w, 200, jobDTO(job))
+		return
+	}
+	if part == "/files" {
+		l.takeoutFiles(w, r)
+		return
+	}
+	if part == "/prepare" {
+		l.prepareTakeout(w, r, session)
+		return
+	}
+	if part != "/review" && part != "/discover" {
+		problem(w, 404, "Collection route unavailable")
+		return
+	}
+	var input CollectionCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	scope, grant, err := l.takeoutScope(r.Context(), input.ID, false)
+	if err != nil {
+		l.organizationProblem(w, err)
+		return
+	}
+	expected, err := jobRevision(input.Revision)
+	if err != nil || !input.Confirmed || expected != scope.Revision || input.Fingerprint != scope.Fingerprint {
+		problem(w, 409, "Explicit approval of the current collection evidence/revision required")
+		return
+	}
+	boundary, err := grant.Source.InspectCollection(r.Context(), scope.Path)
+	if err != nil {
+		l.uploadFailure(w, err)
+		return
+	}
+	if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
+		problem(w, 409, "Collection evidence changed; rediscover the authorized root and review again")
+		return
+	}
+	if part == "/review" {
+		if err := l.host.store.ReviewCollection(r.Context(), scope.ID, scope.Fingerprint, expected); err != nil {
+			l.organizationProblem(w, err)
+			return
+		}
+		current, err := l.host.store.Collection(r.Context(), scope.ID)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		l.host.Invalidate()
+		reply(w, 200, collectionDTO(current))
+		return
+	}
+	job, err := l.host.scanner.StartCollection(r.Context(), scope, uuid.NewString())
+	if err != nil {
+		l.organizationProblem(w, err)
+		return
+	}
+	l.host.Invalidate()
+	reply(w, 200, jobDTO(job))
+}
+
+func (l *listener) takeoutScope(ctx context.Context, id string, reviewed bool) (scope catalog.CollectionScope, grant catalog.AuthorizedRoot, err error) {
+	value, parseErr := uuid.Parse(id)
+	if parseErr != nil || value.String() != id {
+		return scope, grant, fmt.Errorf("%w: canonical collection UUID required", catalog.ErrInvariant)
+	}
+	scope, err = l.host.store.Collection(ctx, id)
+	if err != nil {
+		return
+	}
+	if scope.Type != "google_photos_takeout" || scope.State == "missing" || reviewed && scope.State != "reviewed" {
+		err = fmt.Errorf("%w: this collection is unsupported or requires fresh review", catalog.ErrConflict)
+		return
+	}
+	grant, err = l.host.store.AuthorizedRoot(ctx, scope.RootID)
+	if err == nil && (!grant.Active || grant.Revision != scope.RootRevision) {
+		err = fmt.Errorf("%w: collection grant changed", catalog.ErrConflict)
+	}
+	return
+}
+
+func (l *listener) takeoutInventory(ctx context.Context, scope catalog.CollectionScope, grant catalog.AuthorizedRoot, selection []string, choices []takeout.Choice) (files []takeout.File, checks []catalog.MigrationCheck, err error) {
+	if len(selection) > 100 || len(choices) > 100 {
+		return nil, nil, fmt.Errorf("%w: select at most 100 media and association choices per batch", catalog.ErrInvariant)
+	}
+	selected, sidecars := map[string]bool{}, map[string]bool{}
+	for _, name := range selection {
+		if source.Relative(name) != nil || !catalog.WithinCollection(name, scope.Path) || selected[name] {
+			return nil, nil, fmt.Errorf("%w: invalid, duplicate or out-of-collection selection", catalog.ErrInvariant)
+		}
+		selected[name] = true
+		sidecars[name+".json"] = true
+		sidecars[name+".supplemental-metadata.json"] = true
+	}
+	for _, choice := range choices {
+		if source.Relative(choice.Sidecar) != nil || !catalog.WithinCollection(choice.Sidecar, scope.Path) || len(selection) > 0 && !selected[choice.Media] {
+			return nil, nil, fmt.Errorf("%w: manual association lies outside this collection/batch", catalog.ErrInvariant)
+		}
+		sidecars[choice.Sidecar] = true
+	}
+	boundary, err := grant.Source.InspectCollection(ctx, scope.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
+		return nil, nil, fmt.Errorf("%w: changed collection evidence requires rediscovery", catalog.ErrConflict)
+	}
+	verifier := &source.Verifier{}
+	files, checks = []takeout.File{}, []catalog.MigrationCheck{}
+	var metadataBytes int64
+	found := map[string]bool{}
+	err = grant.Source.WalkTakeout(ctx, scope.Path, func(entry source.Entry) error {
+		if len(selection) > 0 && !selected[entry.Path] && !sidecars[entry.Path] {
+			return nil
+		}
+		if entry.Error != "" && entry.Error != "unsupported_format" {
+			return fmt.Errorf("%w: %s: %s", catalog.ErrConflict, entry.Path, entry.Error)
+		}
+		if entry.Kind != "image" && entry.Kind != "metadata" && entry.Kind != "unsupported" && entry.Kind != "sidecar" {
+			return nil
+		}
+		if len(files) >= takeout.MaxFiles {
+			return fmt.Errorf("%w: Takeout batch exceeds %d files; split into narrower collections", catalog.ErrInvariant, takeout.MaxFiles)
+		}
+		sig := entry.Signature
+		if entry.Kind == "unsupported" {
+			var err error
+			sig, err = grant.Source.Inspect(entry.Path)
+			if err != nil {
+				return err
+			}
+		}
+		value := takeout.File{Path: entry.Path}
+		if entry.Kind == "metadata" {
+			metadataBytes += sig.Size
+			if sig.Size > takeout.MaxSidecarBytes || metadataBytes > takeout.MaxMetadataBytes {
+				return fmt.Errorf("%w: Takeout JSON exceeds the per-file metadata budget", catalog.ErrInvariant)
+			}
+		}
+		result, err := verifier.Verify(ctx, grant.Source, entry.Path, sig, nil)
+		if err != nil {
+			return err
+		}
+		value.SHA256 = result.SHA256
+		if entry.Kind == "metadata" {
+			value.Format = "json"
+			err = verifier.WithFile(ctx, grant.Source, entry.Path, sig, func(file *os.File) error {
+				data, err := io.ReadAll(io.LimitReader(file, takeout.MaxSidecarBytes+1))
+				value.Metadata = json.RawMessage(data)
+				return err
+			})
+		} else if entry.Kind == "image" {
+			var extraction catalog.Extraction
+			extraction, err = l.inspectImport(ctx, grant.Source, entry.Path, sig)
+			value.Format = extraction.Format
+		} else {
+			value.Format = strings.TrimPrefix(strings.ToLower(path.Ext(entry.Path)), ".")
+			if value.Format == "" {
+				value.Format = "unsupported"
+			}
+		}
+		if err != nil {
+			return err
+		}
+		files = append(files, value)
+		found[entry.Path] = true
+		checks = append(checks, catalog.MigrationCheck{Root: grant.ID, Revision: grant.Revision, Path: entry.Path, SHA256: result.SHA256, Signature: sig})
+		return nil
+	})
+	if err == nil {
+		for name := range selected {
+			if !found[name] {
+				err = fmt.Errorf("%w: selected media missing from inventory: %s", catalog.ErrConflict, name)
+				break
+			}
+		}
+	}
+	return
+}
+
+func takeoutPreviewDTO(scope catalog.CollectionScope, preview catalog.CollectionPreview, report takeout.Report) TakeoutPreviewDTO {
+	out := TakeoutPreviewDTO{Mode: preview.Mode, Collection: collectionDTO(scope), Snapshot: preview.Snapshot, Ready: report.Ready, Complete: report.Complete, Assets: report.Counts.Assets, Albums: report.Counts.Albums, Associations: []TakeoutAssociationDTO{}, Report: preview.Report, Manifest: preview.Manifest}
+	for _, association := range report.Associations {
+		candidates := append([]string{}, association.Candidates...)
+		out.Associations = append(out.Associations, TakeoutAssociationDTO{association.Sidecar, association.Media, association.Method, association.Status, candidates})
+	}
+	for _, asset := range report.Manifest.Assets {
+		for _, version := range asset.Versions {
+			for _, resource := range version.Resources {
+				if resource.ReuseFile != "" {
+					out.Reused++
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (l *listener) previewTakeout(w http.ResponseWriter, r *http.Request) {
+	var input TakeoutPreviewCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Mode != "reference" && input.Mode != "managed" {
+		problem(w, 400, "Explicit reference or managed Takeout mode required")
+		return
+	}
+	select {
+	case l.host.planSlots <- struct{}{}:
+		defer func() { <-l.host.planSlots }()
+	default:
+		problem(w, 429, "Takeout inspection capacity busy")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	scope, grant, err := l.takeoutScope(ctx, input.ID, true)
+	if err != nil {
+		l.organizationProblem(w, err)
+		return
+	}
+	if scope.Staged && input.Mode != "managed" {
+		problem(w, 409, "Private archive stages require managed-copy mode, never permanent references")
+		return
+	}
+	choices := make([]takeout.Choice, len(input.Choices))
+	for i, choice := range input.Choices {
+		choices[i] = takeout.Choice{Sidecar: choice.Sidecar, Media: choice.Media}
+	}
+	files, checks, err := l.takeoutInventory(ctx, scope, grant, input.Selection, choices)
+	if err != nil {
+		l.uploadFailure(w, err)
+		return
+	}
+	report, err := takeout.Preview(takeout.Request{Namespace: scope.Namespace, Root: string(grant.ID), Boundary: scope.Path, Files: files, Choices: choices, Partial: len(input.Selection) > 0})
+	if err != nil {
+		problem(w, 400, err.Error())
+		return
+	}
+	// Reuse only an unambiguous existing logical file, and verify it independently.
+	for ai := range report.Manifest.Assets {
+		for vi := range report.Manifest.Assets[ai].Versions {
+			for ri := range report.Manifest.Assets[ai].Versions[vi].Resources {
+				resource := &report.Manifest.Assets[ai].Versions[vi].Resources[ri]
+				if resource.Kind != "media" || resource.Availability != "present" {
+					continue
+				}
+				existing, err := l.host.store.ObservedPath(ctx, grant.ID, resource.Path)
+				search := errors.Is(err, catalog.ErrNotFound)
+				if err == nil && input.Mode == "managed" {
+					target, lookup := l.host.store.AuthorizedRoot(ctx, existing.RootID)
+					if lookup != nil {
+						l.jobProblem(w, lookup)
+						return
+					}
+					search = target.Kind != "managed"
+				}
+				if search {
+					candidates, lookup := l.host.store.ExactFiles(ctx, resource.SHA256)
+					if lookup != nil {
+						l.jobProblem(w, lookup)
+						return
+					}
+					if input.Mode == "managed" {
+						managed := []catalog.ObservedFile{}
+						for _, candidate := range candidates {
+							root, lookup := l.host.store.AuthorizedRoot(ctx, candidate.RootID)
+							if lookup != nil {
+								l.jobProblem(w, lookup)
+								return
+							}
+							if root.Kind == "managed" && root.Active && !root.Forgotten {
+								managed = append(managed, candidate)
+							}
+						}
+						candidates = managed
+					}
+					if len(candidates) != 1 {
+						continue
+					}
+					existing, err = candidates[0], nil
+				}
+				if err != nil {
+					l.jobProblem(w, err)
+					return
+				}
+				if existing.SHA256 != resource.SHA256 {
+					continue
+				}
+				target, err := l.host.store.AuthorizedRoot(ctx, existing.RootID)
+				if err != nil {
+					l.jobProblem(w, err)
+					return
+				}
+				if input.Mode == "managed" && target.Kind != "managed" {
+					continue
+				}
+				if err := l.verifyMigrationFile(ctx, existing); err != nil {
+					l.uploadFailure(w, err)
+					return
+				}
+				resource.ReuseFile = string(existing.ID)
+			}
+		}
+	}
+	manifest, err := json.Marshal(report.Manifest)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	snapshot, err := digest(struct {
+		Source, Mode, Manifest string
+		RootRevision           int64
+	}{report.Snapshot, input.Mode, string(manifest), scope.RootRevision})
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	preview := catalog.CollectionPreview{Mode: input.Mode, Snapshot: snapshot, Manifest: string(manifest), Report: string(data), Checks: checks, Selection: append([]string{}, input.Selection...)}
+	if err := l.host.store.SaveCollectionPreview(ctx, scope, preview); err != nil {
+		l.organizationProblem(w, err)
+		return
+	}
+	current, err := l.host.store.Collection(ctx, scope.ID)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	reply(w, 200, takeoutPreviewDTO(current, preview, report))
+}
+
+func (l *listener) prepareTakeout(w http.ResponseWriter, r *http.Request, session ownerSession) {
+	var input TakeoutPrepareCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	if !input.Confirmed {
+		problem(w, 400, "Explicit approval of Takeout coverage, provenance and any gaps required")
+		return
+	}
+	scope, grant, err := l.takeoutScope(r.Context(), input.ID, true)
+	if err != nil {
+		l.organizationProblem(w, err)
+		return
+	}
+	preview, err := l.host.store.CollectionPreview(r.Context(), scope.ID)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if preview.Snapshot != input.Snapshot {
+		problem(w, 409, "Takeout preview changed; review the saved coverage report again")
+		return
+	}
+	if preview.Mode == "reference" && input.DestinationRoot != "" || preview.Mode == "managed" && input.DestinationRoot == "" {
+		problem(w, 409, "Import mode differs from the saved preview")
+		return
+	}
+	manifest, err := migration.Decode(preview.Manifest)
+	if err != nil || manifest.Library != scope.Namespace {
+		problem(w, 409, "Saved Takeout manifest is not ready for this collection")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	var report takeout.Report
+	if err := json.Unmarshal([]byte(preview.Report), &report); err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	choices := []takeout.Choice{}
+	for _, association := range report.Associations {
+		if association.Method == "manual" {
+			choices = append(choices, takeout.Choice{Sidecar: association.Sidecar, Media: association.Media})
+		}
+	}
+	files, _, err := l.takeoutInventory(ctx, scope, grant, preview.Selection, choices)
+	if err != nil {
+		l.uploadFailure(w, err)
+		return
+	}
+	if len(files) != len(preview.Checks) {
+		problem(w, 409, "Collection inventory changed; preview again")
+		return
+	}
+	byPath := map[string]string{}
+	for _, file := range files {
+		byPath[file.Path] = file.SHA256
+	}
+	for _, check := range preview.Checks {
+		if byPath[check.Path] != check.SHA256 {
+			problem(w, 409, "Collection bytes or metadata changed; preview again")
+			return
+		}
+	}
+	l.prepareMigrationInput(w, r, session, MigrationPreviewCommand{RequestID: input.RequestID, DestinationRoot: input.DestinationRoot, Manifest: preview.Manifest}, preview.Checks, true)
+}
+
+func (l *listener) takeoutFiles(w http.ResponseWriter, r *http.Request) {
+	var input TakeoutFilesCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	scope, grant, err := l.takeoutScope(ctx, input.ID, true)
+	if err != nil {
+		l.organizationProblem(w, err)
+		return
+	}
+	if input.After != "" && (source.Relative(input.After) != nil || !catalog.WithinCollection(input.After, scope.Path)) {
+		problem(w, 400, "Invalid collection pagination cursor")
+		return
+	}
+	boundary, err := grant.Source.InspectCollection(ctx, scope.Path)
+	if err != nil {
+		l.uploadFailure(w, err)
+		return
+	}
+	if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
+		problem(w, 409, "Collection evidence changed; rediscover and review again")
+		return
+	}
+	page := []source.Entry{}
+	total := 0
+	err = grant.Source.WalkTakeout(ctx, scope.Path, func(entry source.Entry) error {
+		if entry.Kind != "image" && entry.Kind != "unsupported" {
+			return nil
+		}
+		total++
+		if entry.Path <= input.After {
+			return nil
+		}
+		position := sort.Search(len(page), func(i int) bool { return page[i].Path >= entry.Path })
+		if position >= 51 {
+			return nil
+		}
+		page = append(page, source.Entry{})
+		copy(page[position+1:], page[position:])
+		page[position] = entry
+		if len(page) > 51 {
+			page = page[:51]
+		}
+		return nil
+	})
+	if err != nil {
+		l.uploadFailure(w, err)
+		return
+	}
+	out := TakeoutFilesDTO{Files: []TakeoutFileDTO{}, Total: total}
+	if len(page) > 50 {
+		page = page[:50]
+		out.Next = page[len(page)-1].Path
+	}
+	for _, entry := range page {
+		if entry.Kind == "unsupported" {
+			signature, err := grant.Source.Inspect(entry.Path)
+			if err != nil {
+				l.uploadFailure(w, err)
+				return
+			}
+			entry.Signature = signature
+		}
+		out.Files = append(out.Files, TakeoutFileDTO{Path: entry.Path, Kind: entry.Kind, Bytes: strconv.FormatInt(entry.Signature.Size, 10), Error: entry.Error})
+	}
+	reply(w, 200, out)
+}
