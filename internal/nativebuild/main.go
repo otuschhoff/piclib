@@ -96,16 +96,18 @@ func run() error {
 		return err
 	}
 	for from, to := range map[string]string{
-		filepath.Join(root, "native/NOTICE.txt"):           "NOTICE.txt",
-		filepath.Join(root, "native/LICENSE.go-exif"):      "LICENSE.go-exif",
-		filepath.Join(root, "native/LICENSE.x-text"):       "LICENSE.x-text",
-		filepath.Join(root, "native/LICENSE.auth"):         "LICENSE.auth",
-		filepath.Join(root, "native/LICENSE.goldmark"):     "LICENSE.goldmark",
-		filepath.Join(root, "native/LICENSE.noble-hashes"): "LICENSE.noble-hashes",
-		filepath.Join(root, "native/dependencies.json"):    "components.json",
-		filepath.Join(module.Dir, "LICENSE"):               "LICENSE.libraw-go",
-		filepath.Join(module.Dir, "COPYING.GPL"):           "COPYING.libraw-go.GPL",
-		filepath.Join(module.Dir, "THIRD_PARTY.md"):        "THIRD_PARTY.libraw-go.md",
+		filepath.Join(root, "native/NOTICE.txt"):            "NOTICE.txt",
+		filepath.Join(root, "native/LICENSE.go-exif"):       "LICENSE.go-exif",
+		filepath.Join(root, "native/LICENSE.x-text"):        "LICENSE.x-text",
+		filepath.Join(root, "native/LICENSE.auth"):          "LICENSE.auth",
+		filepath.Join(root, "native/LICENSE.goldmark"):      "LICENSE.goldmark",
+		filepath.Join(root, "native/LICENSE.noble-hashes"):  "LICENSE.noble-hashes",
+		filepath.Join(root, "native/LICENSE.onnxer"):        "LICENSE.onnxer",
+		filepath.Join(root, "native/face-calibration.json"): "face-calibration.json",
+		filepath.Join(root, "native/dependencies.json"):     "components.json",
+		filepath.Join(module.Dir, "LICENSE"):                "LICENSE.libraw-go",
+		filepath.Join(module.Dir, "COPYING.GPL"):            "COPYING.libraw-go.GPL",
+		filepath.Join(module.Dir, "THIRD_PARTY.md"):         "THIRD_PARTY.libraw-go.md",
 		module.Zip: "libraw-go-source.zip",
 	} {
 		content, err := os.ReadFile(from)

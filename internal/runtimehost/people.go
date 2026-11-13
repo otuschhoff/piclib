@@ -199,6 +199,29 @@ func (l *listener) peopleRequest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		input := catalog.FaceInput{Face: catalog.Face{ID: in.ID, Person: in.Person, State: in.State}, Expected: expected}
+		if in.Action == "state" {
+			clock, err := l.host.store.CatalogRevision(r.Context())
+			if err != nil {
+				l.organizationProblem(w, err)
+				return
+			}
+			context, err := l.faceContext(r.Context(), FaceContextCommand{in.FileID, in.SourceRevision})
+			if err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+			if context.Offline {
+				problem(w, 409, "Cannot confirm a face against an offline original")
+				return
+			}
+			input.File, err = catalog.ParseID(context.FileID)
+			if err != nil {
+				problem(w, 400, "Invalid face source")
+				return
+			}
+			input.SourceRevision = context.SourceRevision
+			input.ExpectedClock = clock
+		}
 		if in.Action == "save" {
 			if in.X == nil || in.Y == nil || in.W == nil || in.H == nil {
 				problem(w, 400, "Complete normalized face coordinates required")

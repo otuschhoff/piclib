@@ -23,6 +23,8 @@ help:
 	@printf '%s\n' 'make generate          Regenerate the typed HTTP API contract'
 	@printf '%s\n' 	'make setup-native      Stage verified Go RAW source/licenses (macOS ARM64)' \
 	  'make setup-fixtures    Download checksum-pinned CC0 Olympus test samples' \
+	  'make setup-ai-fixtures Download licensed CPU models and consented research pairs' \
+	  'make test-ai           Offline calibration and real isolated CPU face inference' \
 	  'make test-imaging      Real native imaging/metadata fixture gate (macOS)' \
 	  'make test-grid         Real WebKit 20k/100k photo-grid decision gate (macOS)' \
 	  'make test-browsing     Real native production library/viewer/pair/drop gate (macOS)' \
@@ -44,6 +46,16 @@ setup-native: target-check
 
 setup-fixtures:
 	GOOS= GOARCH= $(GO) run ./internal/nativebuild -fixtures
+
+.PHONY: setup-ai-fixtures test-ai
+AI_ASSETS := $(CURDIR)/.native-cache/ai-test-assets
+AI_FIXTURES := $(CURDIR)/.native-cache/ai-consented-v5
+setup-ai-fixtures: target-check
+	GOOS= GOARCH= $(GO) run ./internal/facefixture -assets "$(AI_ASSETS)" -download -fixtures "$(AI_FIXTURES)" -download-fixtures -calibrate
+
+test-ai: build
+	GOOS= GOARCH= $(GO) run ./internal/facefixture -assets "$(AI_ASSETS)" -fixtures "$(AI_FIXTURES)" -calibrate
+	PICLIB_TEST_BINARY="$(BIN)" PICLIB_AI_TEST_ASSETS="$(AI_ASSETS)" PICLIB_AI_TEST_FIXTURES="$(AI_FIXTURES)" $(GO) test -tags="$(BUILD_TAGS),ai" -count=1 -timeout=180s -v ./internal/faceai
 
 test-imaging: package-native
 	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_DIR="$(NATIVE_DIR)" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),imaging" -count=1 -timeout=180s -v ./tests/imaging

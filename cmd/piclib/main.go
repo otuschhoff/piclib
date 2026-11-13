@@ -23,6 +23,7 @@ import (
 	"piclib"
 	"piclib/internal/bootstrap"
 	"piclib/internal/catalog"
+	"piclib/internal/faceai"
 	"piclib/internal/imaging"
 	"piclib/internal/importers/apple"
 	"piclib/internal/jobs"
@@ -46,6 +47,14 @@ func main() {
 }
 
 func run() (result error) {
+	if len(os.Args) > 1 && os.Args[1] == "--internal-face-worker" {
+		if len(os.Args) != 3 {
+			return fmt.Errorf("invalid internal inference worker arguments")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		return faceai.Worker(ctx, os.Args[2], os.Stdin, os.Stdout)
+	}
 	options, err := bootstrap.Parse(os.Args[1:], os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -184,11 +193,13 @@ func run() (result error) {
 		scanner.RenderPreview = render(1280)
 		fileOperations := &operations.Engine{Store: catalogStore, Library: options.Library}
 		host.SetOperations(fileOperations)
-		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler(), fileOperations.Handler())
+		localAI := &faceai.Service{Store: catalogStore, Scanner: scanner, Library: options.Library}
+		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler(), fileOperations.Handler(), localAI.Handler())
 		if err != nil {
 			return errors.Join(err, catalogStore.Close())
 		}
 		host.SetJobs(scheduler)
+		host.SetAI(localAI)
 		scanner.Bind(scheduler)
 		host.SetScanner(scanner)
 		go func() {

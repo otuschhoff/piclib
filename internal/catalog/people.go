@@ -174,15 +174,15 @@ func (s *Store) SavePerson(ctx context.Context, id, name, action string, expecte
 	return
 }
 func (s *Store) SaveFace(ctx context.Context, in FaceInput, action string) (history string, err error) {
-	if action != "save" && action != "delete" {
+	if action != "save" && action != "delete" && action != "state" {
 		return "", fmt.Errorf("%w: invalid face action", ErrInvariant)
+	}
+	if action != "delete" && ((in.State == "confirmed") != (in.Person != "") || (in.State != "confirmed" && in.State != "unknown" && in.State != "ignored" && in.State != "not_face")) {
+		return "", fmt.Errorf("%w: invalid face state/person", ErrInvariant)
 	}
 	if action == "save" {
 		if err := in.Region.Validate(); err != nil {
 			return "", fmt.Errorf("%w: %w", ErrInvariant, err)
-		}
-		if (in.State == "confirmed") != (in.Person != "") || (in.State != "confirmed" && in.State != "unknown" && in.State != "ignored" && in.State != "not_face") {
-			return "", fmt.Errorf("%w: invalid face state/person", ErrInvariant)
 		}
 		if in.Basis != "upright_full" && in.Basis != "representation_preview" {
 			return "", fmt.Errorf("%w: invalid region basis", ErrInvariant)
@@ -205,6 +205,13 @@ func (s *Store) SaveFace(ctx context.Context, in FaceInput, action string) (hist
 			}
 			if old.Deleted || old.Revision != in.Expected {
 				return ErrConflict
+			}
+			if action == "state" {
+				if in.File != "" && (in.File != old.File || in.SourceRevision != old.SourceRevision) {
+					return ErrConflict
+				}
+				in.File, in.Representation, in.SourceRevision = old.File, old.Representation, old.SourceRevision
+				in.Region, in.Basis, in.Provenance = old.Region, old.Basis, old.Provenance
 			}
 			if action == "save" && old.Representation != in.Representation {
 				return fmt.Errorf("%w: region cannot change representation", ErrInvariant)

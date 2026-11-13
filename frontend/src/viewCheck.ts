@@ -1,4 +1,41 @@
 import type {Client} from './api';
+import type {BrowseItem,FaceDTO} from './contracts';
+
+async function checkAIFacePreview(client:Client,photo:BrowseItem,region:FaceDTO,scope:HTMLElement,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void):Promise<void>{
+  const context=await client.library.faceContext({fileId:photo.fileId,sourceRevision:photo.sourceRevision});
+  const preview:unknown=JSON.parse(context.provenance);
+  const originalStatus=client.library.aiStatus,originalReview=client.library.aiReview,originalFaces=client.library.faces;
+  let stale=false;
+  client.library.aiStatus=async()=>({enabled:true,recognition:true,revision:'synthetic-preview-review',profile:'synthetic-preview-review',ready:true,problem:'',analyses:0,faces:1,embeddings:0});
+  client.library.aiReview=async()=>({faces:[{id:region.id,photoId:photo.id,fileId:region.fileId,sourceRevision:region.sourceRevision,revision:region.revision,person:region.person,score:.8}],clusters:[],more:false,nextAfter:'',galleryLimited:false});
+  client.library.faces=async id=>id!==photo.id?originalFaces.call(client.library,id):{faces:[{...region,provenance:JSON.stringify({
+    model:'synthetic-fixture',confidence:.95,transform:{profile:'synthetic-fixture',detector:'fixture',recognizer:'fixture',preview:stale?{stale:true}:preview},
+  })}]};
+  const button=(label:string)=>[...scope.querySelectorAll<HTMLButtonElement>('button')].find(item=>item.innerText===label);
+  try{
+    const panel=[...scope.querySelectorAll<HTMLDetailsElement>('details')].find(item=>item.querySelector('summary')?.innerText==='Optional local face AI');
+    if(!panel)throw Error('Native AI review panel missing');
+    panel.open=true;
+    click('Refresh AI status');
+    await until(()=>scope.textContent?.includes('profile synthetic-preview-review')===true);
+    click('Load face suggestions');
+    await until(()=>!!button('Inspect photo and face boxes')&&!button('Inspect photo and face boxes')?.disabled);
+    click('Inspect photo and face boxes');
+    await until(()=>scope.textContent?.includes('Inspecting an AI review source')===true&&
+      button('Confirm suggested identity')?.disabled===false&&
+      scope.querySelectorAll('.face-canvas svg rect[stroke="#52d9b8"]').length===1&&
+      scope.querySelectorAll('.face-canvas svg rect[data-selected="true"]').length===1);
+    stale=true;
+    click('Inspect photo and face boxes');
+    await until(()=>scope.textContent?.includes('matching source and region could not be inspected')===true&&
+      button('Confirm suggested identity')?.disabled===true&&
+      scope.querySelectorAll('.face-canvas svg rect[stroke="#52d9b8"]').length===0);
+  }finally{
+    client.library.aiStatus=originalStatus;client.library.aiReview=originalReview;client.library.faces=originalFaces;
+    button('Return to grid-selected picture')?.click();
+    button('Refresh AI status')?.click();
+  }
+}
 
 export async function checkCatalogViews(client:Client,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void):Promise<void>{
   const photo=(await client.library.browse(new URLSearchParams({format:'jpeg'}))).items[0];
@@ -34,6 +71,12 @@ export async function checkCatalogViews(client:Client,until:(test:()=>boolean)=>
     return panel()?.textContent?.includes(`Photo ${photo.id};`)===true;
   });
   const scope=panel();if(!scope)throw Error('Native manual people panel missing');
+  await until(()=>scope.textContent?.includes('Detection disabled')===true);
+  const aiStatus=await client.library.aiStatus();
+  if(aiStatus.enabled||aiStatus.recognition||aiStatus.ready||aiStatus.embeddings)throw Error('Native optional AI did not remain disabled without installed models');
+  const aiControls=[...scope.querySelectorAll<HTMLButtonElement>('button')];
+  if(!aiControls.find(button=>button.textContent?.trim()==='Download face models')?.disabled||
+     !aiControls.find(button=>button.textContent?.trim()==='Analyze selected files')?.disabled)throw Error('Native AI permitted implicit download/analysis');
   await until(()=>!!scope.querySelector<HTMLImageElement>('.face-canvas img')?.naturalWidth);
   field(scope,'Person name','Native manual fixture');
   await until(()=>![...scope.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.innerText==='Create person')?.disabled);
@@ -49,6 +92,8 @@ export async function checkCatalogViews(client:Client,until:(test:()=>boolean)=>
   await until(()=>scope.textContent?.includes('Native manual fixture (1 regions)')===true);
   const regions=await client.library.faces(photo.id);
   if(regions.faces.length!==1||regions.faces[0]?.person!==person.id||regions.faces[0]?.x!==.2||regions.faces[0]?.y!==.3)throw Error('Native manual region geometry/identity lost');
+  const nativeRegion=regions.faces[0];if(!nativeRegion)throw Error('Native manual region missing');
+  await checkAIFacePreview(client,photo,nativeRegion,scope,until,click);
   click('Native manual fixture (1 regions)');
   await until(()=>document.body.innerText.includes('1 matching photos')&&document.body.innerText.includes('Selected identity'));
   const filtered=await client.library.browse(new URLSearchParams({person:person.id}));

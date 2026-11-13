@@ -10,8 +10,8 @@ the module checksums in components.json and go.sum.
 
 There is no C/C++ LibRaw library or separate RAW executable in this package.
 Upstream's calibration profiles may cite LibRaw observations; these are not
-a native runtime dependency or an alternative decoder. Runtime never
-downloads dependencies. Only supported ORF variants are enabled.
+a native runtime dependency or an alternative decoder. Imaging never downloads
+dependencies. Only supported ORF variants are enabled.
 
 Piclib-source.tar.gz includes the current Go application source, frontend
 source and prebuilt embedded assets, dependency manifests, migrations and
@@ -74,6 +74,33 @@ and golang.org/x/crypto v0.57.0 (BSD-3-Clause). Canonical origin validation uses
 golang.org/x/net v0.60.0 (BSD-3-Clause). Their full license texts are included
 in LICENSE.auth; exact versions/checksums are pinned in go.mod/go.sum.
 
-Test photographs are NOT shipped. The separate fixture manifest records
+Optional local face AI uses github.com/benedoc-inc/onnxer
+v0.7.1-0.20260807135226-d3f86f897e42 under MIT (LICENSE.onnxer), with purego's
+existing dynamic loader. The upstream cleanup fix at d3f86f897e42 is required
+for current Go. This is separate from main-process RAW/EXIF imaging: only AI
+uses a short-lived invocation of the same Piclib binary, with CPU/time/input/
+face-count/output bounds and a sampled 1 GiB resident-memory watchdog.
+No AI models or runtime are bundled or fetched at startup.
+
+Explicit owner download consent installs hash-pinned ONNX Runtime 1.24.4
+macOS ARM64 (MIT, bundled third-party notices), OpenCV Zoo YuNet 2023mar (MIT)
+and, separately, SFace 2021dec (Apache-2.0). Their original license texts and
+runtime third-party notices are retained next to installed components.
+All components are verified before loading; telemetry is disabled and the
+worker receives no inherited loader environment. Other OS/architectures are
+not validated for this optional feature.
+
+face-calibration.json contains aggregate research evidence, not photographs
+or vectors. Face Research Lab London Set v5 by Lisa DeBruine and Benedict
+Jones, DOI https://doi.org/10.6084/m9.figshare.5047666.v5, is CC BY 4.0.
+The source states that all 102 adult participants consented to research use
+and research illustration of original/altered images. Only paired neutral/
+smiling frontal photographs are explicitly fetched for local research
+calibration; no demographic or attractiveness data are used. Research consent
+is not blanket consent for production biometric processing. No photographs,
+identity embeddings or research caches are shipped in packages/source archives.
+Controlled-fixture accuracy is not a population-wide guarantee.
+
+Test photographs are NOT shipped. The separate imaging fixture manifest records
 CC0-1.0 public-domain source entries and hashes. They are fetched only by the
 explicit fixture setup command, not during application startup or packaging.

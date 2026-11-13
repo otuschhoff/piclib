@@ -437,6 +437,118 @@ export function parseViewGroupsDTO(value: unknown): ViewGroupsDTO {
   };
 }
 
+export interface AIStatusDTO {
+  enabled: boolean;
+  recognition: boolean;
+  revision: string;
+  profile: string;
+  ready: boolean;
+  problem: string;
+  analyses: number;
+  faces: number;
+  embeddings: number;
+}
+
+export function parseAIStatusDTO(value: unknown): AIStatusDTO {
+  const data = objectValue(value);
+  return {
+    enabled: booleanValue(data.enabled),
+    recognition: booleanValue(data.recognition),
+    revision: stringValue(data.revision),
+    profile: stringValue(data.profile),
+    ready: booleanValue(data.ready),
+    problem: stringValue(data.problem),
+    analyses: integerValue(data.analyses),
+    faces: integerValue(data.faces),
+    embeddings: integerValue(data.embeddings),
+  };
+}
+
+export interface AICommand {
+  action: string;
+  expectedRevision: string;
+  enabled: boolean;
+  recognition: boolean;
+  consent: boolean;
+}
+
+export function parseAICommand(value: unknown): AICommand {
+  const data = objectValue(value);
+  return {
+    action: stringValue(data.action),
+    expectedRevision: stringValue(data.expectedRevision),
+    enabled: booleanValue(data.enabled),
+    recognition: booleanValue(data.recognition),
+    consent: booleanValue(data.consent),
+  };
+}
+
+export interface AIQueueCommand {
+  requestId: string;
+  files: string[];
+}
+
+export function parseAIQueueCommand(value: unknown): AIQueueCommand {
+  const data = objectValue(value);
+  return {
+    requestId: stringValue(data.requestId),
+    files: arrayValue(data.files).map((item) => stringValue(item)),
+  };
+}
+
+export interface AIReviewFaceDTO {
+  id: string;
+  photoId: string;
+  fileId: string;
+  sourceRevision: string;
+  revision: string;
+  person: string;
+  score: number;
+}
+
+export function parseAIReviewFaceDTO(value: unknown): AIReviewFaceDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    photoId: stringValue(data.photoId),
+    fileId: stringValue(data.fileId),
+    sourceRevision: stringValue(data.sourceRevision),
+    revision: stringValue(data.revision),
+    person: stringValue(data.person),
+    score: finiteValue(data.score),
+  };
+}
+
+export interface AIClusterDTO {
+  faces: string[];
+}
+
+export function parseAIClusterDTO(value: unknown): AIClusterDTO {
+  const data = objectValue(value);
+  return {
+    faces: arrayValue(data.faces).map((item) => stringValue(item)),
+  };
+}
+
+export interface AIReviewDTO {
+  faces: AIReviewFaceDTO[];
+  clusters: AIClusterDTO[];
+  more: boolean;
+  nextAfter: string;
+  galleryLimited: boolean;
+}
+
+export function parseAIReviewDTO(value: unknown): AIReviewDTO {
+  const data = objectValue(value);
+  return {
+    faces: arrayValue(data.faces).map((item) => parseAIReviewFaceDTO(item)),
+    clusters: arrayValue(data.clusters).map((item) => parseAIClusterDTO(item)),
+    more: booleanValue(data.more),
+    nextAfter: stringValue(data.nextAfter),
+    galleryLimited: booleanValue(data.galleryLimited),
+  };
+}
+
 export interface SimilarityAnalysisCommand {
   after: string;
   limit: number;
@@ -2408,6 +2520,10 @@ export class LibraryClient {
   async configureMaps(input:MapProviderCommand):Promise<MapProviderDTO>{return parseMapProviderDTO(await this.transport('maps/provider','POST',input));}
   async reverseGeocode(input:GeocodeCommand):Promise<GeocodeDTO>{return parseGeocodeDTO(await this.transport('maps/reverse','POST',input));}
   async viewGroups(query:URLSearchParams):Promise<ViewGroupsDTO>{return parseViewGroupsDTO(await this.transport('library/browse?'+query));}
+  async aiStatus():Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/status'));}
+  async aiSettings(input:AICommand):Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/settings','POST',input));}
+  async aiQueue(input:AIQueueCommand):Promise<JobList>{return parseJobList(await this.transport('ai/queue','POST',input));}
+  async aiReview(after=''):Promise<AIReviewDTO>{return parseAIReviewDTO(await this.transport('ai/review'+(after?'?after='+encodeURIComponent(after):'')));}
   async people(after=''):Promise<PeopleDTO>{return parsePeopleDTO(await this.transport('people/list'+(after?'?after='+encodeURIComponent(after):'')));}
   async faces(photo:string):Promise<FacesDTO>{return parseFacesDTO(await this.transport('people/photos/'+encodeURIComponent(photo)));}
   async editPerson(input:PeopleCommand):Promise<PeopleChangeDTO>{return parsePeopleChangeDTO(await this.transport('people/edit','POST',input));}

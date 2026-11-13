@@ -1,0 +1,21 @@
+{
+  "profile": "yunet2023-sface2021-ort124-transform1",
+  "dataset": "https://doi.org/10.6084/m9.figshare.5047666.v5",
+  "authors": "Lisa DeBruine and Benedict Jones",
+  "license": "CC-BY-4.0; participant consent for research uses, not bundled photographs",
+  "identities": 102,
+  "trainIdentities": 51,
+  "testIdentities": 51,
+  "images": 204,
+  "detected": 204,
+  "threshold": 0.5,
+  "margin": 0.08,
+  "trainNegativePairs": 2550,
+  "testNegativePairs": 2550,
+  "falseMatches": 0,
+  "trueMatches": 51,
+  "testPositivePairs": 51,
+  "detectionRate": 1,
+  "recall": 1,
+  "limitations": "Controlled adult frontal neutral/smiling research images only. Zero observed impostor matches is not a zero population error rate. No guarantee for children, occlusion, other populations, RAW crops or uncontrolled user photos. Suggestions require confirmation; no demographic inference."
+}

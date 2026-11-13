@@ -1,5 +1,7 @@
 github.com/alexedwards/argon2id v1.0.0 h1:wJzDx66hqWX7siL/SRUmgz3F8YMrd/nfX/xHHcQQP0w=
 github.com/alexedwards/argon2id v1.0.0/go.mod h1:tYKkqIjzXvZdzPvADMWOEZ+l6+BD6CtBXMj5fnJppiw=
+github.com/benedoc-inc/onnxer v0.7.1-0.20260807135226-d3f86f897e42 h1:t83n3WN03mjqpNKiprsgrYntyTfxPkRPTzQ0JD8bOcE=
+github.com/benedoc-inc/onnxer v0.7.1-0.20260807135226-d3f86f897e42/go.mod h1:wALlP3CtDgGF1KMaqxuVCw8XOK8G2T95xg3ZW4f87Vw=
 github.com/coder/websocket v1.8.14 h1:9L0p0iKiNOibykf283eHkKUHHrpG7f65OE3BhhO7v9g=
 github.com/coder/websocket v1.8.14/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=

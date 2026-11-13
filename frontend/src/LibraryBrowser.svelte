@@ -284,7 +284,7 @@
     </div>
     {#if view==='Timeline'||view==='Map'}{#key view}<ViewNavigator {client} {view} {revision} filters={viewFilters} provider={mapProvider} onbucket={chooseBucket} onbounds={chooseBounds} {onfailure}/>{/key}{/if}
     {#if view==='Map'}<MapServices {client} photo={selected.values().next().value} ontiles={provider=>mapProvider=provider} onchanged={()=>reset(false)} {onfailure}/>{/if}
-    {#if view==='People'}<PeopleView {client} {revision} photo={selected.values().next().value} onfilter={choosePerson} onchanged={()=>reset(false)} {onfailure}/>{/if}
+    {#if view==='People'}<PeopleView {client} {revision} selected={[...selected.values()]} photo={selected.values().next().value} onfilter={choosePerson} onchanged={()=>reset(false)} {onfailure}/>{/if}
     {#if view==='Map'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}{/if}{/if}
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     <FileOperations {client} {onfailure}/>

@@ -81,10 +81,64 @@ completion, explicit reuse, metadata conflict review and saved preservation
 reports. **Real Aperture/Photos schema adapters and the full Phase 15 exit remain
 blocked** pending complete, consented, fixture-backed schema verification.
 
-There is **no embedded metadata writing, permanent photo deletion, automatic
-recovery purge, or face recognition yet**. The explicitly labeled runtime-only counter is a small
+Phase 16 adds opt-in local CPU face detection and encrypted recognition
+suggestions, bounded unknown clusters, explicit per-face confirmation, and
+biometric erasure. It is validated on macOS ARM64 only; no models, runtime or
+photographs are downloaded at startup or bundled.
+
+There is **no embedded metadata writing, permanent photo deletion, or automatic
+recovery purge yet**. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Optional local face AI (Phase 16)
+
+In **People**, expand **Optional local face AI**. Read the model/runtime licenses
+and explicitly download the optional components. Download permission does not
+enable analysis. Enable detection separately; recognition additionally requires
+biometric consent for the subjects. Manual people remains independent of AI.
+Select 1-200 source files and explicitly queue analysis. The existing Job center
+provides analysis progress, cancellation and retry; interactive work can pause
+the single inference lane. Originals and EXIF are never changed.
+
+Unknown faces use representation/source-revision-specific normalized boxes.
+Inspect the matching source/boxes before confirming a suggested identity.
+Unknown RAW preview crops remain representation-preview geometry, not asserted
+full-original coordinates. Matches use only fresh, user-confirmed same-model
+references, cosine >=0.5 and a >=0.08 competing-identity margin. Unknown grouping
+is complete-link at >=0.58, never a transitive merge or an identity assignment.
+Review pages and the confirmed gallery are each bounded to 200 faces; a limited
+gallery is explicitly labeled. Source changes require reanalysis.
+
+The same binary runs short-lived CPU workers, limited to 60 seconds wall time,
+45 seconds CPU, one inference thread/lane, 1350x1350 input, 32 faces, bounded IPC,
+and a sampled 1 GiB RSS watchdog. Models and retained licenses are checksum
+verified; runtime telemetry is disabled. No photos or embeddings go to a cloud.
+Optional downloads contact GitHub/OpenCV/Microsoft hosts only after consent.
+
+Embeddings are AES-256-GCM encrypted with face/model/source-bound authentication.
+The private key is outside SQLite at `optional-ai/embeddings.key` inside the
+library. A database-only backup cannot restore embeddings without that key.
+Disabling retains data. Erasing embeddings disables AI, deletes vectors and the
+key, and keeps native annotations. **Erase all annotations** also deletes all
+native people/faces/history, including manual work, never photos. Model removal
+disables analysis but retains annotations/vectors. Backups, copied keys, WAL
+and SSD storage prevent any guarantee of forensic erasure.
+
+Research calibration used only explicitly downloaded Face Research Lab London
+Set v5 adult frontal neutral/smiling pairs (DeBruine/Jones, CC BY 4.0,
+[consented research dataset](https://doi.org/10.6084/m9.figshare.5047666.v5)).
+Detection found 204/204 faces. Identity-disjoint training/holdout sets had 51
+identities each; held-out matching was 51/51 with 0/2550 tested impostor pairs.
+This is controlled research evidence, not a population error-rate guarantee or
+consent to analyze other people. No demographic inference is performed.
+
+Explicit research setup and reproducible validation:
+
+```sh
+make setup-ai-fixtures  # licensed model/runtime + consented research downloads
+make test-ai           # real same-binary worker and full calibration; no downloads
+```
 
 ### Normalized migration infrastructure (Phase 15 subset)
 
@@ -536,7 +590,8 @@ fully local. Granting access does not override macOS permissions or privacy cont
   retried jobs; at most 128 source configurations are retained.
 - The production I/O pool has two workers. Static internal handlers support
   separate RAW (one), metadata (two), and inference (one) pools; no standalone
-  RAW-decode or AI jobs are exposed yet. Reference scans use the metadata pool
+  RAW-decode jobs are exposed. Optional face AI uses the inference lane.
+  Reference scans use the metadata pool
   and serialize actual inventory passes. Inference can be interrupted for
   interactive work without consuming a failure attempt. Visible-thumbnail
   requests take priority over waiting background native image inspections.

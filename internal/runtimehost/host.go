@@ -23,6 +23,7 @@ import (
 
 	"piclib/internal/bootstrap"
 	"piclib/internal/catalog"
+	"piclib/internal/faceai"
 	"piclib/internal/jobs"
 	"piclib/internal/operations"
 	"piclib/internal/prototype"
@@ -53,6 +54,7 @@ type Host struct {
 	importIntent   ImportIntent
 	intentRevision int64
 	scanner        *scanning.Service
+	ai             *faceai.Service
 	jobs           *jobs.Engine
 	operations     *operations.Engine
 	store          *catalog.Store

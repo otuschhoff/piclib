@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/alexedwards/argon2id v1.0.0
+	github.com/benedoc-inc/onnxer v0.7.1-0.20260807135226-d3f86f897e42
 	github.com/dsoprea/go-exif/v3 v3.0.1
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/sessions v1.4.0

@@ -3049,6 +3049,67 @@ fall back to file-only success. This phase is required for the first release.
 Prerequisites: phases 13 and 14. This phase is optional; do not make manual
 people workflows or basic release readiness depend on it.
 
+Implementation handoff (macOS ARM64 acceptance only):
+
+- Optional pinned YuNet 2023mar (MIT), SFace 2021dec (Apache-2.0) and ONNX
+  Runtime 1.24.4 CPU (MIT plus retained third-party notices) are downloaded
+  only after explicit owner permission. Detection and recognition/biometric
+  consent are separate, disabled by default; neither startup nor packaging
+  fetches models/photos. The pure-Go ONNX binding and its MIT notice are pinned.
+- Explicit selections of 1-200 authorized file instances create durable
+  root-specific `face-analysis-v1` jobs in the existing single inference lane.
+  Interactive pause, cancellation, retry and restart use the shared scheduler.
+  The same executable runs short-lived workers with one inference thread,
+  lower priority, 60-second wall/45-second CPU bounds, 8 MiB/1350-square JPEG
+  input, 32 faces, bounded IPC, and a sampled 1 GiB resident-memory watchdog.
+  This is not a general OS sandbox or a zero-overshoot memory guarantee.
+- Real YuNet detections and five-landmark SFace embeddings use upright
+  scanner previews, explicit representation-preview bases for unknown RAW
+  crops, exact source/model/transform provenance and pre/post source/grant/
+  configuration fencing. No-face analyses are durable successes. Deterministic
+  source/model/geometry detection IDs avoid duplicate faces across settings
+  epochs; retries and upgrades never reset manual decisions.
+- Migration 013 stores settings, analyses and AES-256-GCM encrypted vectors.
+  Authentication binds each vector to its face, source revision and model.
+  The private per-library key is outside SQLite. APIs, histories, reports and
+  logs do not expose plaintext vectors. Changed geometry/source, ignored/
+  not-face/deleted annotations, and person deletion/unassignment invalidate
+  gallery data; undo cannot resurrect erased ciphertext.
+- Suggestions use fresh, user-confirmed same-model references only, cosine
+  >=0.5 and competing-identity margin >=0.08. Complete-link unknown clusters
+  require every pair >=0.58 and never combine two faces from the same source
+  image. Review pages/gallery are bounded to 200 faces and limited galleries
+  are labeled. No automatic naming, identity merging or photo deletion occurs.
+  Native state-only confirmation preserves region/provenance and supports
+  revision conflicts and ordinary people history.
+- People exposes licensed downloads, separate enable/consent controls,
+  selected-file queueing, source/box inspection, suggested identity confirmation,
+  unknown groups, disable, model removal and explicit erasure. Manual people
+  remains usable without models. Disabling retains data; embedding erasure
+  disables/fences jobs and removes vectors/key; annotation erasure additionally
+  deletes all native people/faces/history, including manual work, never photos.
+  Retained backups, copied keys, WAL/SSD storage prevent forensic-erasure claims.
+- With user-approved public-fixture research, Face Research Lab London Set v5
+  (DeBruine/Jones, CC BY 4.0, participant research consent) supplies paired
+  frontal neutral/smiling images only. No demographics/ratings or personal
+  libraries are accessed. All 204 faces were detected. Identity-disjoint
+  51/51 training/holdout groups gave 51/51 held-out matches and 0/2550 tested
+  impostor matches at the pinned policy. Aggregate evidence is retained in
+  `native/face-calibration.json`; no photographs/vectors are shipped.
+  This controlled adult research evidence is not a population-wide guarantee.
+- `make setup-ai-fixtures` is an explicit licensed research download;
+  `make test-ai` is offline reproducible calibration plus actual production
+  preview -> same-binary CPU worker -> encrypted native annotation testing.
+  Unit/API/race tests cover consent, CSRF/authentication, budgets, source/config
+  cancellation fences, stable-ID epoch/model isolation, state-only confirmation,
+  erasure and original preservation. Native WebKit additionally exercises
+  disabled defaults and synthetic review-envelope inspection/overlay/staleness;
+  it does not pretend synthetic UI data is model-accuracy evidence.
+- The full existing macOS ARM64 unit/build/native/imaging/GUI/browsing/grid/
+  Apple-inspector/performance/operation gates pass. Linux/Intel AI validation,
+  signed/notarized distribution and real Apple catalog adapters remain outside
+  this handoff. The original Phase 15 schema-adapter blocker is unchanged.
+
 - **P16.1:** Validate model/runtime redistribution and packaging; implement
   explicit model download/enable controls and a bounded inference worker.
 - **P16.2:** Add face detection, embeddings, unknown clustering, and suggested
