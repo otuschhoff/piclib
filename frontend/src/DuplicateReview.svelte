@@ -60,14 +60,14 @@
           <strong>{m.path}</strong> · root {m.rootName} ({m.rootId}; {m.rootStatus}) · {m.status}
           <p>Photo {m.photoId} / v{m.version} ({m.versionId}) / {m.format.toUpperCase()} {m.role} · {m.width}×{m.height} · file {m.fileId}</p>
           {#each m.reasons as reason}<p>{reason}</p>{/each}
-          <label><input type="radio" name="duplicate-keeper" value={m.fileId} bind:group={keeper} disabled={busy||m.status!=='present'||m.rootStatus!=='available'} onchange={()=>{changed();kept=m;keeper=m.fileId}}/> Keep this file</label>
-          <label><input type="radio" name="duplicate-remove" value={m.fileId} bind:group={remove} disabled={busy||m.status!=='present'||m.rootStatus!=='available'||m.fileId===keeper} onchange={changed}/> Review this exact copy for recovery-area retirement</label>
+          <label><input type="radio" name="duplicate-keeper" value={m.fileId} bind:group={keeper} disabled={busy||m.status!=='present'||m.rootStatus!=='available'} onchange={()=>{changed();kept=m;keeper=m.fileId}}/> {client.isOwner?'Keep this file':'Comparison target'}</label>
+          <label><input type="radio" name="duplicate-remove" value={m.fileId} bind:group={remove} disabled={busy||m.status!=='present'||m.rootStatus!=='available'||m.fileId===keeper} onchange={changed}/> {client.isOwner?'Review this exact copy for recovery-area retirement':'Comparison source'}</label>
         </article>
       {/each}
     </div>
     {#if offset>0}<button disabled={busy} onclick={()=>void inspect(hash,Math.max(0,offset-100))}>Previous locations</button>{/if}
     {#if more}<button disabled={busy} onclick={()=>void inspect(hash,offset+100)}>Next locations</button>{/if}
-    <button disabled={busy||!keeper||!remove||keeper===remove} onclick={()=>void compare()}>Compare metadata before cleanup</button>
+    <button disabled={busy||!keeper||!remove||keeper===remove} onclick={()=>void compare()}>{client.isOwner?'Compare metadata before cleanup':'Compare metadata'}</button>
     {#if comparison}
       <h4>Photo-preferred metadata comparison (selected files retain their version/representation identities)</h4>
       <p>Source photo {comparison.source.photoId}: {comparison.source.description} → keeper photo {comparison.target.photoId}: {comparison.target.description}</p>
@@ -76,19 +76,20 @@
         {#each comparison.source.fields as field(field.name)}
           {@const candidate=field.history.find(v=>v.accepted&&v.value===field.value)}
           <p><strong>{field.name}</strong>: source {field.value||field.issue||'unset'} → keeper {comparison.target.fields.find(f=>f.name===field.name)?.value||'unset'}</p>
-          {#if candidate}<label><input type="checkbox" value={candidate.id} bind:group={values} disabled={busy}/> Copy this source value, overriding keeper's effective {field.name}</label>{/if}
+          {#if client.canEdit && candidate}<label><input type="checkbox" value={candidate.id} bind:group={values} disabled={busy}/> Copy this source value, overriding keeper's effective {field.name}</label>{/if}
           {#if field.conflicts.length}<p>Conflicting source values: resolve them in Metadata before merging.</p>{/if}
         {/each}
-        <label><input type="checkbox" bind:checked={mergeApproved} disabled={busy}/> Approve only selected metadata overrides; preserve both histories</label>
-        <button disabled={busy||!mergeApproved||!values.length} onclick={()=>void merge()}>Merge selected metadata</button>
+        {#if client.canEdit}<label><input type="checkbox" bind:checked={mergeApproved} disabled={busy}/> Approve only selected metadata overrides; preserve both histories</label>
+        <button disabled={busy||!mergeApproved||!values.length} onclick={()=>void merge()}>Merge selected metadata</button>{/if}
       {/if}
     {/if}
-    <p>Cleanup requires current write approval for the removed file's root in the recovery panel, and current read access to the keeper. Both current files are fully hashed again. No permanent deletion or space reclamation occurs. Sidecars, comments, albums and metadata remain attached to their original photo; compare/export unique information first.</p>
+    {#if client.isOwner}<p>Cleanup requires current write approval for the removed file's root in the recovery panel, and current read access to the keeper. Both current files are fully hashed again. No permanent deletion or space reclamation occurs. Sidecars, comments, albums and metadata remain attached to their original photo; compare/export unique information first.</p>
     <label><input type="checkbox" bind:checked={byteCompare} onchange={()=>pending=null} disabled={busy}/> Also compare current files byte-for-byte</label>
     <label><input type="checkbox" bind:checked={approved} disabled={busy}/> Approve moving only the selected exact file into its source root's recovery area</label>
     <label><input type="checkbox" bind:checked={versionApproved} disabled={busy}/> Separately approve this file removal even if it belongs to an accepted version; version grouping alone never makes it disposable</label>
     <p>Unmanaged copies can be compared and organized in the catalog, but never retired. Import selected discoveries into managed storage first.</p>
     <button disabled={busy||!keeper||!remove||keeper===remove||!approved||!versionApproved||members.find(x=>x.fileId===remove)?.rootKind!=='managed'} onclick={()=>void cleanup()}>Retire approved exact copy to recovery</button>
+    {/if}
   {/if}
   <SimilarityReview {client} {selected} {onfailure}/>
   {#if message}<p role="status">{message}</p>{/if}

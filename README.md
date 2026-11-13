@@ -96,10 +96,101 @@ destination/default, selected-physical-file imports with stable identities,
 verified same-representation reuse, and enforced read-only unmanaged originals.
 Discovery and virtual organization do not require managed storage.
 
+Phase 19 adds named owner/editor/viewer access to the shared library, owner
+user administration, attributed comments/jobs and a recent-activity audit,
+principal-bound staging/previews/work, and revocation of active requests,
+streams and jobs. Both server-only and combined mode use the same permission
+checks; shared edits retain their revision-conflict safeguards.
+
 There is **no permanent photo deletion or automatic recovery purge yet**.
 ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Shared users (Phase 19)
+
+The existing account migrates to the fixed, always-enabled username `owner`;
+its password and library contents are retained. The trusted native desktop
+remains the local owner. In **Settings**, the owner can create named users,
+assign editor/viewer roles, disable/re-enable users, reset their passwords,
+and explicitly load recent attributed activity. Usernames are immutable
+lowercase ASCII, 3-64 characters, matching `[a-z][a-z0-9._-]*`; passwords
+use the existing Argon2id policy. Browsers sign in using a username and password.
+Omitting the username in older API clients still selects `owner`.
+
+| Role | Shared-library access |
+|---|---|
+| Owner | All workflows, access administration, source/write grants, global policy, backup, synchronization and recovery |
+| Editor | Browse/download, annotations, albums, versions, people, permitted scans, staged imports and approved copy organization |
+| Viewer | Browse/search, view metadata/comments/people, download originals and perform explicitly read-only queries |
+
+Editors cannot move originals, approve filesystem writes, change access/root/AI/
+map policy, synchronize metadata into files, or run cleanup/undo/preservation
+administration. Existing root/read/write grants remain additional requirements;
+a role never grants filesystem access by itself. Albums are shared, not private
+ACL boundaries. View preferences remain client-local, not shared global policy.
+The API enforces these rules independently of hidden/disabled UI controls;
+unknown endpoints default to owner-only access.
+
+Uploads and saved import previews belong to their initiating principal.
+Approval tokens remain bound to the exact browser session. Editors see only
+their own operation requests and can control only their own jobs; the owner
+can inspect/recover operations and control jobs. Reusing another user's job
+request key fails rather than returning their result. Historical records
+without an actor are not retroactively assigned an author. Comments show the
+editing username; jobs show their initiating username; the owner activity
+view records committed action/resource references without request bodies,
+passwords or signed tokens.
+
+Named-user administration updates require the current user revision.
+Changing a named user revokes all their sessions and streams, cancels active
+requests, cancels queued jobs, and fences running work at existing safe
+checkpoints. An interrupted filesystem operation remains explicitly reviewable;
+revocation never authorizes deleting originals or silently completing it as the
+owner. Retrying work whose initiating principal revision was revoked is denied:
+create and approve a fresh request instead. Private backup restores preserve
+attribution but disable named users until the owner explicitly re-enables them.
+Portable archives never contain access credentials or the access roster.
+
+Admission is bounded per principal: twelve active requests, one mutating request
+and one expensive preview/comparison at a time, two active media requests
+(additional media requests wait within the twelve-request bound), two event
+streams, four sessions per listener, eight active jobs,
+and four retained staging reservations totaling at most 8 GiB. Global limits
+also apply. Requests that exceed admission return an explicit retryable error;
+they do not bypass the single catalog writer or existing root/file exclusions.
+Independent-root scans can proceed during a copy; scanning a mutation-locked
+root returns busy rather than racing that operation.
+Each principal occupies at most one worker per pool; least-recently scheduled
+actors take priority within each job kind rather than one user's batch consuming
+every worker or repeatedly jumping ahead of another actor.
+
+#### Headless owner administration
+
+Stop the running library process first. Offline administration requires the
+same exclusive library lock as the application and cannot be combined with
+server, restore, inspection or configuration flags:
+
+```sh
+./bin/piclib --library=/absolute/private/state --users-list
+./bin/piclib --library=/absolute/private/state \
+  --user-name=alice --user-role=editor --user-password-stdin \
+  < /private/new-password.txt
+./bin/piclib --library=/absolute/private/state \
+  --user-name=alice --user-status=disabled --user-revision=1
+```
+
+Supply stdin from a secret manager or an owner-private password file, never
+a literal password argument or a committed file. One terminal line ending is
+removed; the password itself is otherwise preserved. Listing prints usernames,
+roles, disabled state and current revisions, never hashes. Existing-user role,
+status and password changes require `--user-revision` from the current listing.
+The same stdin flow can reset `--user-name=owner`, using its current principal
+revision; the owner role/name/enabled state cannot change.
+
+Token enrollment, number matching, durable session/device management and a
+configurable 30-day default remain Phase 20. Phase 19 retains eight-hour
+restart-ephemeral sessions and the existing HTTPS/origin/CSRF boundaries.
 
 ### Discover first, import later (Phase 18)
 
@@ -1699,13 +1790,14 @@ by an ungraceful exit. Session cookies have an eight-hour absolute lifetime. Bro
 sessions can pair again using the current private file; an expired desktop
 session explicitly requests quitting/reopening Piclib, not browser pairing.
 Pairing/login/account operations are limited to ten attempts per minute per
-listener. There are at most 32 sessions per listener and two admitted
+listener. There are at most four sessions per principal and 32 per listener, and two admitted
 authentication operations process-wide (one actual password KDF at a time).
 
 Use **Create owner password** to save an Argon2id password hash in the catalog.
 Passwords require at least 12 Unicode characters and at most 1024 UTF-8 bytes.
-No plaintext password is stored. Subsequent browsers can select **Owner
-password**; remote listeners never accept pairing codes or initial setup.
+No plaintext password is stored. Subsequent browsers can select password
+login and supply a named username (the existing account is `owner`);
+remote listeners never accept pairing codes or initial setup.
 Local pairing remains an explicit OS-file-possession alternative, not a bypass
 available to remote clients. Browser password changes require the old password.
 All browser sessions and active event streams are revoked on password changes;
@@ -1717,7 +1809,8 @@ For forgotten-password recovery, stop the server, then open the same library
 with `./bin/piclib --mode=desktop --library=/absolute/private/state`
 (without a remote saved config). The trusted local desktop can reset the owner
 password without the old password. Local OS access is the recovery authority;
-there is no remote recovery endpoint or password-in-CLI option.
+there is no remote recovery endpoint or plaintext-password command-line
+argument. Offline stdin-based administration is described above.
 
 The desktop instead receives a single-use 60-second bootstrap code in a URL
 fragment, removes the fragment immediately, and exchanges it for its own

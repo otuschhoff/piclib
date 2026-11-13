@@ -26,6 +26,7 @@ export async function configureManagedDiscovery(client:Client,until:Until,click:
   const after=await client.library.roots();
   if(!after.roots.some(x=>x.name==='native-managed'&&x.kind==='managed'&&x.default))throw Error('Native managed root choice was not persisted');
   await until(()=>document.body.innerText.includes('Clear 0 selected'));
+  await until(()=>!!document.querySelector('.photo-button[aria-label*="; jpeg;"]')&&!!document.querySelector('.photo-button[aria-label*="; orf;"]'));
 }
 export async function checkDiscovery(client:Client,until:Until,click:Click):Promise<void>{
   const view=panel();

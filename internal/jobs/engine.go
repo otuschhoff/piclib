@@ -28,9 +28,21 @@ type Handler struct {
 }
 type running struct {
 	root, job catalog.ID
+	actor     catalog.ID
 	pool      string
 	cancel    context.CancelCauseFunc
 }
+
+func (e *Engine) RevokePrincipal(id catalog.ID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, item := range e.active {
+		if item.actor == id {
+			item.cancel(catalog.ErrForbidden)
+		}
+	}
+}
+
 type Engine struct {
 	store               *catalog.Store
 	library             string
@@ -346,13 +358,17 @@ func (e *Engine) worker(pool string) {
 }
 func (e *Engine) execute(job catalog.Job, item catalog.JobItem, handler Handler) {
 	base, stop := context.WithCancelCause(e.ctx)
+	authority, attributed, authorityErr := e.store.JobAuthority(base, job.ID)
+	if attributed {
+		base = catalog.WithAuthority(base, authority)
+	}
 	timeout := handler.Timeout
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(base, timeout)
 	e.mu.Lock()
-	e.active[item.Lease] = running{job.RootID, job.ID, handler.Pool, stop}
+	e.active[item.Lease] = running{root: job.RootID, job: job.ID, actor: authority.Principal.ID, pool: handler.Pool, cancel: stop}
 	if handler.Pool == "inference" && e.interactive {
 		stop(errInferencePaused)
 	}
@@ -361,6 +377,9 @@ func (e *Engine) execute(job catalog.Job, item catalog.JobItem, handler Handler)
 	e.signal()
 	var result source.Result
 	root, err := e.store.AuthorizedRoot(ctx, job.RootID)
+	if authorityErr != nil {
+		err = authorityErr
+	}
 	current, lookupErr := e.store.Job(ctx, job.ID)
 	if err == nil && lookupErr != nil {
 		err = lookupErr
@@ -394,7 +413,7 @@ func (e *Engine) execute(job catalog.Job, item catalog.JobItem, handler Handler)
 			return nil
 		})
 	}
-	if checkpointErr != nil && ctx.Err() == nil && !errors.Is(checkpointErr, catalog.ErrBusy) {
+	if checkpointErr != nil && ctx.Err() == nil && !errors.Is(checkpointErr, catalog.ErrBusy) && !errors.Is(checkpointErr, catalog.ErrForbidden) {
 		e.fatal(fmt.Errorf("persist job %s progress: %w", job.ID, checkpointErr))
 	}
 	if err == nil {
@@ -406,7 +425,9 @@ func (e *Engine) execute(job catalog.Job, item catalog.JobItem, handler Handler)
 	interrupted := e.ctx.Err() != nil || errors.Is(context.Cause(ctx), errInferencePaused)
 	var failure *source.Failure
 	if err != nil {
-		if errors.Is(checkpointErr, catalog.ErrBusy) {
+		if errors.Is(err, catalog.ErrForbidden) || errors.Is(context.Cause(ctx), catalog.ErrForbidden) {
+			failure = &source.Failure{Code: "principal_revoked"}
+		} else if errors.Is(checkpointErr, catalog.ErrBusy) {
 			failure = &source.Failure{Code: "checkpoint_busy", Retryable: true}
 		} else if errors.Is(err, context.DeadlineExceeded) {
 			failure = &source.Failure{Code: "operation_timeout", Retryable: true}

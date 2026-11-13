@@ -11,6 +11,7 @@ import (
 
 	"github.com/alexedwards/argon2id"
 	"github.com/gorilla/sessions"
+	"piclib/internal/catalog"
 )
 
 var passwordParams = argon2id.Params{Memory: 65536, Iterations: 3, Parallelism: 2, SaltLength: 16, KeyLength: 32}
@@ -23,6 +24,12 @@ func cookieStore() *sessions.CookieStore {
 }
 func validPassword(password string) bool {
 	return utf8.ValidString(password) && utf8.RuneCountInString(password) >= 12 && len(password) <= 1024 && !strings.ContainsRune(password, 0)
+}
+func HashPassword(password string) (string, error) {
+	if !validPassword(password) {
+		return "", errors.New("password requires 12 or more characters, at most 1024 UTF-8 bytes, without NUL")
+	}
+	return argon2id.CreateHash(password, &passwordParams)
 }
 func checkPassword(password, hash string) (bool, error) {
 	if !strings.HasPrefix(hash, "$argon2id$v=19$m=65536,t=3,p=2$") || len(hash) > 256 {
@@ -57,7 +64,18 @@ func (h *Host) revokeBrowsers() {
 		browser.mu.Unlock()
 	}
 }
-func (l *listener) issue(w http.ResponseWriter, r *http.Request) {
+func (l *listener) issue(w http.ResponseWriter, r *http.Request, principals ...catalog.Principal) {
+	principal := catalog.Principal{Role: "owner", Username: "owner"}
+	if len(principals) > 0 {
+		principal = principals[0]
+	} else if l.host.store != nil {
+		var err error
+		principal, err = l.host.store.PrincipalByName(r.Context(), "owner")
+		if err != nil {
+			l.catalogProblem(w, err)
+			return
+		}
+	}
 	now := time.Now()
 	if previous, err := l.cookies.Get(r, l.cookie); err == nil {
 		if token, ok := previous.Values["id"].(string); ok {
@@ -68,6 +86,16 @@ func (l *listener) issue(w http.ResponseWriter, r *http.Request) {
 		if !now.Before(session.expires) {
 			l.revokeLocked(token)
 		}
+	}
+	userSessions := 0
+	for _, session := range l.sessions {
+		if session.principal.ID == principal.ID {
+			userSessions++
+		}
+	}
+	if userSessions >= 4 {
+		problem(w, 429, "User session limit reached; log out an unused session")
+		return
 	}
 	if len(l.sessions) >= 32 {
 		problem(w, 429, "Session limit reached; log out unused sessions or restart browser access")
@@ -80,7 +108,7 @@ func (l *listener) issue(w http.ResponseWriter, r *http.Request) {
 	if l.desktop {
 		cookie.Options.MaxAge = 0
 	}
-	session := ownerSession{csrf: secret(), expires: now.Add(8 * time.Hour), revoked: make(chan struct{}), token: token}
+	session := ownerSession{principal: principal, csrf: secret(), expires: now.Add(8 * time.Hour), revoked: make(chan struct{}), token: token}
 	l.sessions[token] = session
 	if err := cookie.Save(r, w); err != nil {
 		l.revokeLocked(token)

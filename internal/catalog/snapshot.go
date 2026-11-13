@@ -156,6 +156,7 @@ func (s *Store) PrepareRestoredSnapshot(ctx context.Context, water HighWater) er
 		for _, query := range []string{
 			"UPDATE authorized_roots SET active=0,revision=revision+1",
 			"UPDATE write_authorities SET active=0",
+			"UPDATE principals SET disabled=1,revision=revision+1 WHERE id!=1",
 			"UPDATE ai_config SET enabled=0,recognition=0,revision=revision+1",
 			"UPDATE jobs SET state='cancelled',revision=revision+1 WHERE state IN ('queued','running','cancel_requested','interrupted')",
 			"UPDATE job_items SET state='cancelled',lease='',sha256='',error_code='restored_requires_approval',retryable=0 WHERE state IN ('pending','running')",

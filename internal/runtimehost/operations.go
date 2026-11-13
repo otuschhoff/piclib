@@ -255,6 +255,10 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 	if !decode(w, r, &command) {
 		return
 	}
+	if a, ok := catalog.ContextAuthority(r.Context()); ok && a.Principal.Role != "owner" && command.Mode != "copy" {
+		problemCode(w, 403, "forbidden", "Only the owner may move originals")
+		return
+	}
 	id, err := uuid.Parse(command.RequestID)
 	if err != nil || id.String() != command.RequestID || !command.Confirmed || (command.Mode != "copy" && command.Mode != "move") {
 		problem(w, 400, "Canonical request UUID, copy/move mode and explicit confirmation required")
@@ -262,6 +266,10 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 	}
 	intent, err := digest(command)
 	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if err := l.host.store.ResourceRequestAccess(r.Context(), "operation", command.RequestID); err != nil {
 		l.jobProblem(w, err)
 		return
 	}

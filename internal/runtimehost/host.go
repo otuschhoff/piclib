@@ -47,6 +47,8 @@ type ListenerError struct {
 }
 
 type Host struct {
+	admissionMu      sync.Mutex
+	admissions       map[catalog.ID]admission
 	preservationOnce sync.Once
 	preservation     *preservation.Service
 	planSlots        chan struct{}
@@ -86,10 +88,11 @@ type Host struct {
 }
 
 type ownerSession struct {
-	csrf    string
-	expires time.Time
-	revoked chan struct{}
-	token   string
+	principal catalog.Principal
+	csrf      string
+	expires   time.Time
+	revoked   chan struct{}
+	token     string
 }
 
 type listener struct {

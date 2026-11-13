@@ -44,7 +44,7 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if conflict}<button onclick={reapply}>Use current revision for retained draft</button>{/if}
   {#if message}<p role="status">{message}</p>{/if}
-  <form onsubmit={event=>{event.preventDefault();void save()}}>
+  {#if client.canEdit}<form onsubmit={event=>{event.preventDefault();void save()}}>
     <h3>{editing?'Edit comment':'New comment'}</h3>
     <label>Scope<select bind:value={version} disabled={!!editing} onchange={changed}><option value="">Entire photo</option>{#each editions as v(v.id)}<option value={v.id}>v{v.number} {v.title} · {v.id}</option>{/each}</select></label>
     <label>Comment format<select bind:value={format} onchange={changed}><option value="plain">Plain text</option><option value="markdown">Markdown</option></select></label>
@@ -53,13 +53,13 @@
     <button disabled={busy||!source.trim()||conflict} type="submit">Save comment</button>
     <button type="button" disabled={!source} onclick={()=>void renderPreview()}>Preview comment</button>
     <button type="button" onclick={()=>{if(!dirty||confirm('Discard this unsaved comment draft?'))clear()}}>Discard draft</button>
-  </form>
+  </form>{/if}
   {#if preview}<div class="comment-preview" aria-label="Comment preview">{@html preview}</div>{/if}
   {#each visible as c(c.id)}
     <article class="comment" data-comment-id={c.id}>
       <header>{c.author} · {c.versionId?'Version '+c.versionId:'Photo'} · origin {c.originPhotoId} · {c.updatedAt} · revision {c.revision} {c.deleted?'(deleted)':''}</header>
       {#if c.format==='plain'}<pre>{c.source}</pre>{:else}<div class="comment-markdown">{@html c.html}</div>{/if}
-      {#if !c.deleted}<button onclick={()=>edit(c)}>Edit comment</button><button disabled={busy} onclick={()=>void action(c,'delete')}>Delete comment</button>{:else}<button disabled={busy} onclick={()=>void action(c,'restore')}>Restore comment</button>{/if}
+      {#if client.canEdit}{#if !c.deleted}<button onclick={()=>edit(c)}>Edit comment</button><button disabled={busy} onclick={()=>void action(c,'delete')}>Delete comment</button>{:else}<button disabled={busy} onclick={()=>void action(c,'restore')}>Restore comment</button>{/if}{/if}
       <button onclick={()=>void showHistory(c.id)}>Comment history</button>
       {#if historyID===c.id}
         <ol>{#each history as h(h.revision)}<li>revision {h.revision} · photo {h.photoId} {h.versionId?'version '+h.versionId:''} · {h.updatedAt} {h.deleted?'deleted':''}<pre>{h.source}</pre></li>{/each}</ol>

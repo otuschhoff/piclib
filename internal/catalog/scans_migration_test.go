@@ -49,6 +49,13 @@ INSERT INTO job_items(job_id,ordinal,relative_path,signature,state) VALUES(1,1,'
 	if err != nil || owner.Revision != 9 || owner.Hash != "retained owner" {
 		t.Fatalf("owner lost: %+v %v", owner, err)
 	}
+	principal, err := store.PrincipalByName(ctx, "owner")
+	if err != nil || principal.ID != "1" || principal.Role != "owner" || principal.Disabled || principal.Hash != owner.Hash {
+		t.Fatal("owner principal migration failed", principal.ID, principal.Role, err)
+	}
+	if job.ActorID != "" || job.ActorName != "" {
+		t.Fatal("migration invented an author for historical work")
+	}
 	id, err := EncodeID(37)
 	if err != nil {
 		t.Fatal(err)

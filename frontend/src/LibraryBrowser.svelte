@@ -199,7 +199,7 @@
     if(at(focus))select(focus,{shiftKey:event.shiftKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey});
   }
   async function loadIntent():Promise<void>{
-    if(!desktop||!mounted)return;
+    if(!desktop||!client.canEdit||!mounted)return;
     try{const next=await client.library.importIntent();if(mounted&&next.revision&&next.revision!==seenIntent){seenIntent=next.revision;intent=next}}
     catch(cause){fail(cause)}
   }
@@ -221,6 +221,7 @@
   function drop(event:DragEvent):void{
     if(!event.dataTransfer?.types.includes('Files'))return;
     event.preventDefault();
+    if(!client.canEdit)return;
     if(desktop){
       const files=Array.from(event.dataTransfer.files);
       if(files.length>200){error='An import intent is limited to 200 files. Nothing was imported.';return}
@@ -265,7 +266,7 @@
   <aside aria-label="Library filters">
     <h2>Library</h2><p>{total.toLocaleString()} matching photos</p>
     <Albums {client} selected={[...selected.keys()]} active={album} onselect={selectAlbum} {onfailure}/>
-    <button onclick={settings}>Manage sources and scans</button>
+    <button onclick={settings}>{client.canEdit?'Manage sources and scans':'Session settings'}</button>
     <button onclick={()=>{const panel=document.querySelector<HTMLDetailsElement>('[data-duplicate-review]');if(panel){panel.open=true;panel.scrollIntoView({block:'start'})}}}>Review duplicates and related editions</button>
     <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'unmanaged'}, {r.availability})</option>{/each}</select></label>
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
@@ -273,7 +274,7 @@
     <label>Saved place name<input bind:value={place} maxlength="256" onchange={changeFilters}/></label>
     {#if bucket||bounds||cell||noLocation||person||faceState||place}<p>View filters: {bucket} {bounds} {cell} {noLocation?'No location / review':''} {person?'Selected identity':''} {faceState} {place}</p><button onclick={()=>{bucket='';bounds='';cell='';noLocation=false;person='';faceState='';place='';reset(true)}}>Clear date/place/people filters</button>{/if}
     <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. Imports and organization require the separate verified preview and write-approval workflow below. Embedded JPEG XMP changes require separate conflict review, explicit consent and a recoverable metadata operation; ORF originals are never rewritten.</p>
-    {#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}
+    {#if client.canEdit}{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}{/if}
   </aside>
   <div class="photo-workspace">
     <div class="grid-toolbar">
@@ -289,14 +290,14 @@
     {#if view==='Map'}<MapServices {client} photo={selected.values().next().value} ontiles={provider=>mapProvider=provider} onchanged={()=>reset(false)} {onfailure}/>{/if}
     {#if view==='People'}<PeopleView {client} {revision} selected={[...selected.values()]} photo={selected.values().next().value} onfilter={choosePerson} onchanged={()=>reset(false)} {onfailure}/>{/if}
     {#if view==='Map'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}{/if}{/if}
-    <Discovery {client} {revision} {desktop} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
+    {#if client.canEdit}<Discovery {client} {revision} {desktop} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>{/if}
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
-    <FileOperations {client} {onfailure}/>
-    <Migrations {client} {onfailure}/>
-    <Preservation {client} photos={[...selected.keys()]} {onfailure}/>
-    {#if selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
+    {#if client.canEdit}<FileOperations {client} {onfailure}/>{/if}
+    {#if client.isOwner}<Migrations {client} {onfailure}/>
+    <Preservation {client} photos={[...selected.keys()]} {onfailure}/>{/if}
+    {#if client.isOwner && selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
     <DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/>
-    {#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}
+    {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
     <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p>
     {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
     {#if awaiting}<p role="status">Loading authoritative library window…</p>{/if}
@@ -350,7 +351,7 @@
     {/if}
     <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{photo.path||photo.id}</button>{/each}</div>
     <SourceDetails {client} photo={viewer.id} {revision} onfailure={onfailure}/>
-    {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/><Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)}/><MetadataEditor {client} photo={viewer.id} {onfailure}/><MetadataSync {client} photo={viewer.id} initialFile={viewer.fileId} {onfailure}/>{/key}
+    {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/><Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)}/><MetadataEditor {client} photo={viewer.id} {onfailure}/>{#if client.isOwner}<MetadataSync {client} photo={viewer.id} initialFile={viewer.fileId} {onfailure}/>{/if}{/key}
     <PairPanel {client} photo={viewer.id} {revision} candidates={[...selected.values(),viewer]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
   </dialog>
 {/if}

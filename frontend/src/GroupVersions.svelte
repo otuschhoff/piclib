@@ -32,7 +32,7 @@
   <button disabled={busy||photos.length<2||photos.length>20} onclick={()=>void load()}>Load grouping choices</button>
   {#if error}<p role="alert">{error} Refresh the preview before retrying a conflict.</p>{/if}
   {#if message}<p role="status">{message}</p>{/if}
-  {#if undo}<button disabled={busy} onclick={()=>void reverse()}>Undo last grouping</button>{/if}
+  {#if client.isOwner && undo}<button disabled={busy} onclick={()=>void reverse()}>Undo last grouping</button>{/if}
   {#if editions.length}
     <label>Retained photo identity<select bind:value={retained} onchange={stale}>{#each photos as id}<option value={id}>{id}</option>{/each}</select></label>
     <label>Photo-level metadata and description source<select bind:value={metadata} onchange={stale}>{#each photos as id}<option value={id}>{id}</option>{/each}</select></label>

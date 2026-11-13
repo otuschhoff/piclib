@@ -47,11 +47,13 @@
       {#each plan.errors as issue}<p role="alert">{issue}</p>{/each}
       {#each plan.warnings as warning}<p>{warning}</p>{/each}
       <button disabled={busy||stale} onclick={()=>void preview(true)}>Recheck preview without changing files</button>
-      <label>Operation<select bind:value={mode} onchange={()=>{approved=false;moveApproved=false;requestID=''}}><option value="copy">Verified copy (keep source in place)</option><option value="move">Verified move (retain source in root-local recovery)</option></select></label>
+      {#if client.canEdit}
+      <label>Operation<select bind:value={mode} onchange={()=>{approved=false;moveApproved=false;requestID=''}}><option value="copy">Verified copy (keep source in place)</option>{#if client.isOwner}<option value="move">Verified move (retain source in root-local recovery)</option>{/if}</select></label>
       <label><input type="checkbox" bind:checked={approved}/> I approve the exact listed source, destination and sidecar bytes.</label>
       {#if mode==='move'}<label><input type="checkbox" bind:checked={moveApproved}/> I separately approve source retirement after every destination verifies, with originals retained for conditional restore.</label>{/if}
       <button disabled={busy||stale||!plan.canApply||!approved||mode==='move'&&!moveApproved} onclick={()=>void apply()}>Approve verified {mode}</button>
       {#if !plan.canApply}<p>Execution blocked until destination write consent and all planning checks pass; recheck after approving root writes.</p>{/if}
+      {/if}
       {#each plan.items as item(item.fileId)}
         <details><summary>File {item.fileId}: {item.source} → {item.destination||'No safe destination'} ({item.errors.length} blocking issues)</summary>
           <p>Photo {item.photoId}, version {item.versionId}, representation {item.representationId}, source root {item.rootId}; precision {item.precision}. Destination: {item.destination}.</p>

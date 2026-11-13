@@ -72,7 +72,7 @@
   <p>Manage sources and scans shows detailed inventory progress, unsupported files, errors and identity review.</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
-  {#if desktop}
+  {#if client.isOwner && desktop}
     <form onsubmit={event=>{event.preventDefault();void act(async()=>{const root=await client.library.discoverRoot(path);path='';await scan(root)})}}>
       <label>Discover an unmanaged directory<input bind:value={path} placeholder="/absolute/photo/folder" required/></label>
       <button disabled={busy}>Discover in place</button>
@@ -80,7 +80,7 @@
   {:else}
     <p>The server owner authorizes directories with --authorize-root before they can be discovered here. Browser paths are never treated as server filesystem authority.</p>
   {/if}
-  <label><input type="checkbox" bind:checked={roleApproved}/> I approve the selected directory role change or removal. Managed files may receive separately approved writes; forgetting references retires catalog instances, not originals.</label>
+  {#if client.isOwner}<label><input type="checkbox" bind:checked={roleApproved}/> I approve the selected directory role change or removal. Managed files may receive separately approved writes; forgetting references retires catalog instances, not originals.</label>{/if}
   {#each ['managed','reference'] as kind}
     <h4>{kind==='managed'?'Managed directories':'Unmanaged discoveries'}</h4>
     <ul aria-label={kind==='managed'?'Managed directories':'Unmanaged discoveries'}>
@@ -90,17 +90,17 @@
           <p>{root.photos} photos / {root.files} files / {root.bytes} last-observed bytes; {root.missing} missing/offline catalog instances. Last successful scan: {root.lastScan||'Never'}; latest scan {root.scanState||'Not started'} {root.scanError}</p>
           {#if root.active}
             <button disabled={busy||root.availability!=='available'} onclick={()=>void act(()=>scan(root))}>Discover / rescan {root.name}</button>
-            <button disabled={busy||!['queued','inventory','processing','reconciling','interrupted'].includes(root.scanState)} onclick={()=>void act(()=>manage(root,'pause'))}>Pause scan {root.name}</button>
+            {#if client.isOwner}<button disabled={busy||!['queued','inventory','processing','reconciling','interrupted'].includes(root.scanState)} onclick={()=>void act(()=>manage(root,'pause'))}>Pause scan {root.name}</button>
             {#if kind==='reference'}
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'managed'))}>Use {root.name} as managed destination</button>
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'remove'))}>Remove {root.name}, retain offline catalog</button>
             {:else}
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'default'))}>Make {root.name} default</button>
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'reference'))}>Make {root.name} unmanaged / read-only</button>
-            {/if}
+            {/if}{/if}
           {:else}
-            <button disabled={busy} onclick={()=>void act(()=>manage(root,'reconnect'))}>Reconnect {root.name}</button>
-            {#if kind==='reference'}<button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'forget'))}>Forget catalog references for {root.name}</button>{/if}
+            {#if client.isOwner}<button disabled={busy} onclick={()=>void act(()=>manage(root,'reconnect'))}>Reconnect {root.name}</button>
+            {#if kind==='reference'}<button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'forget'))}>Forget catalog references for {root.name}</button>{/if}{/if}
           {/if}
         </li>
       {/each}
@@ -116,9 +116,9 @@
     {/each}
     <label>Managed import destination<select bind:value={destination} onchange={invalidate}><option value="">Choose managed destination</option>{#each roots.filter(x=>x.kind==='managed'&&x.active) as root}<option value={root.id}>{root.name}</option>{/each}</select></label>
     <label>Managed import folder<input bind:value={prefix} oninput={invalidate}/></label>
-    <label><input type="checkbox" bind:checked={writeApproved}/> I separately approve verified publications in this managed destination.</label>
+    {#if client.isOwner}<label><input type="checkbox" bind:checked={writeApproved}/> I separately approve verified publications in this managed destination.</label>
     <button disabled={!destination||!writeApproved} onclick={()=>void act(async()=>{const root=roots.find(x=>x.id===destination);if(!root)throw Error('Refresh directories before write approval');await client.library.approveWrites({rootId:root.id,expectedRevision:root.revision,approved:true});writeApproved=false;invalidate();status='Managed write consent saved. Generate a fresh import preview.'})}>Approve managed destination writes</button>
-    <button disabled={!destination||!chosen.length||chosen.length>200||photos.length>100} onclick={()=>void preview()}>Preview import of selected discoveries</button>
+    {/if}<button disabled={!destination||!chosen.length||chosen.length>200||photos.length>100} onclick={()=>void preview()}>Preview import of selected discoveries</button>
   </fieldset>
   {#if plan}
     <section aria-label="Managed import preview">

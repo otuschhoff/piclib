@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,6 +39,8 @@ func problem(w http.ResponseWriter, status int, message string) {
 func problemCode(w http.ResponseWriter, status int, code, message string) {
 	reply(w, status, APIProblem{message, code, w.Header().Get("X-Piclib-Request-ID")})
 }
+
+var auditReference = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -87,6 +91,20 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		problem(w, http.StatusBadRequest, "request must contain one JSON object")
 		return false
+	}
+	if a, ok := catalog.ContextAuthority(r.Context()); ok {
+		var references map[string]json.RawMessage
+		if err := json.Unmarshal(data, &references); err != nil {
+			problem(w, 400, "Invalid audit references")
+			return false
+		}
+		for _, key := range []string{"action", "id", "photoId", "versionId", "rootId", "requestId"} {
+			var value string
+			if json.Unmarshal(references[key], &value) == nil && auditReference.MatchString(value) {
+				a.Action += " " + key + "=" + value
+			}
+		}
+		*r = *r.WithContext(catalog.WithAuthority(r.Context(), a))
 	}
 	return true
 }
@@ -157,6 +175,15 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 		problem(w, 404, "Resource route is unavailable")
+		return
+	}
+	r, release, allowed := l.authorize(w, r, session)
+	if !allowed {
+		return
+	}
+	defer release()
+	if r.Method == "GET" && (r.URL.Path == "/api/v1/users" || r.URL.Path == "/api/v1/users/audit") {
+		l.usersRequest(w, r)
 		return
 	}
 	if r.Method == "GET" && l.host.store != nil && strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") {
@@ -289,6 +316,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if r.URL.Path == "/api/v1/users" {
+		l.usersRequest(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/preservation/") {
@@ -499,7 +530,7 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *listener) authenticate(w http.ResponseWriter, r *http.Request) (ownerSession, bool) {
-	message := "session expired or invalid; pair this browser again"
+	message := "session expired or invalid; sign in again"
 	if l.desktop {
 		message = "desktop session unavailable or expired; quit and reopen Piclib"
 	}
@@ -516,6 +547,26 @@ func (l *listener) authenticate(w http.ResponseWriter, r *http.Request) (ownerSe
 		ok = false
 	}
 	l.mu.Unlock()
+	if ok && l.host.store != nil {
+		p, err := l.host.store.Principal(r.Context(), session.principal.ID)
+		if err != nil && !principalChanged(err) {
+			l.catalogProblem(w, err)
+			return ownerSession{}, false
+		}
+		if err != nil || p.Disabled || p.Revision != session.principal.Revision && !l.desktop {
+			l.mu.Lock()
+			l.revokeLocked(token)
+			l.mu.Unlock()
+			ok = false
+		} else if l.desktop && p.Revision != session.principal.Revision {
+			session.principal = p
+			l.mu.Lock()
+			if _, exists := l.sessions[token]; exists {
+				l.sessions[token] = session
+			}
+			l.mu.Unlock()
+		}
+	}
 	if !ok {
 		problem(w, http.StatusUnauthorized, message)
 	}
@@ -530,6 +581,7 @@ func (l *listener) login(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Code     string `json:"code"`
 		Password string `json:"password"`
+		Username string `json:"username"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -558,10 +610,17 @@ func (l *listener) login(w http.ResponseWriter, r *http.Request) {
 			problem(w, 401, "Invalid credentials")
 			return
 		}
-		owner, err := l.host.store.Owner(r.Context())
-		if err != nil {
+		if input.Username == "" {
+			input.Username = "owner"
+		}
+		owner, err := l.host.store.PrincipalByName(r.Context(), input.Username)
+		missing := errors.Is(err, catalog.ErrNotFound)
+		if err != nil && !missing {
 			l.catalogProblem(w, err)
 			return
+		}
+		if missing {
+			owner.Hash = "$argon2id$v=19$m=65536,t=3,p=2$cGljbGliLWR1bW15LXNhbA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 		}
 		if owner.Hash == "" {
 			problem(w, 401, "Invalid credentials")
@@ -573,11 +632,11 @@ func (l *listener) login(w http.ResponseWriter, r *http.Request) {
 			problem(w, 500, "Stored credential is invalid")
 			return
 		}
-		if !match {
+		if !match || missing || owner.Disabled {
 			problem(w, 401, "Invalid credentials")
 			return
 		}
-		l.issue(w, r)
+		l.issue(w, r, owner)
 		return
 	}
 	if l.remote {

@@ -14,29 +14,35 @@ import (
 const Version = "0.0.0-phase09"
 
 type Options struct {
-	RestoreBackup    string       `json:"-"`
-	RestorePortable  string       `json:"-"`
-	RestoreOriginals string       `json:"-"`
-	RestoreWatermark string       `json:"-"`
-	RevokeRoots      []string     `json:"-"`
-	AuthorizeRoots   []string     `json:"-"`
-	Server           ServerConfig `json:"server"`
-	InspectApple     string       `json:"-"`
-	AppleClosedCopy  bool         `json:"-"`
-	Prototype        string       `json:"-"`
-	PrototypeCount   int          `json:"-"`
-	GridSmoke        bool         `json:"-"`
-	Version          bool         `json:"-"`
-	SmokeTest        bool         `json:"-"`
-	BrowseSmoke      bool         `json:"-"`
-	Mode             string       `json:"mode"`
-	Serve            bool         `json:"serve"`
-	Listen           string       `json:"listen"`
-	Library          string       `json:"library"`
-	Config           string       `json:"-"`
-	Inspect          string       `json:"-"`
-	Preview          string       `json:"-"`
-	RawDecode        bool         `json:"-"`
+	UsersList         bool         `json:"-"`
+	UserName          string       `json:"-"`
+	UserRole          string       `json:"-"`
+	UserStatus        string       `json:"-"`
+	UserRevision      string       `json:"-"`
+	UserPasswordStdin bool         `json:"-"`
+	RestoreBackup     string       `json:"-"`
+	RestorePortable   string       `json:"-"`
+	RestoreOriginals  string       `json:"-"`
+	RestoreWatermark  string       `json:"-"`
+	RevokeRoots       []string     `json:"-"`
+	AuthorizeRoots    []string     `json:"-"`
+	Server            ServerConfig `json:"server"`
+	InspectApple      string       `json:"-"`
+	AppleClosedCopy   bool         `json:"-"`
+	Prototype         string       `json:"-"`
+	PrototypeCount    int          `json:"-"`
+	GridSmoke         bool         `json:"-"`
+	Version           bool         `json:"-"`
+	SmokeTest         bool         `json:"-"`
+	BrowseSmoke       bool         `json:"-"`
+	Mode              string       `json:"mode"`
+	Serve             bool         `json:"serve"`
+	Listen            string       `json:"listen"`
+	Library           string       `json:"library"`
+	Config            string       `json:"-"`
+	Inspect           string       `json:"-"`
+	Preview           string       `json:"-"`
+	RawDecode         bool         `json:"-"`
 }
 
 func Parse(args []string, output io.Writer) (Options, error) {
@@ -45,6 +51,12 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	var server bool
 	flags := flag.NewFlagSet("piclib", flag.ContinueOnError)
 	flags.SetOutput(output)
+	flags.BoolVar(&cli.UsersList, "users-list", false, "offline owner administration: list named users without credentials")
+	flags.StringVar(&cli.UserName, "user-name", "", "offline owner administration: create or update this named user")
+	flags.StringVar(&cli.UserRole, "user-role", "", "editor or viewer (owner is fixed)")
+	flags.StringVar(&cli.UserStatus, "user-status", "", "enabled or disabled")
+	flags.StringVar(&cli.UserRevision, "user-revision", "", "required current principal revision when updating a user")
+	flags.BoolVar(&cli.UserPasswordStdin, "user-password-stdin", false, "read the new password from stdin, never an argument or configuration")
 	flags.BoolVar(&cli.Version, "version", false, "print the version")
 	flags.BoolVar(&cli.SmokeTest, "smoke-test", false, "exercise the native runtime with a disposable --library (test harness only)")
 	flags.BoolVar(&cli.BrowseSmoke, "library-smoke-test", false, "exercise production browsing in an explicitly seeded disposable --library (test harness only)")
@@ -77,6 +89,25 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	}
 	if flags.NArg() != 0 {
 		return Options{}, fmt.Errorf("unexpected positional arguments: %v", flags.Args())
+	}
+	if cli.UsersList || cli.UserName != "" || cli.UserRole != "" || cli.UserStatus != "" || cli.UserRevision != "" || cli.UserPasswordStdin {
+		invalid := false
+		flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "library", "users-list", "user-name", "user-role", "user-status", "user-revision", "user-password-stdin":
+			default:
+				invalid = true
+			}
+		})
+		if invalid || cli.Library == "" || cli.UsersList && (cli.UserName != "" || cli.UserRole != "" || cli.UserStatus != "" || cli.UserRevision != "" || cli.UserPasswordStdin) || !cli.UsersList && cli.UserName == "" {
+			return Options{}, fmt.Errorf("offline user administration is standalone and requires explicit --library and either --users-list or --user-name")
+		}
+		if cli.UserRole != "" && cli.UserRole != "editor" && cli.UserRole != "viewer" || cli.UserStatus != "" && cli.UserStatus != "enabled" && cli.UserStatus != "disabled" {
+			return Options{}, fmt.Errorf("user role must be editor/viewer and status enabled/disabled")
+		}
+		var err error
+		cli.Library, err = filepath.Abs(cli.Library)
+		return cli, err
 	}
 	if cli.RestoreBackup != "" || cli.RestorePortable != "" {
 		invalid := false

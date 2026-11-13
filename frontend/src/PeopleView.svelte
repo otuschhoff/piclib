@@ -77,20 +77,20 @@
 <section aria-label="Manual people">
   <h2>People — manual, local-only</h2>
   <p>Manual annotations need no AI, models or network requests and do not export face metadata. Optional local face AI is separately consented below. Regions belong to a representation and retain render/crop provenance. Deleting a person unassigns their faces, never photos. Recoverable history and ordinary backups retain earlier annotations.</p>
-  <LocalFaceAI {client} {selected} {revision} people={data?.people??[]} oninspect={inspect} onchanged={aiChanged} {onfailure}/>
+  {#if client.isOwner}<LocalFaceAI {client} {selected} {revision} people={data?.people??[]} oninspect={inspect} onchanged={aiChanged} {onfailure}/>{/if}
   {#if error}<p role="alert">{error}</p>{/if}{#if message}<p role="status">{message}</p>{/if}
-  <label>Person name<input bind:value={name} maxlength="128"/></label>
-  <button disabled={busy||!name.trim()} onclick={()=>void run(()=>client.library.editPerson(command('create')),'Person created.')}>Create person</button>
+  {#if client.canEdit}<label>Person name<input bind:value={name} maxlength="128"/></label>
+  <button disabled={busy||!name.trim()} onclick={()=>void run(()=>client.library.editPerson(command('create')),'Person created.')}>Create person</button>{/if}
   <button onclick={()=>onfilter('','')}>All people</button>
   {#each ['unknown','ignored','not_face'] as value}<button onclick={()=>onfilter('',value)}>{value==='not_face'?'Not a face':value}</button>{/each}
-  <label>Merge target / region identity<select bind:value={target}><option value="">Choose identity</option>{#each data?.people??[] as p(p.id)}<option value={p.id}>{p.name}</option>{/each}</select></label>
+  {#if client.canEdit}<label>Merge target / region identity<select bind:value={target}><option value="">Choose identity</option>{#each data?.people??[] as p(p.id)}<option value={p.id}>{p.name}</option>{/each}</select></label>{/if}
   {#each data?.people??[] as p(p.id)}
     <div class="person-card">
       <button onclick={()=>onfilter(p.id,'confirmed')}>{p.name} ({p.count} regions)</button>
-      <button disabled={busy||!name.trim()} onclick={()=>void run(()=>client.library.editPerson(command('rename',p)),'Person renamed.')}>Rename to entered name</button>
+      {#if client.canEdit}<button disabled={busy||!name.trim()} onclick={()=>void run(()=>client.library.editPerson(command('rename',p)),'Person renamed.')}>Rename to entered name</button>
       <button disabled={busy||!target||target===p.id} onclick={()=>{if(confirm(`Merge ${p.name} into the selected target? Faces move; photos and files do not.`))void run(()=>client.library.editPerson(command('merge',p)),'Identities merged; immediate undo is available.')}}>Merge into target</button>
       <button disabled={busy||!name.trim()||!split.size} onclick={()=>void run(()=>client.library.editPerson(command('split',p)),'Selected regions split into a new identity.')}>Split checked faces into entered name</button>
-      <button disabled={busy} onclick={()=>{if(confirm(`Delete identity ${p.name} and mark their faces unknown? Photos remain untouched.`))void run(()=>client.library.editPerson(command('delete',p)),'Identity removed; faces are unknown.')}}>Delete identity</button>
+      <button disabled={busy} onclick={()=>{if(confirm(`Delete identity ${p.name} and mark their faces unknown? Photos remain untouched.`))void run(()=>client.library.editPerson(command('delete',p)),'Identity removed; faces are unknown.')}}>Delete identity</button>{/if}
     </div>
   {/each}
   <button disabled={busy||!after} onclick={()=>{after='';void refresh().catch(fail)}}>First people</button><button disabled={busy||!data?.more} onclick={()=>{const last=data?.people.at(-1);if(last){after=last.id;void refresh().catch(fail)}}}>Next people</button>
@@ -105,30 +105,30 @@
     <div class="face-canvas">
       <img src={`/api/v1/media/files/${encodeURIComponent(context.fileId)}/preview?revision=${encodeURIComponent(context.sourceRevision)}`} alt="Selected source for manual regions" onload={()=>{ready=true}} onerror={()=>{ready=false;error='Preview failed; region saving disabled.'}}/>
       <svg viewBox="0 0 1 1" preserveAspectRatio="none" role="img" aria-label={inspectedRegion?`Inspected face ${inspectedRegion.id} has a thick dashed, shaded rectangle; other faces have thin outlines.`:'Draw manual face rectangle; numeric controls below are the keyboard alternative'}
-        onpointerdown={event=>{if(ready){selectedFaceID='';start=point(event);event.currentTarget.setPointerCapture(event.pointerId)}}} onpointermove={move} onpointerup={event=>{move(event);if(start)needsRedraw=false;start=null}} onpointercancel={()=>{start=null}}>
+        onpointerdown={event=>{if(client.canEdit&&ready){selectedFaceID='';start=point(event);event.currentTarget.setPointerCapture(event.pointerId)}}} onpointermove={move} onpointerup={event=>{move(event);if(start)needsRedraw=false;start=null}} onpointercancel={()=>{start=null}}>
         <FaceBoxes {faces} {context} selectedID={selectedFaceID}/>
         {#if !inspectedRegion}<rect {x} {y} width={w} height={h} fill="#ffd16622" stroke="#ffd166" stroke-width=".005"/>{/if}
       </svg>
     </div>
     <p>Drag on the actual upright preview, or enter a normalized rectangle. Select an existing region to adjust it; New region does not overwrite a saved region.</p>
-    <div class="grid-toolbar">
+    {#if client.canEdit}<div class="grid-toolbar">
       <label>X<input type="number" min="0" max="1" step=".001" bind:value={x} oninput={()=>{needsRedraw=false;selectedFaceID=''}}/></label><label>Y<input type="number" min="0" max="1" step=".001" bind:value={y} oninput={()=>{needsRedraw=false;selectedFaceID=''}}/></label>
       <label>Width<input type="number" min=".001" max="1" step=".001" bind:value={w} oninput={()=>{needsRedraw=false;selectedFaceID=''}}/></label><label>Height<input type="number" min=".001" max="1" step=".001" bind:value={h} oninput={()=>{needsRedraw=false;selectedFaceID=''}}/></label>
       <label>Review state<select bind:value={reviewState}><option value="unknown">Unknown person</option><option value="confirmed">Confirmed identity</option><option value="ignored">Ignore</option><option value="not_face">Not a face</option></select></label>
       <label>Identity<select bind:value={person}><option value="">Choose identity</option>{#each data?.people??[] as p(p.id)}<option value={p.id}>{p.name}</option>{/each}</select></label>
       <button disabled={busy||!ready||needsRedraw||context.offline||(reviewState==='confirmed'&&!person)} onclick={()=>void save()}>{edit?'Save adjusted region':'Save new region'}</button>
       <button onclick={()=>{edit='';expected='';person='';reviewState='unknown';needsRedraw=false;selectedFaceID=''}}>New region</button>
-    </div>
+    </div>{/if}
     {#each faces as f(f.id)}
       <div>
-        <label><input type="checkbox" checked={split.has(f.id)} onchange={event=>{const next=new Set(split);if(event.currentTarget.checked)next.add(f.id);else next.delete(f.id);split=next}}/>Select for split</label>
+        {#if client.canEdit}<label><input type="checkbox" checked={split.has(f.id)} onchange={event=>{const next=new Set(split);if(event.currentTarget.checked)next.add(f.id);else next.delete(f.id);split=next}}/>Select for split</label>{/if}
         <button disabled={f.representation!==context.representation} onclick={()=>adopt(f)}>{f.state} · {data?.people.find(p=>p.id===f.person)?.name??'No identity'} · {f.basis} {!faceMatchesContext(f,context)?'(stale source / transform; redraw)':''}</button>
-        <button disabled={busy} onclick={()=>void run(()=>client.library.saveFace({action:'delete',id:f.id,fileId:'',sourceRevision:'',expectedRevision:f.revision,person:'',state:'',x:0,y:0,w:0,h:0}),'Region removed; immediate undo is available.')}>Remove region</button>
+        {#if client.canEdit}<button disabled={busy} onclick={()=>void run(()=>client.library.saveFace({action:'delete',id:f.id,fileId:'',sourceRevision:'',expectedRevision:f.revision,person:'',state:'',x:0,y:0,w:0,h:0}),'Region removed; immediate undo is available.')}>Remove region</button>{/if}
       </div>
     {/each}
   {/if}
   <details><summary>Recent reversible people changes</summary><p>Undo is conservative: later catalog changes prevent an older undo from overwriting them. Histories persist across reopening.</p>
-    {#each data?.history??[] as change(change.id)}<p>{change.action} {change.undone?'(undone)':''} <button disabled={busy||change.undone} onclick={()=>void run(()=>client.library.editPerson({action:'undo',id:change.id,name:'',expectedRevision:'',target:'',targetRevision:'',faces:[]}),'People change undone.')}>Undo</button></p>{/each}
+    {#each data?.history??[] as change(change.id)}<p>{change.action} {change.undone?'(undone)':''} {#if client.isOwner}<button disabled={busy||change.undone} onclick={()=>void run(()=>client.library.editPerson({action:'undo',id:change.id,name:'',expectedRevision:'',target:'',targetRevision:'',faces:[]}),'People change undone.')}>Undo</button>{/if}</p>{/each}
   </details>
 </section>
 <style>

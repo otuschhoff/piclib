@@ -31,15 +31,16 @@
   <summary>Optional tiles / geocoding — explicit privacy settings</summary>
   <p>Default is offline. Online tiles reveal the viewed area and server IP; reverse geocoding discloses selected coordinates. No photos, face data, cookies or application credentials are sent. Configure a provider you trust, honor its terms/rate limits and attribution, then opt into each service separately. Cached responses work offline while that provider remains enabled.</p>
   {#if error}<p role="alert">{error}</p>{/if}{#if message}<p role="status">{message}</p>{/if}
-  <label>XYZ PNG/JPEG tile URL template<input bind:value={tiles} maxlength="2048" placeholder={'https://your-provider/{z}/{x}/{y}.png'}/></label>
+  {#if client.isOwner}<label>XYZ PNG/JPEG tile URL template<input bind:value={tiles} maxlength="2048" placeholder={'https://your-provider/{z}/{x}/{y}.png'}/></label>
   <label>Reverse geocoder URL template (JSON display_name)<input bind:value={geocoder} maxlength="2048" placeholder={'https://your-provider/reverse?format=json&lat={lat}&lon={lon}'}/></label>
   <label>Required provider attribution<textarea bind:value={attribution} maxlength="1024"></textarea></label>
   <label><input type="checkbox" bind:checked={tileConsent}/> Allow requests to this tile provider</label>
   <label><input type="checkbox" bind:checked={geocodeConsent}/> Allow requests to this geocoder</label>
   <label><input type="checkbox" bind:checked={confirmed}/> I understand the area / coordinate disclosure and have permission to use this provider</label>
   <button disabled={busy||!provider||((tileConsent||geocodeConsent)&&!confirmed)} onclick={()=>void run(save)}>Save map provider settings</button>
+  {/if}
   <button disabled={busy||!provider?.tilesEnabled} onclick={()=>{if(provider)ontiles({...provider})}}>Load configured world tiles</button><button onclick={()=>ontiles(null)}>Hide online tiles</button>
   <p>{provider?.attribution}</p>
-  <button disabled={busy||!provider?.geocoderEnabled||photo?.locationState!=='located'} onclick={()=>void run(reverse)}>Request selected coordinates' place name</button>
-  {#if result}<p>{result.label} — {result.provider}; {result.attribution}; {result.cached?'cached response':'provider response'}</p><button disabled={busy||photo?.id!==resultPhoto} onclick={()=>void run(apply)}>Use this place name for selected picture</button>{/if}
+  {#if client.canEdit}<button disabled={busy||!provider?.geocoderEnabled||photo?.locationState!=='located'} onclick={()=>void run(reverse)}>Request selected coordinates' place name</button>
+  {#if result}<p>{result.label} — {result.provider}; {result.attribution}; {result.cached?'cached response':'provider response'}</p><button disabled={busy||photo?.id!==resultPhoto} onclick={()=>void run(apply)}>Use this place name for selected picture</button>{/if}{/if}
 </details>

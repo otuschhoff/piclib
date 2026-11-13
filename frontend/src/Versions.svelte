@@ -37,19 +37,19 @@
       <button disabled={busy} onclick={()=>detaching=null}>Cancel detach</button>
     </div>
   {/if}
-  {#if undo}<button disabled={busy} onclick={()=>void reverse()}>Undo last detach</button>{/if}
+  {#if client.isOwner && undo}<button disabled={busy} onclick={()=>void reverse()}>Undo last detach</button>{/if}
   {#if view}
     <details><summary>Recent grouping/detach history (survives restart)</summary>
       <p>Undo is deliberately conservative: any catalog change after an operation requires review instead of overwriting later edits.</p>
-      <ul>{#each view.history as h(h.id)}<li>{h.kind} {h.id} · {h.createdAt} {h.undone?'(undone)':''}<button disabled={busy||h.undone||h.afterRevision!==view.catalogRevision} onclick={()=>void undoHistory(h.id)}>Undo catalog operation {h.id}</button></li>{/each}</ul>
+      <ul>{#each view.history as h(h.id)}<li>{h.kind} {h.id} · {h.createdAt} {h.undone?'(undone)':''}{#if client.isOwner}<button disabled={busy||h.undone||h.afterRevision!==view.catalogRevision} onclick={()=>void undoHistory(h.id)}>Undo catalog operation {h.id}</button>{/if}</li>{/each}</ul>
     </details>
     <ul>{#each view.editions as v,i(v.id)}
       <li><strong>v{v.number} · {v.id} {view.photo.preferredVersion===v.id?'(preferred)':''}</strong>
-        <label>Version title<input bind:value={titles[v.id]} maxlength="512"/></label>
+        {#if client.canEdit}<label>Version title<input bind:value={titles[v.id]} maxlength="512"/></label>
         <button disabled={busy} onclick={()=>void save(v)}>Save version title</button>
         <button disabled={busy||view.photo.preferredVersion===v.id} onclick={()=>void save(v,true)}>Prefer this version</button>
         <button disabled={busy||i===0} onclick={()=>void save(v,false,-1)}>Earlier edition</button><button disabled={busy||i===view.editions.length-1} onclick={()=>void save(v,false,1)}>Later edition</button>
-        <button disabled={busy||view.editions.length<2} onclick={()=>detaching=v}>Detach version</button>
+        <button disabled={busy||view.editions.length<2} onclick={()=>detaching=v}>Detach version</button>{:else}<p>{v.title}</p>{/if}
         <label><input type="checkbox" checked={compare.includes(v.id)} onchange={()=>toggle(v.id)}/> Compare v{v.number}</label>
       </li>
     {/each}</ul>

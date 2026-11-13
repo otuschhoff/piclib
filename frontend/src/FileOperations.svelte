@@ -14,7 +14,7 @@
   function changed():void{prepared=null;approved=false;requestID=''}
   async function refresh():Promise<void>{
     if(refreshing)return;refreshing=true;
-    try{const [r,o]=await Promise.all([client.library.operationRoots(),client.library.operations()]);if(mounted){roots=r.roots;operations=o.operations;recovery=o.recovery}}catch(cause){fail(cause)}finally{refreshing=false}
+    try{const [r,o]=await Promise.all([client.library.operationRoots(),client.isOwner?client.library.operations():Promise.resolve(null)]);if(mounted){roots=r.roots;operations=o?.operations??[];recovery=o?.recovery??null}}catch(cause){fail(cause)}finally{refreshing=false}
   }
   async function writeApproval(item:OperationRootDTO,approved:boolean):Promise<void>{
     busy=true;error='';
@@ -63,22 +63,23 @@
   onMount(()=>{mounted=true;uploadId=localStorage.getItem('piclib-upload-id')??'';const timer=setInterval(()=>{if(opened)void refresh()},2000);return()=>{mounted=false;clearInterval(timer)}});
 </script>
 <details data-file-operations ontoggle={event=>{opened=event.currentTarget.open;if(opened)void refresh()}}>
-  <summary>Verified imports, write approvals and recovery</summary>
+  <summary>{client.isOwner?'Verified imports, write approvals and recovery':'Verified imports and uploads'}</summary>
   <p>Unmanaged originals stay in place and unchanged. Copies need explicit managed destination write approval. Only already-managed files can move, with source approval and root-local recovery. Scans are blocked while an operation owns paths in a root. For discovered photos, prefer Import selected discoveries to preserve their IDs and annotations.</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
-  <fieldset disabled={busy}><legend>Explicit root write consent (separate from read authorization)</legend>
+  {#if client.isOwner}<fieldset disabled={busy}><legend>Explicit root write consent (separate from read authorization)</legend>
     {#each roots as item(item.root.id)}
       <label><input type="checkbox" checked={item.writeApproved} disabled={!item.root.active||item.root.kind!=='managed'} onchange={event=>void writeApproval(item,event.currentTarget.checked)}/> Allow verified publications and conditional recovery writes in {item.root.name} ({item.root.id}, {item.root.kind==='managed'?'managed':'unmanaged: read-only'}, read grant {item.root.revision})</label>
     {/each}
-  </fieldset>
+  </fieldset>{/if}
   <fieldset disabled={busy}><legend>Private browser staging</legend>
     <p>8 MiB streamed chunks, full-file and chunk SHA-256, 8 GiB/file, 16 GiB/16 sessions total. Sessions expire after 24 hours; discard expired staging explicitly to release quota. No original or recovery content is purged automatically.</p>
     <label>Photo to stage<input type="file" accept=".jpg,.jpeg,.png,.tif,.tiff,.orf" onchange={event=>{uploadFile=event.currentTarget.files?.[0]??null;changed()}}/></label>
     <label>Upload/resume ID<input bind:value={uploadId} oninput={changed} placeholder="Blank creates a new session"/></label>
     <button disabled={!uploadFile} onclick={()=>void transfer()}>Stage or resume selected file</button>
-    <label><input type="checkbox" bind:checked={cleanupApproved}/> Discard only this private upload staging, not originals or recovery</label>
+    {#if client.isOwner}<label><input type="checkbox" bind:checked={cleanupApproved}/> Discard only this private upload staging, not originals or recovery</label>
     <button disabled={!uploadId||!cleanupApproved} onclick={()=>void cleanup()}>Discard private staging</button>
+    {/if}
   </fieldset>
   {#if busy}<button onclick={()=>{paused=true}}>Pause after current upload chunk</button>{/if}
   <form onsubmit={event=>{event.preventDefault();void prepare()}}>
@@ -108,7 +109,7 @@
       {/if}
     </section>
   {/if}
-  <section aria-label="File operation recovery">
+  {#if client.isOwner}<section aria-label="File operation recovery">
     <h3>Recent operations and recovery manifests</h3>
     {#if recovery}<p>Journal-tracked recovery: {recovery.trackedBytes} bytes; 30-day eligible: {recovery.eligibleBytes} bytes. Staging reserved: {recovery.stagingReservedBytes} / 17179869184 bytes; committed: {recovery.stagingCommittedBytes} bytes. These are journal counts, not a physical disk-usage scan.</p>{/if}
     <p>Recovery is retained without automatic deletion. After 30 days it is eligible for a separately designed purge, not deleted. A manifest records original paths, hashes, owned inodes, checkpoints and retained recovery paths. Undo is conditional on unchanged files/catalog; conflicts retain all bytes for review.</p>
@@ -125,5 +126,5 @@
       </details>
     {/each}
     <button disabled={busy} onclick={()=>void refresh()}>Refresh operations and write grants</button>
-  </section>
+  </section>{/if}
 </details>

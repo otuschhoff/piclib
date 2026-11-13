@@ -67,12 +67,12 @@ func (l *listener) mediaRequest(w http.ResponseWriter, r *http.Request, session 
 	revision := query.Get("revision")
 	if parts[1] == "preview" {
 		thumb, err := s.Preview(r.Context(), id, revision)
-		if err != nil {
-			l.jobProblem(w, err)
-			return
-		}
 		if !l.active(session) {
 			problem(w, 401, "Media session expired")
+			return
+		}
+		if err != nil {
+			l.jobProblem(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "image/jpeg")

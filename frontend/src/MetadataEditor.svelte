@@ -49,7 +49,7 @@
         <button disabled={busy} onclick={()=>{view=comparison;comparison=null;error='';message='Current revision adopted; draft retained. Review and save explicitly.'}}>Use latest revision and keep draft</button>
       </section>
     {/if}
-    <form onsubmit={event=>{event.preventDefault();void save()}}>
+    {#if client.canEdit}<form onsubmit={event=>{event.preventDefault();void save()}}>
       <fieldset disabled={busy}>
         <legend>Catalog overrides</legend>
         <label>Description<textarea bind:value={description} oninput={()=>mark('description')}></textarea></label>
@@ -74,7 +74,7 @@
         <button disabled={changed.size+clear.size===0||comparison!==null}>Save catalog metadata</button>
         <button type="button" onclick={()=>void load()}>Discard draft and reload current</button>
       </fieldset>
-    </form>
+    </form>{/if}
     {#each view.fields as field}
       <details>
         <summary>{field.name} provenance / history{field.issue?' — review required':''}</summary>

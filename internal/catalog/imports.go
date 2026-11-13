@@ -33,6 +33,9 @@ func (s *Store) ImportDate(ctx context.Context, x Extraction) (DateValue, error)
 }
 func (s *Store) ImportPreview(ctx context.Context, id string) (out ImportPreview, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := resourceAccess(ctx, db, "preview", id); err != nil {
+			return err
+		}
 		var plan string
 		if err := db.QueryRowContext(ctx, "SELECT id,request_hash,plan,catalog_revision,expires FROM import_previews WHERE id=?", id).Scan(&out.ID, &out.RequestHash, &plan, &out.Revision, &out.Expires); err != nil {
 			return err
@@ -47,6 +50,9 @@ func (s *Store) SaveImportPreview(ctx context.Context, p ImportPreview) error {
 		return err
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := claimResource(ctx, tx, "preview", p.ID); err != nil {
+			return err
+		}
 		if err := checkClock(ctx, tx, p.Revision); err != nil {
 			return err
 		}
@@ -73,6 +79,9 @@ func scanUpload(row scanner) (out Upload, err error) {
 }
 func (s *Store) Upload(ctx context.Context, id string) (out Upload, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := resourceAccess(ctx, db, "upload", id); err != nil {
+			return err
+		}
 		out, err = scanUpload(db.QueryRowContext(ctx, "SELECT "+uploadColumns+" FROM upload_sessions WHERE id=?", id))
 		return err
 	})
@@ -83,6 +92,18 @@ func (s *Store) CreateUpload(ctx context.Context, u Upload) error {
 		return ErrInvariant
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if a, ok := ContextAuthority(ctx); ok {
+			var count, bytes int64
+			if err := tx.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(u.bytes),0) FROM upload_sessions u JOIN resource_actors a ON a.kind='upload' AND a.resource_id=u.id WHERE a.actor_id=? AND u.state!='expired'", a.Principal.ID).Scan(&count, &bytes); err != nil {
+				return err
+			}
+			if count >= 4 || bytes+u.Bytes > 8<<30 {
+				return ErrBusy
+			}
+		}
+		if err := claimResource(ctx, tx, "upload", u.ID); err != nil {
+			return err
+		}
 		var bytes, count int64
 		if err := tx.QueryRowContext(ctx, "SELECT coalesce(sum(bytes),0),count(*) FROM upload_sessions WHERE state!='expired'").Scan(&bytes, &count); err != nil {
 			return err
@@ -103,6 +124,9 @@ func (s *Store) AdvanceUpload(ctx context.Context, u Upload, next int64, sig sou
 		return err
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := resourceAccess(ctx, tx, "upload", u.ID); err != nil {
+			return err
+		}
 		return changed(tx.ExecContext(ctx, "UPDATE upload_sessions SET offset=?,signature=? WHERE id=? AND offset=? AND state='receiving' AND expires>?", next, string(encoded), u.ID, u.Offset, time.Now().Unix()))
 	})
 }
@@ -111,6 +135,9 @@ func (s *Store) CompleteUpload(ctx context.Context, u Upload, hash string) error
 		return ErrInvariant
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := resourceAccess(ctx, tx, "upload", u.ID); err != nil {
+			return err
+		}
 		return changed(tx.ExecContext(ctx, "UPDATE upload_sessions SET sha256=?,state='complete' WHERE id=? AND offset=bytes AND state='receiving' AND expires>?", hash, u.ID, time.Now().Unix()))
 	})
 }
@@ -128,6 +155,9 @@ func (s *Store) UploadReleasable(ctx context.Context, id string) error {
 }
 func (s *Store) ExpireUpload(ctx context.Context, id string) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := resourceAccess(ctx, tx, "upload", id); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, "UPDATE upload_sessions SET state='expired' WHERE id=?", id)
 		return err
 	})

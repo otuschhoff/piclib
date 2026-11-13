@@ -6,7 +6,7 @@
   import JobCenter from './JobCenter.svelte';
   import ScanCenter from './ScanCenter.svelte';
   import LibraryBrowser from './LibraryBrowser.svelte';
-  import { prototypeInfo } from './grid';
+  import Users from './Users.svelte';
   import type { PrototypeInfo } from './grid';
 
   const views = ['Grid', 'Timeline', 'List', 'Map', 'People', 'Folders', 'Compare'];
@@ -18,6 +18,7 @@
   let error = $state('');
   let connection = $state('Connecting');
   let code = $state('');
+  let username = $state('owner');
   let loginMethod = $state('password');
   let ownerPassword = $state('');
   let currentPassword = $state('');
@@ -49,7 +50,7 @@
   async function act(path: string, body: object = {}): Promise<void> {
     busy = true;
     error = '';
-    try { await command(path, body); if (client) capabilities = await client.library.capabilities(); }
+    try { await command(path, body); const active = client; if (active) { const caps = await active.library.capabilities(); if (client === active) { active.setCapabilities(caps); capabilities = caps; } } }
     catch (cause) { showFailure(cause); }
     finally { busy = false; }
   }
@@ -66,13 +67,16 @@
     if (client !== active) return;
     // Events are invalidations; always requery the authoritative snapshot.
     stateFrom(value);
-    const [state, caps, info] = await Promise.all([active.state(), active.library.capabilities(), request('prototype')]);
+    const [state, caps] = await Promise.all([active.state(), active.library.capabilities()]);
+    if (client !== active) return;
+    active.setCapabilities(caps);
+    const info = await active.prototype();
     if (client !== active) return;
     snapshot = state;
     capabilities = caps;
     if (capabilities.catalogAvailable) await refreshCatalog();
     if (client !== active) return;
-    prototype = prototypeInfo(info);
+    prototype = info;
     if (session?.role === 'desktop' && !readySent) {
       readySent = true;
       await command('desktop/ready');
@@ -95,8 +99,10 @@
     session = sessionFrom(await request('session'));
     client = new Client(session);
     const active = client;
+    active.accessRole = '';
     const caps = await active.library.capabilities();
     if (client !== active) return;
+    active.setCapabilities(caps);
     capabilities = caps;
     if (capabilities.catalogAvailable) {
       await refreshCatalog();
@@ -140,7 +146,7 @@
     busy = true;
     error = '';
     try {
-      await request('session/login', 'POST', loginMethod === 'password' ? { password: code } : { code });
+      await request('session/login', 'POST', loginMethod === 'password' ? { username, password: code } : { code });
       code = '';
       await connect();
     } catch (cause) { showFailure(cause); }
@@ -187,7 +193,7 @@
         if (client === active || client === null) endBrowserSession('Password saved; sign in again');
       } else if (client === active) {
         const caps = await active.library.capabilities();
-        if (client === active) capabilities = caps;
+        if (client === active) { active.setCapabilities(caps); capabilities = caps; }
       }
     } catch (cause) { showFailure(cause); }
     finally { busy = false; }
@@ -251,10 +257,12 @@
 {/if}
 
 {#if prototype?.enabled && session && snapshot}
-  <PhotoLibrary role={session.role} csrf={session.csrf} revision={snapshot.revision} initial={prototype} />
+  <PhotoLibrary role={session.role} csrf={session.csrf} revision={snapshot.revision} initial={prototype} canEdit={client?.canEdit??false} />
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
+  {#key capabilities.accessRole}
   <LibraryBrowser {client} revision={snapshot.revision} desktop={session.role==='desktop'} onfailure={showFailure}/>
+  {/key}
 {/if}
 
 <main>
@@ -264,28 +272,29 @@
     <p class="eyebrow">Shared runtime</p>
     <h2 id="bootstrap-heading">A foundation for your photo library</h2>
     <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'Sources are accessed only by explicitly authorized read-only jobs; no source files are changed. Reference-only scanning and production read-only browsing are available.'} Imports, uploads and source editing are not implemented. The durable catalog and authenticated API are available.</p>
-    <p role="status">{connection}{session ? ` · ${session.role} host` : ''}</p>
+    <p role="status">{connection}{session ? ` · ${session.role} host` : ''}{session && capabilities ? ` · ${capabilities.username} (${capabilities.accessRole})` : ''}</p>
     {#if error}<p role="alert">{error}</p>{/if}
     {#if signedOut}
       <form onsubmit={(event) => { event.preventDefault(); void login(); }}>
-        <h3>Sign in as the library owner</h3>
-        <p>Use your owner password. Initial setup or local pairing requires the private browser-access.json code on the server. Pairing is unavailable on remote HTTPS listeners. Credentials are never included in URLs or logs.</p>
-        <label>Authentication<select bind:value={loginMethod}><option value="password">Owner password</option><option value="pair">Private local pairing code</option></select></label>
-        <label>{loginMethod === 'password' ? 'Owner password' : 'One-time local access code'}<input type="password" bind:value={code} required autocomplete={loginMethod === 'password' ? 'current-password' : 'off'} /></label>
+        <h3>Sign in to the library</h3>
+        <p>Use your named account and password. Initial setup or local pairing requires the private browser-access.json code on the server. Pairing is unavailable on remote HTTPS listeners. Credentials are never included in URLs or logs.</p>
+        <label>Authentication<select bind:value={loginMethod}><option value="password">Username and password</option><option value="pair">Private local pairing code</option></select></label>
+        {#if loginMethod === 'password'}<label>Username<input bind:value={username} required minlength="3" maxlength="64" pattern="[a-z][a-z0-9._\-]*" autocomplete="username" autocapitalize="none" spellcheck="false" /></label>{/if}
+        <label>{loginMethod === 'password' ? 'Password' : 'One-time local access code'}<input type="password" bind:value={code} required autocomplete={loginMethod === 'password' ? 'current-password' : 'off'} /></label>
         <button type="submit" disabled={busy}>Sign in</button>
       </form>
     {/if}
     {#if session && snapshot}
       {#if session.role === 'browser'}<button onclick={() => void logout()} disabled={busy}>Sign out this browser</button>{/if}
-      {#if client && capabilities?.jobsAvailable}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} />{/if}
-      {#if capabilities?.canSetupOwner}
+      {#if client && capabilities?.jobsAvailable && client.canEdit}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} />{/if}
+      {#if client?.isOwner && capabilities?.canSetupOwner}
         <form onsubmit={(event) => { event.preventDefault(); void ownerAction(true); }}>
           <h3>Set up the single library owner</h3>
           <p>Required before remote exposure. This password survives restart; sessions do not. Saving revokes browser sessions.</p>
           <label>New owner password<input type="password" bind:value={ownerPassword} minlength="12" maxlength="1024" autocomplete="new-password" required /></label>
           <button type="submit" disabled={busy}>Create owner password</button>
         </form>
-      {:else if capabilities?.ownerConfigured}
+      {:else if client?.isOwner && capabilities?.ownerConfigured}
         <details><summary>Change owner password</summary>
           <form onsubmit={(event) => { event.preventDefault(); void ownerAction(false); }}>
             {#if session.role === 'browser'}
@@ -296,19 +305,22 @@
           </form>
         </details>
       {/if}
+      {#if client?.isOwner && capabilities?.canManageUsers}<Users {client} onfailure={showFailure}/>{/if}
       {#if library}
         <section aria-label="Production catalog transport">
           <h3>Durable catalog</h3>
           <p>Library <code>{library.id}</code> · schema {library.schemaVersion} · timezone {library.timezone}</p>
-          <label>Floating-date timezone<input bind:value={timezone} /></label>
+          {#if client?.isOwner}<label>Floating-date timezone<input bind:value={timezone} /></label>
           <button onclick={() => void updateTimezone()} disabled={busy}>Save timezone policy</button>
-          {#if client && capabilities?.canScan}<ScanCenter {client} revision={snapshot.revision} onfailure={showFailure}/>{/if}
+          {/if}
+          {#if client?.canEdit && capabilities?.canScan}<ScanCenter {client} revision={snapshot.revision} onfailure={showFailure}/>{/if}
         </section>
       {/if}
-      <h3>Shared service check</h3>
+      {#if client?.isOwner}<h3>Shared service check</h3>
       <p>Runtime-only checks: {snapshot.checks}. This in-memory counter proves that desktop and browser use one service; it is not photo data.</p>
       <button onclick={() => void act('probe')} disabled={busy}>Check shared service</button>
-      {#if session.role === 'desktop'}
+      {/if}
+      {#if client?.isOwner && session.role === 'desktop'}
         <h3>Browser access / Server</h3>
         <p>Owner authentication required · {capabilities?.tlsConfigured ? 'Direct TLS configured' : capabilities?.reverseProxy ? 'HTTPS via loopback reverse proxy' : 'Private loopback HTTP only'}</p>
         <p>Remote exposure requires a configured owner, HTTPS deployment settings, and explicit confirmation. Configure HTTPS at startup or while browser access is stopped.</p>

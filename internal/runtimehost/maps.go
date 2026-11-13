@@ -183,7 +183,12 @@ func (l *listener) mapsRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/maps/")
 	if r.Method == "GET" && path == "provider" && r.URL.RawQuery == "" {
-		reply(w, 200, l.providerDTO(p))
+		dto := l.providerDTO(p)
+		if a, ok := catalog.ContextAuthority(r.Context()); ok && a.Principal.Role != "owner" {
+			dto.Tiles = ""
+			dto.Geocoder = ""
+		}
+		reply(w, 200, dto)
 		return
 	}
 	if r.Method == "POST" && path == "provider" && r.URL.RawQuery == "" {

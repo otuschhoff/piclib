@@ -177,6 +177,9 @@ func (s *Store) read(ctx context.Context, fn func(context.Context, *sql.DB) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := checkAuthority(ctx, s.db); err != nil {
+		return catalogError(err)
+	}
 	return catalogError(fn(ctx, s.db))
 }
 
@@ -208,7 +211,13 @@ func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func
 	if err != nil {
 		return err
 	}
+	if err := checkAuthority(ctx, tx); err != nil {
+		return catalogError(errors.Join(err, rollback(tx)))
+	}
 	if err := fn(ctx, tx); err != nil {
+		return catalogError(errors.Join(err, rollback(tx)))
+	}
+	if err := auditAuthority(ctx, tx); err != nil {
 		return catalogError(errors.Join(err, rollback(tx)))
 	}
 	if err := refreshPhotoViews(ctx, tx); err != nil {

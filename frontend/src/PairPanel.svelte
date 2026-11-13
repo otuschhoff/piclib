@@ -37,9 +37,9 @@
     <p>{pair.source} pair {pair.id} · revision {pair.revision}</p>
     <button onclick={()=>onopen(pair.raw.photoId,pair.raw.fileId)}>Open RAW: {pair.raw.path}</button>
     <button onclick={()=>onopen(pair.jpeg.photoId,pair.jpeg.fileId)}>Open JPEG: {pair.jpeg.path}</button>
-    <button disabled={busy} onclick={()=>void remove(pair)}>Unpair without changing either picture</button>
+    {#if client.canEdit}<button disabled={busy} onclick={()=>void remove(pair)}>Unpair without changing either picture</button>{/if}
   {/each}
-  <form onsubmit={event=>{event.preventDefault();void save()}}>
+  {#if client.canEdit}<form onsubmit={event=>{event.preventDefault();void save()}}>
     <h3>Explicit manual pairing</h3>
     <button type="button" onclick={useSelection}>Use selected RAW and JPEG</button>
     <label>RAW file-instance ID<input bind:value={raw} required/></label>
@@ -48,5 +48,5 @@
     <label>JPEG expected file revision<input bind:value={jpegRevision} required/></label>
     <p>File-instance IDs and revisions are shown in source details. Pairing never overwrites existing pair decisions.</p>
     <button disabled={busy}>Pair these independent pictures</button>
-  </form>
+  </form>{/if}
 </details>

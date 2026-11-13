@@ -2391,15 +2391,16 @@ The previously planned phases 18-22 move one step to 19-23 respectively.
 A dedicated tags phase is Phase 24. Final release hardening, originally
 Phase 18 and then Phase 23, moves to **Phase 25**; its original release packets
 P18.1/P18.2/P18.3 (subsequently P23.1/P23.2/P23.3) become P25.1/P25.2/P25.3.
-Phase 18's native discovery/import implementation is delivered below; phases
-19-24 remain planned, not claimed complete.
+Phase 18's native discovery/import and Phase 19's concurrent shared-user
+implementations are delivered below; phases 20-24 remain planned, not claimed
+complete.
 Historical Phase 06 single-owner and restart-invalidated-session descriptions
-remain evidence of that delivery; phases 19-20 explicitly supersede those
-requirements without treating them as already satisfied. The blocked real
+remain evidence of that delivery; Phase 19 supersedes the single-owner boundary,
+while Phase 20's persistent-session requirements remain unsatisfied. The blocked real
 Phase 15 Apple adapters remain blocked; the new Takeout path reuses its native
 infrastructure without claiming Apple compatibility.
 
-The default next eligible packet is P19.1. Dependencies, not phase numbers,
+The default next eligible packet is P20.1. Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
 independently after their listed prerequisites; P23.3 needs Drive acceptance.
 The discovery phase can use existing tags without depending on the later
@@ -3898,6 +3899,53 @@ No Apple schema adapter or cloud account is required.
 Exit: section-14 shared-library gate passes in server-only and combined mode;
 no lost updates, role bypass, event secret leakage or second catalog writer.
 Run changed-layer race tests and preserve existing single-owner workflows.
+
+**Implemented:** migration 016 retains the existing owner credential and adds
+immutable named principals, owner/editor/viewer capabilities, transaction-time
+principal revision checks, committed action attribution and principal-bound
+job/resource records. A shared default-deny role matrix covers authenticated
+HTTP queries, commands, media and events. Owner Settings and standalone,
+exclusive-lock CLI support named-user creation, revisioned role/disable/password
+changes and recent activity; generated DTOs never include credential hashes.
+Comments retain honest historical authors and attribute new revisions to their
+editor; job lists expose initiating actors without inventing legacy authors.
+
+Browser sessions, saved import previews, uploads, operation requests and
+idempotent jobs retain their principal boundaries. Role/password/disable changes
+invalidate named-user sessions, terminate streams/requests, cancel queued work
+and recheck running work at transactional/physical checkpoints. Revoked job
+authority cannot be resurrected by retrying as another user. Editors may copy
+into already approved managed storage, never move originals or administer
+root/write grants, cleanup/recovery, preservation, AI or global map policy.
+Owner recovery remains separately privileged. Private snapshot restore disables
+named users while retaining audit identities; portable archives exclude access
+credentials and the access roster.
+
+Bounds are twelve concurrent requests, one mutating request, one expensive
+preview/comparison, two active media requests (with bounded per-user queuing),
+one worker per pool with least-recent-actor scheduling within each kind, two streams, four
+sessions per listener, eight active jobs and four upload reservations/8 GiB per
+principal, additionally constrained by existing global admission. Existing
+single-writer and root/file mutation exclusions remain in force. Independent
+scans can run during copy; a scan of a mutation-locked root explicitly returns
+busy. Browser-local view preferences do not mutate global library policy.
+
+The shared-library tests exercise two editors and a viewer against the same
+catalog in combined and server-only modes, including concurrent stale-revision
+edits, metadata changes during a paused copy, independent scans, downloads,
+cross-user approval/resource rejection, stream termination, and role reduction
+before publication. Catalog/CLI tests cover owner migration, durable principals,
+credential-free listing, stale administration, bounded admission and exclusion
+of a second writer. Frontend tests cover mounted role reads, owner-only controls,
+current/proposed drafts and actor-owned job controls. Phase 20 retains ownership
+of token enrollment, persistent devices/sessions and configurable remote expiry.
+
+Verification passed on macOS ARM64: `make check` (69 frontend tests), changed-layer
+Go race suites, and native browsing/runtime/preservation/operation gates,
+including cross-device APFS recovery and actual ENOSPC. The production WebKit
+workflow completed in 13.53 seconds. Its discovery checkpoint now waits for
+the refreshed grid, with a regression test covering selection clearing before
+grid readiness; no acceptance deadline was relaxed.
 
 #### Phase 20: Token enrollment, desktop number matching, and remote sessions
 

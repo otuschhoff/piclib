@@ -40,7 +40,7 @@
     }catch(cause){fail(cause)}
   }
   function drop(event:DragEvent,a:AlbumDTO){
-    if(a.kind!=='manual'||!event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))return;
+    if(!client.canEdit||a.kind!=='manual'||!event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))return;
     event.preventDefault();event.stopPropagation();
     try{
       const payload=event.dataTransfer.getData('application/x-piclib-photo-ids');if(payload.length>32768)throw Error('Membership drop is too large');
@@ -61,15 +61,15 @@
   <ul>{#each tree as a(a.id)}
     <li style:margin-left={`${depth(a)*10}px`}>
       <button aria-pressed={a.id===active} onclick={()=>{if(a.kind==='folder')edit(a);else onselect(a.id,a.kind==='manual')}} ondragover={event=>{if(a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}} ondrop={event=>drop(event,a)}>{a.kind==='folder'?'Folder: ':a.kind==='smart'?'Smart: ':''}{a.name}</button>
-      <button aria-label={`Edit album ${a.name}`} onclick={()=>edit(a)}>Edit</button><button aria-label={`Remove album ${a.name}`} onclick={()=>void remove(a)}>Remove</button>
+      {#if client.canEdit}<button aria-label={`Edit album ${a.name}`} onclick={()=>edit(a)}>Edit</button><button aria-label={`Remove album ${a.name}`} onclick={()=>void remove(a)}>Remove</button>{/if}
     </li>
   {/each}</ul>
-  {#if current?.kind==='manual'}
+  {#if client.canEdit && current?.kind==='manual'}
     <button disabled={busy||!selected.length} onclick={()=>void members(current!,'add')}>Add selected to album</button>
     <button disabled={busy||!selected.length} onclick={()=>void members(current!,'remove')}>Remove selected from album</button>
     <button disabled={busy||selected.length!==1} onclick={()=>void reorder(-1)}>Earlier in album</button><button disabled={busy||selected.length!==1} onclick={()=>void reorder(1)}>Later in album</button>
   {/if}
-  <details><summary>Create or edit album/folder</summary>
+  {#if client.canEdit}<details><summary>Create or edit album/folder</summary>
     <button onclick={()=>edit(null)}>New album or folder</button>
     <form onsubmit={event=>{event.preventDefault();void save()}}>
       <label>Name<input bind:value={name} maxlength="256" required/></label>
@@ -85,6 +85,6 @@
       {/if}
       <button type="submit" disabled={busy||!name.trim()}>Save album</button>
     </form>
-  </details>
-  <p>Internal picture drops add membership only. Disk file drops never grant paths or add membership. Smart albums evaluate saved filters; folders never contain image bytes.</p>
+  </details>{/if}
+  <p>{client.canEdit?'Internal picture drops add membership only. Disk file drops never grant paths or add membership. ':''}Smart albums evaluate saved filters; folders never contain image bytes. All albums are shared.</p>
 </section>

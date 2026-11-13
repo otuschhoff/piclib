@@ -125,6 +125,9 @@ coalesce((SELECT state FROM jobs WHERE id=operations.job_id),''),
 
 func (s *Store) Operation(ctx context.Context, id string) (out Operation, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := resourceAccess(ctx, db, "operation", id); err != nil {
+			return err
+		}
 		out, err = scanOperation(db.QueryRowContext(ctx, "SELECT "+operationColumns+" FROM operations WHERE id=?", id))
 		return err
 	})
@@ -133,7 +136,13 @@ func (s *Store) Operation(ctx context.Context, id string) (out Operation, err er
 func (s *Store) Operations(ctx context.Context) (out []Operation, err error) {
 	out = []Operation{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+operationColumns+" FROM operations ORDER BY created_at DESC,id DESC LIMIT 50")
+		filter := ""
+		args := []any{}
+		if a, ok := ContextAuthority(ctx); ok && a.Principal.Role != "owner" {
+			filter = " WHERE id IN (SELECT resource_id FROM resource_actors WHERE kind='operation' AND actor_id=?)"
+			args = append(args, a.Principal.ID)
+		}
+		rows, err := db.QueryContext(ctx, "SELECT "+operationColumns+" FROM operations"+filter+" ORDER BY created_at DESC,id DESC LIMIT 50", args...)
 		if err != nil {
 			return err
 		}
@@ -223,6 +232,9 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 	op.Plan.RetireSources = op.Mode == "move"
 	op.Plan.CatalogRevision = expected
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := claimResource(ctx, tx, "operation", op.ID); err != nil {
+			return err
+		}
 		var prior string
 		err := tx.QueryRowContext(ctx, "SELECT request_hash FROM operations WHERE id=?", op.ID).Scan(&prior)
 		if err == nil {

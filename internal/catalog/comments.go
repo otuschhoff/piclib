@@ -81,6 +81,9 @@ func (s *Store) Comment(ctx context.Context, id string) (out Comment, err error)
 	return
 }
 func (s *Store) CreateComment(ctx context.Context, photo ID, expected int64, input CommentInput) (out Comment, err error) {
+	if a, ok := ContextAuthority(ctx); ok {
+		input.Author = a.Principal.Username
+	}
 	if err = input.Validate(); err != nil {
 		return
 	}
@@ -108,6 +111,9 @@ func (s *Store) CreateComment(ctx context.Context, photo ID, expected int64, inp
 
 // EditComment never changes scope. A deleted comment must be explicitly restored.
 func (s *Store) EditComment(ctx context.Context, id string, expected int64, input CommentInput, action string) (out Comment, err error) {
+	if a, ok := ContextAuthority(ctx); ok {
+		input.Author = a.Principal.Username
+	}
 	if action != "edit" && action != "delete" && action != "restore" {
 		return out, fmt.Errorf("%w: invalid comment action", ErrInvariant)
 	}
@@ -131,10 +137,13 @@ func (s *Store) EditComment(ctx context.Context, id string, expected int64, inpu
 			c.Source, c.Readable, c.Format = input.Source, input.Readable, input.Format
 		}
 		deleted := action == "delete"
+		if a, ok := ContextAuthority(ctx); ok {
+			c.Author = a.Principal.Username
+		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND deleted=0", c.Photo)); err != nil {
 			return err
 		}
-		if err := changed(tx.ExecContext(ctx, "UPDATE comments SET source=?,readable=?,format=?,deleted=?,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND revision=?", c.Source, c.Readable, c.Format, deleted, id, expected)); err != nil {
+		if err := changed(tx.ExecContext(ctx, "UPDATE comments SET source=?,readable=?,format=?,author=?,deleted=?,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND revision=?", c.Source, c.Readable, c.Format, c.Author, deleted, id, expected)); err != nil {
 			return err
 		}
 		out, err = scanComment(tx.QueryRowContext(ctx, "SELECT "+commentColumns+" FROM comments WHERE id=?", id))

@@ -33,6 +33,8 @@ type RootList struct {
 	Roots []RootDTO `json:"roots"`
 }
 type JobDTO struct {
+	ActorID   string `json:"actorId"`
+	ActorName string `json:"actorName"`
 	ID        string `json:"id"`
 	RootID    string `json:"rootId"`
 	Kind      string `json:"kind"`
@@ -78,7 +80,7 @@ type AuthorizeCommand struct {
 func (h *Host) SetJobs(engine *jobs.Engine) { h.jobs = engine }
 func (h *Host) Invalidate()                 { h.mu.Lock(); h.changedLocked(); h.mu.Unlock() }
 func jobDTO(job catalog.Job) JobDTO {
-	return JobDTO{string(job.ID), string(job.RootID), job.Kind, job.State, strconv.FormatInt(job.Revision, 10), int64(job.Total), int64(job.Completed), int64(job.Failed), int64(job.Cancelled), int64(job.Running)}
+	return JobDTO{string(job.ActorID), job.ActorName, string(job.ID), string(job.RootID), job.Kind, job.State, strconv.FormatInt(job.Revision, 10), int64(job.Total), int64(job.Completed), int64(job.Failed), int64(job.Cancelled), int64(job.Running)}
 }
 func (l *listener) jobProblem(w http.ResponseWriter, err error) {
 	if errors.Is(err, catalog.ErrUnmanaged) || errors.Is(err, catalog.ErrRootOverlap) {

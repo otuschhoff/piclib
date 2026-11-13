@@ -276,6 +276,9 @@ func (l *listener) scansRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		thumb, err := s.Thumbnail(r.Context(), id, query.Get("revision"))
+		if _, ok := l.authenticate(w, r); !ok {
+			return
+		}
 		if err != nil {
 			l.jobProblem(w, err)
 			return

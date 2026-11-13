@@ -516,6 +516,9 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 		return out, "", err
 	}
 	out.CanApply = approved && !state.ReadOnly && len(out.Errors) == 0
+	if a, ok := catalog.ContextAuthority(ctx); ok && !a.Principal.Allows(catalog.EditLibrary) {
+		out.CanApply = false
+	}
 	for _, item := range out.Items {
 		if len(item.Errors) > 0 {
 			out.CanApply = false

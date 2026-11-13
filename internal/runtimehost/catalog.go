@@ -24,6 +24,11 @@ type APIProblem struct {
 	RequestID string `json:"requestId"`
 }
 type Capabilities struct {
+	AccessRole            string `json:"accessRole"`
+	PrincipalID           string `json:"principalId"`
+	Username              string `json:"username"`
+	CanEdit               bool   `json:"canEdit"`
+	CanManageUsers        bool   `json:"canManageUsers"`
 	JobsAvailable         bool   `json:"jobsAvailable"`
 	CanAuthorizeRoots     bool   `json:"canAuthorizeRoots"`
 	CanVerifyFiles        bool   `json:"canVerifyFiles"`
@@ -95,21 +100,29 @@ func (l *listener) capabilities(w http.ResponseWriter, r *http.Request) {
 	if l.desktop {
 		role = "desktop"
 	}
+	principal := catalog.Principal{Role: "owner", Username: "owner"}
+	if a, ok := catalog.ContextAuthority(r.Context()); ok {
+		principal = a.Principal
+	}
+	canEdit, owner := principal.Allows(catalog.EditLibrary), principal.Allows(catalog.AdminLibrary)
 	reply(w, 200, Capabilities{
-		JobsAvailable: l.host.jobs != nil, CanAuthorizeRoots: l.desktop && l.host.jobs != nil, CanVerifyFiles: l.host.jobs != nil,
+		AccessRole: principal.Role, PrincipalID: string(principal.ID), Username: principal.Username, CanEdit: canEdit, CanManageUsers: owner && l.host.store != nil,
+		JobsAvailable: l.host.jobs != nil, CanAuthorizeRoots: owner && l.desktop && l.host.jobs != nil, CanVerifyFiles: canEdit && l.host.jobs != nil,
 		APIVersion: "v1", Role: role, CatalogAvailable: l.host.store != nil, OwnerConfigured: configured,
-		CanSetupOwner: l.host.store != nil && !configured && !l.remote, CanResetOwnerPassword: l.desktop,
+		CanSetupOwner: owner && l.host.store != nil && !configured && !l.remote, CanResetOwnerPassword: owner && l.desktop,
 		CanControlServer: l.desktop, CanChooseFiles: l.desktop && (prototype || l.host.scanner != nil),
 		SecureTransport: strings.HasPrefix(l.url, "https://"),
 		PublicURL:       config.PublicURL, TLSConfigured: config.TLSCert != "",
 		ReverseProxy: config.PublicURL != "" && config.TLSCert == "",
-		CanScan:      l.host.scanner != nil, CanReadMedia: l.host.scanner != nil,
-		CanImport: l.host.operations != nil && l.host.scanner != nil && l.host.jobs != nil,
+		CanScan:      canEdit && l.host.scanner != nil, CanReadMedia: l.host.scanner != nil,
+		CanImport: canEdit && l.host.operations != nil && l.host.scanner != nil && l.host.jobs != nil,
 	})
 }
 
 func (l *listener) catalogProblem(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, catalog.ErrForbidden):
+		problemCode(w, 403, "forbidden", "Principal changed or does not permit this action; sign in again")
 	case errors.Is(err, catalog.ErrConflict):
 		problemCode(w, 409, "revision_conflict", "Record changed; refresh before retrying")
 	case errors.Is(err, catalog.ErrStaleCursor):

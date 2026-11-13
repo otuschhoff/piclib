@@ -127,6 +127,8 @@ func (s *Store) RevokeRoot(ctx context.Context, id ID, revision int64) error {
 }
 
 type Job struct {
+	ActorID                                      ID
+	ActorName                                    string
 	ID                                           ID
 	Key, Intent, Kind, Pool                      string
 	RootID                                       ID
@@ -155,12 +157,18 @@ const jobColumns = `j.id,j.request_key,j.intent,j.kind,j.pool,j.root_id,j.root_r
 	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='completed'),
 	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='failed'),
 	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='cancelled'),
-	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='running')`
+	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='running'),
+	(SELECT actor_id FROM job_actors WHERE job_id=j.id),
+	coalesce((SELECT p.username FROM job_actors a JOIN principals p ON p.id=a.actor_id WHERE a.job_id=j.id),'')`
 
 type scanner interface{ Scan(...any) error }
 
 func scanJob(row scanner) (job Job, err error) {
-	err = row.Scan(&job.ID, &job.Key, &job.Intent, &job.Kind, &job.Pool, &job.RootID, &job.RootRevision, &job.State, &job.Revision, &job.CreatedNS, &job.UpdatedNS, &job.Total, &job.Completed, &job.Failed, &job.Cancelled, &job.Running)
+	var actor sql.NullInt64
+	err = row.Scan(&job.ID, &job.Key, &job.Intent, &job.Kind, &job.Pool, &job.RootID, &job.RootRevision, &job.State, &job.Revision, &job.CreatedNS, &job.UpdatedNS, &job.Total, &job.Completed, &job.Failed, &job.Cancelled, &job.Running, &actor, &job.ActorName)
+	if err == nil && actor.Valid {
+		job.ActorID, err = EncodeID(actor.Int64)
+	}
 	return
 }
 func (s *Store) Job(ctx context.Context, id ID) (job Job, err error) {
@@ -175,6 +183,9 @@ func (s *Store) JobByKey(ctx context.Context, key string) (job Job, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var err error
 		job, err = scanJob(db.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs j WHERE j.request_key=?", key))
+		if err == nil {
+			err = jobRequestAccess(ctx, db, job.ID)
+		}
 		return err
 	})
 	return
@@ -227,6 +238,9 @@ func createJob(ctx context.Context, tx *sql.Tx, job Job, items []JobItem) (ID, e
 		var intent string
 		err := tx.QueryRowContext(ctx, "SELECT id,intent FROM jobs WHERE request_key=?", job.Key).Scan(&id, &intent)
 		if err == nil {
+			if err := jobRequestAccess(ctx, tx, id); err != nil {
+				return err
+			}
 			if intent != job.Intent {
 				return ErrConflict
 			}
@@ -250,10 +264,26 @@ func createJob(ctx context.Context, tx *sql.Tx, job Job, items []JobItem) (ID, e
 		if count >= 64 {
 			return ErrBusy
 		}
+		if a, ok := ContextAuthority(ctx); ok {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs j JOIN job_actors a ON a.job_id=j.id WHERE a.actor_id=? AND j.state IN ('queued','running','cancel_requested','interrupted')", a.Principal.ID).Scan(&count); err != nil {
+				return err
+			}
+			if count >= 8 {
+				return ErrBusy
+			}
+		}
 		now := time.Now().UnixNano()
 		id, err = allocate(ctx, tx, "jobs", "INSERT INTO jobs(request_key,intent,kind,pool,root_id,root_revision,state,created_ns,updated_ns) VALUES(?,?,?,?,?,?,'queued',?,?)", job.Key, job.Intent, job.Kind, job.Pool, job.RootID, job.RootRevision, now, now)
 		if err != nil {
 			return err
+		}
+		if a, ok := ContextAuthority(ctx); ok {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO job_actors VALUES(?,?,?,?,?)", id, a.Principal.ID, a.Principal.Revision, string(a.Capability), a.Action); err != nil {
+				return err
+			}
+			if err := claimResource(ctx, tx, "job", string(id)); err != nil {
+				return err
+			}
 		}
 		for i, item := range items {
 			if err := source.Relative(item.Path); err != nil {
@@ -366,8 +396,12 @@ func (s *Store) ClaimJobItem(ctx context.Context, kind, pool string) (job Job, i
 		var jobID ID
 		var ordinal int
 		err := tx.QueryRowContext(ctx, `SELECT j.id,i.ordinal FROM jobs j JOIN job_items i ON i.job_id=j.id JOIN authorized_roots r ON r.root_id=j.root_id
+			LEFT JOIN job_actors a ON a.job_id=j.id
 			WHERE j.kind=? AND j.pool=? AND j.state IN ('queued','running','interrupted') AND i.state='pending' AND i.retry_ns<=?
-			ORDER BY j.id,i.ordinal LIMIT 1`, kind, pool, time.Now().UnixNano()).Scan(&jobID, &ordinal)
+			AND (a.actor_id IS NULL OR NOT EXISTS(
+				SELECT 1 FROM job_items active JOIN jobs work ON work.id=active.job_id JOIN job_actors other ON other.job_id=work.id
+				WHERE other.actor_id=a.actor_id AND work.pool=j.pool AND active.state='running'))
+			ORDER BY coalesce((SELECT last_ns FROM principal_worker_claims WHERE actor_id=a.actor_id AND pool=j.pool),0),j.id,i.ordinal LIMIT 1`, kind, pool, time.Now().UnixNano()).Scan(&jobID, &ordinal)
 		if err != nil {
 			return err
 		}
@@ -383,6 +417,11 @@ func (s *Store) ClaimJobItem(ctx context.Context, kind, pool string) (job Job, i
 		job, err = scanJob(tx.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs j WHERE j.id=?", jobID))
 		if err != nil {
 			return err
+		}
+		if job.ActorID != "" {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO principal_worker_claims VALUES(?,?,?) ON CONFLICT(actor_id,pool) DO UPDATE SET last_ns=excluded.last_ns", job.ActorID, pool, time.Now().UnixNano()); err != nil {
+				return err
+			}
 		}
 		item, err = scanItem(tx.QueryRowContext(ctx, "SELECT "+itemColumns+" FROM job_items WHERE job_id=? AND ordinal=?", jobID, ordinal))
 		return err
@@ -438,6 +477,18 @@ func (s *Store) FinishJobItem(ctx context.Context, item JobItem, result source.R
 }
 func (s *Store) ControlJob(ctx context.Context, id ID, revision int64, retry bool) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := resourceAccess(ctx, tx, "job", string(id)); err != nil {
+			return err
+		}
+		if retry {
+			var stale bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM job_actors a JOIN principals p ON p.id=a.actor_id WHERE a.job_id=? AND (p.disabled=1 OR p.revision!=a.principal_revision))`, id).Scan(&stale); err != nil {
+				return err
+			}
+			if stale {
+				return ErrForbidden
+			}
+		}
 		if retry {
 			var active int
 			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE state IN ('queued','running','cancel_requested','interrupted')").Scan(&active); err != nil {

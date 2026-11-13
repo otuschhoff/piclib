@@ -39,8 +39,9 @@
 <section aria-label="Perceptual similarity review">
   <h3>Lower-resolution editions and visually similar pictures</h3>
   <p>Analysis is local, explicit and bounded. It uses versioned orientation-normalized pixels, a perceptual hash and RGB/aspect evidence. Scores are suggestions, not identity, capture proof or permission to remove anything. Bursts can resemble recompressed pictures; compare originals and metadata.</p>
-  <button disabled={busy} onclick={()=>void analyze(true)}>Start / recheck similarity analysis</button>
+  {#if client.canEdit}<button disabled={busy} onclick={()=>void analyze(true)}>Start / recheck similarity analysis</button>
   <button disabled={busy||!more} onclick={()=>void analyze()}>Analyze next bounded page</button>
+  {/if}
   <p>{attempted} attempted · {stored} descriptors stored. One page at a time; stop by not requesting another page. {recipe}</p>
   {#if failures.length}<p role="alert">Analysis failures (latest 128; restart to retry):</p><ul data-analysis-failures>{#each failures as f,i(i)}<li>File {f.fileId}: {f.error}</li>{/each}</ul>{/if}
   <p>Select a picture in the library grid to inspect indexed candidates. Candidate pages use stable file-ID cursors, not global score order; empty pages can still have more.</p>
@@ -56,8 +57,8 @@
         <img loading="lazy" src={media(c.fileId,c.mediaRevision)} alt={c.path} onerror={()=>previewFailed(c.fileId)}/>
         <p>Hash distance {c.hashDistance}; normalized RGB distance {c.pixelDistance.toFixed(5)}; relative aspect distance {c.aspectDistance.toFixed(5)}</p>
         <p>Evidence: {c.evidence.join(', ')}. State: {c.reviewState}{c.reviewState==='stale'?` (historical decision: ${c.decision})`:''}.</p>
-        <button disabled={busy||previewErrors.includes(c.fileId)||previewErrors.includes(page.fileId)} onclick={()=>void review(c,'accepted')}>Accept relationship suggestion</button>
-        <button disabled={busy} onclick={()=>void review(c,'rejected')}>Reject relationship suggestion</button>
+        {#if client.canEdit}<button disabled={busy||previewErrors.includes(c.fileId)||previewErrors.includes(page.fileId)} onclick={()=>void review(c,'accepted')}>Accept relationship suggestion</button>
+        <button disabled={busy} onclick={()=>void review(c,'rejected')}>Reject relationship suggestion</button>{/if}
         <p>Acceptance records only this pair. It does not merge versions, discard a burst frame, authorize cleanup, or infer relationships with other candidates. Use explicit version grouping separately.</p>
       </article>
     {/each}

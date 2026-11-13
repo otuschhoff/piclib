@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { APIError, type Client } from './api';
   import type { RootDTO, JobDTO, JobDetail } from './contracts';
+  import JobActions from './JobActions.svelte';
   let { client, revision, desktop, onfailure }: { client: Client; revision: number; desktop: boolean; onfailure: (cause: unknown) => void } = $props();
   let roots = $state<RootDTO[]>([]);
   let jobs = $state<JobDTO[]>([]);
@@ -61,7 +62,7 @@
   }
   function control(retry: boolean): void {
     const job = detail?.job;
-    if (job) void act(() => client.library.controlJob(job.id, retry ? 'retry' : 'cancel', job.revision));
+    if (job && client.canControlJob(job)) void act(() => client.library.controlJob(job.id, retry ? 'retry' : 'cancel', job.revision));
   }
   function nextItems(): void {
     if (detail) { after = detail.nextAfter; void load(); }
@@ -78,7 +79,7 @@
   <h3 id="job-center-heading">Job center</h3>
   <p>Read-only SHA-256 verification of explicitly named files. No directory scanning, source edits, imports, or deletion. Completed items are checkpoints; an interrupted file is reread from its beginning.</p>
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if desktop}
+  {#if client.isOwner && desktop}
     <form onsubmit={(event) => { event.preventDefault(); void act(async () => { await client.library.authorizeRoot(rootPath); rootPath = ''; }); }}>
       <label>Authorize a read-only source directory<input bind:value={rootPath} placeholder="/absolute/photo/source" required /></label>
       <p>Explicit OS-owner authorization persists across restart until revoked. Only local directories are currently supported; the application-state tree and Apple packages are excluded.</p>
@@ -90,7 +91,7 @@
   <ul aria-label="Authorized sources">
     {#each roots as root (root.id)}
       <li>{root.name} · <code>{root.id}</code> · {root.availability}
-        {#if desktop && root.active}<button disabled={busy} onclick={() => void act(() => client.library.revokeRoot(root.id, root.revision))}>Revoke {root.name}</button>{/if}
+        {#if client.isOwner && desktop && root.active}<button disabled={busy} onclick={() => void act(() => client.library.revokeRoot(root.id, root.revision))}>Revoke {root.name}</button>{/if}
       </li>
     {/each}
   </ul>
@@ -104,7 +105,7 @@
   <button disabled={busy || !nextBefore} onclick={() => { before = nextBefore; void load(); }}>Older jobs</button>
   <ul aria-label="Durable jobs">
     {#each jobs as job (job.id)}
-      <li><button onclick={() => { selected = job.id; detail = null; after = 0; void load(); }}>Job {job.id}</button> · {job.kind} · {job.state} · finished {job.completed}/{job.total} · failed {job.failed} · cancelled {job.cancelled}</li>
+      <li><button onclick={() => { selected = job.id; detail = null; after = 0; void load(); }}>Job {job.id}</button> · {job.kind} · {job.state} · finished {job.completed}/{job.total} · failed {job.failed} · cancelled {job.cancelled}<JobActions {client} {job}/></li>
     {/each}
   </ul>
   {#if detail}
@@ -112,11 +113,7 @@
     <progress aria-label="Processed items" max={detail.job.total} value={detail.job.completed + detail.job.failed + detail.job.cancelled}></progress>
     <p>Finished {detail.job.completed}; failed {detail.job.failed}; cancelled {detail.job.cancelled}; running {detail.job.running}; total {detail.job.total}.</p>
     {#if detail.job.kind==='scan-reference-v1'}<p>This job tracks an inventory pass. Per-file scan outcomes, reviews and partial failures are shown in Reference-only scans below. Start a new incremental scan rather than retrying this pass.</p>{/if}
-    {#if ['queued', 'running', 'interrupted'].includes(detail.job.state)}
-      <button disabled={busy} onclick={() => control(false)}>Cancel job</button>
-    {:else if detail.job.kind!=='scan-reference-v1'&&['cancelled', 'failed', 'completed_with_errors'].includes(detail.job.state)}
-      <button disabled={busy} onclick={() => control(true)}>Retry unfinished items</button>
-    {/if}
+    <JobActions {client} job={detail.job} {busy} oncontrol={control}/>
     <ul aria-label="Job item outcomes">
       {#each detail.items as item (item.ordinal)}
         <li><code>{item.path}</code> · {item.state} · attempt {item.attempts} · {item.bytes} bytes

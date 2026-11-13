@@ -1,5 +1,7 @@
-import type { Session, State } from './contracts';
+import type { Capabilities, JobDTO, Session, State } from './contracts';
 import { LibraryClient,parseUploadDTO,type UploadDTO } from './contracts';
+import { createSubscriber } from 'svelte/reactivity';
+import { prototypeInfo, type PrototypeInfo } from './grid';
 
 export class APIError extends Error {
   readonly status: number;
@@ -77,11 +79,32 @@ export async function request(path: string, method = 'GET', body?: object, csrf?
 export class Client {
   readonly session: Session;
   readonly library: LibraryClient;
+  private role = 'owner';
+  private principal = '';
+  private roleChanged: (() => void) | undefined;
+  private subscribeRole = createSubscriber(update => { this.roleChanged = update; return () => { this.roleChanged = undefined; }; });
+  get accessRole(): string { this.subscribeRole(); return this.role; }
+  set accessRole(value: string) { if (this.role !== value) { this.role = value; this.roleChanged?.(); } }
+  get principalId(): string { this.subscribeRole(); return this.principal; }
+  set principalId(value: string) { if (this.principal !== value) { this.principal = value; this.roleChanged?.(); } }
+  get canEdit(): boolean { return this.accessRole === 'owner' || this.accessRole === 'editor'; }
+  get isOwner(): boolean { return this.accessRole === 'owner'; }
+  setCapabilities(caps: Pick<Capabilities, 'accessRole' | 'principalId'>): void {
+    this.principalId = caps.principalId;
+    this.accessRole = caps.accessRole;
+  }
+  canControlJob(job: Pick<JobDTO, 'actorId'>): boolean {
+    return this.isOwner || this.accessRole === 'editor' && !!this.principalId && this.principalId === job.actorId;
+  }
   constructor(session: Session) {
     this.session = session;
     this.library = new LibraryClient((path, method, body) => request(path, method, body, this.session.csrf));
   }
   async state(): Promise<State> { return stateFrom(await request('state')); }
+  async prototype(): Promise<PrototypeInfo> {
+    if (!this.isOwner) return { enabled: false, count: 0, album: 0, progress: 0, intent: '', smoke: false };
+    return prototypeInfo(await request('prototype'));
+  }
   async uploadChunk(id:string,offset:string,chunk:Blob,hash:string):Promise<UploadDTO>{
     const response=await fetch('/api/v1/uploads/'+encodeURIComponent(id)+'/chunk',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream','X-Piclib-CSRF':this.session.csrf,'X-Piclib-Offset':offset,'X-Piclib-SHA256':hash},body:chunk});
     const value:unknown=await response.json();

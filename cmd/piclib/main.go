@@ -66,6 +66,9 @@ func run() (result error) {
 		fmt.Printf("piclib %s\n", bootstrap.Version)
 		return nil
 	}
+	if options.UsersList || options.UserName != "" {
+		return administerUsers(options, os.Stdin, os.Stdout)
+	}
 	if options.RestoreBackup != "" || options.RestorePortable != "" {
 		return restore(options)
 	}

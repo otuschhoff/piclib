@@ -4,7 +4,7 @@
   import { anchoredTop, ImagePool, layout, percentile, photoPage, prototypeInfo, selectionIDs } from './grid';
   import type { GridReport, Photo, PhotoPage, PrototypeInfo } from './grid';
 
-  let { role, csrf, revision, initial }: { role: string; csrf: string; revision: number; initial: PrototypeInfo } = $props();
+  let { role, csrf, revision, initial, canEdit = true }: { role: string; csrf: string; revision: number; initial: PrototypeInfo; canEdit?: boolean } = $props();
   const startup = untrack(() => initial);
   let info = $state(startup);
   let query = $state('');
@@ -18,7 +18,7 @@
   let top = $state(0);
   let total = $state(startup.count);
   let viewport: HTMLDivElement;
-  let fileInput: HTMLInputElement;
+  let fileInput = $state<HTMLInputElement>();
   let pages = $state<Record<number, PhotoPage>>({});
   let pageErrors = $state<Record<number, string>>({});
   let selected = $state(new Set<string>());
@@ -187,14 +187,16 @@
     focused = photo.id;
     return queueSelection({ op, from, to: photo.id, query: filter, scope, add: event.metaKey || event.ctrlKey });
   }
-  async function addAlbum(id = '') { await selectionWork; info = prototypeInfo(await post('album', { id })); message = info.intent; await refresh(); }
-  async function files(names: string[]) { info = prototypeInfo(await post('files', { names })); message = info.intent; }
+  async function addAlbum(id = '') { if (!canEdit) return; await selectionWork; info = prototypeInfo(await post('album', { id })); message = info.intent; await refresh(); }
+  async function files(names: string[]) { if (!canEdit) return; info = prototypeInfo(await post('files', { names })); message = info.intent; }
   function chooseFiles() {
+    if (!canEdit) return;
     if (role === 'desktop') void post('choose').catch(fail);
-    else fileInput.click();
+    else fileInput?.click();
   }
   async function drop(event: DragEvent, album: boolean) {
     event.preventDefault();
+    if (!canEdit) return;
     const data = event.dataTransfer;
     if (!data) return;
     const id = data.getData('application/x-piclib-fixture');
@@ -377,7 +379,7 @@
     });
     observer.observe(viewport);
     initialized = true;
-    void refresh(true).then(() => { if (info.smoke) void runGate(); }).catch(fail);
+    void refresh(true).then(() => { if (info.smoke && canEdit) void runGate(); }).catch(fail);
     return () => { initialized = false; clearTimeout(debounce); observer.disconnect(); pool.dispose(); for (const controller of inflight.values()) controller.abort(); };
   });
 </script>
@@ -402,13 +404,13 @@
       onclick={() => void changeScope('album').catch(fail)}>Review album ({info.album})</button>
     <p>Two licensed ORFs, six real-image crop variants, synthetic records. All album and selection state is memory-only.</p>
     <p>Analysis simulation: {info.progress} updates</p>
-    <details><summary>Actions</summary>
+    {#if canEdit}<details><summary>Actions</summary>
       <button onclick={() => void addAlbum().catch(fail)} disabled={!selected.size}>Add selected to Review album (Alt+A)</button>
       <button onclick={chooseFiles}>Choose files (Alt+O)</button>
       <button onclick={() => void runGate()} disabled={measuring}>Run grid decision gate</button>
       {#if measuring}<p role="status">{gateStage}</p>{/if}
     </details>
-    <input class="file-input" type="file" multiple accept="image/*,.orf" bind:this={fileInput} onchange={() => { if (fileInput.files?.length) void files(Array.from(fileInput.files, (f) => f.name)).catch(fail); fileInput.value = ''; }} />
+    <input class="file-input" type="file" multiple accept="image/*,.orf" bind:this={fileInput} onchange={event => { const input = event.currentTarget; if (input.files?.length) void files(Array.from(input.files, (f) => f.name)).catch(fail); input.value = ''; }} />{/if}
   </aside>
   <div class="photo-workspace">
     <div class="grid-toolbar">
