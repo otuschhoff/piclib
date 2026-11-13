@@ -120,12 +120,8 @@ func TestProductionRouteCoverage(t *testing.T) {
 		c.call("HEAD", path, "", 401).Body.Close()
 	}
 	c = browserClient(t, h)
-	h.browser.mu.Lock()
-	for token, s := range h.browser.sessions {
-		s.expires = time.Now().Add(-time.Second)
-		h.browser.sessions[token] = s
-	}
-	h.browser.mu.Unlock()
+	_, advance := controlledClock(h)
+	advance(31 * 24 * time.Hour)
 	check()
 	clientFor(t, h.browser.url).call("POST", "/api/v1/desktop/browser/configure", `{}`, 404).Body.Close()
 }
@@ -176,6 +172,7 @@ func TestLogoutExpiryAndSessionReplacement(t *testing.T) {
 	for _, mode := range []string{"logout", "expiry", "replacement", "stop"} {
 		t.Run(mode, func(t *testing.T) {
 			h, _, desktop := productionHost(t)
+			_, advance := controlledClock(h)
 			setupOwner(t, desktop)
 			if err := h.StartBrowser("127.0.0.1:0"); err != nil {
 				t.Fatal(err)
@@ -185,12 +182,7 @@ func TestLogoutExpiryAndSessionReplacement(t *testing.T) {
 			other := clientFor(t, h.browser.url)
 			passwordLogin(t, other, testPassword)
 			if mode == "expiry" {
-				h.browser.mu.Lock()
-				for token, s := range h.browser.sessions {
-					s.expires = time.Now().Add(200 * time.Millisecond)
-					h.browser.sessions[token] = s
-				}
-				h.browser.mu.Unlock()
+				advance(30*24*time.Hour - 200*time.Millisecond)
 			}
 			end := eventEnd(t, browser)
 			switch mode {

@@ -4,7 +4,7 @@ import {Client} from './api';
 import Discovery from './Discovery.svelte';
 
 describe('discovery-first storage boundaries',()=>{
-  const client=new Client({role:'browser',csrf:'fixture',smoke:false});
+  const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
   const props={client,revision:1,desktop:false,photos:[],onfailure:()=>{}};
   it('separates virtual organization, unmanaged originals and managed import',()=>{
     const body=render(Discovery,{props}).body;

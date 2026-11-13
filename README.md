@@ -102,6 +102,10 @@ principal-bound staging/previews/work, and revocation of active requests,
 streams and jobs. Both server-only and combined mode use the same permission
 checks; shared edits retain their revision-conflict safeguards.
 
+Phase 20 adds scoped enrollment/API tokens, persistent revocable browser devices,
+a configurable 30-day absolute session lifetime, and trusted desktop approval
+with browser-bound three-number matching. Native bootstrap remains separate.
+
 There is **no permanent photo deletion or automatic recovery purge yet**.
 ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
@@ -188,9 +192,85 @@ status and password changes require `--user-revision` from the current listing.
 The same stdin flow can reset `--user-name=owner`, using its current principal
 revision; the owner role/name/enabled state cannot change.
 
-Token enrollment, number matching, durable session/device management and a
-configurable 30-day default remain Phase 20. Phase 19 retains eight-hour
-restart-ephemeral sessions and the existing HTTPS/origin/CSRF boundaries.
+### Remote enrollment and devices (Phase 20)
+
+The owner's **Remote access** Settings lists token metadata and browser devices,
+including assigned principal/role ceiling, origin, issuance, exact expiry and
+last activity. Create a token for an enabled principal with either `enroll`
+(browser exchange) or `api` (explicit bearer use) scope. Its role ceiling cannot
+exceed that user's current role. Tokens are shown **once**, on creation or
+rotation, and are not saved in browser storage, URLs or application logs.
+Keep them in a secret manager; closing the result clears the displayed value.
+Rotation requires the current token revision and invalidates the old verifier
+and its browser devices. Revocation does the same without issuing a replacement.
+Enrollment tokens may enroll devices until expiry or revocation; they are not
+the single-use desktop challenge.
+
+On the browser login screen, choose an enrollment token and enter a device
+label. Password and private-local-code sign-in remain available. Remote access
+still requires the existing explicit HTTPS configuration and owner setup.
+An API token uses `Authorization: Bearer <token>` instead of a cookie and cannot
+be exchanged for a browser session. Supply the exact configured `Origin` on API
+writes as well; cookie-authenticated writes additionally require the session
+CSRF header. Revoke API tokens explicitly rather than using cookie logout.
+
+With the native desktop available, a browser may instead **request connection**.
+It receives three different two-digit numbers, not an account assignment.
+The native window is brought forward and displays the correct number, unverified
+browser label and origin. The owner must explicitly choose a principal and
+permitted role and approve; the browser must select the matching number.
+Either action may happen first, but **both** must belong to that same request.
+Never approve unsolicited requests or relay numbers to someone claiming to
+provide support. Number guessing alone grants nothing.
+
+Requests expire after two minutes, permit one answer and are browser-cookie/
+origin bound. Wrong answers, rejection, cancellation, expiry and listener
+stop consume them. The owner may cancel an approved request until the browser
+consumes it. There are at most eight retained pending challenges, three starts
+per client IP/minute, and additional global/attempt bounds. Server-only mode or
+an expired/unavailable native owner session returns an explicit token/password
+alternative; it never auto-approves.
+
+Browser sessions now default to **30 days**, with an owner-configurable absolute
+maximum from **1 hour to 90 days**. Activity does not slide expiry. Reducing the
+maximum permanently caps existing devices too; raising it does not resurrect
+expired sessions. Browser account controls display the exact expiry. At most
+four browser devices per principal and 32 globally are retained; owner Settings
+can revoke individual devices immediately. Active API credential caching is
+also bounded per principal and globally.
+
+Ordinary process shutdown/restart preserves unexpired browser sessions at the
+same public origin. Explicitly stopping browser access, logout, token revocation
+and user credential/role changes invalidate affected sessions and active streams.
+Native desktop sessions remain session-only, eight-hour, restart-ephemeral and
+cannot be obtained with an enrollment token. Protected browser signing keys,
+token verifiers and device records are removed from private backup copies and
+excluded from portable archives; restoring a backup cannot revive remote access.
+The library state directory is private access-control material, not a shareable
+photo source.
+
+For server-only enrollment, stop the running application and use offline owner
+administration (exclusive library lock; no runtime/config/restore combinations):
+
+```sh
+./bin/piclib --library=/absolute/private/state --access-list
+./bin/piclib --library=/absolute/private/state \
+  --access-token-issue=alice --access-role=viewer --access-scope=enroll \
+  --access-label='Travel tablet' --access-lifetime=72h
+./bin/piclib --library=/absolute/private/state \
+  --access-token-rotate=TOKEN_ID --access-revision=1
+./bin/piclib --library=/absolute/private/state --access-token-revoke=TOKEN_ID
+./bin/piclib --library=/absolute/private/state --access-device-revoke=DEVICE_ID
+./bin/piclib --library=/absolute/private/state \
+  --remote-session-max-age=720h --access-revision=1
+```
+
+Token creation/rotation prints the secret once to stdout; do not capture it in
+shared terminal logs or commit redirected output. Listing never prints secrets
+or verifier/signing material. Token lifetimes accept 1h through 2160h and default
+to 24h; the browser device's expiry is additionally bounded by token expiry and
+the configured session maximum. Policy and rotation require their respective
+current revisions from `--access-list`.
 
 ### Discover first, import later (Phase 18)
 
@@ -1202,6 +1282,11 @@ expansion/unpair, RAW viewing/zoom/original access, search and invalidation stat
 It also exercises actual normalized migration UI preview, explicit approval,
 verified copy, immutable report display and idempotent no-copy reimport, while
 asserting that Apple adapters remain unsupported.
+The combined-mode harness also verifies actual native connection approval,
+ordinary browser number matching/exchange, and show-once token
+issue/rotation/revocation in Settings. Run native GUI gates in an unlocked
+macOS console session: locking the console can suspend WebKit timers. A
+locked-session timeout is not a passing result and must be rerun after unlocking.
 `--library-smoke-test` is only for that explicitly seeded disposable harness,
 not a mode for a personal catalog. OS native-drop callbacks additionally have
 transport tests; this gate does not simulate Finder's OS drag gesture.
@@ -1785,8 +1870,9 @@ browser URL, select **Private local pairing code**, and enter the one-time `code
 file also records the URL. Each successful pairing consumes its code and
 atomically publishes a fresh one for another browser. Codes are never printed
 in application logs or included in browser URLs. Stop/shutdown removes the
-file and revokes sessions; the next library owner removes stale codes left
-by an ungraceful exit. Session cookies have an eight-hour absolute lifetime. Browser
+file. Explicit listener stop revokes browser devices; ordinary shutdown retains
+unexpired devices. The next library owner removes stale codes left
+by an ungraceful exit. Browser session cookies default to a 30-day absolute lifetime. Browser
 sessions can pair again using the current private file; an expired desktop
 session explicitly requests quitting/reopening Piclib, not browser pairing.
 Pairing/login/account operations are limited to ten attempts per minute per
@@ -1801,8 +1887,9 @@ remote listeners never accept pairing codes or initial setup.
 Local pairing remains an explicit OS-file-possession alternative, not a bypass
 available to remote clients. Browser password changes require the old password.
 All browser sessions and active event streams are revoked on password changes;
-logout revokes only the current session. Sessions and cursor-signing keys are
-ephemeral and never survive listener/process restart; the owner hash does.
+logout revokes only the current session. Browser session records and protected
+cookie signing keys survive ordinary restart at the same origin; native
+sessions and catalog cursor-signing keys remain restart-ephemeral.
 Successful re-login retires the prior session from that browser.
 
 For forgotten-password recovery, stop the server, then open the same library
@@ -1820,8 +1907,8 @@ a session-bound CSRF token. Host checks block DNS rebinding; events require
 authentication. Browser listeners do not expose desktop bootstrap, native
 window commands, or `/wails` bindings.
 
-Cookies use gorilla/sessions signed/encrypted envelopes plus a bounded
-server-side revocation registry, not self-authorizing cookie contents.
+Cookies use gorilla/sessions signed/encrypted opaque-ID envelopes plus a bounded
+server-side revocation registry (durable for browsers), not self-authorizing cookie contents.
 HTTPS cookies are Secure and `__Host-` scoped. Authentication also covers the
 reserved `/media`, `/uploads`, and `/downloads` trees; they return authenticated
 404s until implemented. Expiry/logout closes already-open SSE connections.

@@ -1,7 +1,11 @@
 package runtimehost
 
 import (
+	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -46,12 +50,36 @@ func (l *listener) revokeLocked(token string) {
 	}
 }
 func (l *listener) active(session ownerSession) bool {
+	if l.host.store != nil && (session.deviceID != "" || session.bearer) {
+		if session.bearer {
+			_, _, err := l.host.store.ValidateAccessToken(context.Background(), AccessVerifier(session.token), "api", l.host.now().Unix())
+			if err != nil {
+				if !principalChanged(err) {
+					slog.Error("validate active API credential", "error", err)
+				}
+				return false
+			}
+		} else {
+			_, _, err := l.host.store.RemoteSession(context.Background(), AccessVerifier(session.token), l.url, l.host.now().Unix())
+			if err != nil {
+				if !principalChanged(err) {
+					slog.Error("validate active device session", "error", err)
+				}
+				return false
+			}
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	current, ok := l.sessions[session.token]
-	return ok && time.Now().Before(current.expires)
+	return ok && l.host.now().Before(current.expires)
 }
-func (h *Host) revokeBrowsers() {
+func (h *Host) revokeBrowsers() error {
+	if h.store != nil {
+		if err := h.store.RevokeRemoteSessions(context.Background(), ""); err != nil {
+			return err
+		}
+	}
 	h.mu.Lock()
 	browser := h.browser
 	h.changedLocked()
@@ -63,6 +91,7 @@ func (h *Host) revokeBrowsers() {
 		}
 		browser.mu.Unlock()
 	}
+	return nil
 }
 func (l *listener) issue(w http.ResponseWriter, r *http.Request, principals ...catalog.Principal) {
 	principal := catalog.Principal{Role: "owner", Username: "owner"}
@@ -76,9 +105,31 @@ func (l *listener) issue(w http.ResponseWriter, r *http.Request, principals ...c
 			return
 		}
 	}
-	now := time.Now()
+	l.issueSession(w, r, principal, catalog.RemoteSession{Label: "Password or private local sign-in"})
+}
+
+// The caller holds l.mu while replacing the browser's current session.
+func (l *listener) issueSession(w http.ResponseWriter, r *http.Request, principal catalog.Principal, device catalog.RemoteSession) {
+	now := l.host.now()
 	if previous, err := l.cookies.Get(r, l.cookie); err == nil {
 		if token, ok := previous.Values["id"].(string); ok {
+			old := l.sessions[token]
+			if old.deviceID == "" && !l.desktop && l.host.store != nil {
+				device, _, err := l.host.store.RemoteSession(r.Context(), AccessVerifier(token), l.url, now.Unix())
+				if err != nil && !principalChanged(err) {
+					l.catalogProblem(w, err)
+					return
+				}
+				if err == nil {
+					old.deviceID = device.ID
+				}
+			}
+			if old.deviceID != "" {
+				if err := l.host.store.RevokeRemoteSession(r.Context(), old.deviceID); err != nil {
+					l.catalogProblem(w, err)
+					return
+				}
+			}
 			l.revokeLocked(token)
 		}
 	}
@@ -109,16 +160,51 @@ func (l *listener) issue(w http.ResponseWriter, r *http.Request, principals ...c
 		cookie.Options.MaxAge = 0
 	}
 	session := ownerSession{principal: principal, csrf: secret(), expires: now.Add(8 * time.Hour), revoked: make(chan struct{}), token: token}
+	if !l.desktop && l.host.store != nil {
+		device.PrincipalID, device.PrincipalRevision = principal.ID, principal.Revision
+		device.Role, device.Origin = principal.Role, l.url
+		device.CreatedAt, device.LastSeen = now.Unix(), now.Unix()
+		device.ExpiresAt = now.Add(90 * 24 * time.Hour).Unix()
+		saved, err := l.host.store.CreateRemoteSession(r.Context(), device, AccessVerifier(token), now.Unix())
+		if err != nil {
+			l.accessProblem(w, err)
+			return
+		}
+		session.deviceID, session.tokenID = saved.ID, saved.TokenID
+		session.expires = time.Unix(saved.ExpiresAt, 0)
+		session.csrf = l.remoteCSRF(token)
+		cookie.Options.MaxAge = int(saved.ExpiresAt - now.Unix())
+	}
 	l.sessions[token] = session
 	if err := cookie.Save(r, w); err != nil {
 		l.revokeLocked(token)
+		if session.deviceID != "" {
+			if revokeErr := l.host.store.RevokeRemoteSession(context.Background(), session.deviceID); revokeErr != nil {
+				slog.Error("revoke unpublished device session", "error", revokeErr)
+			}
+		}
 		slog.Error("save session cookie", "error", err)
 		problem(w, 500, "Could not create session")
 		return
 	}
 	reply(w, 200, OK{true})
 }
+func (l *listener) remoteCSRF(token string) string {
+	mac := hmac.New(sha256.New, l.csrfKey)
+	mac.Write([]byte(l.url + "\x00" + token))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
 func (l *listener) logout(w http.ResponseWriter, r *http.Request, session ownerSession) {
+	if session.bearer {
+		problem(w, 400, "API credentials do not use cookie logout; ask the owner to revoke the token")
+		return
+	}
+	if session.deviceID != "" {
+		if err := l.host.store.RevokeRemoteSession(r.Context(), session.deviceID); err != nil {
+			l.catalogProblem(w, err)
+			return
+		}
+	}
 	l.mu.Lock()
 	l.revokeLocked(session.token)
 	l.mu.Unlock()
@@ -218,6 +304,9 @@ func (l *listener) accountRequest(w http.ResponseWriter, r *http.Request) {
 		l.catalogProblem(w, err)
 		return
 	}
-	h.revokeBrowsers()
+	if err := h.revokeBrowsers(); err != nil {
+		l.catalogProblem(w, err)
+		return
+	}
 	reply(w, 200, OK{true})
 }

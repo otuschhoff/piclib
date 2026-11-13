@@ -69,6 +69,9 @@ func run() (result error) {
 	if options.UsersList || options.UserName != "" {
 		return administerUsers(options, os.Stdin, os.Stdout)
 	}
+	if options.AccessList || options.AccessTokenIssue != "" || options.AccessTokenRotate != "" || options.AccessTokenRevoke != "" || options.AccessDeviceRevoke != "" || options.RemoteSessionMaxAge != "" {
+		return administerAccess(options, os.Stdout)
+	}
 	if options.RestoreBackup != "" || options.RestorePortable != "" {
 		return restore(options)
 	}
@@ -310,7 +313,20 @@ func run() (result error) {
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
 		window.Show()
 	})
+	enrollmentRequests := make(chan runtimehost.DesktopConnectionDTO, 1)
 	host.SetActions(runtimehost.Actions{
+		ConnectionRequested: func(request runtimehost.DesktopConnectionDTO) {
+			window.Show()
+			if options.BrowseSmoke && options.Serve && request.Label == "Phase 20 native acceptance browser" {
+				select {
+				case enrollmentRequests <- request:
+				default:
+					slog.Error("native enrollment acceptance received an unexpected additional request")
+					failed.Store(true)
+					app.Quit()
+				}
+			}
+		},
 		LibraryFailure: func(message string) {
 			failed.Store(true)
 			slog.Error("production library check failed", "error", message)
@@ -340,6 +356,19 @@ func run() (result error) {
 		Ready: func() {
 			if ready.CompareAndSwap(false, true) {
 				slog.Info("desktop frontend ready")
+				if options.BrowseSmoke && options.Serve {
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+						defer cancel()
+						if err := enrollmentBrowserCheck(ctx, host.State(true).Browser.URL, enrollmentRequests); err != nil {
+							failed.Store(true)
+							slog.Error("native enrollment acceptance failed", "error", err)
+							app.Quit()
+							return
+						}
+						fmt.Println("PICLIB_ENROLLMENT_COMPLETE")
+					}()
+				}
 				if options.SmokeTest {
 					fmt.Println("PICLIB_GUI_READY")
 				}

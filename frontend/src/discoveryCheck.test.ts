@@ -7,7 +7,7 @@ afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks()});
 
 describe('native managed-discovery checkpoint',()=>{
   it('waits for the reloaded grid after selection clears, not just for root configuration',async()=>{
-    const client=new Client({role:'desktop',csrf:'fixture',smoke:true});
+    const client=new Client({role:'desktop',csrf:'fixture',smoke:true,expiresAt:'1794600000'});
     vi.spyOn(client.library,'roots')
       .mockResolvedValueOnce({roots:[]})
       .mockResolvedValueOnce({roots:[{name:'native-managed',kind:'managed',default:true} as RootDTO]});

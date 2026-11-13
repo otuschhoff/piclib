@@ -6,7 +6,7 @@ import (
 )
 
 func (l *listener) allowAttempt(w http.ResponseWriter) bool {
-	now := time.Now()
+	now := l.host.now()
 	if now.Sub(l.failSince) >= time.Minute {
 		l.failSince, l.failures = now, 0
 	}

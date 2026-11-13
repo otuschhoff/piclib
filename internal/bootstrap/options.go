@@ -9,40 +9,52 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 const Version = "0.0.0-phase09"
 
 type Options struct {
-	UsersList         bool         `json:"-"`
-	UserName          string       `json:"-"`
-	UserRole          string       `json:"-"`
-	UserStatus        string       `json:"-"`
-	UserRevision      string       `json:"-"`
-	UserPasswordStdin bool         `json:"-"`
-	RestoreBackup     string       `json:"-"`
-	RestorePortable   string       `json:"-"`
-	RestoreOriginals  string       `json:"-"`
-	RestoreWatermark  string       `json:"-"`
-	RevokeRoots       []string     `json:"-"`
-	AuthorizeRoots    []string     `json:"-"`
-	Server            ServerConfig `json:"server"`
-	InspectApple      string       `json:"-"`
-	AppleClosedCopy   bool         `json:"-"`
-	Prototype         string       `json:"-"`
-	PrototypeCount    int          `json:"-"`
-	GridSmoke         bool         `json:"-"`
-	Version           bool         `json:"-"`
-	SmokeTest         bool         `json:"-"`
-	BrowseSmoke       bool         `json:"-"`
-	Mode              string       `json:"mode"`
-	Serve             bool         `json:"serve"`
-	Listen            string       `json:"listen"`
-	Library           string       `json:"library"`
-	Config            string       `json:"-"`
-	Inspect           string       `json:"-"`
-	Preview           string       `json:"-"`
-	RawDecode         bool         `json:"-"`
+	AccessList          bool         `json:"-"`
+	AccessTokenIssue    string       `json:"-"`
+	AccessTokenRotate   string       `json:"-"`
+	AccessTokenRevoke   string       `json:"-"`
+	AccessDeviceRevoke  string       `json:"-"`
+	AccessRole          string       `json:"-"`
+	AccessScope         string       `json:"-"`
+	AccessLabel         string       `json:"-"`
+	AccessLifetime      string       `json:"-"`
+	AccessRevision      string       `json:"-"`
+	RemoteSessionMaxAge string       `json:"-"`
+	UsersList           bool         `json:"-"`
+	UserName            string       `json:"-"`
+	UserRole            string       `json:"-"`
+	UserStatus          string       `json:"-"`
+	UserRevision        string       `json:"-"`
+	UserPasswordStdin   bool         `json:"-"`
+	RestoreBackup       string       `json:"-"`
+	RestorePortable     string       `json:"-"`
+	RestoreOriginals    string       `json:"-"`
+	RestoreWatermark    string       `json:"-"`
+	RevokeRoots         []string     `json:"-"`
+	AuthorizeRoots      []string     `json:"-"`
+	Server              ServerConfig `json:"server"`
+	InspectApple        string       `json:"-"`
+	AppleClosedCopy     bool         `json:"-"`
+	Prototype           string       `json:"-"`
+	PrototypeCount      int          `json:"-"`
+	GridSmoke           bool         `json:"-"`
+	Version             bool         `json:"-"`
+	SmokeTest           bool         `json:"-"`
+	BrowseSmoke         bool         `json:"-"`
+	Mode                string       `json:"mode"`
+	Serve               bool         `json:"serve"`
+	Listen              string       `json:"listen"`
+	Library             string       `json:"library"`
+	Config              string       `json:"-"`
+	Inspect             string       `json:"-"`
+	Preview             string       `json:"-"`
+	RawDecode           bool         `json:"-"`
 }
 
 func Parse(args []string, output io.Writer) (Options, error) {
@@ -51,6 +63,17 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	var server bool
 	flags := flag.NewFlagSet("piclib", flag.ContinueOnError)
 	flags.SetOutput(output)
+	flags.BoolVar(&cli.AccessList, "access-list", false, "offline owner administration: list tokens, devices and remote policy without secrets")
+	flags.StringVar(&cli.AccessTokenIssue, "access-token-issue", "", "issue a token for this username; secret is shown once on stdout")
+	flags.StringVar(&cli.AccessTokenRotate, "access-token-rotate", "", "rotate this token ID; requires --access-revision; new secret shown once")
+	flags.StringVar(&cli.AccessTokenRevoke, "access-token-revoke", "", "revoke this token ID and its devices")
+	flags.StringVar(&cli.AccessDeviceRevoke, "access-device-revoke", "", "revoke this browser device ID")
+	flags.StringVar(&cli.AccessRole, "access-role", "", "token role ceiling: viewer, editor or owner, never above the named user's role")
+	flags.StringVar(&cli.AccessScope, "access-scope", "", "token scope: enroll or api")
+	flags.StringVar(&cli.AccessLabel, "access-label", "", "descriptive token device label")
+	flags.StringVar(&cli.AccessLifetime, "access-lifetime", "", "token lifetime from 1h to 2160h (90 days); defaults to 24h")
+	flags.StringVar(&cli.AccessRevision, "access-revision", "", "current token or policy revision for rotation or policy changes")
+	flags.StringVar(&cli.RemoteSessionMaxAge, "remote-session-max-age", "", "absolute browser session maximum from 1h to 2160h; defaults to 720h")
 	flags.BoolVar(&cli.UsersList, "users-list", false, "offline owner administration: list named users without credentials")
 	flags.StringVar(&cli.UserName, "user-name", "", "offline owner administration: create or update this named user")
 	flags.StringVar(&cli.UserRole, "user-role", "", "editor or viewer (owner is fixed)")
@@ -89,6 +112,41 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	}
 	if flags.NArg() != 0 {
 		return Options{}, fmt.Errorf("unexpected positional arguments: %v", flags.Args())
+	}
+	access := cli.AccessList || cli.AccessTokenIssue != "" || cli.AccessTokenRotate != "" || cli.AccessTokenRevoke != "" || cli.AccessDeviceRevoke != "" || cli.RemoteSessionMaxAge != "" || cli.AccessRole != "" || cli.AccessScope != "" || cli.AccessLabel != "" || cli.AccessLifetime != "" || cli.AccessRevision != ""
+	if access {
+		invalid, actions := false, 0
+		flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "access-list", "access-token-issue", "access-token-rotate", "access-token-revoke", "access-device-revoke", "remote-session-max-age":
+				actions++
+			case "library", "access-role", "access-scope", "access-label", "access-lifetime", "access-revision":
+			default:
+				invalid = true
+			}
+		})
+		if invalid || actions != 1 || cli.Library == "" {
+			return Options{}, fmt.Errorf("offline access administration is standalone and requires explicit --library and exactly one access action")
+		}
+		issue := cli.AccessTokenIssue != ""
+		revision := cli.AccessTokenRotate != "" || cli.RemoteSessionMaxAge != ""
+		if !issue && (cli.AccessRole != "" || cli.AccessScope != "" || cli.AccessLabel != "" || cli.AccessLifetime != "") || !revision && cli.AccessRevision != "" || revision && cli.AccessRevision == "" {
+			return Options{}, fmt.Errorf("token issue options require --access-token-issue; rotation and policy changes require only their current --access-revision")
+		}
+		if issue && ((cli.AccessRole != "viewer" && cli.AccessRole != "editor" && cli.AccessRole != "owner") || (cli.AccessScope != "enroll" && cli.AccessScope != "api") || cli.AccessLabel == "") {
+			return Options{}, fmt.Errorf("token issuance requires --access-role, --access-scope enroll|api and --access-label")
+		}
+		for _, value := range []string{cli.AccessLifetime, cli.RemoteSessionMaxAge} {
+			if value != "" {
+				d, err := time.ParseDuration(value)
+				if err != nil || d < time.Hour || d > 90*24*time.Hour || d%time.Second != 0 {
+					return Options{}, fmt.Errorf("access lifetime must be a whole number of seconds between 1h and 2160h")
+				}
+			}
+		}
+		var err error
+		cli.Library, err = filepath.Abs(cli.Library)
+		return cli, err
 	}
 	if cli.UsersList || cli.UserName != "" || cli.UserRole != "" || cli.UserStatus != "" || cli.UserRevision != "" || cli.UserPasswordStdin {
 		invalid := false
@@ -242,8 +300,14 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	if options.SmokeTest && (options.Library == "" || options.Mode == "server") {
 		return Options{}, fmt.Errorf("--smoke-test requires an explicit disposable --library and desktop mode")
 	}
-	if options.BrowseSmoke && (options.Library == "" || options.Mode == "server" || options.Serve || options.SmokeTest || options.Version || options.Prototype != "" || options.Inspect != "" || options.InspectApple != "" || len(options.AuthorizeRoots) > 0 || len(options.RevokeRoots) > 0) {
+	if options.BrowseSmoke && (options.Library == "" || options.Mode == "server" || options.SmokeTest || options.Version || options.Prototype != "" || options.Inspect != "" || options.InspectApple != "" || len(options.AuthorizeRoots) > 0 || len(options.RevokeRoots) > 0) {
 		return Options{}, fmt.Errorf("--library-smoke-test requires desktop and an explicitly seeded disposable --library, without other test/inspection/authorization modes")
+	}
+	if options.BrowseSmoke && options.Serve {
+		remote, err := ListenRemote(options.Listen)
+		if err != nil || remote || options.Server.PublicURL != "" || options.Server.TLSCert != "" || options.Server.TLSKey != "" || options.Server.AllowRemote {
+			return Options{}, fmt.Errorf("combined native acceptance requires private loopback browser access without remote/TLS configuration")
+		}
 	}
 	if options.Library != "" {
 		var err error

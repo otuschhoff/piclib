@@ -30,7 +30,7 @@ function mount(component:Component<any>,props:Record<string,unknown>){
   }
   return body;
 }
-function clientFor(role:string){const client=new Client({role:'browser',csrf:'fixture',smoke:false});client.accessRole=role;return client}
+function clientFor(role:string){const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});client.accessRole=role;return client}
 
 beforeEach(()=>{
   vi.useFakeTimers();requests.length=0;onfailure.mockClear();

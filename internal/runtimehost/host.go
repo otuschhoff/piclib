@@ -32,13 +32,14 @@ import (
 )
 
 type Actions struct {
-	LibraryFailure func(string)
-	ChooseFiles    func()
-	GridResult     func(GridReport, error)
-	Ready          func()
-	RequestClose   func()
-	Keep           func()
-	Quit           func()
+	ConnectionRequested func(DesktopConnectionDTO)
+	LibraryFailure      func(string)
+	ChooseFiles         func()
+	GridResult          func(GridReport, error)
+	Ready               func()
+	RequestClose        func()
+	Keep                func()
+	Quit                func()
 }
 
 type ListenerError struct {
@@ -47,6 +48,10 @@ type ListenerError struct {
 }
 
 type Host struct {
+	clock            func() time.Time
+	enrollmentMu     sync.Mutex
+	enrollments      map[string]*connectionRequest
+	enrollmentRates  map[string]enrollmentRate
 	admissionMu      sync.Mutex
 	admissions       map[catalog.ID]admission
 	preservationOnce sync.Once
@@ -93,9 +98,13 @@ type ownerSession struct {
 	expires   time.Time
 	revoked   chan struct{}
 	token     string
+	deviceID  string
+	tokenID   string
+	bearer    bool
 }
 
 type listener struct {
+	csrfKey     []byte
 	cookies     *sessions.CookieStore
 	remote      bool
 	host        *Host
@@ -223,6 +232,10 @@ func (h *Host) StopBrowser() error {
 }
 
 func (h *Host) stopBrowser() error {
+	return h.stopBrowserMode(true)
+}
+
+func (h *Host) stopBrowserMode(revoke bool) error {
 	h.mu.Lock()
 	l := h.browser
 	h.browser = nil
@@ -232,7 +245,11 @@ func (h *Host) stopBrowser() error {
 	if l == nil {
 		return nil
 	}
-	err := l.stop()
+	var err error
+	if revoke && h.store != nil {
+		err = h.store.RevokeRemoteSessions(context.Background(), l.url)
+	}
+	err = errors.Join(err, l.stop())
 	if removeErr := os.Remove(h.AccessFile()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		err = errors.Join(err, fmt.Errorf("remove browser access file: %w", removeErr))
 	}
@@ -256,7 +273,7 @@ func (h *Host) Close() error {
 	h.closed = true
 	desktop := h.desktop
 	h.mu.Unlock()
-	err := h.stopBrowser()
+	err := h.stopBrowserMode(false)
 	h.opMu.Unlock()
 	if desktop != nil {
 		err = errors.Join(err, desktop.stop())
@@ -304,14 +321,25 @@ func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig
 	if err != nil {
 		return nil, err
 	}
+	cookies := cookieStore()
+	var csrfKey []byte
+	if !desktop && h.store != nil {
+		auth, encryption, err := h.store.RemoteKeys(context.Background())
+		if err != nil {
+			return nil, fmt.Errorf("load protected remote session keys: %w", err)
+		}
+		cookies = sessions.NewCookieStore(auth, encryption)
+		cookies.MaxAge(90 * 24 * 60 * 60)
+		csrfKey = auth
+	}
 	socket, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &listener{
-		cookies: cookieStore(),
-		host:    h, desktop: desktop, url: "http://" + socket.Addr().String(),
+		cookies: cookies, csrfKey: csrfKey,
+		host: h, desktop: desktop, url: "http://" + socket.Addr().String(),
 		cookie: listenerCookieName(h.root, desktop), ctx: ctx, cancel: cancel, socket: socket,
 		code: secret(), codeExpires: time.Now().Add(time.Minute),
 		sessions: make(map[string]ownerSession),
@@ -360,6 +388,7 @@ func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig
 
 func (l *listener) stop() error {
 	l.cancel()
+	l.host.cancelConnections(l)
 	l.mu.Lock()
 	for token := range l.sessions {
 		l.revokeLocked(token)

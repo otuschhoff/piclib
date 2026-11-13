@@ -5,7 +5,7 @@ import DuplicateReview from './DuplicateReview.svelte';
 import {parseExactPage} from './contracts';
 describe('duplicate review safeguards',()=>{
   it('distinguishes content, representations and versions without automatic removal',()=>{
-    const body=render(DuplicateReview,{props:{client:new Client({role:'browser',csrf:'fixture',smoke:false}),onfailure:()=>{},onchanged:()=>{}}}).body;
+    const body=render(DuplicateReview,{props:{client:new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;
     for(const text of ['Exact content copies','full SHA-256','RAW/JPEG','not removal permission','Refresh exact-copy groups','Start / recheck similarity analysis','permission to remove anything','not global score order'])expect(body).toContain(text);
     expect(body).not.toContain('Delete all duplicates');
   });

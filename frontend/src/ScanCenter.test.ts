@@ -5,7 +5,7 @@ import ScanCenter from './ScanCenter.svelte';
 import SourceDetails from './SourceDetails.svelte';
 
 describe('reference scanning scope', () => {
-  const client = new Client({ role: 'browser', csrf: 'fixture', smoke: false });
+  const client = new Client({ role: 'browser', csrf: 'fixture', smoke: false, expiresAt: '1797163200' });
   it('states read-only and conservative reconciliation behavior', () => {
     const { body } = render(ScanCenter, { props: { client, revision: 1, onfailure: () => {} } });
     expect(body).toContain('No source bytes or names are changed');

@@ -10,7 +10,7 @@ const status:AIStatusDTO={enabled:false,recognition:false,revision:'900719925474
 const face:AIReviewFaceDTO={id:'face-1',photoId:'2',fileId:'3',sourceRevision:'a'.repeat(64),revision:'7',person:'person-1',score:.8};
 
 describe('optional local face AI',()=>{
-  const client=new Client({role:'browser',csrf:'fixture',smoke:false});
+  const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
   const callbacks={oninspect:async()=>true,onchanged:()=>{},onfailure:()=>{}};
   it('keeps license download, detection and biometric consent separate and initially unchecked',()=>{
     const body=render(LocalFaceAI,{props:{client,...callbacks}}).body;

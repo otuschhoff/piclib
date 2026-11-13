@@ -256,7 +256,10 @@ func (s *Store) Info(ctx context.Context) (Info, error) {
 
 func (s *Store) Backup(ctx context.Context, destination string) error {
 	return s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return storage.Backup(ctx, db, destination)
+		if err := storage.Backup(ctx, db, destination); err != nil {
+			return err
+		}
+		return scrubRemoteSnapshot(ctx, destination)
 	})
 }
 

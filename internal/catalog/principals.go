@@ -101,7 +101,7 @@ func checkAuthority(ctx context.Context, q principalQuery) error {
 	if err != nil {
 		return err
 	}
-	if p.Revision != a.Principal.Revision || !p.Allows(a.Capability) {
+	if p.Revision != a.Principal.Revision || !p.Allows(a.Capability) || !a.Principal.Allows(a.Capability) {
 		return ErrForbidden
 	}
 	return nil

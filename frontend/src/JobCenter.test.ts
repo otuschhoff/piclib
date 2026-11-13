@@ -6,7 +6,7 @@ import JobActions from './JobActions.svelte';
 import {parseJobDTO,type JobDTO} from './contracts';
 
 describe('job center authorization and scope', () => {
-  const client = new Client({ role: 'browser', csrf: 'fixture', smoke: false });
+  const client = new Client({ role: 'browser', csrf: 'fixture', smoke: false, expiresAt: '1797163200' });
   it('renders honest read-only scope and never offers browser root authorization', () => {
     const { body } = render(JobCenter, { props: { client, revision: 1, desktop: false, onfailure: () => {} } });
     expect(body).toContain('Job center');
@@ -19,7 +19,7 @@ describe('job center authorization and scope', () => {
   describe('job attribution and actor-owned controls',()=>{
     const job:JobDTO={actorId:'alice-id',actorName:'alice',id:'1',rootId:'2',kind:'verify-files-v1',state:'running',revision:'3',total:1,completed:0,failed:0,cancelled:0,running:1};
     function clientFor(role:string,principalId='alice-id'){
-      const client=new Client({role:'browser',csrf:'fixture',smoke:false});
+      const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
       client.setCapabilities({accessRole:role,principalId});return client;
     }
     function actions(client:Client,value:JobDTO=job){
@@ -49,7 +49,7 @@ describe('job center authorization and scope', () => {
         expect(actions(clientFor('owner','owner-id'),value)).toContain('Cancel job');
         expect(actions(clientFor('owner','owner-id'),{...value,state:'failed'})).toContain('Retry unfinished items');
       }
-      expect(actions(new Client({role:'desktop',csrf:'fixture',smoke:false}),historical)).toContain('Cancel job');
+      expect(actions(new Client({role:'desktop',csrf:'fixture',smoke:false,expiresAt:'1794600000'}),historical)).toContain('Cancel job');
     });
     it('preserves scan retry restrictions and uses updated authoritative principal identity',()=>{
       const client=clientFor('editor');

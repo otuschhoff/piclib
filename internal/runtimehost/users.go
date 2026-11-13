@@ -242,7 +242,12 @@ func (l *listener) authorize(w http.ResponseWriter, r *http.Request, s ownerSess
 	}
 	h.admissions[p.ID] = a
 	h.admissionMu.Unlock()
-	ctx, cancel := context.WithCancelCause(r.Context())
+	base := r.Context()
+	expiryCancel := func() {}
+	if !s.expires.IsZero() {
+		base, expiryCancel = context.WithTimeoutCause(base, s.expires.Sub(h.now()), catalog.ErrForbidden)
+	}
+	ctx, cancel := context.WithCancelCause(base)
 	if h.store != nil {
 		ctx = catalog.WithAuthority(ctx, catalog.Authority{Principal: p, Capability: capability, Action: r.Method + " " + r.URL.Path})
 	}
@@ -260,6 +265,7 @@ func (l *listener) authorize(w http.ResponseWriter, r *http.Request, s ownerSess
 			held = false
 		}
 		cancel(nil)
+		expiryCancel()
 		h.admissionMu.Lock()
 		a := h.admissions[p.ID]
 		a.reads--
@@ -285,7 +291,11 @@ func (l *listener) authorize(w http.ResponseWriter, r *http.Request, s ownerSess
 			held = true
 		case <-ctx.Done():
 			done()
-			problemCode(w, 503, "canceled", "Media request canceled before admission")
+			if errors.Is(context.Cause(ctx), catalog.ErrForbidden) {
+				problem(w, 401, "Session expired or revoked before media admission")
+			} else {
+				problemCode(w, 503, "canceled", "Media request canceled before admission")
+			}
 			return r, nil, false
 		}
 	}

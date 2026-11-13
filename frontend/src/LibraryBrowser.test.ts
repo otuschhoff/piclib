@@ -6,7 +6,7 @@ import PairPanel from './PairPanel.svelte';
 import MetadataEditor from './MetadataEditor.svelte';
 import OrganizationPreview from './OrganizationPreview.svelte';
 describe('production reference-only browsing',()=>{
-  const client=new Client({role:'browser',csrf:'fixture',smoke:false});
+  const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
   it('exposes working browsing affordances without importing or future face/map features',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{}}});
     for(const text of ['Global search','Timeline','List','Details','Folders','Filename','Capture date','All formats','All states','Open selected','About browser upload'])expect(body).toContain(text);

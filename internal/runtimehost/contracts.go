@@ -19,9 +19,10 @@ type State struct {
 }
 
 type Session struct {
-	Role  string `json:"role"`
-	CSRF  string `json:"csrf"`
-	Smoke bool   `json:"smoke"`
+	Role      string `json:"role"`
+	CSRF      string `json:"csrf"`
+	Smoke     bool   `json:"smoke"`
+	ExpiresAt string `json:"expiresAt"`
 }
 
 type Access struct {

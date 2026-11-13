@@ -6,7 +6,7 @@ import ViewNavigator from './ViewNavigator.svelte';
 import MapServices from './MapServices.svelte';
 import {parseViewGroupsDTO,parseFaceDTO,parseMapProviderDTO} from './contracts';
 describe('timeline, places and manual people',()=>{
-  const client=new Client({role:'browser',csrf:'fixture',smoke:false});
+  const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
   const onfailure=()=>{};
   it('explains partial dates, offline maps and privacy gates',()=>{
     const timeline=render(ViewNavigator,{props:{client,view:'Timeline',filters:'',onbucket:()=>{},onbounds:()=>{},onfailure}}).body;

@@ -45,7 +45,7 @@ export function sessionFrom(value: unknown): Session {
   const data = record(value);
   const role = text(data.role);
   if (role !== 'desktop' && role !== 'browser') throw new Error('Unknown host role');
-  return { role, csrf: text(data.csrf), smoke: boolean(data.smoke) };
+  return { role, csrf: text(data.csrf), smoke: boolean(data.smoke), expiresAt: text(data.expiresAt) };
 }
 
 export function stateFrom(value: unknown): State {

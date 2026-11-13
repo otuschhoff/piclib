@@ -2,6 +2,7 @@ package runtimehost
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -161,6 +163,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/enrollment/") {
+		l.enrollmentRequest(w, r)
+		return
+	}
 	if r.URL.Path == "/api/v1/session/bootstrap" || r.URL.Path == "/api/v1/session/login" {
 		if (r.URL.Path == "/api/v1/session/bootstrap") != l.desktop {
 			http.NotFound(w, r)
@@ -182,6 +188,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.Method == "GET" && (r.URL.Path == "/api/v1/access" || r.URL.Path == "/api/v1/desktop/connections") {
+		if r.URL.Path == "/api/v1/access" {
+			l.accessRequest(w, r)
+		} else {
+			l.desktopConnections(w, r)
+		}
+		return
+	}
 	if r.Method == "GET" && (r.URL.Path == "/api/v1/users" || r.URL.Path == "/api/v1/users/audit") {
 		l.usersRequest(w, r)
 		return
@@ -296,7 +310,7 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if l.desktop {
 				role = "desktop"
 			}
-			reply(w, http.StatusOK, Session{Role: role, CSRF: session.csrf, Smoke: l.desktop && l.host.smoke})
+			reply(w, http.StatusOK, Session{Role: role, CSRF: session.csrf, Smoke: l.desktop && l.host.smoke, ExpiresAt: strconv.FormatInt(session.expires.Unix(), 10)})
 		case "/api/v1/state":
 			reply(w, http.StatusOK, l.host.State(l.desktop))
 		case "/api/v1/events":
@@ -314,8 +328,16 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusMethodNotAllowed, "GET or POST required")
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
+	if !session.bearer && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/access/") {
+		l.accessRequest(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/desktop/connections/decide" {
+		l.desktopConnections(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/users" {
@@ -530,6 +552,13 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *listener) authenticate(w http.ResponseWriter, r *http.Request) (ownerSession, bool) {
+	if errors.Is(context.Cause(r.Context()), catalog.ErrForbidden) {
+		problem(w, 401, "Session revoked; sign in again")
+		return ownerSession{}, false
+	}
+	if r.Header.Get("Authorization") != "" {
+		return l.bearerSession(w, r)
+	}
 	message := "session expired or invalid; sign in again"
 	if l.desktop {
 		message = "desktop session unavailable or expired; quit and reopen Piclib"
@@ -540,9 +569,32 @@ func (l *listener) authenticate(w http.ResponseWriter, r *http.Request) (ownerSe
 		return ownerSession{}, false
 	}
 	token, _ := cookie.Values["id"].(string)
+	if !l.desktop && l.host.store != nil {
+		s, err := l.deviceSession(r.Context(), token)
+		if err != nil {
+			if principalChanged(err) || errors.Is(context.Cause(r.Context()), catalog.ErrForbidden) {
+				l.mu.Lock()
+				l.revokeLocked(token)
+				l.mu.Unlock()
+				problem(w, 401, message)
+			} else {
+				l.catalogProblem(w, err)
+			}
+			return ownerSession{}, false
+		}
+		if err := l.host.store.TouchRemoteSession(r.Context(), s.deviceID, l.host.now().Unix()); err != nil {
+			if errors.Is(context.Cause(r.Context()), catalog.ErrForbidden) {
+				problem(w, 401, "Session revoked; sign in again")
+				return ownerSession{}, false
+			}
+			l.catalogProblem(w, err)
+			return ownerSession{}, false
+		}
+		return s, true
+	}
 	l.mu.Lock()
 	session, ok := l.sessions[token]
-	if ok && !time.Now().Before(session.expires) {
+	if ok && !l.host.now().Before(session.expires) {
 		l.revokeLocked(token)
 		ok = false
 	}
@@ -699,7 +751,7 @@ func (l *listener) events(w http.ResponseWriter, r *http.Request, session ownerS
 	}()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
-	expiry := time.NewTimer(time.Until(session.expires))
+	expiry := time.NewTimer(session.expires.Sub(h.now()))
 	defer expiry.Stop()
 	for {
 		if !l.active(session) || l.ctx.Err() != nil || r.Context().Err() != nil {

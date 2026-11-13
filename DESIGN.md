@@ -2391,16 +2391,16 @@ The previously planned phases 18-22 move one step to 19-23 respectively.
 A dedicated tags phase is Phase 24. Final release hardening, originally
 Phase 18 and then Phase 23, moves to **Phase 25**; its original release packets
 P18.1/P18.2/P18.3 (subsequently P23.1/P23.2/P23.3) become P25.1/P25.2/P25.3.
-Phase 18's native discovery/import and Phase 19's concurrent shared-user
-implementations are delivered below; phases 20-24 remain planned, not claimed
+Phase 18's native discovery/import, Phase 19's concurrent shared-user and
+Phase 20's enrollment/session implementations are delivered below; phases 21-24 remain planned, not claimed
 complete.
 Historical Phase 06 single-owner and restart-invalidated-session descriptions
 remain evidence of that delivery; Phase 19 supersedes the single-owner boundary,
-while Phase 20's persistent-session requirements remain unsatisfied. The blocked real
+and Phase 20 explicitly supersedes browser restart invalidation. The blocked real
 Phase 15 Apple adapters remain blocked; the new Takeout path reuses its native
 infrastructure without claiming Apple compatibility.
 
-The default next eligible packet is P20.1. Dependencies, not phase numbers,
+The default next eligible packet is P21.1. Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
 independently after their listed prerequisites; P23.3 needs Drive acceptance.
 The discovery phase can use existing tags without depending on the later
@@ -3969,6 +3969,75 @@ Prerequisites: P19.1-P19.3 and existing Phase 06 HTTPS/CSRF/origin boundaries.
 Exit: both remote enrollment paths produce only authorized revocable sessions;
 number matching alone never grants access. Real native/browser acceptance
 and server-only token acceptance pass without weakening existing protections.
+
+**Implemented:** migration 017 adds hashed enrollment/API token verifiers,
+revisioned remote-session policy, bounded durable device/session records and
+protected cookie signing/encryption keys. Owner API, generated client, Settings
+and standalone exclusive-lock CLI issue show-once, principal-bound tokens with
+explicit role ceilings, scope, label and expiry. Enrollment tokens exchange
+only for opaque-ID browser cookies; API tokens use explicit bearer authorization
+with the same current-principal, ceiling and expiry fences. Rotation uses CAS
+and invalidates the old verifier and dependent devices; revocation never
+reissues a secret. Listings, audit entries, URLs and logs omit credential material.
+
+Browser password/private-code sign-in now uses the same durable device records.
+Default absolute expiry is 30 days, configurable from 1 hour through 90 days;
+token expiry additionally bounds token-origin sessions. Activity does not slide
+expiry. Policy reduction permanently caps existing devices, including those
+not loaded into the process cache; later increases cannot revive them. Exact
+expiry is exposed to the signed-in browser and owner device settings. Ordinary
+restart at the same origin preserves the cookie and session-bound CSRF value.
+Explicit listener stop, logout and token/principal revocation invalidate affected
+devices and active streams/requests. Admitted HTTP work is additionally fenced
+by session expiry. Native bootstrap/cookies remain separate, eight-hour,
+session-only and restart-ephemeral; enrollment never grants native transport.
+
+Both catalog backup paths sanitize only their copies, remove remote keys,
+verifiers and sessions, vacuum freed pages and truncate copied WAL state.
+Restore clears remote access records again; portable archives never carry them.
+Disabled/stale-principal and expired/revoked-token sessions are pruned before
+quota admission, so invalid records cannot exhaust the four-device-per-principal
+or 32-global limits. Authentication work and active API credentials are also
+bounded. Owner session/token/policy management never appears for editors/viewers.
+
+Connection requests bind a random HttpOnly browser nonce and exact public origin
+to three distinct random numbers for two minutes. Only authenticated trusted
+native requests receive the correct number. New requests bring the native window
+forward; the prompt labels browser context as unverified, warns about unsolicited
+requests, and requires explicit principal/ceiling selection and approval.
+One correct browser answer and that exact request's approval are both required,
+in either order. Wrong/replayed answers, rejection, cancellation (including after
+approval), expiry, listener stop and restart cannot grant a session. Pending
+state is memory-only, capped at eight retained requests, with per-client-IP and
+global admission/rate bounds. No GUI or an expired native owner session returns
+an explicit token/password alternative.
+
+Controlled-clock and adversarial HTTP/catalog tests cover 1-hour/30-day/90-day
+boundaries, non-sliding expiry, policy conflict/reduction, scope/ceiling checks,
+rotation, revoked streams and derivative reads, cookie binding, approval ordering,
+wrong/replayed/expired/cancelled requests, unavailable GUI, queue limits, durable
+restart, safe listing, self-logout versus cross-principal revocation, capacity
+recovery and raw backup-file credential exclusion. The packaged headless test
+issues a token via CLI, exchanges it in the server-only executable, retains its
+browser cookie across process restart and verifies owner revocation. Real
+WebKit acceptance renders the native number prompt, explicitly chooses the
+viewer ceiling and approves; a Go-only browser test client emulates the human
+number choice and completes the ordinary HTTP exchange. No test-only HTTP
+credential bridge, credential log output or relaxed deadline is involved.
+The same native run exercises show-once token issue/rotation/revocation Settings
+and preserves the existing production photo/migration/preservation workflows.
+
+Verification passed on macOS ARM64: `make check`, all 108 frontend tests,
+complete changed-layer catalog/runtime/bootstrap/CLI race suites, packaged
+server-only enrollment/restart/revocation, private backup/portable restore,
+operation recovery and actual APFS cross-device/ENOSPC gates. Desktop/combined
+GUI lifecycle checks passed. The final native production gate passed three
+consecutive runs (17.81 s, 16.94 s and 16.99 s), including actual approval,
+browser exchange and token Settings. Earlier runs suspended while macOS reported
+the console locked; they are not counted as passes. Unlocking the console
+resolved that environment blocker without application workarounds, credential
+logging or relaxed acceptance deadlines. Linux/Intel native certification and
+real Apple schema adapters remain deferred, not implied by these results.
 
 #### Phase 21: Type-aware recursive discovery and Google Photos Takeout import
 

@@ -3,6 +3,7 @@ import {checkCatalogViews} from './viewCheck';
 import {checkNormalizedMigration} from './migrationCheck';
 import {checkPreservation} from './preservationCheck';
 import {checkDiscovery,configureManagedDiscovery} from './discoveryCheck';
+import {checkNativeRemoteAccess} from './accessCheck';
 
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -18,6 +19,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
     step=text;button.click();
   }
   const picture=()=>document.querySelector<HTMLImageElement>('dialog[open] .viewer-image');
+  await checkNativeRemoteAccess(client);
   await until(()=>document.body.innerText.includes('3 matching photos'));
   await until(()=>[...document.querySelectorAll<HTMLImageElement>('.production-library .thumbnail img')].length===3&&[...document.querySelectorAll<HTMLImageElement>('.production-library .thumbnail img')].every(x=>x.naturalWidth>0));
   if(!document.body.innerText.includes('Choose files for import intent'))throw Error('Native chooser not advertised');

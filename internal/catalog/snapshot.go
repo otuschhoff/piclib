@@ -115,6 +115,9 @@ func (s *Store) Snapshot(ctx context.Context, destination string, companions fun
 	if err := storage.Backup(ctx, s.db, destination); err != nil {
 		return err
 	}
+	if err := scrubRemoteSnapshot(ctx, destination); err != nil {
+		return err
+	}
 	if companions != nil {
 		return companions(inventory)
 	}
@@ -127,6 +130,9 @@ func PrepareSnapshotDatabase(ctx context.Context, path string, biometrics bool) 
 		return err
 	}
 	defer func() { result = errors.Join(result, db.Close()) }()
+	if err := scrubRemoteCredentials(ctx, db); err != nil {
+		return err
+	}
 	if !biometrics {
 		if _, err := db.ExecContext(ctx, "PRAGMA secure_delete=ON"); err != nil {
 			return err
@@ -154,6 +160,9 @@ func PrepareSnapshotDatabase(ctx context.Context, path string, biometrics bool) 
 func (s *Store) PrepareRestoredSnapshot(ctx context.Context, water HighWater) error {
 	if err := s.writeTimeout(ctx, projectionMaintenanceTimeout, func(ctx context.Context, tx *sql.Tx) error {
 		for _, query := range []string{
+			"DELETE FROM remote_sessions",
+			"DELETE FROM access_tokens",
+			"DELETE FROM remote_keys",
 			"UPDATE authorized_roots SET active=0,revision=revision+1",
 			"UPDATE write_authorities SET active=0",
 			"UPDATE principals SET disabled=1,revision=revision+1 WHERE id!=1",
@@ -167,10 +176,39 @@ func (s *Store) PrepareRestoredSnapshot(ctx context.Context, water HighWater) er
 			if _, err := tx.ExecContext(ctx, query); err != nil {
 				return err
 			}
+
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 	return s.ReconcileCounters(ctx, water)
+}
+
+// Sanitize only the copied database, including freed pages and its WAL.
+func scrubRemoteSnapshot(ctx context.Context, path string) (result error) {
+	db, err := storage.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, db.Close()) }()
+	if err := scrubRemoteCredentials(ctx, db); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, "VACUUM"); err != nil {
+		return err
+	}
+	var busy, log, checkpointed int
+	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 || log != 0 {
+		return fmt.Errorf("credential scrub WAL checkpoint incomplete")
+	}
+	return nil
+}
+
+func scrubRemoteCredentials(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, "PRAGMA secure_delete=ON; DELETE FROM remote_sessions; DELETE FROM access_tokens; DELETE FROM remote_keys")
+	return err
 }

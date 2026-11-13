@@ -6,7 +6,7 @@ import Users from './Users.svelte';
 
 describe('owner opt-in recent activity',()=>{
   function fixture(role:string){
-    const client=new Client({role:'browser',csrf:'fixture',smoke:false});client.accessRole=role;
+    const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});client.accessRole=role;
     const audit=vi.fn(async()=>({events:[]}));
     Object.assign(client.library,{audit});
     return {client,audit,onfailure:vi.fn()};

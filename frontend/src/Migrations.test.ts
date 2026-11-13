@@ -5,7 +5,7 @@ import Migrations from './Migrations.svelte';
 import {parseMigrationAdaptersDTO,parseMigrationDTO} from './contracts';
 describe('normalized migration boundary',()=>{
   it('does not advertise unverified Apple compatibility or silent recovery',()=>{
-    const body=render(Migrations,{props:{client:new Client({role:'browser',csrf:'fixture',smoke:false}),onfailure:()=>{}}}).body;
+    const body=render(Migrations,{props:{client:new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{}}}).body;
     for(const text of ['Apple adapters blocked','unsupported pending','No file-only fallback','expected SHA-256','Preview does not copy','write approval'])expect(body).toContain(text);
   });
   it('requires string identity/revision surfaces and explicit unsupported adapters',()=>{

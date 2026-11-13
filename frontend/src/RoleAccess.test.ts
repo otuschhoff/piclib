@@ -14,7 +14,7 @@ import {principalDraft,rebasePrincipalDraft} from './userDraft';
 import type {PrincipalDTO} from './contracts';
 
 const onfailure=()=>{};
-function clientFor(role:string){const client=new Client({role:'browser',csrf:'fixture',smoke:false});client.accessRole=role;return client}
+function clientFor(role:string){const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});client.accessRole=role;return client}
 function browse(role:string){return render(LibraryBrowser,{props:{client:clientFor(role),revision:1,desktop:true,onfailure}}).body}
 
 describe('named-user access surfaces',()=>{

@@ -148,11 +148,14 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 	}
 	server.Signal(t, os.Interrupt)
 	server.Wait(t)
-	native := testutil.StartRuntime(t, "--mode=desktop", "--library="+server.Library, "--library-smoke-test")
+	native := testutil.StartRuntime(t, "--mode=desktop", "--library="+server.Library, "--library-smoke-test", "--serve")
 	native.WaitFor(t, "PICLIB_LIBRARY_COMPLETE")
 	native.Wait(t)
 	if strings.Contains(native.Output(), "ERROR") {
 		t.Fatal(native.Output())
+	}
+	if !strings.Contains(native.Output(), "PICLIB_ENROLLMENT_COMPLETE") {
+		t.Fatal("real native approval/browser enrollment acceptance did not complete")
 	}
 	after := inspect()
 	if len(after) != len(before) {
@@ -172,5 +175,6 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 		t.Fatal("native discovery/import modified second unmanaged original", err)
 	}
 	t.Log("Phase 18 native WebKit: starts without managed storage; explicit managed/default role selection; unmanaged discover-in-place, exact selected-file copy and separately confirmed repeated verified reuse; both source inventories, hashes and mtimes unchanged")
+	t.Log("Phase 20 native WebKit: explicit principal/viewer approval of a real browser-bound request, ordinary HTTP number matching and session exchange, show-once token issue/rotation/revocation Settings; no credential HTTP bridge or credential logging")
 	t.Log("actual native WebKit: JPEG/ORF browsing, metadata/comments/versions/albums, verified operations and exact/perceptual review; real UTC timeline groups, linked offline places with opt-in services disabled, retained global search, manual representation-scoped face geometry, people/grid filtering and durable assignment undo; normalized migration UI preview/approval, verified copy, immutable report and idempotent reimport with Apple adapters explicitly unsupported; exact rendered photo identity, nonmutating XMP preview, separate consent, recoverable sidecar publication/undo, settled portable file jobs and download, separately consented private backup/isolated restore verification and explicit saved-artifact deletion; original read-only source inventory, hashes and modification times unchanged")
 }
