@@ -251,6 +251,11 @@ through an unauthenticated remote setup page.
 - Detect Apple library packages before ordinary recursion and offer the
   dedicated library importer. Do not silently flatten their originals,
   previews, thumbnails, and edits into unrelated duplicate photos.
+- Phase 21 extends this to type-aware discovery under a mixed parent root:
+  classify ordinary folders, Apple libraries and Google Photos Takeout
+  collections at their boundaries. Once a collection type is established,
+  descendants inherit that type; do not recursively switch importers inside
+  it. Sibling branches outside the collection remain independently classified.
 - Default to ignoring symlinks, application storage, and Piclib recovery/cache
   directories. Detect traversal loops if following symlinks is later enabled.
 - Inventory paths before expensive processing. Extract metadata, quick
@@ -599,6 +604,48 @@ archive parts staged privately. Preview media, JSON associations, dates,
 descriptions, coordinates, albums, ambiguous matches, unsupported items and
 metadata-only records before choosing reference-only cataloging or verified
 copy into managed storage. Parsing never writes to the Takeout source.
+
+#### Type-aware discovery and inherited collection scope
+
+A user may instead select one authorized parent containing ordinary photo
+folders, Apple libraries and extracted Google Photos Takeout collections.
+While walking ordinary folders, use bounded, format-specific evidence to
+identify collection boundaries: existing Apple package/database detection,
+and fixture-evidenced Google Photos layout and JSON/media signatures. Folder
+names alone are hints, not sufficient proof. A generic Google Takeout wrapper
+may contain other Google products; establish Google Photos scope only at the
+evidenced Photos collection, not across the whole multi-product export.
+
+At an established boundary, hand the subtree to that collection's inspector/
+adapter with an inherited source-type context. An Aperture library's deeper
+directories remain Aperture-owned; a Google Photos Takeout collection's deeper
+directories remain Takeout-owned. Do not rerun cross-format classification or
+dispatch another importer below that boundary, even if an internal name or
+file resembles another format. The owning adapter interprets its own albums,
+resources and internal nesting, or reports unsupported entries. Ordinary
+sibling folders outside the boundary continue normal discovery and independent
+classification. This avoids duplicate traversal, nested importer dispatch and
+flattening thumbnails/resources into unrelated photos.
+
+These are logical collection scopes inside an authorized filesystem root,
+not new overlapping root registrations or additional filesystem authority.
+Inherited type never bypasses descriptor-relative access, symlink/mount/package
+safety, cancellation, depth/entry limits or parser resource budgets. If an
+adapter cannot safely inspect an internal path, report it rather than falling
+back to an ordinary image scan.
+
+Persist boundary identity, detected type, detection evidence/version and source
+namespace for preview, resume and repeat scans. Show classified collections
+alongside ordinary folders in desktop/browser discovery, with independent
+progress and supported/unsupported/ambiguous status. Weak or conflicting
+evidence at a candidate boundary requires explicit review; do not silently
+choose an adapter. Changed evidence invalidates the affected classification/
+preview before further commit. Unsupported Apple/iPhoto variants remain
+visible boundaries requiring review, not an implied Apple import capability.
+Unavailable Apple adapters must not prevent supported Takeout or ordinary
+sibling branches from being inspected and explicitly imported.
+
+#### Takeout parsing and preservation
 
 Use the normalized migration/provenance machinery from Phase 15, without
 requiring Apple schema adapters. Support fixture-evidenced Takeout variants,
@@ -2032,6 +2079,12 @@ do not load the complete library's pixels or embeddings into the UI.
   synthetic malformed/oversized JSON, multipart/archive traversal, Unicode and
   ambiguous naming, repeated exports, valid zero GPS, capture/upload distinction,
   idempotence, local-edit conflicts and source-byte immutability.
+- Type-aware discovery tests: one parent containing ordinary photos, Apple
+  libraries and Takeout collections, including multi-product Takeout wrappers,
+  misleading names and ambiguous boundary evidence. Verify independent sibling
+  classification, inherited type throughout each collection, no nested
+  cross-format probes/dispatch or duplicate traversal, unsupported-adapter
+  isolation, persisted scope across resume/reimport and unchanged safety limits.
 - Drive tests: deterministic adapter faults plus an explicitly authorized
   disposable real Drive folder; two-way create/update, metadata-only changes,
   duplicate names, concurrent remote edits, interrupted/resumed transfers,
@@ -3869,29 +3922,51 @@ Exit: both remote enrollment paths produce only authorized revocable sessions;
 number matching alone never grants access. Real native/browser acceptance
 and server-only token acceptance pass without weakening existing protections.
 
-#### Phase 21: Google Photos Takeout metadata and media import
+#### Phase 21: Type-aware recursive discovery and Google Photos Takeout import
 
 Prerequisites: phases 08, 10-12, normalized P15.1/P15.4 infrastructure and
 Phase 17 native graph preservation. Real Apple adapters are not prerequisites.
 Phase 18 root safety and P19.1 authorization are required before exposing new
 shared-user routes.
 
-- **P21.1:** Obtain explicitly consented/license-compatible Takeout fixtures,
+- **P21.1:** Implement collection-boundary classification for mixed authorized
+  roots, reusing existing Apple detection and obtaining consented/license-
+  compatible evidence for Google Photos Takeout signatures. Separate logical
+  collection scopes from filesystem root grants. Persist detected type,
+  boundary/evidence/version and source namespace; pass inherited type to the
+  owning inspector/adapter. Classify only ordinary/unclaimed branches: once
+  Aperture, Photos/iPhoto or Google Photos Takeout owns a subtree, do not probe
+  descendants for other collection types or switch adapters there. Distinguish
+  Google Photos from a multi-product Takeout wrapper. Wire collection/status/
+  review previews through API/client and desktop/browser discovery without
+  source writes. Unsupported Apple adapters remain explicit boundaries and
+  do not block supported siblings. Test inherited scope, misleading internal
+  markers, ambiguous evidence, sibling isolation, resume and safety budgets.
+- **P21.2:** Obtain explicitly consented/license-compatible Takeout fixtures,
   document evidenced layouts/fields, then implement a bounded read-only Go
-  parser and normalized source adapter. Initially accept extracted directories;
+  parser and normalized source adapter consuming P21.1's inherited collection
+  context. Initially accept extracted directories;
   preserve raw JSON and report unsupported variants. Test zero GPS, malformed
   values, date precision and capture-versus-upload timestamps.
-- **P21.2:** Implement conservative media/JSON association and album mapping,
+- **P21.3:** Implement conservative media/JSON association and album mapping,
   stable source namespaces, duplicate-byte reuse with annotation preservation,
   and manual ambiguous-association review. Wire preview, field provenance and
   saved coverage report through API/client/UI; no copy or file writes yet.
-- **P21.3:** Wire approved reference/managed-copy commit using existing
+- **P21.4:** Wire approved reference/managed-copy commit using existing
   operations, retries, source fences, repeat import and local-edit conflicts.
   Add privately staged bounded multipart archive ingestion with traversal,
   link, duplicate-name and expansion-budget rejection; incomplete parts stay
-  visibly incomplete, never produce a complete-import report.
+  visibly incomplete, never produce a complete-import report. Apply the same
+  boundary classification and inherited scope to extracted staged content.
 
-Exit: supported fixture counts and fields reconcile, source bytes remain
+Exit: a real desktop/browser preview of one mixed authorized parent identifies
+ordinary photos, Apple library boundaries and supported Takeout collections.
+Each collection keeps one inherited type throughout its descendants; misleading
+internal markers do not trigger cross-format probes or nested importers.
+Independent siblings remain discoverable even when an Apple adapter is
+unavailable. Persisted classifications survive cancellation/resume/reimport;
+changed or ambiguous evidence requires fresh review. Supported fixture counts
+and fields reconcile, source bytes remain
 unchanged, reimport is idempotent and ambiguous metadata never silently lands
 on the wrong picture. Archive ingestion has real extraction/budget tests.
 Absent real fixture evidence blocks the corresponding format-support claim.
