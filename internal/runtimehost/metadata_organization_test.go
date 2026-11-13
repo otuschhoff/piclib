@@ -23,6 +23,7 @@ func encoded(t *testing.T, v any) string {
 func TestMetadataOrganizationAPIAndStalePreviews(t *testing.T) {
 	_, store, client, _, path, file := productionMediaHost(t)
 	ctx := context.Background()
+	managedRootID(t, store, file.RootID)
 	id, err := catalog.ParseID(file.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -114,6 +115,7 @@ func TestMetadataOrganizationAPIAndStalePreviews(t *testing.T) {
 func TestPreviewInvalidationPolicyGrantsSessionsAndExpiredTokens(t *testing.T) {
 	h, store, client, engine, _, file := productionMediaHost(t)
 	ctx := context.Background()
+	managedRootID(t, store, file.RootID)
 	id, _ := catalog.ParseID(file.ID)
 	observed, err := store.ObservedFile(ctx, id)
 	if err != nil {
@@ -160,6 +162,7 @@ func TestPreviewInvalidationPolicyGrantsSessionsAndExpiredTokens(t *testing.T) {
 func TestMalformedStoredMetadataIsReviewableAndRepairable(t *testing.T) {
 	_, store, client, _, _, file := productionMediaHost(t)
 	ctx := context.Background()
+	managedRootID(t, store, file.RootID)
 	id, _ := catalog.ParseID(file.ID)
 	observed, err := store.ObservedFile(ctx, id)
 	if err != nil {

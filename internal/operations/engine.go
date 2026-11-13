@@ -129,6 +129,43 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 			continue
 		}
 		f := op.Plan.Files[i]
+		if f.Reuse {
+			if err = permit(); err != nil {
+				return result, err
+			}
+			src, lookup := e.Source(ctx, f)
+			if lookup != nil {
+				return result, lookup
+			}
+			check, lookup := (&source.Verifier{}).Verify(ctx, src, f.Source, f.Signature, nil)
+			if lookup != nil {
+				return result, lookup
+			}
+			if check.SHA256 != f.SHA256 {
+				return result, catalog.ErrConflict
+			}
+			actual, lookup := op.Plan.Destination.Source.Inspect(f.Destination)
+			if lookup != nil {
+				return result, lookup
+			}
+			check, lookup = (&source.Verifier{}).Verify(ctx, op.Plan.Destination.Source, f.Destination, actual, nil)
+			if lookup != nil {
+				return result, lookup
+			}
+			if check.SHA256 != f.SHA256 {
+				return result, catalog.ErrConflict
+			}
+			if err = permit(); err != nil {
+				return result, err
+			}
+			if err = e.Store.CommitReuse(ctx, op, i+1, actual); err != nil {
+				return result, err
+			}
+			if err = e.point("reuse_cataloged", i+1); err != nil {
+				return result, err
+			}
+			continue
+		}
 		if err = e.point("before_copy", i+1); err != nil {
 			return result, err
 		}

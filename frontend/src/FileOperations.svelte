@@ -1,7 +1,7 @@
 <script lang="ts">
   import {onMount} from 'svelte';
   import type {Client} from './api';
-  import type {OperationRootDTO,OperationDTO,ImportCommand,ImportPreviewDTO,RecoveryDTO} from './contracts';
+  import type {OperationRootDTO,OperationDTO,ImportCommand,ImportPreviewDTO,RecoveryDTO,OperationItemsDTO} from './contracts';
   import {fileSHA256,chunkSHA256,chunkBytes} from './uploads';
   let {client,onfailure}:{client:Client;onfailure:(cause:unknown)=>void}=$props();
   let roots=$state<OperationRootDTO[]>([]),operations=$state<OperationDTO[]>([]),busy=$state(false),error=$state(''),status=$state(''),opened=$state(false);
@@ -9,6 +9,7 @@
   let prepared=$state<ImportPreviewDTO|null>(null),approved=$state(false),undoApproved=$state(false),cleanupApproved=$state(false),paused=$state(false);
   let requestID='',mounted=false,refreshing=false;
   let recovery=$state<RecoveryDTO|null>(null);
+  let items=$state<OperationItemsDTO|null>(null);
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function changed():void{prepared=null;approved=false;requestID=''}
   async function refresh():Promise<void>{
@@ -63,12 +64,12 @@
 </script>
 <details data-file-operations ontoggle={event=>{opened=event.currentTarget.open;if(opened)void refresh()}}>
   <summary>Verified imports, write approvals and recovery</summary>
-  <p>Originals are never overwritten or permanently deleted. Copies need explicit destination write approval. Moves additionally need source approval and keep originals in root-local recovery. Scans are blocked while an operation owns paths in a root.</p>
+  <p>Unmanaged originals stay in place and unchanged. Copies need explicit managed destination write approval. Only already-managed files can move, with source approval and root-local recovery. Scans are blocked while an operation owns paths in a root. For discovered photos, prefer Import selected discoveries to preserve their IDs and annotations.</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
   <fieldset disabled={busy}><legend>Explicit root write consent (separate from read authorization)</legend>
     {#each roots as item(item.root.id)}
-      <label><input type="checkbox" checked={item.writeApproved} disabled={!item.root.active} onchange={event=>void writeApproval(item,event.currentTarget.checked)}/> Allow verified publications and conditional recovery writes in {item.root.name} ({item.root.id}, read grant {item.root.revision})</label>
+      <label><input type="checkbox" checked={item.writeApproved} disabled={!item.root.active||item.root.kind!=='managed'} onchange={event=>void writeApproval(item,event.currentTarget.checked)}/> Allow verified publications and conditional recovery writes in {item.root.name} ({item.root.id}, {item.root.kind==='managed'?'managed':'unmanaged: read-only'}, read grant {item.root.revision})</label>
     {/each}
   </fieldset>
   <fieldset disabled={busy}><legend>Private browser staging</legend>
@@ -85,7 +86,7 @@
       <p>Use a completed upload ID above, or one safe relative file in an authorized root. Inspect first to see exact duplicates; no automatic duplicate collapse occurs.</p>
       <label>Authorized source root<select bind:value={sourceRoot} onchange={()=>{if(sourceRoot)uploadId='';changed()}}><option value="">Use completed upload</option>{#each roots.filter(x=>x.root.active) as item}<option value={item.root.id}>{item.root.name} ({item.root.id})</option>{/each}</select></label>
       <label>Source relative file<input bind:value={source} oninput={changed} placeholder="folder/photo.orf"/></label>
-      <label>Destination root<select bind:value={destinationRoot} onchange={changed}><option value="">Select destination</option>{#each roots.filter(x=>x.root.active) as item}<option value={item.root.id}>{item.root.name} ({item.root.id})</option>{/each}</select></label>
+      <label>Destination root<select bind:value={destinationRoot} onchange={changed}><option value="">Select destination</option>{#each roots.filter(x=>x.root.active&&x.root.kind==='managed') as item}<option value={item.root.id}>{item.root.name} ({item.root.id})</option>{/each}</select></label>
       <label>Destination folder<input bind:value={prefix} oninput={changed}/></label>
       <label>Description<input bind:value={description} oninput={changed}/></label>
       <label>Explicit import decision<select bind:value={decision} onchange={changed}><option value="inspect">Inspect only</option><option value="skip">Skip without importing</option><option value="separate">Keep as a separate photo, including exact duplicates</option><option value="reuse">Add another file to an exact existing representation</option><option value="version">Add as a new version of an existing photo</option></select></label>
@@ -116,6 +117,8 @@
       <details><summary>{op.mode} {op.state}: {op.id}</summary>
         <p>Job: {op.jobState}; checkpoints: {op.processed} / {op.total}. {op.error||'No operation error reported.'} Created {op.createdAt}; updated {op.updatedAt}.</p>
         <a href={'/api/v1/operations/'+encodeURIComponent(op.id)+'/manifest'} download={'piclib-operation-'+op.id+'.json'}>Export recovery manifest</a>
+        <button disabled={busy} onclick={()=>{void client.library.operationItems(op.id).then(result=>{items=result}).catch(fail)}}>Show per-file outcomes</button>
+        {#if items?.id===op.id}<ul aria-label="Per-file operation outcomes">{#each items.items as item(item.ordinal)}<li>{item.source} to {item.destination}: {item.reuse?'verified reuse':item.sidecar?'sidecar copy':'verified copy'} · {item.state} {item.error}</li>{/each}</ul>{/if}
         <button disabled={busy} onclick={()=>void control(op,'cancel')}>Request safe cancellation</button>
         <button disabled={busy} onclick={()=>void control(op,'retry')}>Resume / retry after resolving errors</button>
         <button disabled={busy||!undoApproved||op.state==='undone'||op.mode==='migration-copy'} onclick={()=>void undo(op)}>Queue conditional undo / restore</button>

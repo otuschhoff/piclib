@@ -58,6 +58,10 @@ func TestApprovedOrganizationAndConditionalUndo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			dest = managedTestRoot(t, store, dest)
+			if mode == "move" {
+				managedRootID(t, store, file.RootID)
+			}
 			if err := os.WriteFile(original+".xmp", []byte("<xmp>synthetic metadata</xmp>"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -84,6 +88,9 @@ func TestApprovedOrganizationAndConditionalUndo(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, root := range roots {
+				if root.Kind != "managed" {
+					continue
+				}
 				approval := WriteApprovalCommand{RootID: string(root.ID), ExpectedRevision: strconv.FormatInt(root.Revision, 10), Approved: true}
 				client.call("POST", "/api/v1/operations/approval", jsonCommand(t, approval), 200).Body.Close()
 			}

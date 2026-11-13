@@ -1,0 +1,79 @@
+import type {Client} from './api';
+
+type Until=(test:()=>boolean)=>Promise<void>;
+type Click=(text:string)=>void;
+const wait=()=>new Promise(resolve=>setTimeout(resolve,60));
+function panel():HTMLDetailsElement{
+  const element=document.querySelector<HTMLDetailsElement>('[data-discovery]');
+  if(!element)throw Error('Native discovery panel missing');
+  element.open=true;
+  return element;
+}
+function consent(scope:Element,prefix:string):void{
+  const input=[...scope.querySelectorAll('label')].find(x=>x.textContent?.trim().startsWith(prefix))?.querySelector<HTMLInputElement>('input[type=checkbox]');
+  if(!input)throw Error('Native discovery consent missing: '+prefix);
+  if(!input.checked)input.click();
+}
+export async function configureManagedDiscovery(client:Client,until:Until,click:Click):Promise<void>{
+  const view=panel();
+  await until(()=>view.textContent?.includes('Use native-managed as managed destination')===true);
+  const before=await client.library.roots();
+  if(before.roots.some(x=>x.kind==='managed'))throw Error('Native discovery should start without managed storage');
+  consent(view,'I approve the selected directory role change');
+  await until(()=>![...view.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Use native-managed as managed destination')?.disabled);
+  click('Use native-managed as managed destination');
+  await until(()=>view.textContent?.includes('Default managed destination')===true);
+  const after=await client.library.roots();
+  if(!after.roots.some(x=>x.name==='native-managed'&&x.kind==='managed'&&x.default))throw Error('Native managed root choice was not persisted');
+  await until(()=>document.body.innerText.includes('Clear 0 selected'));
+}
+export async function checkDiscovery(client:Client,until:Until,click:Click):Promise<void>{
+  const view=panel();
+  await until(()=>view.textContent?.includes('Discover / rescan native-undiscovered')===true);
+  click('Discover / rescan native-undiscovered');
+  const root=(await client.library.roots()).roots.find(x=>x.name==='native-undiscovered');
+  if(!root||root.kind!=='reference')throw Error('Second unmanaged discovery missing');
+  let photo='';
+  const deadline=Date.now()+15000;
+  while(Date.now()<deadline){
+    const page=await client.library.browse(new URLSearchParams({root:root.id}));
+    const scan=(await client.library.scans()).scans.find(x=>x.rootId===root.id);
+    if(page.total===1&&scan?.state==='completed'&&(await client.library.job(scan.id)).job.state==='completed'){photo=page.items[0]?.id??'';break}
+    await wait();
+  }
+  if(!photo)throw Error('Native discovery did not settle: '+JSON.stringify({root:(await client.library.roots()).roots.find(x=>x.id===root.id),scan:(await client.library.scans()).scans.find(x=>x.rootId===root.id),page:(await client.library.browse(new URLSearchParams({root:root.id}))).total,alerts:[...view.querySelectorAll('[role=alert]')].map(x=>x.textContent)}));
+  const query=document.querySelector<HTMLInputElement>('input[type=search]');
+  if(!query)throw Error('Native global search missing');
+  query.value='phase18-discovery-copy';query.dispatchEvent(new Event('input',{bubbles:true}));
+  await until(()=>!!document.querySelector(`.photo-button[data-photo-id="${photo}"]`));
+  document.querySelector<HTMLButtonElement>(`.photo-button[data-photo-id="${photo}"]`)!.click();
+  await until(()=>view.textContent?.includes('phase18-discovery-copy.jpg')===true&&!![...view.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].find(x=>x.checked&&x.closest('label')?.textContent?.includes('phase18-discovery-copy.jpg')));
+  const before=await client.library.files(photo);
+  if(before.files.length!==1)throw Error('Discovery copied before import');
+  async function importSelection(reuse:boolean):Promise<void>{
+    click('Preview import of selected discoveries');
+    await until(()=>!!view.querySelector('[aria-label="Managed import preview"]'));
+    if(reuse&&!view.textContent?.includes('Reuse verified managed file'))throw Error('Repeated native import did not offer verified reuse');
+    const button=[...view.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Import selected discoveries into managed storage');
+    if(!button?.disabled)throw Error('Unapproved discovery import enabled');
+    consent(view,'I approve these exact copies/reuses');
+    await until(()=>!button.disabled);
+    const previous=new Set((await client.library.operations()).operations.map(x=>x.id));
+    click('Import selected discoveries into managed storage');
+    let completed='';
+    const deadline=Date.now()+15000;
+    while(Date.now()<deadline){
+      const current=(await client.library.operations()).operations.find(x=>!previous.has(x.id));
+      if(current?.state==='needs_review')throw Error('Native discovery import failed: '+current.error);
+      if(current?.state==='completed'&&current.jobState==='completed'){completed=current.id;break}
+      await wait();
+    }
+    if(!completed)throw Error('Native discovery import did not settle');
+    await until(()=>view.textContent?.includes(`Import ${completed}: completed`)===true);
+  }
+  await importSelection(false);
+  const copied=await client.library.files(photo);
+  if(copied.files.length!==2||copied.files.some(x=>x.sha256!==before.files[0]?.sha256))throw Error('Native import lost identity or bytes');
+  await importSelection(true);
+  if((await client.library.files(photo)).files.length!==2)throw Error('Native repeated import created an extra copy');
+}

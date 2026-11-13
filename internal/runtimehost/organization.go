@@ -24,6 +24,7 @@ import (
 
 type OrganizationCommand struct {
 	Photos        []string `json:"photos"`
+	Files         []string `json:"files"`
 	RootID        string   `json:"rootId"`
 	Prefix        string   `json:"prefix"`
 	LabelOriginal bool     `json:"labelOriginal"`
@@ -48,6 +49,7 @@ type OrganizationItem struct {
 	Precision          string   `json:"precision"`
 	Warnings           []string `json:"warnings"`
 	Errors             []string `json:"errors"`
+	ReuseFileID        string   `json:"reuseFileId"`
 }
 type OrganizationResult struct {
 	Token           string             `json:"token"`
@@ -166,6 +168,7 @@ func (l *listener) organizationRequest(w http.ResponseWriter, r *http.Request, s
 	token := input.Token
 	input.Token = ""
 	slices.Sort(input.Photos)
+	slices.Sort(input.Files)
 	requestHash, err := digest(input)
 	if err != nil {
 		l.catalogProblem(w, err)
@@ -262,12 +265,32 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 	if !dest.Active {
 		return out, "", catalog.ErrConflict
 	}
+	if dest.Kind != "managed" {
+		return out, "", catalog.ErrUnmanaged
+	}
 	if err := dest.Source.Available(); err != nil {
 		return out, "", err
 	}
 	files := make([]organize.File, 0, len(snapshot.Files))
 	issues := map[catalog.ID][]string{}
+	selectedFiles := map[catalog.ID]bool{}
+	if len(input.Files) > 200 {
+		return out, "", fmt.Errorf("%w: select at most 200 file instances", catalog.ErrPlanningInput)
+	}
+	for _, text := range input.Files {
+		id, err := catalog.ParseID(text)
+		if err != nil || selectedFiles[id] {
+			return out, "", fmt.Errorf("%w: invalid or repeated file selection", catalog.ErrPlanningInput)
+		}
+		selectedFiles[id] = true
+	}
+	reused := map[catalog.ID]catalog.ObservedFile{}
+	foundFiles := 0
 	for _, f := range snapshot.Files {
+		if len(selectedFiles) > 0 && !selectedFiles[f.ID] {
+			continue
+		}
+		foundFiles++
 		if err := ctx.Err(); err != nil {
 			return out, "", err
 		}
@@ -308,13 +331,69 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 			}
 		}
 		files = append(files, file)
+		if g.Kind == "reference" && len(issues[f.ID]) == 0 {
+			instances, err := store.PhotoFiles(ctx, f.Photo)
+			if err != nil {
+				return out, "", err
+			}
+			for _, candidate := range instances {
+				if candidate.RootID != destination || candidate.RepresentationID != f.Representation || candidate.Status != "present" || candidate.SHA256 != f.SHA256 || candidate.SizeBytes != f.Signature.Size {
+					continue
+				}
+				if err := verifyObserved(ctx, dest.Source, candidate); err != nil {
+					return out, "", fmt.Errorf("%w: managed keeper changed; rescan before import: %v", catalog.ErrConflict, err)
+				}
+				original, err := store.ObservedFile(ctx, f.ID)
+				if err != nil {
+					return out, "", err
+				}
+				if err := verifyObserved(ctx, g.Source, original); err != nil {
+					return out, "", err
+				}
+				if file.Sidecar != nil {
+					target := candidate.RelativePath + ".xmp"
+					sig, err := dest.Source.Inspect(target)
+					if err != nil {
+						return out, "", fmt.Errorf("%w: managed sidecar missing; review metadata before reuse", catalog.ErrConflict)
+					}
+					from, err := (&source.Verifier{}).Verify(ctx, g.Source, file.Sidecar.Path, file.Sidecar.Signature, nil)
+					if err != nil {
+						return out, "", err
+					}
+					to, err := (&source.Verifier{}).Verify(ctx, dest.Source, target, sig, nil)
+					if err != nil {
+						return out, "", err
+					}
+					if from.SHA256 != to.SHA256 {
+						return out, "", fmt.Errorf("%w: unmanaged and managed XMP differ; review metadata before reuse", catalog.ErrConflict)
+					}
+				}
+				reused[f.ID] = candidate
+				break
+			}
+		}
+	}
+	if len(selectedFiles) > 0 && foundFiles != len(selectedFiles) {
+		return out, "", fmt.Errorf("%w: file selection no longer belongs to selected photos", catalog.ErrPlanningInput)
 	}
 	plan, err := organize.Build(files, organize.Options{Prefix: input.Prefix, BaseBytes: len(dest.Source.Path) + 1, NameBytes: 255, PathBytes: 1023, LabelOriginal: input.LabelOriginal})
 	if err != nil {
 		return out, "", fmt.Errorf("%w: %w", catalog.ErrPlanningInput, err)
 	}
 	paths := []string{}
-	for _, item := range plan.Items {
+	for i := range plan.Items {
+		item := &plan.Items[i]
+		if candidate, ok := reused[item.File.ID]; ok {
+			plan.RequiredBytes -= item.File.Signature.Size
+			if item.File.Sidecar != nil {
+				plan.RequiredBytes -= item.File.Sidecar.Signature.Size
+			}
+			item.Destination = candidate.RelativePath
+			if item.File.Sidecar != nil {
+				item.SidecarDestination = candidate.RelativePath + ".xmp"
+			}
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return out, "", err
 		}
@@ -348,6 +427,10 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 			return out, "", err
 		}
 		dto := OrganizationItem{PhotoID: string(item.File.Photo), VersionID: string(item.File.Version), RepresentationID: string(item.File.Representation), FileID: string(item.File.ID), RootID: string(item.File.Root), Source: item.File.Path, Destination: item.Destination, SidecarDestination: item.SidecarDestination, Signature: string(signature), SHA256: item.File.SHA256, Precision: item.File.Date.Precision, Warnings: item.Warnings, Errors: append(item.Errors, issues[item.File.ID]...)}
+		if candidate, ok := reused[item.File.ID]; ok {
+			dto.ReuseFileID = string(candidate.ID)
+			dto.Warnings = append(dto.Warnings, "Already managed: reuse verified content within the same representation. No photo, metadata or file is merged or overwritten.")
+		}
 		if item.File.Sidecar != nil {
 			dto.SidecarSource = item.File.Sidecar.Path
 			data, err := json.Marshal(item.File.Sidecar.Signature)
@@ -449,4 +532,22 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 		Insufficient bool
 	}{snapshot, plan, stableState, grants, out.Items, plan.RequiredBytes > state.AvailableBytes})
 	return out, fingerprint, err
+}
+
+func verifyObserved(ctx context.Context, root source.Root, file catalog.ObservedFile) error {
+	actual, err := root.Inspect(file.RelativePath)
+	if err != nil {
+		return err
+	}
+	if !source.Matches(actual, file.Signature) {
+		return catalog.ErrConflict
+	}
+	check, err := (&source.Verifier{}).Verify(ctx, root, file.RelativePath, file.Signature, nil)
+	if err != nil {
+		return err
+	}
+	if check.SHA256 != file.SHA256 {
+		return catalog.ErrConflict
+	}
+	return nil
 }

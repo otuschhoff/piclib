@@ -4,6 +4,7 @@
   import { parseBrowseResult, type BrowseItem, type BrowseResult, type RootDTO, type ImportIntent,type MapProviderDTO } from './contracts';
   import { ImagePool, layout, anchoredTop } from './grid';
   import SourceDetails from './SourceDetails.svelte';
+  import Discovery from './Discovery.svelte';
   import PairPanel from './PairPanel.svelte';
   import MetadataEditor from './MetadataEditor.svelte';
   import OrganizationPreview from './OrganizationPreview.svelte';
@@ -213,7 +214,7 @@
         pool.clear();viewer=null;selected=new Map();anchor=-1;
         message='Source authorization changed; cached pictures and selection were cleared.';
       }
-      grantStamp=stamp;roots=data.roots;reset(false);
+      grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';reset(false);
     }catch(cause){fail(cause)}
     finally{refreshingRoots=false}
   }
@@ -266,7 +267,7 @@
     <Albums {client} selected={[...selected.keys()]} active={album} onselect={selectAlbum} {onfailure}/>
     <button onclick={settings}>Manage sources and scans</button>
     <button onclick={()=>{const panel=document.querySelector<HTMLDetailsElement>('[data-duplicate-review]');if(panel){panel.open=true;panel.scrollIntoView({block:'start'})}}}>Review duplicates and related editions</button>
-    <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.availability})</option>{/each}</select></label>
+    <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'unmanaged'}, {r.availability})</option>{/each}</select></label>
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
     <label>Catalog source state<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
     <label>Saved place name<input bind:value={place} maxlength="256" onchange={changeFilters}/></label>
@@ -288,6 +289,7 @@
     {#if view==='Map'}<MapServices {client} photo={selected.values().next().value} ontiles={provider=>mapProvider=provider} onchanged={()=>reset(false)} {onfailure}/>{/if}
     {#if view==='People'}<PeopleView {client} {revision} selected={[...selected.values()]} photo={selected.values().next().value} onfilter={choosePerson} onchanged={()=>reset(false)} {onfailure}/>{/if}
     {#if view==='Map'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}{/if}{/if}
+    <Discovery {client} {revision} {desktop} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     <FileOperations {client} {onfailure}/>
     <Migrations {client} {onfailure}/>

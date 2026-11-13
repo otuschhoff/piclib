@@ -8,10 +8,10 @@
   let mode=$state('copy'),approved=$state(false),moveApproved=$state(false),requestID='';
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function changed():void{approved=false;moveApproved=false;requestID='';if(plan){stale=true;status='Inputs changed. Generate a new preview; the previous preview is not current.'}}
-  async function refreshRoots():Promise<void>{try{const result=await client.library.roots();if(mounted){roots=result.roots.filter(x=>x.active);if(!root)root=roots[0]?.id??''}}catch(cause){fail(cause)}}
+  async function refreshRoots():Promise<void>{try{const result=await client.library.roots();if(mounted){roots=result.roots.filter(x=>x.active&&x.kind==='managed');if(!root)root=roots.find(x=>x.default)?.id??roots[0]?.id??''}}catch(cause){fail(cause)}}
   async function preview(recheck=false):Promise<void>{
     if(busy)return;busy=true;error='';status='';approved=false;moveApproved=false;requestID='';
-    const input=recheck&&saved&&plan?{...saved,token:plan.token}:{photos:[...photos],rootId:root,prefix,labelOriginal,token:''};
+    const input=recheck&&saved&&plan?{...saved,token:plan.token}:{photos:[...photos],files:[],rootId:root,prefix,labelOriginal,token:''};
     try{
       const result=await client.library.organization(input,recheck);
       if(mounted){plan=result;saved={...input,token:''};stale=photos.join(',')!==input.photos.join(',');status=stale?'Selection changed during inspection; generate a new preview.':recheck?'Preview rechecked: snapshot and observed constraints still match. No files were changed.':'Read-only preview generated. Recheck before relying on it; it expires in 10 minutes.'}

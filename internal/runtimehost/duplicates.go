@@ -35,6 +35,7 @@ type ExactMemberDTO struct {
 	RootID         string   `json:"rootId"`
 	RootName       string   `json:"rootName"`
 	RootStatus     string   `json:"rootStatus"`
+	RootKind       string   `json:"rootKind"`
 	Status         string   `json:"status"`
 	SourceRevision string   `json:"sourceRevision"`
 	Reasons        []string `json:"reasons"`
@@ -156,7 +157,7 @@ func (l *listener) exactDuplicates(w http.ResponseWriter, r *http.Request) {
 			l.jobProblem(w, err)
 			return
 		}
-		names, states := map[catalog.ID]string{}, map[catalog.ID]string{}
+		names, states, kinds := map[catalog.ID]string{}, map[catalog.ID]string{}, map[catalog.ID]string{}
 		needed := map[catalog.ID]bool{}
 		for _, member := range members {
 			needed[member.File.RootID] = true
@@ -166,6 +167,7 @@ func (l *listener) exactDuplicates(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			names[root.ID] = jobs.RootName(root)
+			kinds[root.ID] = root.Kind
 			state := "revoked"
 			if root.Active {
 				state = "available"
@@ -181,7 +183,7 @@ func (l *listener) exactDuplicates(w http.ResponseWriter, r *http.Request) {
 			if state == "" {
 				state = "not-authorized"
 			}
-			out.Members = append(out.Members, ExactMemberDTO{FileID: string(f.ID), PhotoID: string(f.PhotoID), VersionID: string(m.Version), Version: m.Number, Representation: string(f.RepresentationID), Role: m.Role, Format: f.Extraction.Format, Width: f.Extraction.Width, Height: f.Extraction.Height, Path: f.RelativePath, RootID: string(f.RootID), RootName: names[f.RootID], RootStatus: state, Status: f.Status, SourceRevision: scanning.SourceRevision(f), Reasons: m.Reasons})
+			out.Members = append(out.Members, ExactMemberDTO{FileID: string(f.ID), PhotoID: string(f.PhotoID), VersionID: string(m.Version), Version: m.Number, Representation: string(f.RepresentationID), Role: m.Role, Format: f.Extraction.Format, Width: f.Extraction.Width, Height: f.Extraction.Height, Path: f.RelativePath, RootID: string(f.RootID), RootName: names[f.RootID], RootStatus: state, RootKind: kinds[f.RootID], Status: f.Status, SourceRevision: scanning.SourceRevision(f), Reasons: m.Reasons})
 		}
 		out.More = len(members) == 100
 	}

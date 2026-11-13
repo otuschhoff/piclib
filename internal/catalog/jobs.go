@@ -8,43 +8,37 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"time"
 
 	"piclib/internal/source"
 )
 
-var ErrRootLimit = errors.New("authorized root limit reached")
-
 type AuthorizedRoot struct {
-	ID       ID
-	Source   source.Root
-	Revision int64
-	Active   bool
+	ID        ID
+	Source    source.Root
+	Revision  int64
+	Active    bool
+	Kind      string
+	Forgotten bool
 }
 
 func (s *Store) AuthorizeRoot(ctx context.Context, root source.Root) (AuthorizedRoot, error) {
 	var result AuthorizedRoot
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM authorized_roots").Scan(&count); err != nil {
-			return err
+		if !filepath.IsAbs(root.Path) || filepath.Clean(root.Path) != root.Path {
+			return ErrInvariant
 		}
-		if count >= 128 {
-			var existing int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM roots r JOIN authorized_roots a ON a.root_id=r.id WHERE r.path=?", root.Path).Scan(&existing); err != nil {
-				return err
-			}
-			if existing == 0 {
-				return ErrRootLimit
-			}
+		if err := checkRootOverlap(ctx, tx, root.Path, root.CaseSensitive); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO roots(path,kind,case_sensitive,normalization) VALUES(?,'reference',?,'NFC') ON CONFLICT(path) DO NOTHING", root.Path, root.CaseSensitive); err != nil {
 			return err
 		}
 		var caseSensitive bool
 		var normalization string
-		if err := tx.QueryRowContext(ctx, "SELECT id,case_sensitive,normalization FROM roots WHERE path=?", root.Path).Scan(&result.ID, &caseSensitive, &normalization); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT id,case_sensitive,normalization,kind,forgotten FROM roots WHERE path=?", root.Path).Scan(&result.ID, &caseSensitive, &normalization, &result.Kind, &result.Forgotten); err != nil {
 			return err
 		}
 		if caseSensitive != root.CaseSensitive || normalization != "NFC" {
@@ -69,6 +63,10 @@ func (s *Store) AuthorizeRoot(ctx context.Context, root source.Root) (Authorized
 		}
 		result.Source = root
 		result.Active = true
+		result.Forgotten = false
+		if _, err := tx.ExecContext(ctx, "UPDATE roots SET forgotten=0 WHERE id=?", result.ID); err != nil {
+			return err
+		}
 		result.Revision++
 		return nil
 	})
@@ -76,7 +74,7 @@ func (s *Store) AuthorizeRoot(ctx context.Context, root source.Root) (Authorized
 }
 
 func roots(ctx context.Context, db *sql.DB) ([]AuthorizedRoot, error) {
-	rows, err := db.QueryContext(ctx, "SELECT r.id,r.path,a.device,a.inode,a.revision,a.active,r.case_sensitive FROM roots r JOIN authorized_roots a ON a.root_id=r.id ORDER BY r.id")
+	rows, err := db.QueryContext(ctx, "SELECT r.id,r.path,a.device,a.inode,a.revision,a.active,r.case_sensitive,r.kind,r.forgotten FROM roots r JOIN authorized_roots a ON a.root_id=r.id ORDER BY r.id")
 	if err != nil {
 		return nil, err
 	}
@@ -84,9 +82,10 @@ func roots(ctx context.Context, db *sql.DB) ([]AuthorizedRoot, error) {
 	for rows.Next() {
 		var root AuthorizedRoot
 		var device, inode string
-		if err := rows.Scan(&root.ID, &root.Source.Path, &device, &inode, &root.Revision, &root.Active, &root.Source.CaseSensitive); err != nil {
+		if err := rows.Scan(&root.ID, &root.Source.Path, &device, &inode, &root.Revision, &root.Active, &root.Source.CaseSensitive, &root.Kind, &root.Forgotten); err != nil {
 			return nil, errors.Join(err, rows.Close())
 		}
+
 		root.Source.Identity.Device, err = strconv.ParseUint(device, 10, 64)
 		if err != nil {
 			return nil, errors.Join(err, rows.Close())

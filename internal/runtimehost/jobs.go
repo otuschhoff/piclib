@@ -18,6 +18,16 @@ type RootDTO struct {
 	Revision     string `json:"revision"`
 	Active       bool   `json:"active"`
 	Availability string `json:"availability"`
+	Kind         string `json:"kind"`
+	Default      bool   `json:"default"`
+	Forgotten    bool   `json:"forgotten"`
+	Photos       int64  `json:"photos"`
+	Files        int64  `json:"files"`
+	Bytes        string `json:"bytes"`
+	Missing      int64  `json:"missing"`
+	LastScan     string `json:"lastScan"`
+	ScanState    string `json:"scanState"`
+	ScanError    string `json:"scanError"`
 }
 type RootList struct {
 	Roots []RootDTO `json:"roots"`
@@ -71,14 +81,14 @@ func jobDTO(job catalog.Job) JobDTO {
 	return JobDTO{string(job.ID), string(job.RootID), job.Kind, job.State, strconv.FormatInt(job.Revision, 10), int64(job.Total), int64(job.Completed), int64(job.Failed), int64(job.Cancelled), int64(job.Running)}
 }
 func (l *listener) jobProblem(w http.ResponseWriter, err error) {
+	if errors.Is(err, catalog.ErrUnmanaged) || errors.Is(err, catalog.ErrRootOverlap) {
+		problemCode(w, 409, "root_policy", err.Error())
+		return
+	}
 	var rawFailure interface{ DecodeFailure() (string, string) }
 	if errors.As(err, &rawFailure) {
 		code, message := rawFailure.DecodeFailure()
 		problemCode(w, 409, code, message)
-		return
-	}
-	if errors.Is(err, catalog.ErrRootLimit) {
-		problemCode(w, 409, "root_limit", "At most 128 source configurations are supported")
 		return
 	}
 	if errors.Is(err, jobs.ErrInvalid) {
@@ -117,13 +127,30 @@ func (l *listener) jobsRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch tail {
-		case "desktop/roots/authorize":
+		case "roots/manage":
+			l.manageRoot(w, r)
+			return
+		case "desktop/roots/authorize", "desktop/roots/discover":
 			var command AuthorizeCommand
 			if !decode(w, r, &command) {
 				return
 			}
-			if _, err := engine.Authorize(r.Context(), command.Path); err != nil {
+			root, err := engine.Authorize(r.Context(), command.Path)
+			if err != nil {
 				l.jobProblem(w, err)
+				return
+			}
+			if tail == "desktop/roots/discover" {
+				if root.Kind != "reference" {
+					problem(w, 409, "This directory is already managed; scan it from Sources instead")
+					return
+				}
+				out, err := l.rootDTO(r, root)
+				if err != nil {
+					l.jobProblem(w, err)
+					return
+				}
+				reply(w, 200, out)
 				return
 			}
 			reply(w, 200, OK{true})
@@ -200,14 +227,12 @@ func (l *listener) jobsRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		result := RootList{Roots: make([]RootDTO, 0, len(roots))}
 		for _, root := range roots {
-			status := "revoked"
-			if root.Active {
-				status = "available"
-				if err := root.Source.Available(); err != nil {
-					status = source.Classify(err).Code
-				}
+			dto, err := l.rootDTO(r, root)
+			if err != nil {
+				l.jobProblem(w, err)
+				return
 			}
-			result.Roots = append(result.Roots, RootDTO{string(root.ID), jobs.RootName(root), strconv.FormatInt(root.Revision, 10), root.Active, status})
+			result.Roots = append(result.Roots, dto)
 		}
 		reply(w, 200, result)
 		return

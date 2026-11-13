@@ -3,6 +3,7 @@
 package browsing_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"image"
@@ -73,7 +74,24 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 	if err := os.Mkdir(managed, 0700); err != nil {
 		t.Fatal(err)
 	}
-	server := testutil.StartRuntime(t, "--server", "--authorize-root="+source, "--authorize-root="+managed)
+	extra := filepath.Join(t.TempDir(), "native-undiscovered")
+	if err := os.Mkdir(extra, 0700); err != nil {
+		t.Fatal(err)
+	}
+	extraFile := filepath.Join(extra, "phase18-discovery-copy.jpg")
+	var extraImage bytes.Buffer
+	if err := jpeg.Encode(&extraImage, image.NewRGBA(image.Rect(0, 0, 32, 24)), nil); err != nil {
+		t.Fatal(err)
+	}
+	extraBytes := extraImage.Bytes()
+	if err := os.WriteFile(extraFile, extraBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	extraInfo, err := os.Stat(extraFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := testutil.StartRuntime(t, "--server", "--authorize-root="+source, "--authorize-root="+managed, "--authorize-root="+extra)
 	client := testutil.PairRuntime(t, server.Access(t))
 	response := client.Request(t, "GET", "/api/v1/roots", "", 200)
 	var roots runtimehost.RootList
@@ -81,13 +99,16 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Body.Close()
-	if len(roots.Roots) != 2 {
+	if len(roots.Roots) != 3 {
 		t.Fatalf("roots: %+v", roots)
 	}
 	var sourceID string
 	for _, root := range roots.Roots {
 		if root.Name == "photos" {
 			sourceID = root.ID
+		}
+		if root.Kind != "reference" {
+			t.Fatal("discovery must not require managed storage", root)
 		}
 	}
 	if sourceID == "" {
@@ -142,5 +163,14 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 			t.Fatalf("native browsing changed source %s", name)
 		}
 	}
+	extraAfter, err := os.ReadFile(extraFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraStat, err := os.Stat(extraFile)
+	if err != nil || sha256.Sum256(extraAfter) != sha256.Sum256(extraBytes) || !extraStat.ModTime().Equal(extraInfo.ModTime()) {
+		t.Fatal("native discovery/import modified second unmanaged original", err)
+	}
+	t.Log("Phase 18 native WebKit: starts without managed storage; explicit managed/default role selection; unmanaged discover-in-place, exact selected-file copy and separately confirmed repeated verified reuse; both source inventories, hashes and mtimes unchanged")
 	t.Log("actual native WebKit: JPEG/ORF browsing, metadata/comments/versions/albums, verified operations and exact/perceptual review; real UTC timeline groups, linked offline places with opt-in services disabled, retained global search, manual representation-scoped face geometry, people/grid filtering and durable assignment undo; normalized migration UI preview/approval, verified copy, immutable report and idempotent reimport with Apple adapters explicitly unsupported; exact rendered photo identity, nonmutating XMP preview, separate consent, recoverable sidecar publication/undo, settled portable file jobs and download, separately consented private backup/isolated restore verification and explicit saved-artifact deletion; original read-only source inventory, hashes and modification times unchanged")
 }

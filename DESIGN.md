@@ -2338,14 +2338,15 @@ The previously planned phases 18-22 move one step to 19-23 respectively.
 A dedicated tags phase is Phase 24. Final release hardening, originally
 Phase 18 and then Phase 23, moves to **Phase 25**; its original release packets
 P18.1/P18.2/P18.3 (subsequently P23.1/P23.2/P23.3) become P25.1/P25.2/P25.3.
-All new phases 18-24 are planned, not claimed complete.
+Phase 18's native discovery/import implementation is delivered below; phases
+19-24 remain planned, not claimed complete.
 Historical Phase 06 single-owner and restart-invalidated-session descriptions
 remain evidence of that delivery; phases 19-20 explicitly supersede those
 requirements without treating them as already satisfied. The blocked real
 Phase 15 Apple adapters remain blocked; the new Takeout path reuses its native
 infrastructure without claiming Apple compatibility.
 
-The default next eligible packet is P18.1. Dependencies, not phase numbers,
+The default next eligible packet is P19.1. Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
 independently after their listed prerequisites; P23.3 needs Drive acceptance.
 The discovery phase can use existing tags without depending on the later
@@ -3770,6 +3771,58 @@ then imports selected items into a chosen managed directory. Original paths,
 bytes and mtimes remain identical; retry creates no duplicate photos/copies.
 Attempted unmanaged moves, file metadata writes, cleanup and Drive selection
 are rejected, including direct API and stale/pre-existing approval paths.
+
+**Phase 18 implementation handoff (macOS ARM64):** P18.1-P18.4 are delivered
+using schema 015, shared generated HTTP contracts and the desktop/browser
+Sources panel. Managed/default configuration is explicit; unmanaged sources
+need no managed destination. Root registration has no fixed 128-root cap,
+rejects nested/case/NFC-equivalent roots and retains offline observations.
+Role changes require idle roots, invalidate grant revisions and clear write
+consent. Historical reference-root write approvals are fenced on upgrade;
+current database policy, not a stored plan's root kind, controls every write.
+Unresolved partial-operation locks and stale authority snapshots are never
+automatically bypassed/rebound; their saved outcomes/recovery bytes require
+operator-assisted reconciliation.
+
+Discovery reuses durable scanning, per-entry progress/error/review and
+catalog-only album/comment/metadata/tag/version/duplicate workflows. Hash-only
+missing-file reconciliation now stays within a root: another independently
+discovered directory cannot inherit identity/annotations from missing identical
+bytes elsewhere. Strong file-identity reconciliation and tombstone review
+remain intact. Remove/reconnect/forget operate on authority/catalog references,
+not source bytes; forgetting retains annotations and history.
+
+Root-filtered grids and timeline/place groups select an instance inside the
+requested root, including managed copies of otherwise preferred unmanaged
+originals. Normal browsing prefers authorized present instances within the
+preferred representation when a discovery is disconnected.
+
+Selected-file import signs and revalidates photo/physical-file selections,
+source signatures, sidecars, catalog policy and the managed destination.
+It copies into the existing representation or fully verifies an existing
+same-representation managed keeper, preserving all native IDs and annotations.
+Mixed copy/reuse batches do not merge unrelated byte-identical photos.
+Missing/changed keepers and divergent XMP block reuse; workers recheck current
+authority and bytes. Reuse checkpoints are durable and conditional undo never
+retires a reused keeper. Typed per-file outcomes complement existing recovery
+manifests, cancellation, retry and restart handling.
+
+Evidence includes discovery without managed storage across two unmanaged
+roots; catalog organization and duplicate evidence; root lifecycle/default/
+upgrade/Unicode-policy tests; selected/foreign-file validation; mixed independent
+annotations; source/XMP byte and mtime preservation; changed/missing keeper and
+XMP conflicts; copy/reuse/cancellation checkpoints resumed after catalog reopen;
+and real WebKit managed-role selection, discovery, explicit import and repeated
+verified reuse. Verification passed `make check` (all Go packages, 50 frontend
+tests, generated contracts, formatting, type checks, production build and vet),
+changed-layer race tests for catalog/operations/runtime/jobs/scanning, and
+`make test-browsing test-native test-preservation test-operations`. The real
+WebKit gate includes the existing RAW/JPEG/version workflows; offline restore
+uses the same packaged executable, and operation acceptance includes owned
+APFS cross-device recovery and actual ENOSPC. No Drive
+selection/transfer route exists yet; Phase 22 must apply the managed-root fence.
+This does not certify Linux/Intel, real Apple adapters, multi-user access,
+Takeout, Google Drive, full tag management or final release hardening.
 
 #### Phase 19: Concurrent shared-library users and authorization
 

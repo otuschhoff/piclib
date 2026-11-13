@@ -13,9 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"piclib/internal/catalog"
-	"piclib/internal/jobs"
 	"piclib/internal/operations"
-	"piclib/internal/source"
 )
 
 type WriteApprovalCommand struct {
@@ -61,6 +59,20 @@ type RecoveryDTO struct {
 type OperationCommand struct {
 	ID        string `json:"id"`
 	Confirmed bool   `json:"confirmed"`
+}
+type OperationItemDTO struct {
+	Ordinal     int64  `json:"ordinal"`
+	SourceFile  string `json:"sourceFile"`
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	State       string `json:"state"`
+	Error       string `json:"error"`
+	Reuse       bool   `json:"reuse"`
+	Sidecar     bool   `json:"sidecar"`
+}
+type OperationItemsDTO struct {
+	ID    string             `json:"id"`
+	Items []OperationItemDTO `json:"items"`
 }
 
 func (h *Host) SetOperations(engine *operations.Engine) { h.operations = engine }
@@ -112,14 +124,12 @@ func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {
 				l.jobProblem(w, err)
 				return
 			}
-			status := "revoked"
-			if root.Active {
-				status = "available"
-				if err := root.Source.Available(); err != nil {
-					status = source.Classify(err).Code
-				}
+			dto, err := l.rootDTO(r, root)
+			if err != nil {
+				l.jobProblem(w, err)
+				return
 			}
-			out.Roots = append(out.Roots, OperationRootDTO{RootDTO{string(root.ID), jobs.RootName(root), strconv.FormatInt(root.Revision, 10), root.Active, status}, approved})
+			out.Roots = append(out.Roots, OperationRootDTO{dto, approved})
 		}
 		reply(w, 200, out)
 	case "/api/v1/operations/approval":
@@ -190,7 +200,7 @@ func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {
 	default:
 		tail := strings.TrimPrefix(r.URL.Path, "/api/v1/operations/")
 		parts := strings.Split(tail, "/")
-		if r.Method != "GET" || len(parts) != 2 || parts[1] != "manifest" {
+		if r.Method != "GET" || len(parts) != 2 || parts[1] != "manifest" && parts[1] != "items" {
 			problem(w, 404, "Operation route not found")
 			return
 		}
@@ -202,6 +212,23 @@ func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {
 		entries, err := store.OperationEntries(r.Context(), op.ID)
 		if err != nil {
 			l.jobProblem(w, err)
+			return
+		}
+		if parts[1] == "items" {
+			out := OperationItemsDTO{ID: op.ID, Items: []OperationItemDTO{}}
+			for _, entry := range entries {
+				if entry.Ordinal < 1 || entry.Ordinal > len(op.Plan.Files) {
+					l.jobProblem(w, catalog.ErrInvariant)
+					return
+				}
+				file := op.Plan.Files[entry.Ordinal-1]
+				sourceFile := ""
+				if file.SourceFile != nil {
+					sourceFile = string(*file.SourceFile)
+				}
+				out.Items = append(out.Items, OperationItemDTO{Ordinal: int64(entry.Ordinal), SourceFile: sourceFile, Source: file.Source, Destination: file.Destination, State: entry.State, Error: entry.Error, Reuse: file.Reuse, Sidecar: file.Sidecar})
+			}
+			reply(w, 200, out)
 			return
 		}
 		reply(w, 200, struct {
@@ -259,6 +286,7 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 	}
 	input.Token = ""
 	slices.Sort(input.Photos)
+	slices.Sort(input.Files)
 	hash, err := digest(input)
 	if err != nil {
 		l.jobProblem(w, err)
@@ -331,11 +359,23 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 			l.jobProblem(w, err)
 			return
 		}
+		if command.Mode == "move" && sourceRoot.Kind != "managed" {
+			problem(w, 409, "Unmanaged originals stay in place; import a verified managed copy first")
+			return
+		}
 		f := catalog.OperationFile{SourceRoot: &sourceRoot.ID, SourceRevision: sourceRoot.Revision, Source: item.Source, Signature: observed.Signature, SHA256: item.SHA256, Destination: item.Destination, SourceFile: &file, SourceFileRevision: observed.Revision, Extraction: observed.Extraction}
+		if item.ReuseFileID != "" {
+			reused, err := catalog.ParseID(item.ReuseFileID)
+			if err != nil || command.Mode != "copy" {
+				problem(w, 409, "Verified reuse is available for copy/import only")
+				return
+			}
+			f.Reuse, f.ReuseFile = true, &reused
+		}
 		operationPaths(&f, op.ID, len(op.Plan.Files)+1)
 		op.Plan.Files = append(op.Plan.Files, f)
 		if item.SidecarSource != "" {
-			sidecar := catalog.OperationFile{SourceRoot: &sourceRoot.ID, SourceRevision: sourceRoot.Revision, Source: item.SidecarSource, Destination: item.SidecarDestination, SHA256: item.SidecarSHA256, Sidecar: true}
+			sidecar := catalog.OperationFile{SourceRoot: &sourceRoot.ID, SourceRevision: sourceRoot.Revision, Source: item.SidecarSource, Destination: item.SidecarDestination, SHA256: item.SidecarSHA256, Sidecar: true, Reuse: f.Reuse}
 			if err := json.Unmarshal([]byte(item.SidecarSignature), &sidecar.Signature); err != nil {
 				l.jobProblem(w, err)
 				return

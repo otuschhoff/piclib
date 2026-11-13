@@ -45,6 +45,8 @@ type OperationFile struct {
 	PublishedFileRevision  int64
 	PublishedPhoto         *ID `json:",omitempty"`
 	PublishedPhotoRevision int64
+	Reuse                  bool `json:",omitempty"`
+	ReuseFile              *ID  `json:",omitempty"`
 }
 type OperationPlan struct {
 	Migration       string           `json:",omitempty"`
@@ -81,11 +83,19 @@ func (s *Store) SetWriteAuthority(ctx context.Context, root ID, revision int64, 
 		if current != revision {
 			return ErrConflict
 		}
+		if active {
+			if err := managedRoot(ctx, tx, root); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO write_authorities VALUES(?,?,?) ON CONFLICT(root_id) DO UPDATE SET root_revision=excluded.root_revision,active=excluded.active`, root, revision, active)
 		return err
 	})
 }
 func writeAuthority(ctx context.Context, tx *sql.Tx, id ID, revision int64) error {
+	if err := managedRoot(ctx, tx, id); err != nil {
+		return err
+	}
 	var allowed bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM authorized_roots a JOIN write_authorities w ON w.root_id=a.root_id WHERE a.root_id=? AND a.active=1 AND w.active=1 AND a.revision=? AND w.root_revision=a.revision)`, id, revision).Scan(&allowed); err != nil {
 		return err
@@ -170,6 +180,9 @@ func validateOperation(op Operation) error {
 	destinations := map[string]bool{}
 	sources := map[string]bool{}
 	for _, f := range op.Plan.Files {
+		if f.Reuse && (op.Mode != "copy" || !f.Sidecar && (f.SourceFile == nil || f.ReuseFile == nil)) {
+			return ErrInvariant
+		}
 		if !canonicalHash(f.SHA256) || f.Signature.Size < 0 || f.Signature.Size > source.MaxBytes {
 			return ErrInvariant
 		}

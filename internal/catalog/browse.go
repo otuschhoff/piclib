@@ -118,7 +118,7 @@ type BrowsePage struct {
 	Revision      int64
 }
 
-const browseProjection = `WITH browsing AS (
+const browseProjectionStart = `WITH browsing AS (
 SELECT p.id,p.description,p.revision,CASE WHEN o.file_id IS NOT NULL THEN f.id END AS file_id,f.root_id,
 coalesce(f.relative_path,'') AS path,
 CASE WHEN o.file_id IS NULL THEN 'unbacked' WHEN a.active=0 THEN 'revoked' ELSE f.status END AS status,
@@ -137,13 +137,23 @@ coalesce(pv.date_key,'') AS date_key,coalesce(pv.date_bucket,'unknown') AS date_
 coalesce(pv.latitude,0) AS latitude,coalesce(pv.longitude,0) AS longitude,coalesce(pv.location_state,'no_location') AS location_state,coalesce(pv.place,'') AS place
 FROM photos p LEFT JOIN file_instances f ON f.id=(
 SELECT fi.id FROM file_instances fi JOIN representations ri ON ri.id=fi.representation_id
-JOIN photo_versions vi ON vi.id=ri.version_id WHERE vi.photo_id=p.id AND fi.status!='retired'
-ORDER BY (vi.id=p.preferred_version_id) DESC,(ri.id=vi.preferred_representation_id) DESC,(fi.status='present') DESC,fi.id LIMIT 1)
+JOIN photo_versions vi ON vi.id=ri.version_id LEFT JOIN authorized_roots ai ON ai.root_id=fi.root_id
+WHERE vi.photo_id=p.id AND fi.status!='retired'`
+
+const browseProjectionEnd = `
+ORDER BY (vi.id=p.preferred_version_id) DESC,(ri.id=vi.preferred_representation_id) DESC,(fi.status='present' AND coalesce(ai.active,0)=1) DESC,(fi.status='present') DESC,fi.id LIMIT 1)
 LEFT JOIN representations r ON r.id=f.representation_id
 LEFT JOIN photo_versions v ON v.id=r.version_id
 LEFT JOIN file_observations o ON o.file_id=f.id
 LEFT JOIN authorized_roots a ON a.root_id=f.root_id LEFT JOIN photo_views pv ON pv.photo_id=p.id WHERE p.deleted=0
 ) `
+
+func browseProjection(root ID) (string, []any) {
+	if root == "" {
+		return browseProjectionStart + browseProjectionEnd, nil
+	}
+	return browseProjectionStart + " AND fi.root_id=?" + browseProjectionEnd, []any{root}
+}
 
 func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err error) {
 	if err = q.Validate(); err != nil {
@@ -167,7 +177,9 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, browseProjection+"SELECT count(*) FROM browsing"+where, args...).Scan(&page.Total); err != nil {
+		projection, rootArgs := browseProjection(q.Root)
+		args = append(rootArgs, args...)
+		if err := tx.QueryRowContext(ctx, projection+"SELECT count(*) FROM browsing"+where, args...).Scan(&page.Total); err != nil {
 			return err
 		}
 		order := "id"
@@ -188,7 +200,7 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		if q.Direction == "desc" {
 			direction = " DESC"
 		}
-		query := browseProjection + "SELECT id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place FROM browsing" + where + " ORDER BY " + order + direction + ",id" + direction + " LIMIT ? OFFSET ?"
+		query := projection + "SELECT id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place FROM browsing" + where + " ORDER BY " + order + direction + ",id" + direction + " LIMIT ? OFFSET ?"
 		rows, err := tx.QueryContext(ctx, query, append(args, q.Limit, q.Offset)...)
 		if err != nil {
 			return err

@@ -91,10 +91,89 @@ synchronization, separately consented and recoverable JPEG XMP replacement,
 and consistent private catalog backup/offline restore. The real Apple-adapter
 round-trip blocker remains; these features do not add an Aperture/Photos adapter.
 
+Phase 18 adds discovery-first unmanaged directories, an explicit managed
+destination/default, selected-physical-file imports with stable identities,
+verified same-representation reuse, and enforced read-only unmanaged originals.
+Discovery and virtual organization do not require managed storage.
+
 There is **no permanent photo deletion or automatic recovery purge yet**.
 ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Discover first, import later (Phase 18)
+
+Open **Sources: discover in place and import selected discoveries** in the
+library. Managed directories and unmanaged discoveries are listed separately,
+with photo/file counts, last-observed bytes, availability, missing instances,
+last successful scan and current scan status. Detailed inventory progress,
+unsupported files, errors and identity decisions remain in **Manage sources
+and scans**. Statistics here describe catalog observations, not current free
+space or reclaimed bytes; the later Settings/year statistics phase is separate.
+
+- Desktop: enter an explicit absolute directory path and choose **Discover in
+  place**. Discovery authorizes and scans supported files without moving them.
+- Server: register each directory using `--authorize-root=/absolute/path`.
+  The authenticated owner can then discover/rescan those roots in the browser.
+  Browser-supplied paths never authorize access to arbitrary server directories.
+- Discover any number of separate unmanaged roots before choosing managed
+  storage. Repeated registration is idempotent. Nested/case/Unicode-equivalent
+  overlapping registrations are rejected rather than scanned twice.
+- Albums, comments, tags, metadata overrides, version relationships and duplicate
+  comparisons operate on the catalog. They do not rename, move, rewrite, create
+  sidecars beside, or retire unmanaged originals. Byte-identical files belonging
+  to different photos retain independent identities and annotations.
+- Pause a scan, retain completed observations, and rescan to continue. Removing
+  an unmanaged discovery revokes access but retains its offline catalog.
+  Reconnect only reauthorizes its previously registered path. After work settles,
+  **Forget catalog references** retires those file instances, not source files;
+  annotations and history remain, including photos with no remaining files.
+
+When ready to import, authorize a **separate, non-overlapping** directory and
+explicitly make it managed. The selected managed directory becomes the default;
+other managed roots remain available. A role change invalidates old approvals
+and clears write consent. Separately approve verified publications in the chosen
+managed destination; managed status alone never grants writes.
+
+Select photos, then choose the exact unmanaged physical files in Sources.
+All their available versions/representations can be selected independently:
+up to 100 photos and 200 files per import. Review the signed naming/space/
+sidecar preview and separately approve **Import selected discoveries into managed
+storage**. It always copies, retaining original paths, bytes and modification
+times. The managed file joins the existing representation; photo/version/
+representation IDs, comments, albums and metadata remain attached to the same
+objects. Existing XMP is preserved byte-for-byte, not silently synchronized.
+
+Repeated import reuses a currently verified managed file **within the same
+representation and chosen destination root**, rather than publishing another
+copy. Source and keeper bytes are fully hashed again. Missing/changed keepers
+and missing/divergent managed XMP block reuse with explicit errors; inspect
+metadata and rescan/review before retrying. Identical bytes on unrelated photos
+are not silently merged. Hash-only missing-file rename recovery is confined to
+one root; cross-root bytes alone cannot transfer identity or annotations.
+Strong same-volume file-identity reconciliation and deleted-photo review remain.
+Folder filters select a physical instance inside the selected root, including
+managed copies of otherwise preferred unmanaged originals. Normal browsing
+prefers an authorized present instance within the preferred representation when
+an original discovery is disconnected.
+
+The recovery panel exposes durable per-file copy/reuse/sidecar states and errors.
+Existing job cancellation/retry/restart and conditional undo apply; undoing reuse
+never removes its keeper. Exact cleanup and file metadata synchronization require
+managed instances and separate approval. An unmanaged instance may be a read-only
+duplicate keeper, but never a cleanup target. Google Drive is not implemented
+by this phase.
+
+**Upgrade safety:** schema 015 does not silently promote historical reference
+roots. It disables their historical write consent and invalidates corresponding
+grant snapshots. Explicitly classify intended managed storage and approve fresh
+writes. Root-role changes require idle roots; unresolved partial-operation
+recovery locks are retained, never bypassed to make reclassification succeed.
+Historical plans invalidated by an authority change are not automatically
+rebound or resumed. Inspect their saved outcomes/manifests and preserve recovery
+files for operator-assisted reconciliation rather than editing the live catalog.
+For legacy overlapping registrations, revoke and forget redundant unmanaged
+references after work settles, keeping the desired root and all original bytes.
 
 ### Preservation and metadata synchronization (Phase 17)
 
@@ -473,7 +552,8 @@ untouched. Different editions of one photo already share photo-level metadata.
 Resolve source conflicts in Metadata before merging. No embedded metadata is
 rewritten.
 
-Approve writes to the removed location's root in the verified-operations panel.
+Only a managed instance can be retired. Approve writes to that managed root in
+the verified-operations panel; unmanaged instances remain read-only.
 The keeper only needs current read authorization. Separately approve the exact
 file removal, including its version membership; an accepted version relationship
 never makes a file disposable. The worker verifies both current full hashes,
@@ -650,7 +730,8 @@ Start a server with an explicit source grant (repeat the flag for more sources):
 In the job center, select that source and enter **relative file paths**, one per
 line. This verifies only those files; authorization itself does not scan anything.
 Desktop sessions can grant/revoke roots using the explicit directory-path form.
-Browser sessions cannot authorize arbitrary server paths or revoke source grants.
+Browser sessions cannot authorize arbitrary server paths. The authenticated
+owner can remove an already registered unmanaged discovery by ID in Sources.
 For headless administration, stop the process and start with
 `--revoke-root=<root-ID>`; this repeatable flag is applied **before workers resume**.
 Combining revocation and authorization of the same path explicitly creates a new
@@ -672,7 +753,8 @@ fully local. Granting access does not override macOS permissions or privacy cont
 
 - Verification accepts 1-200 distinct files, at most **8 GiB each**. Physical path
   aliases within a request are rejected. At most 64 jobs may be active, including
-  retried jobs; at most 128 source configurations are retained.
+  retried jobs. Registered source configurations have no fixed 128-root cap;
+  per-file inspection, request sizes and active work remain bounded.
 - The production I/O pool has two workers. Static internal handlers support
   separate RAW (one), metadata (two), and inference (one) pools; no standalone
   RAW-decode jobs are exposed. Optional face AI uses the inference lane.
@@ -779,7 +861,7 @@ published IDs recovered from manifests/history, never lower a counter.
 Restoring an old backup cannot infer IDs published *after* that backup:
 reconcile any recovered high-water values **before** accepting new writes.
 Do not copy a live SQLite main file alone. A user-facing restore/recovery
-workflow belongs to Phase 18.
+workflow is delivered by Phase 17's private backup/offline restore tools.
 
 ### Provenance and dates
 
@@ -1119,7 +1201,9 @@ deferred.
 
 The active target is macOS ARM64. Open **Verified imports, write approvals and
 recovery**. Authorizing a root for reference scans does **not** authorize writes:
-explicitly approve each destination root, and also each source root for moves.
+first explicitly classify intended storage as managed, then separately approve
+each destination root, and also each managed source root for moves. Unmanaged
+discoveries cannot receive write consent; use Sources to import managed copies.
 Consent is tied to the current read-grant revision. Revocation or replacement
 invalidates the consent and stops operations at their next safe checkpoint.
 

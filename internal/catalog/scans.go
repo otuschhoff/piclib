@@ -64,6 +64,9 @@ func (s *Store) CreateScan(ctx context.Context, root AuthorizedRoot, key string,
 	intent := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%t", ScanKind, root.ID, root.Revision, force)))
 	var id ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := checkRootOverlap(ctx, tx, root.Source.Path, root.Source.CaseSensitive); err != nil {
+			return err
+		}
 		var existing int
 		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE request_key=?", key).Scan(&existing); err != nil {
 			return err

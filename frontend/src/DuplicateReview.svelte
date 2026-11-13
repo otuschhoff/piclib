@@ -87,7 +87,8 @@
     <label><input type="checkbox" bind:checked={byteCompare} onchange={()=>pending=null} disabled={busy}/> Also compare current files byte-for-byte</label>
     <label><input type="checkbox" bind:checked={approved} disabled={busy}/> Approve moving only the selected exact file into its source root's recovery area</label>
     <label><input type="checkbox" bind:checked={versionApproved} disabled={busy}/> Separately approve this file removal even if it belongs to an accepted version; version grouping alone never makes it disposable</label>
-    <button disabled={busy||!keeper||!remove||keeper===remove||!approved||!versionApproved} onclick={()=>void cleanup()}>Retire approved exact copy to recovery</button>
+    <p>Unmanaged copies can be compared and organized in the catalog, but never retired. Import selected discoveries into managed storage first.</p>
+    <button disabled={busy||!keeper||!remove||keeper===remove||!approved||!versionApproved||members.find(x=>x.fileId===remove)?.rootKind!=='managed'} onclick={()=>void cleanup()}>Retire approved exact copy to recovery</button>
   {/if}
   <SimilarityReview {client} {selected} {onfailure}/>
   {#if message}<p role="status">{message}</p>{/if}

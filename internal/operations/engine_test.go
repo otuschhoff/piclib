@@ -47,6 +47,7 @@ func operationFixtureAt(t *testing.T, mode, destination string, size int64) (*En
 		if err != nil {
 			t.Fatal(err)
 		}
+		grant = managedTestRoot(t, store, grant)
 		if err := store.SetWriteAuthority(ctx, grant.ID, grant.Revision, true); err != nil {
 			t.Fatal(err)
 		}

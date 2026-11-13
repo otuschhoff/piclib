@@ -19,7 +19,7 @@ func noActiveScan(ctx context.Context, tx *sql.Tx, root ID) error {
 
 func (s *Store) WriteApproved(ctx context.Context, root AuthorizedRoot) (approved bool, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM write_authorities WHERE root_id=? AND root_revision=? AND active=1)", root.ID, root.Revision).Scan(&approved)
+		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM write_authorities w JOIN roots r ON r.id=w.root_id JOIN authorized_roots a ON a.root_id=r.id WHERE w.root_id=? AND w.root_revision=? AND a.revision=w.root_revision AND a.active=1 AND w.active=1 AND r.kind='managed' AND r.forgotten=0)", root.ID, root.Revision).Scan(&approved)
 	})
 	return
 }

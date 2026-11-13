@@ -41,6 +41,7 @@ func TestMigrationPreservesUnavailableIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			dest = managedTestRoot(t, s, dest)
 			if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 				t.Fatal(err)
 			}
@@ -82,6 +83,7 @@ func TestMigrationAdditionIsHiddenUntilAtomicFinalization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dest = managedTestRoot(t, s, dest)
 	if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 		t.Fatal(err)
 	}
@@ -225,6 +227,7 @@ func TestMigrationEquivalentLocationAndReusedTargetRevalidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			dest = managedTestRoot(t, s, dest)
 			if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 				t.Fatal(err)
 			}
@@ -282,6 +285,7 @@ func TestMigrationRejectsChangedInputsAndUnsafePlans(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			dest = managedTestRoot(t, s, dest)
 			if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 				t.Fatal(err)
 			}
@@ -294,6 +298,7 @@ func TestMigrationRejectsChangedInputsAndUnsafePlans(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				grant = managedTestRoot(t, s, grant)
 				if err := s.SetWriteAuthority(ctx, grant.ID, grant.Revision, true); err != nil {
 					t.Fatal(err)
 				}
@@ -374,6 +379,7 @@ func TestMigrationReportAndMappingsSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dest = managedTestRoot(t, s, dest)
 	if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 		t.Fatal(err)
 	}

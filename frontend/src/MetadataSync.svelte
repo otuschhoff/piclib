@@ -64,7 +64,7 @@
       <h4>Proposed known XMP values</h4><pre>{plan.proposed}</pre>
       {#if plan.jpeg}<h4>Preserved legacy EXIF values (not rewritten)</h4><pre>{plan.legacy}</pre>{/if}
       {#each plan.warnings as warning}<p>{warning}</p>{/each}
-      {#if !plan.writeApproved}<p>Approve this root for writes under verified file recovery, then generate a fresh preview.</p>{/if}
+      {#if !plan.writeApproved}<p>File writes require an explicitly managed root and separate write consent under verified file recovery, followed by a fresh preview. Unmanaged discoveries stay read-only; import a managed copy first.</p>{/if}
       <label><input type="checkbox" bind:checked={confirmed}/> I approve this exact target and the listed selected-field changes, including retaining the original/replaced sidecar in root-local recovery.</label>
       <label><input type="checkbox" bind:checked={conflictsConfirmed}/> I reviewed current/proposed values, external-baseline changes and competing legacy EXIF. The selected catalog fields win; unchecked fields remain external.</label>
       {#if plan.jpeg}<label><input type="checkbox" bind:checked={jpegConsent}/> I separately approve backed-up JPEG replacement. EXIF/MakerNotes, ICC and compressed image data stay unchanged; user fields are written to XMP only.</label>{/if}

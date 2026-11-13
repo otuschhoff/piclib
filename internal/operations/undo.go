@@ -62,6 +62,15 @@ func (e *Engine) undo(ctx context.Context, op catalog.Operation) (result source.
 			return source.Result{}, err
 		}
 		f := op.Plan.Files[i]
+		if f.Reuse {
+			if err := permit(); err != nil {
+				return source.Result{}, err
+			}
+			if err := e.Store.CommitOperationUndo(ctx, op, i+1, nil); err != nil {
+				return source.Result{}, err
+			}
+			continue
+		}
 		if err := e.Store.CheckOperationUndoFile(ctx, op, f); err != nil {
 			return source.Result{}, err
 		}

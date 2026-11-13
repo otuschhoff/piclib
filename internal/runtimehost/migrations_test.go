@@ -90,6 +90,7 @@ func TestNormalizedMigrationPreservesVersionsReportsRetryAndReimport(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	dest = managedTestRoot(t, s, dest)
 	if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 		t.Fatal(err)
 	}
@@ -250,6 +251,7 @@ func TestMigrationConsentIsolationAndExplicitReuse(t *testing.T) {
 	}
 	input := MigrationPreviewCommand{RequestID: uuid.NewString(), DestinationRoot: string(dest.ID), Manifest: encoded(t, m)}
 	c.call("POST", "/api/v1/migrations/preview", encoded(t, input), 400).Body.Close()
+	dest = managedTestRoot(t, s, dest)
 	if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 		t.Fatal(err)
 	}

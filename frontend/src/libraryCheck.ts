@@ -2,6 +2,7 @@ import type {Client} from './api';
 import {checkCatalogViews} from './viewCheck';
 import {checkNormalizedMigration} from './migrationCheck';
 import {checkPreservation} from './preservationCheck';
+import {checkDiscovery,configureManagedDiscovery} from './discoveryCheck';
 
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -89,8 +90,14 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   click('Unpair without changing either picture');
   await until(()=>document.body.innerText.includes('pairing controls (0)'));
   click('Close viewer');
+  await configureManagedDiscovery(client,until,click);
+  const restoredJPEG=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; jpeg;"]'),restoredRAW=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; orf;"]');
+  if(!restoredJPEG||!restoredRAW)throw Error('Original discovery selection unavailable after root configuration');
+  restoredJPEG.click();restoredRAW.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
+  await until(()=>document.body.innerText.includes('Clear 2 selected'));
   const organizer=[...document.querySelectorAll<HTMLDetailsElement>('details')].find(x=>x.querySelector('summary')?.innerText.startsWith('Organization and naming preview'));
   if(!organizer)throw Error('Organization preview missing');organizer.open=true;
+  click('Refresh authorized destinations');
   await until(()=>[...organizer.querySelectorAll('button')].some(x=>x.innerText==='Generate organization preview'&&!x.disabled));
   click('Generate organization preview');
   await until(()=>organizer.textContent?.includes('Read-only preview generated.')===true);
@@ -128,6 +135,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await checkNormalizedMigration(client,until,click,field);
   await client.command('probe');
   await checkPreservation(client,until,click);
+  await checkDiscovery(client,until,click);
   await client.command('desktop/quit');
 }
 

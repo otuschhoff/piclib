@@ -16,6 +16,7 @@ import (
 func TestDuplicateReviewMergeCleanupAndRestoreAPI(t *testing.T) {
 	h, s, c, _, original, file := productionMediaHost(t)
 	ctx := context.Background()
+	managedRootID(t, s, file.RootID)
 	id, err := catalog.ParseID(file.ID)
 	if err != nil {
 		t.Fatal(err)

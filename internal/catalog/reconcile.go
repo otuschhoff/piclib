@@ -31,7 +31,8 @@ func (s *Store) IdentityCandidates(ctx context.Context, e Discovery) (result []O
 func (s *Store) HashCandidates(ctx context.Context, e Discovery) (result []ObservedFile, err error) {
 	result = make([]ObservedFile, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE p.deleted=0 AND o.sha256=? AND f.status='missing' LIMIT 3", e.SHA256)
+		// Bytes alone cannot identify a move between independently discovered roots.
+		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE p.deleted=0 AND o.sha256=? AND f.status='missing' AND f.root_id=(SELECT root_id FROM scan_runs WHERE job_id=?) LIMIT 3", e.SHA256, e.JobID)
 		if err != nil {
 			return err
 		}

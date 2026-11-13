@@ -42,6 +42,7 @@ func TestExplicitImportDecisionsAndUndo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			dest = managedTestRoot(t, store, dest)
 			if err := store.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 				t.Fatal(err)
 			}
@@ -153,6 +154,7 @@ func TestResumableUploadChecksumAndVerifiedImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dest = managedTestRoot(t, store, dest)
 	if err := store.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 		t.Fatal(err)
 	}

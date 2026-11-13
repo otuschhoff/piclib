@@ -23,6 +23,7 @@ func TestMigrationExpiredReservationChangesDestinationWithoutRecycling(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
+		r = managedTestRoot(t, s, r)
 		if err := s.SetWriteAuthority(ctx, r.ID, r.Revision, true); err != nil {
 			t.Fatal(err)
 		}
@@ -95,6 +96,7 @@ func TestMigrationDoesNotActivateAbandonedVersionsOrExceedNativeLimit(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
+			dest = managedTestRoot(t, s, dest)
 			if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
 				t.Fatal(err)
 			}
