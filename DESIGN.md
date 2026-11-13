@@ -1,7 +1,8 @@
 # Piclib design specification
 
-Status: proposed design, not an implemented application  
-Date: 2026-11-11
+Status: requirements and execution plan; implementation evidence is recorded per phase
+
+Date: 2026-11-13
 
 ## 1. Product intent
 
@@ -57,11 +58,34 @@ not copied branding, icons, or proprietary assets.
 12. Aperture and Apple Photos library imports recover available catalog
     metadata and organization, not just files, with an explicit preservation
     and loss report.
+13. Multiple named users can browse and edit one shared library concurrently
+    in server-only or combined mode, with enforced roles, attributable changes,
+    visible edit conflicts, and no competing catalog processes.
+14. Remote users can connect using an owner-issued token or an explicitly
+    approved desktop number-matching request. Browser sessions last 30 days
+    by default, with configurable expiry and immediate revocation.
+15. Selected managed photo subdirectories can synchronize pictures and
+    approved metadata in both directions with a Google Drive directory.
+    Conflicts and deletions require review; unmanaged sources stay untouched.
+16. Google Photos Takeout media and JSON metadata can be imported with
+    conservative association, provenance, repeat-import reconciliation, and
+    an explicit preservation/loss report.
+17. Settings shows logical-photo/file counts and cumulative byte sizes for
+    tracked, managed, unmanaged, Drive-synchronized, and duplicate categories,
+    with a consistent per-year breakdown and drill-down.
+18. Users can discover any number of authorized unmanaged directories in
+    place, see their metadata and duplicates together, and freely organize
+    albums without changing source files or paths. Only an explicit import
+    creates or reuses a verified copy in the managed directory.
+19. Each photo can have any number of user-assigned tags, independently of
+    albums and physical storage, with searchable, batch-editable assignments.
 
 ### Proposed defaults and boundaries
 
-- One owner and one library per backend process initially; multiple browser
-  sessions are supported. Shared multi-user libraries are a later feature.
+- One library and one backend writer process, serving multiple named users
+  and concurrent browser/desktop sessions. One bootstrap owner administers
+  access; shared-user behavior is planned in phases 19-20, not claimed by
+  existing single-owner implementation evidence.
 - Build and accept features only on macOS ARM64 (Apple Silicon) for now.
   Intel macOS and Linux desktop/server/container support are deferred, not
   removed from the design. Windows is an optional later target, not a
@@ -74,16 +98,23 @@ not copied branding, icons, or proprietary assets.
 - UTC is the default timezone for timeline grouping, managed directories,
   and filenames. Preserve original timestamps, offsets, and assumptions.
 - AI is optional and local by default. Manual people labeling always works.
-- Existing photos remain in place unless the user approves an import or
-  organization operation.
+- One configured managed directory is the normal import/organization
+  destination; any number of separately authorized unmanaged directories
+  supply reference-only discoveries. Existing multi-root records remain
+  compatible, but root kind is explicit and never inferred from filenames.
+- Discovered unmanaged originals stay in place and unchanged. Albums, tags
+  and catalog corrections do not grant filesystem write authority. Import
+  defaults to copying/verifying into managed storage, never source retirement.
 - These are design recommendations; dependency versions and native packaging
   are confirmed by the feasibility milestone before implementation.
 
 ### Non-goals for the first release
 
-Full RAW development, destructive image editing, cloud synchronization,
+Full RAW development, destructive image editing, general-purpose cloud storage,
 automatic deletion, public sharing links, video management, and simultaneous
-independent writers to the same catalog are out of scope. Piclib can export
+independent backend writers to the same catalog are out of scope. Selected
+managed-folder Google Drive synchronization is in scope; synchronizing the live
+SQLite catalog or unmanaged source trees is not. Piclib can export
 rendered RAW previews, but is not a replacement for a color-managed RAW editor.
 
 ## 2. Core concepts
@@ -93,7 +124,7 @@ The domain must not confuse a path, a file, and a photograph.
 | Concept | Meaning |
 | --- | --- |
 | Library | Catalog, configured roots, preferences, and managed storage |
-| Source root | Authorized existing folder to scan and reference |
+| Source root | Authorized existing folder to scan and reference; unmanaged discovery does not grant writes |
 | Managed root | Destination where Piclib may create an organized collection |
 | Photo | A logical picture with one or more versions, displayed as one item unless expanded |
 | Photo version | An explicit edition such as v1 or v2, with stable identity and its own representations |
@@ -103,9 +134,13 @@ The domain must not confuse a path, a file, and a photograph.
 | Sidecar | Associated metadata such as an XMP file |
 | Derivative | Rebuildable thumbnail, preview, or analysis image |
 | Album | An ordered virtual collection of photos |
+| Tag | A reusable flat label with many-to-many logical-photo assignments, independent of paths and albums |
 | Comment | Plain-text or Markdown annotation scoped to a photo or one version |
 | Person | A user-managed identity associated with confirmed face regions |
 | Operation | A durable, reviewable job that may affect files or catalog state |
+| Principal | A named library user with role, credentials, sessions, and audit identity |
+| Sync selection | An approved managed subtree paired with a specific Drive folder ID |
+| Sync baseline | Last mutually verified local/remote content and metadata revisions |
 
 Two byte-identical copies are separate file instances pointing to the same
 content blob. A RAW and its camera JPEG normally belong to the same version
@@ -199,8 +234,9 @@ identity recovery cannot be guaranteed. Explain that limit in recovery UX.
 ### 3.1 First run
 
 1. Create a library and choose catalog storage.
-2. Add existing photo folders.
-3. Choose **Reference in place** or **Copy into managed library**.
+2. Choose the managed destination now or defer until the first import.
+3. Add existing folders using **Discover in place**; copying is a separate
+   explicit **Import into managed library** action, not a scan side effect.
 4. Explain that scanning does not move, edit, or delete originals.
 5. Start scanning; allow browsing as results arrive.
 6. Offer duplicate review and organization only after the initial inventory.
@@ -231,6 +267,46 @@ through an unauthenticated remote setup page.
 - Filesystem watchers improve responsiveness but are advisory. Periodic
   reconciliation remains authoritative.
 
+#### Discovery versus managed import
+
+- Sources/Folders lists the managed directory separately from all unmanaged
+  discoveries, with root kind, availability, photo/file counts, known bytes,
+  last successful scan and current scan errors. Users can add, pause, rescan,
+  reconnect or remove a discovery through desktop and authorized server UI.
+  Removing a discovery never deletes source files; offer retain-offline or
+  explicitly forget-catalog-reference choices, warning about sole instances.
+- A managed destination is not required for discovery. Scanning catalogs
+  eligible formats, read-only metadata and associated sidecars in place,
+  assigning stable IDs and building previews/hashes/indexes in application
+  storage only. Unsupported/unreadable files remain visible in scan reports.
+  Never create a sidecar, rename, move, rewrite or retire an unmanaged source.
+- Detect duplicate/overlapping root registrations and managed/unmanaged
+  nesting before scanning. Reject ambiguous ownership rather than count the
+  same physical path twice or accidentally treat managed content as unmanaged.
+  Existing overlapping configurations require explicit reconciliation;
+  discovery must not silently reclassify files or acquire write authority.
+- Unmanaged photos participate fully in grid, global search, timeline,
+  albums, tags, comments, version review and duplicate discovery. These are
+  catalog operations, not source-folder organization. Duplicate evidence is
+  available before import, but cleanup/retirement applies only to approved
+  managed instances; never to discovered originals.
+- **Import into managed library** accepts one photo or an explicit selection
+  of versions/representations/files, shows required bytes, duplicate reuse,
+  metadata conflicts and target names, then uses verified durable copy jobs.
+  Keep the original unmanaged instance and all existing photo IDs,
+  annotations, memberships and provenance. Retrying must not allocate another
+  logical photo or create extra copies for already committed import items.
+- A fully verified byte-identical managed instance may be reused after review.
+  Filename, partial hash or a lower-resolution match is insufficient. Reuse
+  preserves distinct annotations and source relationships; it never silently
+  groups unrelated logical photos. Missing/disconnected managed copies are
+  not successful reuse candidates. Partial imports report each item honestly.
+- Subsequent organization, metadata-file synchronization, Drive sync and
+  approved duplicate cleanup operate on the managed copies only. Unmanaged
+  external edits are detected and reviewed through rescan, never overwritten.
+  Existing low-level write-grant support is not permission for discovery to
+  mutate a source; Phase 18 audits and gates these older command surfaces.
+
 ### 3.3 Add photos explicitly
 
 - Desktop: drop files/folders, use a file picker, or choose a source folder.
@@ -239,13 +315,15 @@ through an unauthenticated remote setup page.
   enhancement where supported; ordinary multi-file upload always works.
 - Browser clients cannot supply arbitrary local paths for server access.
   A separate server-folder picker is confined to configured roots.
-- Import options: reference where possible, copy into managed storage, add to
-  an album, apply tags, or request organization.
+- Discovery options: reference eligible server/desktop files in place, add to
+  albums and apply catalog tags. Managed import is a separately labeled action
+  with copy/reuse approval and optional destination organization.
 - Browser uploads always enter server staging first, then managed storage;
   "reference browser files in place" is not offered.
 - Show expected bytes and available destination space before copying.
-- Exact duplicate imports offer **Skip copy**, **Keep another copy**, or
-  **Attach existing photo to album**. Skipped files are explicitly reported.
+- Exact duplicate imports offer **Reuse verified managed copy**, **Keep another
+  managed copy**, or **Skip import**. Album assignment is independent; skipping
+  leaves the unmanaged discovery intact and is explicitly reported.
 - Read-only or disconnected originals remain catalogable and viewable through
   cached previews where available.
 - Offer **Import Apple library** for Aperture and Photos packages, including
@@ -257,9 +335,10 @@ Choose a destination and naming policy, inspect a dry-run plan, then approve
 the operation. The plan lists every copy/move, collision, sidecar action,
 unresolved date, required bytes, and source deletion.
 
-The first release defaults to **copy and verify**. An explicit **move after
-verification** option is available only through the same recoverable
-operation engine.
+The first release defaults to **copy and verify** into managed storage.
+An explicit **move after verification** is available for already-managed
+instances only through the same recoverable operation engine. Discovering or
+importing an unmanaged directory is never permission to move its originals.
 
 ### 3.5 Review redundancy
 
@@ -272,7 +351,9 @@ Present separate review queues for:
 
 Comparison supports synchronized zoom, dimensions, format, file size,
 metadata, source location, and a "best available" suggestion with reasons.
-No category triggers automatic source deletion.
+No category triggers automatic source deletion. Discovery computes and
+displays duplicate evidence across managed and unmanaged roots; actionable
+cleanup is restricted to managed instances after explicit approval.
 
 ### 3.6 Enrich and browse
 
@@ -280,6 +361,40 @@ Users can correct dates, add a location, name a person, set a rating, tag
 photos, and create albums. Changes immediately affect the catalog. A visible
 metadata status shows whether each change is catalog-only, written to a
 sidecar, pending file synchronization, or in conflict.
+
+#### Photo tags
+
+Tags are flat many-to-many labels on logical photos: a photo may have zero,
+one or any number of tags, and a tag may label any number of photos. No small
+fixed per-photo tag-count limit is imposed; paginate large sets and bound
+individual requests rather than silently truncating assignments. Albums and
+tags never imply source movement or duplicate file creation.
+
+Provide a searchable tag picker with create/apply/remove, visible removable
+chips in the inspector, and bulk add/remove on an explicit stable-ID selection.
+Mixed selections distinguish tags shared by all from tags on some photos;
+adding/removing one tag preserves every other assignment. Show conflict/error
+states and preserve unsaved input. Tag management supports rename and explicit
+merge with impact preview; deleting a tag removes its assignments only, never
+photos, files or album memberships. Record actor/revision and support
+recoverable assignment/rename/merge/delete history using existing patterns.
+
+Normalize labels by trimming whitespace, Unicode NFC and Unicode case folding
+for lookup/uniqueness, preserving the chosen display spelling. Reject empty,
+control-character or oversized labels with an explicit error; use a documented
+256-byte UTF-8 normalized-label bound. Normalization collisions require reuse
+or an explicit merge decision, never silent loss of labels/provenance.
+No implicit hierarchy is inferred from slashes or other punctuation.
+
+Reuse existing tag/keyword records, metadata authority and search projections,
+not a second competing tag store. Keep extracted version/representation
+keywords and their provenance; explicit logical-photo assignments are catalog
+state and do not silently rewrite version-specific embedded values. Reconcile
+legacy tags and imported keywords without losing scope or user overrides.
+Tag changes update global search and filters immediately, survive restart,
+grouping/undo and portable export/import, and appear in approved Drive metadata.
+Use any/all/exclude tag filters with paginated suggestions and keyboard access.
+Writing tags to XMP/JPEG remains a separately approved managed-file operation.
 
 ### 3.7 Write comments
 
@@ -477,6 +592,91 @@ Unknown schemas stop metadata migration with an explicit explanation; users
 may choose a separately labeled file-only salvage scan, never a success-shaped
 automatic fallback.
 
+### 3.10 Import Google Photos Takeout
+
+Select an explicitly authorized extracted Takeout directory, or bounded
+archive parts staged privately. Preview media, JSON associations, dates,
+descriptions, coordinates, albums, ambiguous matches, unsupported items and
+metadata-only records before choosing reference-only cataloging or verified
+copy into managed storage. Parsing never writes to the Takeout source.
+
+Use the normalized migration/provenance machinery from Phase 15, without
+requiring Apple schema adapters. Support fixture-evidenced Takeout variants,
+including supplemental JSON names, repeated exports, duplicate media in
+album directories, Unicode, truncated names and filename suffixes. Match by
+validated relative context, title and available corroborating evidence;
+never strip a suffix and silently pick the first same-named picture.
+Ambiguities remain unassigned with a review UI and saved report.
+
+Preserve original JSON, parser version, source-relative path and field-level
+provenance. Map description, photo-taken time, coordinates and album membership
+only where evidenced; keep creation/upload time separate from capture time,
+preserve timestamp precision/offset and distinguish absent GPS from valid
+zero coordinates. Do not equate every directory with an album or infer that
+every duplicate filename is the same source object. URLs are retained as
+inert source attributes, never fetched. People labels without verified face
+geometry remain source attributes, not fabricated confirmed face regions.
+
+Where Takeout lacks stable asset IDs, persist a source namespace and explicit
+association evidence; exact byte reuse must not discard distinct annotations.
+Repeat imports reuse mappings, expose changed metadata versus local edits,
+and report imported/reused/ambiguous/missing/unsupported/skipped/failed items.
+Unknown JSON fields survive in the source artifact; unknown variants are
+reported rather than silently treated as a successful metadata import.
+
+### 3.11 Synchronize managed subdirectories with Google Drive
+
+An owner connects a Google account, chooses a Drive folder and one or more
+non-overlapping managed subdirectories, then reviews direction, payloads,
+privacy exposure and the initial reconciliation plan. The target is ordinary
+Google Drive storage, not the Google Photos API. Basic library use remains
+offline and does not require Google credentials.
+
+Two-way synchronization includes selected originals/representations, associated
+sidecars, and a versioned portable metadata manifest for approved catalog-only
+fields such as comments, version relationships and albums. Show precisely
+which names, dates, locations and annotations leave the machine. Person/face
+annotations need separate opt-in; biometric embeddings and keys are never
+part of folder sync. Metadata not representable in XMP stays in the manifest;
+do not expand JPEG/ORF write support to implement sync.
+
+Remote additions/changes download into private staging, pass path, size,
+format and integrity checks, then enter an import/metadata review before
+journaled publication into the selected managed subtree. An incoming ORF is
+preserved byte-for-byte, never rewritten. Remote manifest edits are untrusted
+input, not authority to change permissions, run operations or overwrite local
+metadata. Unmanaged files cannot be upload sources or download destinations.
+
+Use the last verified common baseline to distinguish local-only changes,
+remote-only changes and concurrent divergence, including metadata-field
+conflicts. First sync has no baseline: do not infer deletion or ownership.
+Show keep-local, keep-remote and keep-both choices with exact byte/metadata
+impact. Remote missing files, moves outside the target, unavailable mounts,
+permission failures and incomplete listings are not deletion permission.
+Local or remote deletions need a separate explicit reviewed plan; prefer
+local recovery and Drive trash, never unattended permanent deletion.
+
+Show queued, transferring, awaiting review, verified in sync, conflicted,
+offline, authorization-expired and failed states, with byte progress, retry,
+pause and last verification time. Disconnecting stops/fences network jobs
+without deleting either side. Sync is not a replacement for independent
+backup: remote collaborators and account loss can affect the remote copy.
+
+### 3.12 Share a library and inspect its state
+
+The owner creates named viewer/editor users, issues scoped access tokens or
+approves desktop connection requests, and can revoke a user/device at once.
+Users browse concurrently; conflicting edits show current and proposed
+values rather than last-writer-wins loss. A headless server supports the
+same user/session administration through owner-authenticated UI or CLI;
+it never waits indefinitely for a desktop approval dialog.
+
+Settings is available in desktop and browser modes. Overview shows current
+library totals and per-year storage/category summaries; owners additionally
+manage users/sessions, server access, Drive selections and credentials.
+Viewers can inspect authorized non-sensitive statistics but cannot enable
+network access, modify roots or grant themselves write authority.
+
 ## 4. Architecture and deployment
 
 ### 4.1 Shared application
@@ -639,7 +839,7 @@ Server mode is private by default, not an automatically public photo site.
 - Bind to loopback by default. Remote use requires explicit configuration and
   HTTPS, directly or through a documented reverse proxy.
 - Serve frontend and backend on one origin.
-- Require owner authentication for remote access, including media,
+- Require authenticated principal access for remote use, including media,
   downloads, uploads, events, and every application API invocation.
 - Use an established Go authentication/session implementation, Argon2id
   password hashing, and secure, HTTP-only, same-site session cookies.
@@ -656,9 +856,79 @@ Server mode is private by default, not an automatically public photo site.
   Incomplete coverage is a remote-release blocker; do not expose an
   unprotected runtime endpoint as a workaround.
 
-The initial single-owner model allows library-wide notifications after
-authentication. A browser window ID is not a user identity. Future multi-user
-support requires per-user authorization and event isolation before release.
+The existing single-owner implementation is a migration starting point, not
+proof of multi-user authorization. A browser window ID is not a user identity.
+Phase 19 introduces explicit principals and event authorization before
+Phase 20 exposes additional remote enrollment mechanisms.
+
+#### Shared-user authorization and concurrency
+
+- Start with one shared library, not separate private libraries: **owner**
+  administers access, roots, credentials, sync and recovery; **editor** can
+  browse, annotate and submit permitted import/organization jobs; **viewer**
+  can browse/search and download authorized media but cannot mutate state.
+  Do not imply private albums or per-photo ACLs exist. Root read/write grants
+  remain an additional capability boundary, not something a role bypasses.
+- Every API/media/upload/event/download route authorizes the principal and
+  current role. Jobs retain initiating actor and required capabilities;
+  revocation or role reduction fences queued and running work at safe
+  checkpoints. Background sync also requires its still-approved owner policy
+  and root grants, not an expired browser session.
+- Attribute edits, comments, approvals, jobs and recovery decisions to stable
+  principals. Migrate existing owner-authored records without invented authors.
+  Keep per-user UI preferences separate from shared library settings.
+- Use expected revisions/compare-and-swap for mutable records, transactions
+  for multi-record invariants and existing per-file operation exclusion.
+  A stale change returns an explicit conflict and preserves user input.
+  Duplicate submissions use actor-scoped idempotency keys; separate users'
+  approvals or preview tokens cannot be transplanted.
+- Serialize short writes through the existing catalog writer gate; do not
+  hold it during network transfer or user approval. Bound per-user upload,
+  request and job admission so one client cannot starve others. Use ordered,
+  revisioned events with reconnect/resync; permission changes close or filter
+  existing streams immediately. Never broadcast tokens or pairing challenges.
+- Keep the single-process library lock. Multiple authenticated clients do
+  not mean multiple processes may write the same SQLite file.
+
+#### Simple remote authentication and session lifetime
+
+- Preserve existing owner authentication. Add high-entropy owner-issued
+  tokens bound to a named principal, role ceiling, expiry and device label.
+  Store only verifier hashes; show the token once and allow rotation/revocation.
+  Enter it over HTTPS in a POST exchange for an opaque browser session, never
+  a URL, query string, log entry or long-lived local-storage credential.
+  Explicit API bearer use receives the same authorization and expiry checks.
+- In combined mode an unauthenticated browser may request connection. Create
+  a short-lived, high-entropy request bound to that browser's nonce and public
+  origin. The browser shows three distinct randomized numbers; the trusted
+  desktop prompt shows the correct number, requested identity/role and request
+  context. The owner must explicitly approve that pending request, and the
+  browser must select the matching number before a session is issued.
+  The owner binds approval to a named principal and permitted role; browser
+  supplied names are unverified labels, never account or role assignments.
+  This is human-assisted number matching, not a three-choice password.
+- Challenges expire after two minutes, are single-use, allow one answer and
+  have bounded pending queues and per-client/global rate limits. Reject,
+  wrong answer, expiry, listener stop or owner cancellation consumes the
+  request. Never send the correct number to the browser as a hidden field
+  or API answer. Explain unsolicited-prompt/phishing risks; no automatic
+  approval, automatic role elevation or recovery through number guessing.
+- Default remote session absolute lifetime is **30 days** from issuance.
+  Owner configuration accepts 1 hour through 90 days; show exact expiry and
+  do not silently slide it on activity. Cookies use Secure, HttpOnly,
+  SameSite and narrow host/path scope with matching server-side expiry.
+  CSRF/origin protection remains mandatory for cookie-authenticated writes.
+  A shorter configured maximum caps existing sessions too.
+- Persist revocable server-side session records with protected signing
+  material so ordinary restarts can preserve unexpired remote sessions.
+  This is an intentional change from the current restart-invalidated browser
+  credentials; native bootstrap sessions remain separate and short-lived.
+  Logout, token/user revocation and listener stop invalidate affected sessions
+  immediately. Never revive sessions by restoring a library backup.
+- Owner settings lists users, roles, devices, issuance/expiry, last activity
+  and explicit revoke actions, without exposing secrets. Server-only mode
+  supports owner-issued tokens without a GUI; unavailable desktop approval
+  returns a clear alternative instead of weakening authentication.
 
 ### 4.4 Backend layout
 
@@ -771,7 +1041,7 @@ rebuildable.
 | `sidecars` | File association, schema, revision, path, synchronization status |
 | `metadata_values` | Subject, field, value, source, confidence, extraction/edit revision |
 | `albums` / `album_photos` | Name, description, parent folder, source identity, membership, position |
-| `tags` / `photo_tags` | Normalized tags and membership |
+| `tags` / `photo_tags` | Stable tag identity, display/normalized label, revision; unique photo/tag membership and assignment provenance |
 | `comments` / `comment_revisions` | UUID, photo, optional version, source, plain-text/Markdown format, author, timestamps, revision/deletion history |
 | `photo_group_history` | Retained/source IDs, version and annotation mappings, conflict decisions, undo state |
 | `people` / `faces` | Person label, photo/representation, region, review state |
@@ -780,6 +1050,11 @@ rebuildable.
 | `jobs` / `job_items` | Kind, idempotency key, state, progress, retry/cancel data |
 | `operations` / `operation_items` | Planned paths, expected hashes, checkpoints, recovery refs |
 | `audit_events` | Actor/session, action, affected IDs, outcome, timestamp |
+| `principals` / `access_tokens` / `sessions` | Roles, disabled state, hashed token verifiers, opaque session identity, expiry/revocation, device label |
+| `pairing_requests` | Expiring browser-bound approval/answer state; transient and excluded from backup |
+| `sync_selections` / `sync_entries` | Managed subtree, account/folder IDs, portable IDs, remote IDs, common baseline, local/remote revisions, conflict/tombstone state |
+| `sync_runs` / `sync_decisions` | Frozen reconciliation plan, actor/policy, durable transfer checkpoints, approvals, itemized results |
+| `library_statistics` | Rebuildable revisioned count/byte aggregates and year buckets, never authority for file operations |
 
 Enforce unique root-relative paths according to that root's actual
 case-sensitivity and normalization behavior. Reject multiple active instances
@@ -808,7 +1083,7 @@ Preserve extracted values and provenance separately from effective values:
 
 1. Explicit Piclib user override.
 2. Accepted sidecar value, with conflict review for competing external edits.
-3. Accepted source-library catalog value, preserving Apple user corrections
+3. Accepted source-library catalog value, preserving Apple/Takeout user corrections
    and reporting disagreements with sidecars/embedded metadata.
 4. Embedded EXIF/IPTC/XMP.
 5. Inferred value, clearly labeled.
@@ -1020,7 +1295,8 @@ assumed. Do not write inferred names or locations without confirmation.
 Sidecar policy:
 
 - Reference-only scans never create sidecars as a side effect.
-- Optional metadata synchronization writes only to explicitly writable roots.
+- Optional metadata synchronization writes only to explicitly writable managed
+  roots; discovered unmanaged files/sidecars remain read-only.
 - Prefer a full-filename association such as `IMG_0123.ORF.xmp` to avoid a RAW
   and JPEG sharing an ambiguous filename. Offer conventional stem-based XMP
   export for tools that require it, with explicit conflict handling.
@@ -1171,7 +1447,8 @@ and original-name tokens after the default workflow works. For Piclib-managed
 filenames, date, full photo ID, and a nonempty description remain mandatory;
 templates cannot remove or abbreviate the identity token. Keep standard
 export filenames a separate user-selected policy. Avoid an unrestricted scripting language.
-Do not move a reference-only source without a separate approved operation.
+Never move a discovered unmanaged original. Import copies or reuses verified
+managed content first; organization and cleanup then target managed instances.
 
 ### 8.2 Operation protocol
 
@@ -1188,8 +1465,9 @@ durable intent journal with replayable checkpoints:
 6. Publish without replacing an existing target. Use no-replace atomic
    primitives where supported; otherwise fail safely rather than clobber.
 7. Commit the new file association and checkpoint in SQLite.
-8. For an approved move, retire the source only after verification and a
-   durable destination/catalog checkpoint. Preserve recovery information.
+8. For an approved move of an already-managed instance, retire its old path
+   only after verification and a durable destination/catalog checkpoint.
+   Preserve recovery information. Unmanaged import sources are never retired.
 9. Mark completion and expose an itemized result.
 
 Same-filesystem renames can optimize this only if they preserve the same
@@ -1293,7 +1571,7 @@ backups expire; keep face data out of logs and crash reports.
 
 ```text
 +-----------------------------------------------------------------------+
-| Piclib   [ Global search: photos, comments, versions... ] [Add] [Jobs]  |
+| Piclib [ Global search: photos, comments, versions... ] [Add] [Jobs] [Settings] |
 +-----------------------------------------------------------------------+
 | Views: [Grid] [Timeline] [List] [Map] [People] [Folders] [Compare]       |
 +------------+---------------------------------------------+------------+
@@ -1419,6 +1697,55 @@ Persist useful searches as smart albums. Use cursor pagination with stable
 sort keys and an ID tie-breaker; define refresh behavior when results change
 during a long browse.
 
+### 10.6 Settings and library statistics
+
+Provide a labeled Settings action in the top bar/application menu. Use an
+accessible dialog with Overview, Storage, Google Drive, Users & sessions,
+Tags, and Server tabs; narrow layouts may use an equivalent full-page sheet.
+Hide secrets, not explanatory disabled controls, from unauthorized users.
+The dialog must not block ongoing browsing or close on a background refresh.
+
+Overview and its per-year table show both logical-photo counts and physical
+file-instance counts, plus cumulative known bytes:
+
+| Category | Definition |
+| --- | --- |
+| All tracked | Active catalog file instances and distinct owning photos |
+| Managed / unmanaged | Disjoint file-instance partition by current root kind; a photo with both kinds appears in both photo counts |
+| Drive selected / verified in sync | Selected eligible managed files; verified subset has matching payload and required approved metadata at the last successful reconciliation |
+| Pending / conflicted / failed sync | Non-verified selected files, with explicit state and reason |
+| Exact duplicates | Fully hashed byte-identical groups with at least two active instances, participating files/photos, total bytes and separately labeled potential redundant bytes |
+
+Use recorded file byte sizes, not decoded pixel sizes, filesystem allocated
+blocks or sums of logical photos. Count each file instance once per category
+even if referenced by several albums/versions/sync records. Also show unique
+content bytes (one per verified blob) separately from physical-instance
+bytes. Unknown sizes and offline/missing instances have explicit counts;
+label their bytes as last observed, never zero or freshly verified.
+
+Potential redundant bytes are the sum of non-keeper instance sizes in each
+exact-duplicate group under a displayed deterministic keeper policy. This is
+an estimate, not guaranteed reclaimable disk space or a deletion approval.
+Similar/low-resolution candidates are separate counts, never byte-identical
+duplicates. Sidecars, portable metadata manifests, caches, staging, recovery
+and backups have separate storage totals; do not inflate photo-payload bytes.
+No category claims Drive quota consumption or provider revision-storage size.
+
+Year buckets use the same effective capture-date/UTC/precision rules as the
+timeline, including Unknown date; each file follows its owning photo's
+effective year. Show date assumptions. Category rows overlap, so do not sum
+them into a grand total. Apportion duplicate redundant bytes to each
+non-keeper file's year, even when the keeper is in another year. All-years
+totals equal the sum of year buckets for each additive metric.
+
+Provide drill-down filters to the exact contributing records, bytes with
+explicit units, last-updated catalog/sync revision, refresh/rebuild controls,
+and loading/error/stale states. Reads use one coherent snapshot; asynchronous
+rebuilds publish atomically and never display partial totals as complete.
+Do not hash originals, traverse disconnected roots or call Google merely
+to open Settings. Initial target: p95 <=300 ms for cached overview/year
+queries on the section-13 reference catalog; rebuilds run as bounded jobs.
+
 ## 11. Commands, media access, and background work
 
 ### 11.1 Application surface
@@ -1516,6 +1843,10 @@ distinct partial outcomes.
 - Filesystem access is scoped to configured roots. Reject traversal and
   symlink escapes, revalidate at open/mutation time, and use race-resistant
   descriptor-relative APIs where the platform supports them.
+- Discovery roots are unmanaged and read-only for file operations, regardless
+  of catalog edit permissions. Gate organization, file metadata writes,
+  duplicate retirement and Drive sync on managed root kind as well as current
+  grants; recheck legacy approvals/jobs rather than grandfather unsafe writes.
 - Do not permit a backend RPC to execute arbitrary paths, shell commands, or
   metadata-worker arguments from the browser.
 - Run server/container deployments as a non-root user. Mount referenced
@@ -1532,7 +1863,9 @@ distinct partial outcomes.
   Recommend OS keychain integration on desktop and protected secret storage
   on servers.
 - Core behavior makes no third-party calls. Map services, model downloads,
-  or future remote AI are separately disclosed and configurable.
+  Google Drive synchronization or future remote AI are separately disclosed
+  and configurable. Drive connection and metadata disclosure require owner
+  consent; credentials are excluded from portable exports and backups.
 - Use SQLite's supported live-backup mechanism or a quiesced checkpointed
   snapshot, not an arbitrary copy of only the main file during WAL writes.
 - Back up metadata/user state and photo originals separately. A database
@@ -1545,6 +1878,52 @@ distinct partial outcomes.
   and distribution/relinkability requirements,
   go-exif's MIT license and transitive dependencies, model/weight licenses, ONNX Runtime dependencies,
   and any codec restrictions before distribution.
+
+### 12.1 Google Drive synchronization protocol
+
+- Use the official Drive API through a narrow adapter, with an explicit
+  feasibility packet for OAuth desktop/server flows, folder selection,
+  minimum usable scopes, API limits and credential packaging. Prefer
+  `drive.file` where it supports the selected-folder workflow; broader scopes
+  need documented justification and renewed owner consent. No implicit
+  public sharing, Google Photos access, mounted-drive helper or shell tool.
+- Bind a selection to account identity, local root/subtree and remote folder
+  ID, not names. Reject overlapping local/remote selections, symlink escapes,
+  cross-account confusion and adoption of unrelated existing remote content.
+  Drive allows duplicate names: remote file IDs and stored mappings are
+  authoritative; path/name equality is not identity. Reject shortcuts and
+  native Google document types as photo payloads.
+- Store provider credentials in OS keychain or protected server secret storage,
+  never in synced manifests, browser DTOs, logs or catalog backups. Reconnect
+  after restore requires fresh account/folder confirmation; restored sync
+  selections are disabled and their baselines are evidence, not current proof.
+- Reuse durable jobs and verified local filesystem operations. Snapshot the
+  approved source signatures/revisions, hash bytes while streaming, stage
+  remote downloads and revalidate both sides before publication. Transfer a
+  bounded number of files/bytes concurrently; expose per-selection quotas,
+  cancellation, timeouts, exponential backoff and actionable auth/quota errors.
+- Resume interrupted provider sessions only after verifying their identity,
+  source revision and committed remote result. Persist intent before network
+  publication and reconcile ambiguous upload responses using stable operation
+  identifiers before retrying; never create unbounded duplicate remote files.
+  Use provider revision/precondition support only after its exact semantics
+  are verified; otherwise stage a new revision/object and require conflict
+  review rather than silently overwriting.
+- Treat provider checksums according to their documented algorithm, not as
+  SHA-256. A file is verified only with a documented matching-content proof;
+  download/read back when necessary. Recheck remote metadata revision after
+  transfer. Publish a manifest generation only after its payload inventory
+  is verified; record partial runs honestly and retain prior baselines.
+- Keep portable manifests schema-versioned and bounded, with library/export
+  namespace, entity IDs, relative paths, hashes, field provenance and common
+  baselines. Do not sync live SQLite/WAL, credentials/sessions, AI keys/vectors,
+  caches, recovery areas or arbitrary external paths. Apply untrusted metadata
+  only through validated native import/conflict paths, never direct SQL.
+- Support paginated full reconciliation before incremental change cursors.
+  Expired cursors trigger a full comparison, not deletions. Missing permission,
+  partial pages, quota errors or disconnected local roots cannot advance a
+  complete baseline. Detect remote edits by other apps and Piclib instances;
+  no distributed lock or whole-tree atomicity is claimed.
 
 ## 13. Performance and quality targets
 
@@ -1641,6 +2020,38 @@ do not load the complete library's pixels or embeddings into the UI.
   denial of direct unprotected listener access, and isolation of desktop
   bootstrap credentials/native capabilities from browser sessions.
 - Performance regression runs against the reference catalog.
+- Multi-user tests: simultaneous authorized clients in server-only and combined
+  modes, viewer/editor/owner route coverage, lost-update conflicts, actor
+  attribution, event isolation, actor-bound approvals, revocation during jobs
+  and bounded fair admission. Preserve the single-backend lock.
+- Remote enrollment tests: token exchange/rotation, wrong/replayed/expired
+  number matching, unsolicited requests, rate limits, absent GUI, secure cookie
+  attributes, exact configurable expiry using a controllable clock, restart
+  persistence, logout/revocation and backup-restore session invalidation.
+- Takeout tests: supported real consented/license-compatible variants plus
+  synthetic malformed/oversized JSON, multipart/archive traversal, Unicode and
+  ambiguous naming, repeated exports, valid zero GPS, capture/upload distinction,
+  idempotence, local-edit conflicts and source-byte immutability.
+- Drive tests: deterministic adapter faults plus an explicitly authorized
+  disposable real Drive folder; two-way create/update, metadata-only changes,
+  duplicate names, concurrent remote edits, interrupted/resumed transfers,
+  ambiguous responses, account revocation, expired cursors, quotas, unavailable
+  roots and reviewed deletion/recovery. No personal folder used as a fixture.
+- Statistics tests: exact counts/bytes/year reconciliation on known fixtures,
+  overlapping photo categories, unique versus instance bytes, duplicate keeper
+  allocation, unknown/offline sizes, metadata-only divergence, date corrections,
+  moves, grouping/undo, sync transitions and incremental-versus-rebuild parity.
+- Discovery/import tests: multiple unmanaged roots with no managed destination,
+  nesting/overlap rejection, rescan/rename reconciliation, album changes without
+  source writes, and duplicate evidence before import. Import selected files
+  with verified duplicate reuse, metadata conflict review, restart/idempotency
+  and original hash/path/mtime preservation. Exercise direct mutation APIs and
+  legacy queued approvals to ensure unmanaged source writes remain fenced.
+- Tag tests: Unicode normalization/collisions, zero/many assignments, repeated
+  apply/remove, mixed-selection batch semantics, rename/merge/delete/restore,
+  concurrent edits and role checks. Verify exact assignments after restart,
+  filtering, grouping/undo and portable/approved Drive round trips, without
+  rewriting unmanaged files or losing scope-specific keyword provenance.
 
 ### End-to-end release gates
 
@@ -1708,6 +2119,36 @@ do not load the complete library's pixels or embeddings into the UI.
     original bytes; identify unsupported/missing resources and recipes.
     Reimport and fill a formerly missing original without changing Piclib
     IDs or duplicating annotations. Source packages remain untouched.
+20. **Shared library:** owner, editor and viewer connect simultaneously in
+    headless and combined modes. Concurrent metadata edits cannot silently
+    overwrite each other; viewer mutations and cross-user approval reuse fail.
+    Revoking a user fences their sessions, events and active jobs.
+21. **Remote access:** exchange a scoped token or complete explicitly approved
+    desktop number matching. Verify default 30-day and configured expiry,
+    wrong/replayed challenges, headless fallback, restart behavior and immediate
+    revocation. No unauthenticated route reveals library data.
+22. **Takeout preservation:** import supported Takeout fixtures, review
+    ambiguous JSON associations, reconcile source/media/metadata totals and
+    reimport without duplicated annotations or overwritten user corrections.
+23. **Two-way Drive sync:** synchronize an owned managed subtree and approved
+    metadata with a disposable Drive folder. Exercise changes from each side,
+    simultaneous conflicts, staged downloads, interrupted retry and separately
+    reviewed deletions; verify hashes and recovery. No unmanaged file,
+    credential or excluded annotation is transferred.
+24. **Settings totals:** reconcile known photo/file counts and exact byte
+    sizes across managed/unmanaged, sync and duplicate categories and all
+    year buckets. Drill-down matches aggregates; offline/stale/unknown values
+    are explicit and opening Settings performs no provider or source scan.
+25. **Discover before import:** add two unmanaged folders with duplicates
+    before configuring managed storage. Scan, browse and change album/tag
+    membership without changing original bytes, paths, sidecars or mtimes.
+    Import a selection into managed storage, reuse only verified exact copies,
+    retain IDs/annotations and prove interrupted retry is idempotent.
+    Duplicate cleanup can affect approved managed instances only.
+26. **Many-to-many tags:** apply many tags to one photo and one tag to many
+    managed/unmanaged photos. Exercise mixed-selection add/remove, rename,
+    merge, delete/restore, any/all/exclude filtering, global search, restart
+    and portable round trips. Unrelated assignments and files stay unchanged.
 
 ## 15. Delivery sequence
 
@@ -1820,14 +2261,31 @@ first-release requirement, not merely an optional future importer.
 Extend global search across all enrichment data and validate version-aware
 comparison and comment/version exports.
 
-### Milestone 4: optional intelligence and polish
+### Milestone 4: optional intelligence and preservation
 
 Local face detection/recognition, calibrated suggestion queues, improved
-similarity matching, accessibility and performance gates, installer signing,
-container packaging, backup/restore UX, and operational documentation.
+similarity matching, portable export, safe metadata synchronization,
+backup/restore UX, and operational documentation.
 
-Multi-user sharing, cloud storage, remote AI, and image editing require
-separate designs rather than being hidden additions to these milestones.
+### Milestone 5: discovery-first organization, shared access, and enrichment
+
+Clear managed/unmanaged separation, any number of discover-in-place roots,
+catalog-only album organization and explicit deduplicated managed imports.
+Named concurrent users, owner/editor/viewer authorization, token and optional
+desktop-approved number matching, configurable 30-day-default sessions,
+Google Photos Takeout import, and two-way managed-subtree Drive sync with
+explicit conflict/deletion review. Deliver Settings totals and per-year
+count/size breakdowns with exact category semantics, plus complete many-to-many
+tag management, bulk assignment and filtering. Drive is opt-in; its absence
+never blocks local discovery, album or tag workflows.
+
+### Milestone 6: final release hardening and packaging
+
+After required feature acceptance, run full accessibility, security-boundary,
+performance, upgrade/restore and clean-install gates; produce signed/notarized
+native packages and documented server/container artifacts on verified targets.
+Remote AI, general-purpose cloud replication and image editing remain separate
+future designs, not hidden additions to this roadmap.
 
 ### LLM execution plan
 
@@ -1871,6 +2329,30 @@ The ordering favors read-only vertical slices first, then reversible catalog
 editing, then file mutation, then legacy migration and optional intelligence.
 The framework and native runtime feasibility decisions happen before broad
 UI investment.
+
+**2026-11-13 roadmap amendment (revised for discovery and tags):** phases
+00-17 retain their IDs and historical implementation evidence. New Phase 18
+delivers discovery-first managed/unmanaged workflows, auditing/reusing existing
+scan/import primitives rather than assuming this complete UX already exists.
+The previously planned phases 18-22 move one step to 19-23 respectively.
+A dedicated tags phase is Phase 24. Final release hardening, originally
+Phase 18 and then Phase 23, moves to **Phase 25**; its original release packets
+P18.1/P18.2/P18.3 (subsequently P23.1/P23.2/P23.3) become P25.1/P25.2/P25.3.
+All new phases 18-24 are planned, not claimed complete.
+Historical Phase 06 single-owner and restart-invalidated-session descriptions
+remain evidence of that delivery; phases 19-20 explicitly supersede those
+requirements without treating them as already satisfied. The blocked real
+Phase 15 Apple adapters remain blocked; the new Takeout path reuses its native
+infrastructure without claiming Apple compatibility.
+
+The default next eligible packet is P18.1. Dependencies, not phase numbers,
+determine readiness: Takeout, baseline statistics and tags can proceed
+independently after their listed prerequisites; P23.3 needs Drive acceptance.
+The discovery phase can use existing tags without depending on the later
+complete tag-management phase. Final Phase 25 cannot bypass any required
+feature, real-fixture or target-platform gate.
+Within each new phase, packets execute in listed order and depend on the
+preceding packet's verified outcome in addition to the phase prerequisites.
 
 #### Phase 00: Reproducible project and test harness
 
@@ -2228,7 +2710,8 @@ when a sequence has no remaining rows. Opening reconciles stored counters
 against restored rows; `ReconcileCounters` also accepts higher recovered
 published-ID watermarks. An older backup cannot reveal later published IDs
 whose history was lost: reconcile available manifests/history before new
-writes. The user-facing restore workflow is Phase 18.
+writes. The user-facing restore workflow is delivered in Phase 17; final
+clean-install/upgrade restore acceptance belongs to Phase 25.
 
 Effective metadata uses latest accepted values per source and explicit
 authority; competing highest-priority values report conflicts. Valid
@@ -3251,22 +3734,229 @@ backups. Restore does not recycle IDs or assume missing originals exist.
   selection/consent timing. Source packaging must be refreshed from the final
   tree; the real Apple-adapter and Linux/Intel release blockers remain intact.
 
-#### Phase 18: Release hardening and packaging
+#### Phase 18: Discovery-first unmanaged roots and explicit managed import
 
-Prerequisites: all required phases 00-15 and 17; include phase 16 acceptance
-if shipping AI.
+Prerequisites: phases 05, 07-09 and 11-13; Phase 17 native preservation.
+No new cloud account, Apple adapter or multi-user implementation is required.
 
-- **P18.1:** Run the full section-14 acceptance matrix, crash/recovery tests,
+- **P18.1:** Audit existing roots/scanning/import/organization/write-grant
+  paths against section 3.2. Define explicit managed versus unmanaged root
+  behavior, default managed destination and safe legacy-root reconciliation.
+  Add root-kind API/contracts/UI fields and Sources/Folders separation.
+  Test discovery without a managed destination, repeated registrations,
+  overlapping roots, root reclassification and persisted configurations.
+- **P18.2:** Wire **Discover in place** add/pause/rescan/reconnect/remove
+  through desktop and authorized server UI, using existing durable scan jobs,
+  read-only descriptors, ID reconciliation and previews. Include counts,
+  bytes, progress, unsupported/error/missing states and offline retention.
+  Fence all file mutation/cleanup/sync routes against unmanaged targets;
+  test actual source paths, bytes, sidecars and mtimes remain unchanged.
+- **P18.3:** Complete catalog-only album creation/membership/reordering,
+  metadata/tag annotations and duplicate review for unmanaged discoveries.
+  Reuse existing album/tag primitives; do not make catalog organization depend
+  on copying or the later full tag-management phase. Show all discovered
+  instances and exact-versus-similar evidence without enabling source cleanup.
+- **P18.4:** Wire single/batch **Import into managed library** preview,
+  verified copy/reuse, metadata-conflict review and explicit per-item outcomes.
+  Preserve unmanaged originals, stable IDs, annotations and provenance.
+  Revalidate managed duplicate keepers before reuse; test changed/missing
+  keepers, RAW/JPEG/version selection, cancellation/retry/restart and byte-
+  identical copies with different annotations. Cleanup remains a separately
+  approved operation on managed instances only.
+
+Exit: a real desktop/browser workflow discovers two unmanaged roots without
+a managed destination, browses/organizes albums and identifies duplicates,
+then imports selected items into a chosen managed directory. Original paths,
+bytes and mtimes remain identical; retry creates no duplicate photos/copies.
+Attempted unmanaged moves, file metadata writes, cleanup and Drive selection
+are rejected, including direct API and stale/pre-existing approval paths.
+
+#### Phase 19: Concurrent shared-library users and authorization
+
+Prerequisites: phases 05-07, 09-12, 17 native infrastructure and Phase 18.
+No Apple schema adapter or cloud account is required.
+
+- **P19.1:** Inventory every command/query/media/event/job entry point; add
+  principal/role schema and owner migration, typed authorization helpers,
+  actor attribution and a tested route/capability matrix. Existing users keep
+  their library and owner access; no route becomes anonymous.
+- **P19.2:** Wire owner user/role/disable administration through protected
+  API, generated client, browser/desktop Settings and headless owner CLI.
+  Bind tokens/previews/jobs/events to principals; enforce revocation and role
+  changes on active work and subscriptions. Do not add private-album ACLs.
+- **P19.3:** Audit mutable workflows for expected-revision conflicts,
+  transaction boundaries, actor-scoped idempotency and per-file exclusion.
+  Wire current/proposed conflict UX and bounded per-user admission; test two
+  simultaneous editors plus a viewer during scan/copy/metadata operations.
+
+Exit: section-14 shared-library gate passes in server-only and combined mode;
+no lost updates, role bypass, event secret leakage or second catalog writer.
+Run changed-layer race tests and preserve existing single-owner workflows.
+
+#### Phase 20: Token enrollment, desktop number matching, and remote sessions
+
+Prerequisites: P19.1-P19.3 and existing Phase 06 HTTPS/CSRF/origin boundaries.
+
+- **P20.1:** Implement scoped high-entropy token issue/show-once/exchange/
+  rotation/revocation with hashed verifiers and bounded attempts. Wire owner
+  API/UI/CLI and headless enrollment; test credentials never enter URLs,
+  browser persistent storage, exports, logs or unauthorized DTOs.
+- **P20.2:** Add configurable 30-day-default absolute remote sessions,
+  protected restart-persistent signing state, device/session listing and
+  revoke/logout. Migrate current session behavior explicitly; cap existing
+  lifetimes on policy reduction and exclude sessions/keys from backup/restore.
+  Test 1-hour, 30-day and 90-day boundaries with a controlled clock.
+- **P20.3:** Implement browser-bound expiring connection requests, trusted
+  native owner prompt, three-number choice and explicit approval state machine.
+  Test wrong/replayed answers, approval/answer ordering, rejection, expiry,
+  queue/rate bounds, stop/restart, untrusted origins and unavailable GUI.
+  Approval and answer must both belong to the same unconsumed request.
+
+Exit: both remote enrollment paths produce only authorized revocable sessions;
+number matching alone never grants access. Real native/browser acceptance
+and server-only token acceptance pass without weakening existing protections.
+
+#### Phase 21: Google Photos Takeout metadata and media import
+
+Prerequisites: phases 08, 10-12, normalized P15.1/P15.4 infrastructure and
+Phase 17 native graph preservation. Real Apple adapters are not prerequisites.
+Phase 18 root safety and P19.1 authorization are required before exposing new
+shared-user routes.
+
+- **P21.1:** Obtain explicitly consented/license-compatible Takeout fixtures,
+  document evidenced layouts/fields, then implement a bounded read-only Go
+  parser and normalized source adapter. Initially accept extracted directories;
+  preserve raw JSON and report unsupported variants. Test zero GPS, malformed
+  values, date precision and capture-versus-upload timestamps.
+- **P21.2:** Implement conservative media/JSON association and album mapping,
+  stable source namespaces, duplicate-byte reuse with annotation preservation,
+  and manual ambiguous-association review. Wire preview, field provenance and
+  saved coverage report through API/client/UI; no copy or file writes yet.
+- **P21.3:** Wire approved reference/managed-copy commit using existing
+  operations, retries, source fences, repeat import and local-edit conflicts.
+  Add privately staged bounded multipart archive ingestion with traversal,
+  link, duplicate-name and expansion-budget rejection; incomplete parts stay
+  visibly incomplete, never produce a complete-import report.
+
+Exit: supported fixture counts and fields reconcile, source bytes remain
+unchanged, reimport is idempotent and ambiguous metadata never silently lands
+on the wrong picture. Archive ingestion has real extraction/budget tests.
+Absent real fixture evidence blocks the corresponding format-support claim.
+
+#### Phase 22: Two-way Google Drive synchronization of managed subdirectories
+
+Prerequisites: phases 12 and 17 plus phases 18-20. Use normalized Takeout
+import only if the user separately imports Takeout; Phase 21 is not required
+for ordinary Drive synchronization.
+
+- **P22.1:** Prove Drive OAuth/account connection and selected-folder access
+  for desktop and headless deployment against an authorized disposable folder.
+  Record scopes, consent/verification requirements, folder ownership/shared
+  drive support, checksum and conditional-write semantics, quotas and retry
+  rules. Exclude unsupported account/folder types explicitly. Implement owner
+  connect/disconnect and protected secret storage; no photo transfers yet.
+- **P22.2:** Define/version bounded portable folder metadata and sync schema.
+  Wire selection/privacy preview, account/folder/root binding, exclusions and
+  persistent mappings. Implement paginated read-only reconciliation and
+  three-way classification, including first-sync/no-baseline behavior,
+  duplicate names, remote rename, partial listing and expired change cursors.
+  Acceptance produces a deterministic plan without mutating either side.
+- **P22.3:** Implement durable bounded/resumable uploads with hash evidence,
+  ambiguous-response reconciliation, source/grant/policy rechecks and manifest
+  generation publication after verified payloads. Wire progress/pause/retry/
+  errors and restart recovery; do not enable downloads/deletions in this packet.
+- **P22.4:** Implement staged remote downloads/additions and validated portable
+  metadata import through the native operation engine. Revalidate remote and
+  local revisions at apply; wire keep-local/remote/both conflict decisions.
+  Test simultaneous photo/sidecar/manifest edits, malicious input and no
+  overwrite of unmanaged or externally changed files.
+- **P22.5:** Add separately approved local/remote deletion/rename reconciliation,
+  local recovery and remote trash, with tombstones and auditable decisions.
+  Test absence-versus-deletion, disconnected roots, permission loss, remote
+  collaborators and cancellation/crashes at transfer/publication boundaries.
+  Complete owner Settings controls and itemized status/filter surfaces.
+
+Exit: the real two-way section-14 Drive gate passes using disposable content,
+including metadata-only changes, interruption, conflicts and reviewed recovery.
+Deterministic fault tests cover budgets, quota/auth failure and duplicate retry.
+No whole-tree atomicity, automatic deletion or backup-equivalence claim.
+
+#### Phase 23: Settings overview, storage accounting, and year breakdowns
+
+Prerequisites: phases 09, 13-14, 18 and P19.1 for authorized shared statistics.
+P23.3 additionally requires completed Phase 22 sync state semantics.
+
+- **P23.1:** Define typed count/byte/year queries and a known-fixture oracle
+  using section 10.6 definitions. Implement coherent-snapshot aggregation
+  for tracked/managed/unmanaged and exact duplicates, unique/instance bytes,
+  unknown/offline values and separate auxiliary storage. Wire protected
+  API/generated contracts; verify exact totals, not approximate UI labels.
+- **P23.2:** Implement accessible Settings dialog/sheet, Overview/Storage
+  year table and category drill-down filters. Add revision/staleness/error
+  display and bounded rebuild; verify incremental results equal a full rebuild
+  after edits, scan, grouping, moves, date correction and undo. Measure the
+  <=300 ms cached-query target on the reference catalog.
+- **P23.3:** Add selected/verified/pending/conflicted Drive counts and bytes
+  with required metadata divergence and last-verification semantics. Wire
+  refresh from durable sync events, show unconfigured/offline states honestly,
+  and reconcile per-year totals during failed/partial/resumed sync.
+
+Exit: exact fixture/year/category reconciliation and real native/browser
+Settings acceptance pass; opening the dialog performs no filesystem scan,
+hashing or provider call. Owners see administration; other roles cannot
+use Settings to access secrets or elevate permissions.
+
+#### Phase 24: Complete photo tags and bulk label workflows
+
+Prerequisites: phases 10-11, 17-18 and P19.1 authorization. Reuse existing
+tag/keyword metadata; Phase 22 is required only for Drive-specific acceptance.
+
+- **P24.1:** Audit current tags, keyword scopes, search and export projections.
+  Implement stable tag identities, documented label normalization/validation,
+  unique many-to-many photo assignments and revisioned provenance/history.
+  Migrate existing tags without dropping scoped keywords; test normalization
+  collisions, multiple tags per photo, duplicate assignment and persistence.
+- **P24.2:** Wire protected list/create/apply/remove/rename/merge/delete and
+  history/restore through API, generated client, inspector chips and Settings
+  tag management. Add paginated suggestions, mixed-state multi-selection and
+  stable-ID bounded bulk add/remove with explicit progress/conflicts. Preserve
+  unrelated assignments, support keyboard use and enforce viewer restrictions.
+- **P24.3:** Complete any/all/exclude tag filters, global-search integration,
+  import keyword reconciliation, grouping/detach/undo, portable round trips
+  and separately approved managed XMP/JPEG writes. Test approved Drive
+  metadata round trips when Phase 22 is available; local tags remain usable
+  offline and on unmanaged discoveries without any source writes.
+
+Exit: one photo retains many tags and one tag labels many photos across
+managed/unmanaged roots. Batch changes, rename/merge/delete/restore, search,
+restart and portable round trips preserve exact assignments and provenance.
+No fixed small tag-count cap, unintended source writes, file moves or deletes.
+Final release also requires the Drive integration acceptance when shipping sync.
+
+#### Phase 25: Final release hardening and packaging
+
+Original release-hardening Phase 18, subsequently Phase 23, now moved after
+the new features; not already complete.
+Prerequisites: all required phases 00-15 and 17-24; include phase 16 acceptance
+if shipping AI. Preserve the real Phase 15 Apple-fixture blocker and the
+macOS ARM64 execution policy; unsupported targets cannot be advertised.
+
+- **P25.1:** Run the full section-14 acceptance matrix, crash/recovery tests,
   authorization/access-boundary tests, accessibility checks, and the
-  reference/stress benchmarks. Address measured regressions, not speculative
-  optimizations.
-- **P18.2:** Produce Linux desktop/server/container artifacts and macOS
+  reference/stress benchmarks, including multi-user load, remote-session
+  lifecycle, discovery/import source preservation, tags, Takeout, two-way
+  Drive and exact Settings accounting. Address measured regressions, not
+  speculative optimizations.
+- **P25.2:** Produce Linux desktop/server/container artifacts and macOS
   Apple Silicon/Intel packages, including native dependencies, notices,
   signing/notarization, configuration examples, and operational instructions.
-- **P18.3:** Install on clean target systems; test the same artifact in all
+  Deferred targets require explicit scope expansion and actual runners before
+  execution; a macOS ARM64 package alone does not satisfy those gates.
+- **P25.3:** Install on clean target systems; test the same artifact in all
   runtime modes, Apple migration, backup/restore, upgrades/migrations, and
-  rollback constraints. Publish the exact supported OS/schema/codec matrix
-  and remaining limitations.
+  rollback constraints, plus restored-user ownership and disabled credentials/
+  sync/session state. Publish the exact supported OS/schema/codec/provider
+  matrix and remaining limitations.
 
 Exit: every required release gate has recorded evidence. Missing platform
 or Apple-fixture verification blocks the corresponding support claim;
@@ -3331,6 +4021,13 @@ the entire conversation or treating unfinished work as complete.
 | Large libraries starving UI | Bounded pools, priority queues, virtualized views, measurable budgets |
 | Biometric/location privacy | Offline defaults, consent, deletion controls, protected backups |
 | Network shares and removable media | Local catalog; root availability checks; conservative missing-file rules |
+| Concurrent users and stale approvals | Principal-bound authorization, CAS conflicts, audited actors, revocation fences and fair admission |
+| Remote enrollment abuse | High-entropy scoped tokens; explicit owner approval plus single-use number matching; HTTPS, expiry and rate limits |
+| Takeout naming/schema ambiguity | Fixture-evidenced adapters, raw JSON preservation, conservative matching and review instead of filename guesses |
+| Drive conflicts, quotas and privacy | Managed-only selection, explicit disclosure, common baselines, verified staging, resumable jobs and reviewed deletions |
+| Misleading storage statistics | Explicit instance/blob/category semantics, coherent snapshots, unknown/stale labels and exact year reconciliation |
+| Confusing discovery with import | Explicit root kinds, no unmanaged writes, separate copy/reuse approval and original-preservation acceptance |
+| Tag/keyword scope divergence | Reuse existing records and metadata precedence, explicit photo assignments, collision review and round-trip tests |
 
 ## 17. Source notes
 
