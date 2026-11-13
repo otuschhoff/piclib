@@ -14,25 +14,29 @@ import (
 const Version = "0.0.0-phase09"
 
 type Options struct {
-	RevokeRoots     []string     `json:"-"`
-	AuthorizeRoots  []string     `json:"-"`
-	Server          ServerConfig `json:"server"`
-	InspectApple    string       `json:"-"`
-	AppleClosedCopy bool         `json:"-"`
-	Prototype       string       `json:"-"`
-	PrototypeCount  int          `json:"-"`
-	GridSmoke       bool         `json:"-"`
-	Version         bool         `json:"-"`
-	SmokeTest       bool         `json:"-"`
-	BrowseSmoke     bool         `json:"-"`
-	Mode            string       `json:"mode"`
-	Serve           bool         `json:"serve"`
-	Listen          string       `json:"listen"`
-	Library         string       `json:"library"`
-	Config          string       `json:"-"`
-	Inspect         string       `json:"-"`
-	Preview         string       `json:"-"`
-	RawDecode       bool         `json:"-"`
+	RestoreBackup    string       `json:"-"`
+	RestorePortable  string       `json:"-"`
+	RestoreOriginals string       `json:"-"`
+	RestoreWatermark string       `json:"-"`
+	RevokeRoots      []string     `json:"-"`
+	AuthorizeRoots   []string     `json:"-"`
+	Server           ServerConfig `json:"server"`
+	InspectApple     string       `json:"-"`
+	AppleClosedCopy  bool         `json:"-"`
+	Prototype        string       `json:"-"`
+	PrototypeCount   int          `json:"-"`
+	GridSmoke        bool         `json:"-"`
+	Version          bool         `json:"-"`
+	SmokeTest        bool         `json:"-"`
+	BrowseSmoke      bool         `json:"-"`
+	Mode             string       `json:"mode"`
+	Serve            bool         `json:"serve"`
+	Listen           string       `json:"listen"`
+	Library          string       `json:"library"`
+	Config           string       `json:"-"`
+	Inspect          string       `json:"-"`
+	Preview          string       `json:"-"`
+	RawDecode        bool         `json:"-"`
 }
 
 func Parse(args []string, output io.Writer) (Options, error) {
@@ -53,6 +57,10 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	flags.StringVar(&cli.Server.TLSKey, "tls-key", "", "PEM private key for direct browser HTTPS (never exposed in API)")
 	flags.BoolVar(&cli.Server.AllowRemote, "allow-remote", false, "explicitly confirm a configured non-loopback HTTPS listener for this startup")
 	flags.StringVar(&cli.Library, "library", "", "library state directory (not a photo source)")
+	flags.StringVar(&cli.RestoreBackup, "restore-backup", "", "offline restore of a native private backup into a new --library directory")
+	flags.StringVar(&cli.RestorePortable, "restore-portable", "", "offline import of a portable archive into a new --library directory")
+	flags.StringVar(&cli.RestoreOriginals, "restore-originals", "", "new external originals directory for --restore-portable")
+	flags.StringVar(&cli.RestoreWatermark, "restore-watermark", "", "newer retained manifest JSON whose counters must be reconciled before restore")
 	flags.StringVar(&cli.Config, "config", "", "read saved settings from a JSON file")
 	flags.StringVar(&cli.Inspect, "inspect", "", "read-only imaging/metadata inspection of one explicit local file")
 	flags.StringVar(&cli.Preview, "preview-out", "", "write a new JPEG derivative for --inspect (never overwrites)")
@@ -69,6 +77,28 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	}
 	if flags.NArg() != 0 {
 		return Options{}, fmt.Errorf("unexpected positional arguments: %v", flags.Args())
+	}
+	if cli.RestoreBackup != "" || cli.RestorePortable != "" {
+		invalid := false
+		flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "library", "restore-backup", "restore-portable", "restore-originals", "restore-watermark":
+			default:
+				invalid = true
+			}
+		})
+		if invalid || cli.Library == "" || (cli.RestoreBackup != "" && cli.RestorePortable != "") || (cli.RestorePortable != "" && cli.RestoreOriginals == "") || (cli.RestoreBackup != "" && cli.RestoreOriginals != "") {
+			return Options{}, fmt.Errorf("offline restore is standalone, requires a new --library and exactly one archive; portable import also requires --restore-originals")
+		}
+		var err error
+		cli.Library, err = filepath.Abs(cli.Library)
+		if err != nil {
+			return Options{}, err
+		}
+		return cli, nil
+	}
+	if cli.RestoreOriginals != "" || cli.RestoreWatermark != "" {
+		return Options{}, fmt.Errorf("restore companions require an offline restore archive")
 	}
 	if cli.Version && cli.SmokeTest {
 		return Options{}, fmt.Errorf("--version and --smoke-test cannot be combined")

@@ -254,6 +254,14 @@ func readMetadataRows(ctx context.Context, tx *sql.Tx, query string, id ID, fiel
 }
 
 func metadataView(ctx context.Context, tx *sql.Tx, id ID) (view MetadataView, err error) {
+	version, representation, err := metadataScope(ctx, tx, id)
+	if err != nil {
+		return view, err
+	}
+	return metadataViewWithScope(ctx, tx, id, version, representation)
+}
+
+func metadataViewWithScope(ctx context.Context, tx *sql.Tx, id ID, version, representation sql.NullInt64) (view MetadataView, err error) {
 	var preferred sql.NullInt64
 	if err = tx.QueryRowContext(ctx, "SELECT id,description,preferred_version_id,revision,deleted FROM photos WHERE id=?", id).Scan(&view.Photo.ID, &view.Photo.Description, &preferred, &view.Photo.Revision, &view.Photo.Deleted); err != nil {
 		return
@@ -268,10 +276,6 @@ func metadataView(ctx context.Context, tx *sql.Tx, id ID) (view MetadataView, er
 		return
 	}
 	if err = tx.QueryRowContext(ctx, "SELECT revision FROM catalog_clock WHERE singleton=1").Scan(&view.CatalogRevision); err != nil {
-		return
-	}
-	version, representation, err := metadataScope(ctx, tx, id)
-	if err != nil {
 		return
 	}
 	for _, field := range editableFields {

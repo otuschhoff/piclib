@@ -184,6 +184,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.browseRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/preservation/") {
+		l.preservationRequest(w, r)
+		return
+	}
 	if r.Method == "GET" && (r.URL.Path == "/api/v1/migrations" || strings.HasPrefix(r.URL.Path, "/api/v1/migrations/")) {
 		l.migrationsRequest(w, r, session)
 		return
@@ -285,6 +289,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/preservation/") {
+		l.preservationRequest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/sync/") {
+		l.metadataSyncRequest(w, r, session)
 		return
 	}
 	if r.URL.Path == "/api/v1/uploads" || strings.HasPrefix(r.URL.Path, "/api/v1/uploads/") {

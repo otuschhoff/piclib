@@ -441,6 +441,9 @@ func (s *Service) openVector(ctx context.Context, f catalog.AIFace) ([]float32, 
 	if err != nil {
 		return nil, err
 	}
+	return decodeVector(key, f)
+}
+func decodeVector(key []byte, f catalog.AIFace) ([]float32, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err

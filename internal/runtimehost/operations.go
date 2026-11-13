@@ -76,6 +76,12 @@ func operationDTO(op catalog.Operation) OperationDTO {
 	if op.Plan.Cleanup != nil && mode != "undo" {
 		mode = "exact-cleanup"
 	}
+	if op.Plan.Metadata != nil {
+		mode = "metadata-sync"
+		if op.Mode == "undo" {
+			mode = "metadata-sync-undo"
+		}
+	}
 	return OperationDTO{ID: op.ID, JobID: job, Mode: mode, State: op.State, JobState: op.JobState, Processed: op.Processed, Total: op.Total, Error: op.Error, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt}
 }
 func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {

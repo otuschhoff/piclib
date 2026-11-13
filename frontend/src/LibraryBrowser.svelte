@@ -9,6 +9,8 @@
   import OrganizationPreview from './OrganizationPreview.svelte';
   import FileOperations from './FileOperations.svelte';
   import Migrations from './Migrations.svelte';
+  import Preservation from './Preservation.svelte';
+  import MetadataSync from './MetadataSync.svelte';
   import DuplicateReview from './DuplicateReview.svelte';
   import Comments from './Comments.svelte';
   import Versions from './Versions.svelte';
@@ -269,7 +271,7 @@
     <label>Catalog source state<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
     <label>Saved place name<input bind:value={place} maxlength="256" onchange={changeFilters}/></label>
     {#if bucket||bounds||cell||noLocation||person||faceState||place}<p>View filters: {bucket} {bounds} {cell} {noLocation?'No location / review':''} {person?'Selected identity':''} {faceState} {place}</p><button onclick={()=>{bucket='';bounds='';cell='';noLocation=false;person='';faceState='';place='';reset(true)}}>Clear date/place/people filters</button>{/if}
-    <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. Imports and organization require the separate verified preview and write-approval workflow below; embedded metadata is not rewritten.</p>
+    <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. Imports and organization require the separate verified preview and write-approval workflow below. Embedded JPEG XMP changes require separate conflict review, explicit consent and a recoverable metadata operation; ORF originals are never rewritten.</p>
     {#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}
   </aside>
   <div class="photo-workspace">
@@ -289,6 +291,8 @@
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     <FileOperations {client} {onfailure}/>
     <Migrations {client} {onfailure}/>
+    <Preservation {client} photos={[...selected.keys()]} {onfailure}/>
+    {#if selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
     <DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/>
     {#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}
     <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p>
@@ -305,7 +309,7 @@
               <div class="photo-cell" role="gridcell" aria-selected={photo?selected.has(photo.id):false}>
                 {#if photo}
                   {@const thumbnail=image(photo)}
-                  <button class="photo-button" draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
+                  <button class="photo-button" data-photo-id={photo.id} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
                     <span class="thumbnail" style:height={`${view==='List'||view==='Details'?80:size}px`}>
                       {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
                     </span>
@@ -344,7 +348,7 @@
     {/if}
     <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{photo.path||photo.id}</button>{/each}</div>
     <SourceDetails {client} photo={viewer.id} {revision} onfailure={onfailure}/>
-    {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/><Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)}/><MetadataEditor {client} photo={viewer.id} {onfailure}/>{/key}
+    {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/><Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)}/><MetadataEditor {client} photo={viewer.id} {onfailure}/><MetadataSync {client} photo={viewer.id} initialFile={viewer.fileId} {onfailure}/>{/key}
     <PairPanel {client} photo={viewer.id} {revision} candidates={[...selected.values(),viewer]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
   </dialog>
 {/if}

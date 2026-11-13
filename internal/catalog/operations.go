@@ -54,7 +54,8 @@ type OperationPlan struct {
 	RetireSources   bool
 	CatalogRevision int64
 	Warnings        []string
-	Cleanup         *CleanupGuard `json:",omitempty"`
+	Cleanup         *CleanupGuard      `json:",omitempty"`
+	Metadata        *MetadataSyncGuard `json:",omitempty"`
 }
 type Operation struct {
 	ID, RequestHash, Mode, State, Error, CreatedAt, UpdatedAt string
@@ -68,6 +69,7 @@ type OperationEntry struct {
 	State, Error                          string
 	Temporary, Published, Recovered, Undo *source.Signature
 	RecoveredAt, UndoAt                   int64
+	Replacement, UndoReplacement          source.ReplacementState
 }
 
 func (s *Store) SetWriteAuthority(ctx context.Context, root ID, revision int64, active bool) error {
@@ -143,6 +145,11 @@ func validateOperation(op Operation) error {
 	}
 	if op.Mode != "copy" && op.Mode != "move" {
 		return ErrInvariant
+	}
+	if op.Plan.Metadata != nil {
+		if err := validateMetadataOperation(op); err != nil {
+			return err
+		}
 	}
 	if op.Plan.Cleanup != nil {
 		if op.Mode != "move" || len(op.Plan.Files) != 1 || op.Plan.Files[0].SourceFile == nil {
@@ -233,6 +240,11 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 				return err
 			}
 		}
+		if op.Plan.Metadata != nil {
+			if err := checkMetadataOperation(ctx, tx, op); err != nil {
+				return err
+			}
+		}
 		encoded, err := json.Marshal(op.Plan)
 		if err != nil {
 			return err
@@ -304,7 +316,7 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 func (s *Store) OperationEntries(ctx context.Context, id string) (out []OperationEntry, err error) {
 	out = []OperationEntry{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT ordinal,state,temporary,published,recovered,undo_signature,error,recovered_at,undo_at FROM operation_entries WHERE operation_id=? ORDER BY ordinal", id)
+		rows, err := db.QueryContext(ctx, "SELECT ordinal,state,temporary,published,recovered,undo_signature,error,recovered_at,undo_at,replacement_state,undo_replacement_state FROM operation_entries WHERE operation_id=? ORDER BY ordinal", id)
 		if err != nil {
 			return err
 		}
@@ -312,7 +324,8 @@ func (s *Store) OperationEntries(ctx context.Context, id string) (out []Operatio
 		for rows.Next() {
 			var e OperationEntry
 			var temp, pub, rec, undo string
-			if err := rows.Scan(&e.Ordinal, &e.State, &temp, &pub, &rec, &undo, &e.Error, &e.RecoveredAt, &e.UndoAt); err != nil {
+			var replacement, undoReplacement string
+			if err := rows.Scan(&e.Ordinal, &e.State, &temp, &pub, &rec, &undo, &e.Error, &e.RecoveredAt, &e.UndoAt, &replacement, &undoReplacement); err != nil {
 				return err
 			}
 			for _, x := range []struct {
@@ -322,6 +335,12 @@ func (s *Store) OperationEntries(ctx context.Context, id string) (out []Operatio
 				if err := json.Unmarshal([]byte(x.data), x.dst); err != nil {
 					return err
 				}
+			}
+			if err := json.Unmarshal([]byte(replacement), &e.Replacement); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(undoReplacement), &e.UndoReplacement); err != nil {
+				return err
 			}
 			out = append(out, e)
 		}
@@ -362,6 +381,17 @@ func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 				}
 			}
 		}
+		if op.Plan.Metadata != nil && op.Mode != "undo" {
+			var state string
+			if err := tx.QueryRowContext(ctx, "SELECT state FROM operation_entries WHERE operation_id=? AND ordinal=1", op.ID).Scan(&state); err != nil {
+				return err
+			}
+			if state != "cataloged" {
+				if err := checkMetadataOperation(ctx, tx, op); err != nil {
+					return err
+				}
+			}
+		}
 		if op.Plan.Cleanup != nil && op.Mode != "undo" {
 			if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
 				return err
@@ -384,6 +414,8 @@ func (s *Store) OperationCheckpoint(ctx context.Context, id string, ordinal int,
 		column = "recovered"
 	case "undo_saved":
 		column = "undo_signature"
+	case "backup_temporary", "backup_verified":
+		column = "recovered"
 	default:
 		return ErrInvariant
 	}

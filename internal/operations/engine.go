@@ -81,6 +81,10 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 	if err = e.Store.OperationStatus(ctx, op.ID, "running", ""); err != nil {
 		return result, err
 	}
+	if op.Plan.Metadata != nil {
+		activeOrdinal = 1
+		return e.metadata(ctx, op)
+	}
 	if op.Mode == "undo" {
 		return e.undo(ctx, op)
 	}

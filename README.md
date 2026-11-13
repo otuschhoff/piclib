@@ -86,10 +86,95 @@ suggestions, bounded unknown clusters, explicit per-face confirmation, and
 biometric erasure. It is validated on macOS ARM64 only; no models, runtime or
 photographs are downloaded at startup or bundled.
 
-There is **no embedded metadata writing, permanent photo deletion, or automatic
-recovery purge yet**. The explicitly labeled runtime-only counter is a small
+Phase 17 adds native-catalog portable export/import, conflict-aware XMP sidecar
+synchronization, separately consented and recoverable JPEG XMP replacement,
+and consistent private catalog backup/offline restore. The real Apple-adapter
+round-trip blocker remains; these features do not add an Aperture/Photos adapter.
+
+There is **no permanent photo deletion or automatic recovery purge yet**.
+ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Preservation and metadata synchronization (Phase 17)
+
+Expand **Portable export, metadata synchronization and private backup** for
+selection export, saved-artifact discovery, explicit artifact deletion, private
+backup and isolated restore verification. Export offers preferred, selected or
+all version payloads. The manifest retains version descriptors, native IDs and
+counter high-water marks; unavailable originals are reported, never replaced by
+previews. Comments/history, albums, RAW/JPEG relationships, structured locations,
+manual people/face annotations and unchanged full-filename sidecars are separate
+opt-ins. Embeddings/scores, permissions and jobs are not portable.
+
+**Filtering manifest fields does not sanitize original/sidecar bytes or arbitrary
+text.** Those bytes may still disclose GPS, names and private metadata; explicit
+disclosure approval is mandatory. Portable archives are gzip/tar, not encrypted.
+Copy jobs survive restart, expose progress/errors and can retry from the frozen
+intent with fresh disclosure approval. Changed bytes or changed root grants
+require a fresh scan/export. At most 16 export runs and 16 backups are retained;
+download and explicitly discard an older settled artifact before creating more.
+
+The selected photo and viewer expose **Conflict-aware XMP / JPEG metadata
+synchronization**. Choose the actual physical file/version and selected fields.
+Review current/proposed XMP, the saved baseline and competing readable EXIF.
+Unchecked/unset fields remain external; external metadata is not automatically
+imported into catalog edits. Resolve it in the editor or leave it unchecked.
+Caption is photo-wide; other selected fields use the chosen file's version/
+representation scope. Preview creates no files. Applying requires current read
+and separate write authority, exact-target/conflict approvals, and extra JPEG
+consent. Existing XMP namespaces/comments/unknown properties are preserved.
+
+Only standard supported XMP is updated: description, rating, tags, capture date,
+latitude/longitude and optional Piclib provenance. EXIF/IPTC are not rewritten;
+face/MWG export, conventional stem-name output and broad metadata interoperability
+remain unsupported. Full-filename sidecars avoid RAW/JPEG stem ambiguity.
+JPEG writes prove every non-XMP byte unchanged, including compressed scans,
+EXIF/MakerNotes and ICC. Durable forward/inverse checkpoints and private root-local
+backups enable conditional undo. External edits fail closed. Ordinary permissions
+and bounded xattrs are retained; ACLs, BSD flags/special modes and unsupported
+filesystems are rejected rather than silently discarded.
+
+Private backups contain the SQLite online snapshot, user history/source artifacts,
+recovery journals and completed uploads, **not originals or external recovery
+files**. Finish/cancel active jobs and receiving uploads first. Back up originals
+and external recovery files separately. The archive includes the owner credential
+hash and sensitive catalog text. Biometric vectors/key are excluded by default;
+including both requires separate consent, and their authentication is verified.
+Protect archives with independently managed encrypted storage. Saved sessions,
+access tokens, TLS material, image caches and optional model/runtime files are
+not restored. Removing data from the live library does not erase older backups.
+
+Restore only into new destinations with the stopped same executable:
+
+```sh
+piclib --restore-backup /safe/private.tar.gz --library /new/library
+piclib --restore-portable /safe/portable.tar.gz --library /new/library \
+  --restore-originals /new/photo-copies
+piclib --restore-backup /safe/private.tar.gz --library /new/library \
+  --restore-watermark /safe/newer-same-library-manifest.json
+```
+
+Retain the high-water manifest with newer backups: an older archive cannot infer
+IDs allocated afterward. Wrong-library watermarks and existing destinations are
+rejected. Restore validates all members/hashes, schema, integrity, foreign keys,
+upload bindings and included biometric ciphertexts before adoption. All imported
+read/write grants and AI are disabled. Backup originals start offline; portable
+copied payloads are verified but ungranted, and unavailable/excluded payloads
+remain missing until fresh authorization/rescan. Unsettled operations remain
+fenced for review.
+The isolated verifier never follows archived external root paths. Separate
+sample-hash verification reads only freshly authorized current roots.
+
+Portable import publishes verified originals before the catalog. If interrupted
+between publications, keep the archive and verified copies; do not overwrite or
+delete them as a recovery shortcut. Retry into another fresh pair of destinations,
+verify the result, then explicitly decide which redundant copies to retain.
+Archives have bounded inventories (6,000 members, 64 GiB total, 16 MiB manifest);
+portable selections are bounded to 200 photos and 20,000 graph nodes. Unsupported
+metadata/source preservation envelopes are reported, not silently invented.
+Acceptance and packaging remain macOS ARM64 only; Linux/Intel and real Apple
+schema-adapter acceptance remain blocked.
 
 ### Optional local face AI (Phase 16)
 

@@ -26,6 +26,7 @@ import (
 	"piclib/internal/faceai"
 	"piclib/internal/jobs"
 	"piclib/internal/operations"
+	"piclib/internal/preservation"
 	"piclib/internal/prototype"
 	"piclib/internal/scanning"
 )
@@ -46,40 +47,42 @@ type ListenerError struct {
 }
 
 type Host struct {
-	planSlots      chan struct{}
-	uploadMu       sync.Mutex
-	importMu       sync.Mutex
-	similarityMu   sync.Mutex
-	originalSlots  chan struct{}
-	importIntent   ImportIntent
-	intentRevision int64
-	scanner        *scanning.Service
-	ai             *faceai.Service
-	jobs           *jobs.Engine
-	operations     *operations.Engine
-	store          *catalog.Store
-	serverConfig   bootstrap.ServerConfig
-	cursorKey      []byte
-	authMu         sync.Mutex
-	authWork       chan struct{}
-	prototype      *prototype.Library
-	opMu           sync.Mutex
-	closeMu        sync.Mutex
-	mu             sync.Mutex
-	assets         fs.FS
-	root           string
-	listen         string
-	smoke          bool
-	closed         bool
-	desktop        *listener
-	browser        *listener
-	browserErr     string
-	revision       int64
-	checks         int64
-	closeAsked     bool
-	actions        Actions
-	subscribers    map[chan struct{}]struct{}
-	Errors         chan ListenerError
+	preservationOnce sync.Once
+	preservation     *preservation.Service
+	planSlots        chan struct{}
+	uploadMu         sync.Mutex
+	importMu         sync.Mutex
+	similarityMu     sync.Mutex
+	originalSlots    chan struct{}
+	importIntent     ImportIntent
+	intentRevision   int64
+	scanner          *scanning.Service
+	ai               *faceai.Service
+	jobs             *jobs.Engine
+	operations       *operations.Engine
+	store            *catalog.Store
+	serverConfig     bootstrap.ServerConfig
+	cursorKey        []byte
+	authMu           sync.Mutex
+	authWork         chan struct{}
+	prototype        *prototype.Library
+	opMu             sync.Mutex
+	closeMu          sync.Mutex
+	mu               sync.Mutex
+	assets           fs.FS
+	root             string
+	listen           string
+	smoke            bool
+	closed           bool
+	desktop          *listener
+	browser          *listener
+	browserErr       string
+	revision         int64
+	checks           int64
+	closeAsked       bool
+	actions          Actions
+	subscribers      map[chan struct{}]struct{}
+	Errors           chan ListenerError
 }
 
 type ownerSession struct {

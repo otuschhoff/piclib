@@ -3125,6 +3125,12 @@ annotations occur without explicit consent.
 
 Prerequisites: phases 10-12, 14, and 15; phase 16 only if AI is enabled.
 
+**Approved scope:** the user explicitly approved native-catalog Phase 17
+without treating the blocked Phase 15 real Apple schema-adapter round trip
+as passed. This work does not enable Aperture/Photos database adapters.
+macOS ARM64 is the only current implementation/acceptance target;
+Linux/Intel and release distribution remain deferred.
+
 - **P17.1:** Export selected originals/versions, manifests, optional comments,
   albums, source relationships, and privacy-filtered metadata. Exercise
   import/restore so preservation is tested, not merely serialized.
@@ -3138,6 +3144,112 @@ Prerequisites: phases 10-12, 14, and 15; phase 16 only if AI is enabled.
 Exit: round trips preserve IDs, relationships, comments, and metadata scope.
 JPEG writes preserve compressed pixels, ICC/maker notes, and recovery
 backups. Restore does not recycle IDs or assume missing originals exist.
+
+**Delivered native-catalog scope and validation handoff:**
+
+- `piclib-portable-v1` gzip/tar bundles preserve native graph identities,
+  versions/labels/aliases, supported metadata scope and all catalog allocation
+  counters. Preferred/selected/all version policies control physical payloads,
+  not whether excluded version descriptors survive. Optional comments/history,
+  albums, RAW/JPEG pairs, structured location and manual face/name records have
+  separate disclosure flags. No vectors, scores, credentials, permissions or
+  job records are portable. Inactive/stale relationships require fresh source
+  evidence after import, not an automatic identity/geometry claim.
+- File-specific durable I/O jobs copy unchanged originals and explicitly selected
+  unambiguous full-filename sidecars. Missing resources remain explicit missing
+  descriptors; no preview fallback. Frozen private intents survive restart;
+  explicit resume repairs incomplete queue publication and retries unfinished
+  copies only under current matching grants and fresh disclosure consent.
+  Staged files are hash-verified on reuse. A completed archive and settled copy
+  jobs are separately checked in workflow tests.
+- Privacy filtering applies to supported structured manifest records, **not**
+  arbitrary user text, original bytes or unchanged sidecars. All physical
+  exports require acknowledgment of embedded-private-metadata disclosure.
+  Opaque metadata/source snapshots, migration preservation envelopes and
+  unsupported histories are omitted with warnings, never claimed lossless.
+  Portable selection is bounded to 200 photos/20,000 graph nodes; archive
+  inventories to 6,000 members/64 GiB and manifests to 16 MiB. Writers publish
+  exclusively after checked fsync; readers reject links, traversal, duplicates,
+  malformed inventory, overflow, bad hashes/footer and trailing gzip streams.
+- Sidecar/JPEG synchronization previews current/proposed supported XMP,
+  selected readable legacy EXIF and prior baselines without creating files.
+  User-selected populated fields win only after exact-target/conflict approval;
+  JPEG has separate consent. Read authorization never grants writes.
+  Worker permits fence the approved clock/photo/file/root revisions before
+  publication, not just at catalog commit. Unset fields are not deletions.
+  Caption is photo-wide; remaining fields use the selected physical file's
+  version/representation scope. External XMP is not silently imported into
+  catalog edits; leave fields unchecked or resolve values in the editor.
+- Namespace-preserving XMP supports caption, rating, tags, precision-conscious
+  capture date, latitude/longitude and optional Piclib IDs. Unknown namespaces,
+  properties and comments survive. JPEG replacement preserves every non-XMP
+  byte (compressed scans, EXIF/MakerNotes, ICC and other markers), without
+  rotation/recompression. ORF is immutable. IPTC rewriting, MWG face export,
+  conventional stem-name output and general tool interoperability remain
+  unsupported and are not represented as delivered.
+- Descriptor-relative replacement persists full forward/inverse inode and
+  filesystem-metadata ownership at every backup/temp/verified/publication
+  boundary. Original backups are private; conditional undo refuses external
+  changes. Ordinary modes/bounded xattrs survive; ACLs, flags, special modes,
+  unsupported filesystems and ambiguous partials fail closed for visible review.
+  Twenty-four abrupt process-death cases exercise existing sidecar/JPEG
+  forward and inverse checkpoint replay; absent-sidecar apply/undo and external
+  edit refusal have separate end-to-end coverage.
+- `piclib-backup-v1` uses SQLite online backup under the catalog writer gate,
+  staged-upload lock and biometric key/erasure barrier. Active work/receiving
+  uploads must settle; failed review journals remain preserved. Includes
+  catalog/user/source-artifact state, recovery journals and complete uploads,
+  not originals, root-local external recovery files, sessions/access tokens,
+  TLS state, caches or optional AI component files. Separate-original/recovery
+  backups remain mandatory. Retained encrypted vectors plus key require
+  separate consent and authenticate every retained ciphertext; default
+  exclusion uses secure deletion and VACUUM, with freelist-byte tests.
+- Private archives also contain credential hashes and opaque source artifacts:
+  they are not sharing exports, and gzip is not encryption. Retain them only
+  on separately protected/encrypted storage. Saved exports/backups are
+  discoverable after restart and have explicit application-owned deletion;
+  active exports cannot be removed. Each artifact class is capped at 16.
+- The same stopped executable restores into nonexistent destinations with
+  `--restore-backup`, or imports into separate new catalog/original directories
+  with `--restore-portable` plus `--restore-originals`. Inventory/schema/UUID,
+  integrity/FKs, upload hashes/fresh signatures, biometric authentication and
+  counters are verified before adoption. Grants/writes/AI are disabled;
+  external originals start offline, absent portable payloads missing and
+  imported manual face geometry stale. Archived root paths are never probed.
+  Newer same-library `--restore-watermark` manifests prevent reuse of IDs
+  allocated since an older backup; an old archive cannot infer future IDs.
+- Portable publication is two-directory, not a fictional atomic transaction:
+  verified originals publish before the catalog. An interrupted/failed second
+  publication retains copies. Keep the archive/copies, retry into fresh
+  destinations and verify before manually retiring redundancy. Never overwrite
+  existing destinations or automatically delete published originals.
+- Isolated backup verification restores only privately staged archive members,
+  reports disabled grants/journal counts and does not claim external roots/
+  checkpoint files were inspected. Separately approved source verification
+  checks up to three full hashes per current root (up to 16 roots), fences
+  revocation/revisions and never marks unavailable originals as present.
+- Full formatting/contract/frontend/Go unit/build/vet checks pass, as do
+  optional CPU AI calibration/inference, packaged native/server/imaging/basic
+  GUI, read-only synthetic Apple inspection, owned APFS cross-device/full-disk
+  recovery, bootstrap performance and same-executable offline backup/portable
+  restore gates. Changed catalog/preservation/XMP/source/operations/HTTP/AI
+  layers pass the race detector. No personal photographs were used.
+- Real WebKit production acceptance exercises exact rendered photo identity,
+  nonmutating XMP preview, explicit field/conflict consent, journaled sidecar
+  apply/undo, settled portable file jobs/download, separate private-backup
+  approval, isolated restore verification and explicit artifact deletion.
+  Original read-only fixture inventory, hashes and modification times remain
+  unchanged. The unchanged virtualized grid passes 20k/100k decisions with
+  warm p95 34/33 ms, frame p95 18/18 ms and 42 cells (48 limit).
+  Long native gates require an unlocked, visible GUI session; initial occluded
+  runs stalled, and were rerun successfully after the session was made visible,
+  without relaxing thresholds or substituting a mocked browser.
+- Reevaluation corrected per-item export result shadowing (an archive alone
+  did not prove settled jobs), before-publication catalog guards, chosen-file
+  metadata scope, gzip/footer/trailing-stream validation, excluded ciphertext
+  freelist remnants, key/upload snapshot barriers and native-test stale-grid
+  selection/consent timing. Source packaging must be refreshed from the final
+  tree; the real Apple-adapter and Linux/Intel release blockers remain intact.
 
 #### Phase 18: Release hardening and packaging
 

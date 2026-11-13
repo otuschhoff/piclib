@@ -1,0 +1,175 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"piclib/internal/source"
+	"piclib/internal/storage"
+)
+
+type SnapshotUpload struct {
+	ID        string           `json:"id"`
+	Name      string           `json:"name"`
+	Bytes     int64            `json:"bytes"`
+	SHA256    string           `json:"sha256"`
+	Signature source.Signature `json:"signature"`
+}
+type SnapshotInventory struct {
+	Info       Info             `json:"info"`
+	HighWater  HighWater        `json:"highWater"`
+	Uploads    []SnapshotUpload `json:"uploads"`
+	Embeddings int64            `json:"embeddings"`
+	Warnings   []string         `json:"warnings"`
+}
+
+// Snapshot holds the catalog writer gate through the companion-file callback.
+// The caller must separately freeze upload writes and biometric key rotation.
+// The callback must not call catalog methods.
+func (s *Store) Snapshot(ctx context.Context, destination string, companions func(SnapshotInventory) error) (result error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	select {
+	case s.queue <- struct{}{}:
+		defer func() { <-s.queue }()
+	default:
+		return ErrBusy
+	}
+	select {
+	case s.writers <- struct{}{}:
+		defer func() { <-s.writers }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return ErrClosed
+	}
+	var active int
+	if err := s.db.QueryRowContext(ctx, `SELECT
+	(SELECT count(*) FROM jobs WHERE state IN ('queued','running','cancel_requested','interrupted'))+
+	(SELECT count(*) FROM upload_sessions WHERE state='receiving')`).Scan(&active); err != nil {
+		return err
+	}
+	if active != 0 {
+		return fmt.Errorf("%w: settle or cancel jobs and receiving uploads before snapshot", ErrConflict)
+	}
+	inventory := SnapshotInventory{Uploads: []SnapshotUpload{}, Warnings: []string{
+		"Originals and external recovery files are not included. Back them up separately.",
+		"Root read/write permissions and automatic jobs are disabled on restore until fresh approval.",
+		"Older backups cannot reveal IDs published later; supply any newer retained high-water manifest before allocating new IDs.",
+	}}
+	var unsettled int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM operations WHERE state NOT IN ('completed','undone')").Scan(&unsettled); err != nil {
+		return err
+	}
+	if unsettled > 0 {
+		inventory.Warnings = append(inventory.Warnings, fmt.Sprintf("Contains %d unsettled recovery journals. Their external originals/temporary/recovery files require separate backup; restore retains a needs-review fence, never automatic execution.", unsettled))
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT uuid,timezone,revision FROM library_info").Scan(&inventory.Info.UUID, &inventory.Info.Timezone, &inventory.Info.Revision); err != nil {
+		return err
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&inventory.Info.SchemaVersion); err != nil {
+		return err
+	}
+	for _, counter := range []struct {
+		name  string
+		value *int64
+	}{
+		{"photos", &inventory.HighWater.Photos}, {"photo_versions", &inventory.HighWater.Versions},
+		{"representations", &inventory.HighWater.Representations}, {"file_instances", &inventory.HighWater.FileInstances},
+	} {
+		if err := s.db.QueryRowContext(ctx, "SELECT max(coalesce((SELECT seq FROM sqlite_sequence WHERE name=?),0),coalesce(max(id),0)) FROM "+counter.name, counter.name).Scan(counter.value); err != nil {
+			return err
+		}
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM ai_faces WHERE embedding IS NOT NULL").Scan(&inventory.Embeddings); err != nil {
+		return err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT id,name,bytes,sha256,signature FROM upload_sessions WHERE state='complete' ORDER BY id")
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var upload SnapshotUpload
+		var encoded string
+		if err := rows.Scan(&upload.ID, &upload.Name, &upload.Bytes, &upload.SHA256, &encoded); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		if err := json.Unmarshal([]byte(encoded), &upload.Signature); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		inventory.Uploads = append(inventory.Uploads, upload)
+		if len(inventory.Uploads) > 1000 {
+			return errors.Join(fmt.Errorf("snapshot upload inventory exceeds 1000 files; expire unused staging first"), rows.Close())
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if err := storage.Backup(ctx, s.db, destination); err != nil {
+		return err
+	}
+	if companions != nil {
+		return companions(inventory)
+	}
+	return nil
+}
+
+func PrepareSnapshotDatabase(ctx context.Context, path string, biometrics bool) (result error) {
+	db, err := storage.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, db.Close()) }()
+	if !biometrics {
+		if _, err := db.ExecContext(ctx, "PRAGMA secure_delete=ON"); err != nil {
+			return err
+		}
+		if _, err := db.ExecContext(ctx, "UPDATE ai_faces SET embedding=NULL"); err != nil {
+			return err
+		}
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE ai_config SET enabled=0,recognition=0,revision=revision+1"); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, "VACUUM"); err != nil {
+		return err
+	}
+	var busy, log, checkpointed int
+	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 || log != 0 {
+		return fmt.Errorf("snapshot WAL checkpoint incomplete")
+	}
+	return nil
+}
+
+func (s *Store) PrepareRestoredSnapshot(ctx context.Context, water HighWater) error {
+	if err := s.writeTimeout(ctx, projectionMaintenanceTimeout, func(ctx context.Context, tx *sql.Tx) error {
+		for _, query := range []string{
+			"UPDATE authorized_roots SET active=0,revision=revision+1",
+			"UPDATE write_authorities SET active=0",
+			"UPDATE ai_config SET enabled=0,recognition=0,revision=revision+1",
+			"UPDATE jobs SET state='cancelled',revision=revision+1 WHERE state IN ('queued','running','cancel_requested','interrupted')",
+			"UPDATE job_items SET state='cancelled',lease='',sha256='',error_code='restored_requires_approval',retryable=0 WHERE state IN ('pending','running')",
+			"DELETE FROM import_previews",
+			"UPDATE operations SET state='needs_review',error='Restored checkpoint: original paths, root identities, recovery files and grants require fresh verification' WHERE state NOT IN ('completed','undone')",
+			"UPDATE file_instances SET status='offline',revision=revision+1 WHERE status='present'",
+		} {
+			if _, err := tx.ExecContext(ctx, query); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return s.ReconcileCounters(ctx, water)
+}

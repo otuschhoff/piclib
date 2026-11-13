@@ -66,6 +66,9 @@ func run() (result error) {
 		fmt.Printf("piclib %s\n", bootstrap.Version)
 		return nil
 	}
+	if options.RestoreBackup != "" || options.RestorePortable != "" {
+		return restore(options)
+	}
 	if options.InspectApple != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -194,7 +197,7 @@ func run() (result error) {
 		fileOperations := &operations.Engine{Store: catalogStore, Library: options.Library}
 		host.SetOperations(fileOperations)
 		localAI := &faceai.Service{Store: catalogStore, Scanner: scanner, Library: options.Library}
-		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler(), fileOperations.Handler(), localAI.Handler())
+		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler(), fileOperations.Handler(), localAI.Handler(), host.Preservation().ExportHandler())
 		if err != nil {
 			return errors.Join(err, catalogStore.Close())
 		}

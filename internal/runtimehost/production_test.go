@@ -27,10 +27,14 @@ import (
 
 const testPassword = "public fixture password, not a production credential"
 
-func productionHost(t *testing.T) (*Host, *catalog.Store, *testClient) {
+func productionHost(t *testing.T, libraries ...string) (*Host, *catalog.Store, *testClient) {
 	t.Helper()
 	h, address := testHost(t)
-	store, err := catalog.Open(context.Background(), filepath.Join(t.TempDir(), "library"))
+	library := filepath.Join(t.TempDir(), "library")
+	if len(libraries) > 0 {
+		library = libraries[0]
+	}
+	store, err := catalog.Open(context.Background(), library)
 	if err != nil {
 		t.Fatal(err)
 	}

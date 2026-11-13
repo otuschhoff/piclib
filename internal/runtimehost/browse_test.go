@@ -20,9 +20,9 @@ import (
 	"piclib/internal/scanning"
 )
 
-func productionMediaHost(t *testing.T) (*Host, *catalog.Store, *testClient, *jobs.Engine, string, FileDTO) {
+func productionMediaHost(t *testing.T, libraries ...string) (*Host, *catalog.Store, *testClient, *jobs.Engine, string, FileDTO) {
 	t.Helper()
-	h, store, desktop := productionHost(t)
+	h, store, desktop := productionHost(t, libraries...)
 	scanner := scanning.New(store, func(_ context.Context, file *os.File) (catalog.Extraction, error) {
 		c, kind, err := image.DecodeConfig(file)
 		return catalog.Extraction{Format: kind, Width: c.Width, Height: c.Height, Metadata: json.RawMessage(`{"tags":{}}`)}, err
@@ -34,7 +34,7 @@ func productionMediaHost(t *testing.T) (*Host, *catalog.Store, *testClient, *job
 	scanner.Render = scanner.RenderPreview
 	fileOperations := &operations.Engine{Store: store, Library: h.root}
 	h.SetOperations(fileOperations)
-	engine, err := jobs.New(context.Background(), store, h.root, h.Invalidate, scanner.Handler(), fileOperations.Handler())
+	engine, err := jobs.New(context.Background(), store, h.root, h.Invalidate, scanner.Handler(), fileOperations.Handler(), h.Preservation().ExportHandler())
 	if err != nil {
 		t.Fatal(err)
 	}
