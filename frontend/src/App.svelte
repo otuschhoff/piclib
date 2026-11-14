@@ -8,6 +8,7 @@
   import LibraryBrowser from './LibraryBrowser.svelte';
   import Users from './Users.svelte';
   import AccessSettings from './AccessSettings.svelte';
+  import DriveSettings from './DriveSettings.svelte';
   import ConnectionLogin from './ConnectionLogin.svelte';
   import DesktopConnections from './DesktopConnections.svelte';
   import {exchangeToken} from './enrollment';
@@ -326,6 +327,7 @@
       {/if}
       {#if client?.isOwner && capabilities?.canManageUsers}<Users {client} onfailure={showFailure}/>{/if}
       {#if client && capabilities?.accessRole==='owner'}{#key client}<AccessSettings {client} onfailure={showFailure}/>{/key}{/if}
+      {#if client && capabilities?.accessRole==='owner'}{#key client}<DriveSettings {client} libraryRevision={snapshot.revision} onfailure={showFailure}/>{/key}{/if}
       {#if library}
         <section aria-label="Production catalog transport">
           <h3>Durable catalog</h3>

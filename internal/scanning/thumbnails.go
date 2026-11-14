@@ -89,11 +89,11 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 				offline = true
 				return nil
 			}
-			return err
+			return source.Classify(err)
 		}
 		signature, err := grant.Source.Inspect(current.RelativePath)
 		if err != nil {
-			return err
+			return source.Classify(err)
 		}
 		if !source.Matches(signature, current.Signature) {
 			return &source.Failure{Code: "source_changed"}
@@ -104,13 +104,13 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 	if err := root.Source.Available(); err != nil {
 		code := source.Classify(err).Code
 		if code != "root_unavailable" && code != "source_unavailable" && code != "source_offline" {
-			return Thumbnail{}, err
+			return Thumbnail{}, source.Classify(err)
 		}
 		offline = true
 	} else {
 		signature, err := root.Source.Inspect(file.RelativePath)
 		if err != nil {
-			return Thumbnail{}, err
+			return Thumbnail{}, source.Classify(err)
 		}
 		if !source.Matches(signature, file.Signature) {
 			return Thumbnail{}, &source.Failure{Code: "source_changed"}
@@ -160,8 +160,15 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 	if render == nil {
 		return Thumbnail{}, &source.Failure{Code: "renderer_unavailable"}
 	}
-	err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(source *os.File) error { var err error; data, provenance, err = render(ctx, source); return err })
+	var renderErr error
+	err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(input *os.File) error {
+		data, provenance, renderErr = render(ctx, input)
+		return renderErr
+	})
 	if err != nil {
+		if renderErr == nil && errors.Is(err, os.ErrNotExist) {
+			return Thumbnail{}, source.Classify(err)
+		}
 		return Thumbnail{}, err
 	}
 	if err := stillAuthorized(); err != nil {

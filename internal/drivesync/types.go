@@ -1,0 +1,273 @@
+// Package drivesync implements bounded, explicitly reviewed Drive reconciliation.
+// Remote names are presentation, never identity or filesystem authority.
+package drivesync
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"piclib/internal/catalog"
+	"piclib/internal/driveprovider"
+	"piclib/internal/operations"
+	"piclib/internal/source"
+)
+
+const (
+	MaxFiles           = 100
+	MaxFileBytes int64 = 128 << 20
+	MaxRunBytes  int64 = 1 << 30
+	JobKind            = "drive-sync-v1"
+)
+
+var (
+	ErrReview       = errors.New("Drive sync requires a fresh reviewed plan")
+	ErrDisconnected = errors.New("Drive account disconnected; reconnect and reconfirm selections")
+	ErrUnsupported  = errors.New("unsupported Drive sync content or budget")
+)
+
+type Provider interface {
+	Identity(context.Context) (driveprovider.Identity, error)
+	GenerateID(context.Context) (string, error)
+	CreateFolder(context.Context, string, string, string, string) (driveprovider.File, error)
+	Get(context.Context, string) (driveprovider.File, error)
+	ListAll(context.Context, string) ([]driveprovider.File, error)
+	Upload(context.Context, driveprovider.UploadRequest) (driveprovider.File, error)
+	Download(context.Context, string, string, int64) ([]byte, driveprovider.File, error)
+	Rename(context.Context, string, string, string, string) (driveprovider.File, error)
+	Trash(context.Context, string, string, string) (driveprovider.File, error)
+}
+
+type Config struct {
+	Store                                     *catalog.Store
+	Library, OAuthConfigPath, SecretDirectory string
+	OAuthRedirectURI                          string
+	HTTPClient                                *http.Client
+	Operations                                *operations.Engine
+	Inspect                                   func(context.Context, source.Root, string, source.Signature) (catalog.Extraction, error)
+	Fault                                     func(string) error
+}
+
+type Privacy struct {
+	OriginalMetadataConsent bool `json:"originalMetadataConsent"`
+	Comments                bool `json:"comments"`
+	Albums                  bool `json:"albums"`
+	Relationships           bool `json:"relationships"`
+	People                  bool `json:"people"`
+}
+type Selection struct {
+	ID       string     `json:"id"`
+	RootID   catalog.ID `json:"rootId"`
+	Subpath  string     `json:"subpath"`
+	FolderID string     `json:"folderId"`
+	Account  string     `json:"account"`
+	Enabled  bool       `json:"enabled"`
+	State    string     `json:"state"`
+	Privacy
+	RootRevision int64               `json:"rootRevision"`
+	Ancestors    []string            `json:"ancestors,omitempty"`
+	Baseline     map[string]Baseline `json:"-"`
+	ManifestID   string              `json:"-"`
+	ManifestETag string              `json:"-"`
+	Generation   int64               `json:"generation"`
+	VerifiedAt   string              `json:"verifiedAt"`
+	Superseded   []catalog.ID        `json:"-"`
+	revision     int64
+}
+
+// selectionDisk deliberately separates private operational mappings from DTOs.
+type selectionDisk struct {
+	Selection
+	Baselines        map[string]Baseline `json:"baselines"`
+	Manifest         string              `json:"manifest"`
+	ManifestRevision string              `json:"manifestRevision"`
+	Superseded       []catalog.ID        `json:"superseded,omitempty"`
+}
+type Baseline struct {
+	Key, Path, RemoteID, Hash, MetadataHash, RemoteName string
+	File, Photo, Version                                catalog.ID
+	Tombstone                                           bool
+	Bytes                                               int64
+	Metadata                                            *Metadata
+}
+type Item struct {
+	Key                string                `json:"key"`
+	Path               string                `json:"path"`
+	Classification     string                `json:"classification"`
+	LocalHash          string                `json:"localHash"`
+	RemoteHash         string                `json:"remoteHash"`
+	RemoteID           string                `json:"remoteId"`
+	Choices            []string              `json:"choices"`
+	Bytes              int64                 `json:"bytes"`
+	LocalMetadataHash  string                `json:"localMetadataHash"`
+	RemoteMetadataHash string                `json:"remoteMetadataHash"`
+	OutgoingMetadata   *Metadata             `json:"outgoingMetadata,omitempty"`
+	IncomingMetadata   *Metadata             `json:"incomingMetadata,omitempty"`
+	FieldChanges       []FieldChange         `json:"fieldChanges"`
+	Local              *catalog.PlanningFile `json:"-"`
+	Remote             *driveprovider.File   `json:"-"`
+	Metadata           *Metadata             `json:"-"`
+	LocalMetadata      *Metadata             `json:"-"`
+	Baseline           *Baseline             `json:"-"`
+}
+type FieldChange struct {
+	Field          string `json:"field"`
+	Classification string `json:"classification"`
+}
+type itemDisk struct {
+	Item
+	LocalFile  *catalog.PlanningFile `json:"localFile,omitempty"`
+	RemoteFile *driveprovider.File   `json:"remoteFile,omitempty"`
+	Incoming   *Metadata             `json:"incoming,omitempty"`
+	Outgoing   *Metadata             `json:"outgoing,omitempty"`
+	Common     *Baseline             `json:"common,omitempty"`
+}
+type Decision struct {
+	Key    string `json:"key"`
+	Choice string `json:"choice"`
+}
+type ApplyRequest struct {
+	ID             string     `json:"id"`
+	Snapshot       string     `json:"snapshot"`
+	Confirmed      bool       `json:"confirmed"`
+	ApproveDeletes bool       `json:"approveDeletes"`
+	ApproveRenames bool       `json:"approveRenames"`
+	Decisions      []Decision `json:"decisions"`
+}
+type Progress struct {
+	Intent        string
+	RemoteID      string
+	OperationID   string
+	UploadID      string
+	State         string
+	Bytes         int64
+	Result        *Baseline
+	Extra         *Baseline
+	Metadata      *Metadata
+	ExtraMetadata *Metadata
+	ExpectedHash  string
+}
+type Plan struct {
+	ID                string              `json:"id"`
+	SelectionID       string              `json:"selectionId"`
+	Snapshot          string              `json:"snapshot"`
+	State             string              `json:"state"`
+	Items             []Item              `json:"items"`
+	Warnings          []string            `json:"warnings"`
+	Bytes             int64               `json:"bytes"`
+	VerifiedAt        string              `json:"verifiedAt"`
+	ProcessedBytes    int64               `json:"processedBytes"`
+	Error             string              `json:"error,omitempty"`
+	RetryAt           string              `json:"retryAt,omitempty"`
+	JobID             catalog.ID          `json:"jobId,omitempty"`
+	Epoch             int64               `json:"-"`
+	SelectionRevision int64               `json:"-"`
+	CatalogRevision   int64               `json:"-"`
+	Manifest          *Manifest           `json:"-"`
+	ManifestETag      string              `json:"-"`
+	ManifestID        string              `json:"-"`
+	ManifestHash      string              `json:"-"`
+	Approval          *ApplyRequest       `json:"-"`
+	Progress          map[string]Progress `json:"-"`
+	Actor             catalog.Principal   `json:"-"`
+	revision          int64
+}
+type planDisk struct {
+	Plan
+	Entries                                []itemDisk
+	AccountEpoch, SelectionRev, CatalogRev int64
+	RemoteManifest                         *Manifest
+	RemoteManifestETag, RemoteManifestID   string
+	RemoteManifestHash                     string
+	Approved                               *ApplyRequest
+	Checkpoints                            map[string]Progress
+	Principal                              catalog.Principal
+}
+type account struct {
+	ID          string         `json:"id"`
+	Connected   bool           `json:"connected"`
+	Epoch       int64          `json:"epoch"`
+	Folders     []folderIntent `json:"folders,omitempty"`
+	MyDriveRoot string         `json:"myDriveRoot,omitempty"`
+}
+type Status struct {
+	Configured bool        `json:"configured"`
+	Connected  bool        `json:"connected"`
+	Account    string      `json:"account"`
+	Selections []Selection `json:"selections"`
+	Plans      []Plan      `json:"plans"`
+	Limits     Limits      `json:"limits"`
+	Warnings   []string    `json:"warnings"`
+}
+type Limits struct {
+	Files     int   `json:"files"`
+	FileBytes int64 `json:"fileBytes"`
+	RunBytes  int64 `json:"runBytes"`
+}
+type pendingFlow struct {
+	flow     *driveprovider.Flow
+	binding  string
+	actor    catalog.ID
+	revision int64
+	expires  time.Time
+	callback url.Values
+	receipt  string
+	epoch    int64
+}
+type Service struct {
+	cfg           Config
+	admission     sync.Mutex
+	mu            sync.Mutex
+	work          chan struct{}
+	closed        bool
+	oauth         *driveprovider.OAuth
+	session       *driveprovider.Session
+	provider      Provider
+	flows         map[string]pendingFlow
+	running       map[string]context.CancelFunc
+	selectionRuns map[string]string
+}
+
+type Manifest struct {
+	Version     int            `json:"version"`
+	Namespace   string         `json:"namespace"`
+	SelectionID string         `json:"selectionId"`
+	Generation  int64          `json:"generation"`
+	Items       []ManifestItem `json:"items"`
+	ParentID    string         `json:"parentId,omitempty"`
+	ParentHash  string         `json:"parentHash,omitempty"`
+}
+type ManifestItem struct {
+	Key, Path, RemoteID, SHA256 string
+	Bytes                       int64
+	Metadata                    Metadata
+	Tombstone                   bool
+}
+type Metadata struct {
+	Comments []SyncComment `json:"comments,omitempty"`
+	Albums   []SyncAlbum   `json:"albums,omitempty"`
+	Version  *SyncVersion  `json:"version,omitempty"`
+	People   []SyncFace    `json:"people,omitempty"`
+}
+type SyncComment struct {
+	ID, Source, Format, Author string
+	Deleted                    bool
+	VersionScoped              bool
+}
+type SyncAlbum struct{ ID, Name, Description string }
+type SyncVersion struct {
+	Photo, Version, Title   string
+	Preferred               bool
+	Representation          string
+	Role                    string
+	Position                int
+	PreferredRepresentation bool
+}
+type SyncFace struct {
+	ID, Person, Name, State string
+	Region                  json.RawMessage
+}

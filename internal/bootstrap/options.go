@@ -15,46 +15,49 @@ import (
 const Version = "0.0.0-phase09"
 
 type Options struct {
-	AccessList          bool         `json:"-"`
-	AccessTokenIssue    string       `json:"-"`
-	AccessTokenRotate   string       `json:"-"`
-	AccessTokenRevoke   string       `json:"-"`
-	AccessDeviceRevoke  string       `json:"-"`
-	AccessRole          string       `json:"-"`
-	AccessScope         string       `json:"-"`
-	AccessLabel         string       `json:"-"`
-	AccessLifetime      string       `json:"-"`
-	AccessRevision      string       `json:"-"`
-	RemoteSessionMaxAge string       `json:"-"`
-	UsersList           bool         `json:"-"`
-	UserName            string       `json:"-"`
-	UserRole            string       `json:"-"`
-	UserStatus          string       `json:"-"`
-	UserRevision        string       `json:"-"`
-	UserPasswordStdin   bool         `json:"-"`
-	RestoreBackup       string       `json:"-"`
-	RestorePortable     string       `json:"-"`
-	RestoreOriginals    string       `json:"-"`
-	RestoreWatermark    string       `json:"-"`
-	RevokeRoots         []string     `json:"-"`
-	AuthorizeRoots      []string     `json:"-"`
-	Server              ServerConfig `json:"server"`
-	InspectApple        string       `json:"-"`
-	AppleClosedCopy     bool         `json:"-"`
-	Prototype           string       `json:"-"`
-	PrototypeCount      int          `json:"-"`
-	GridSmoke           bool         `json:"-"`
-	Version             bool         `json:"-"`
-	SmokeTest           bool         `json:"-"`
-	BrowseSmoke         bool         `json:"-"`
-	Mode                string       `json:"mode"`
-	Serve               bool         `json:"serve"`
-	Listen              string       `json:"listen"`
-	Library             string       `json:"library"`
-	Config              string       `json:"-"`
-	Inspect             string       `json:"-"`
-	Preview             string       `json:"-"`
-	RawDecode           bool         `json:"-"`
+	DriveSecretDirectory  string       `json:"-"`
+	DriveOAuthRedirectURI string       `json:"-"`
+	DriveOAuthConfig      string       `json:"-"`
+	AccessList            bool         `json:"-"`
+	AccessTokenIssue      string       `json:"-"`
+	AccessTokenRotate     string       `json:"-"`
+	AccessTokenRevoke     string       `json:"-"`
+	AccessDeviceRevoke    string       `json:"-"`
+	AccessRole            string       `json:"-"`
+	AccessScope           string       `json:"-"`
+	AccessLabel           string       `json:"-"`
+	AccessLifetime        string       `json:"-"`
+	AccessRevision        string       `json:"-"`
+	RemoteSessionMaxAge   string       `json:"-"`
+	UsersList             bool         `json:"-"`
+	UserName              string       `json:"-"`
+	UserRole              string       `json:"-"`
+	UserStatus            string       `json:"-"`
+	UserRevision          string       `json:"-"`
+	UserPasswordStdin     bool         `json:"-"`
+	RestoreBackup         string       `json:"-"`
+	RestorePortable       string       `json:"-"`
+	RestoreOriginals      string       `json:"-"`
+	RestoreWatermark      string       `json:"-"`
+	RevokeRoots           []string     `json:"-"`
+	AuthorizeRoots        []string     `json:"-"`
+	Server                ServerConfig `json:"server"`
+	InspectApple          string       `json:"-"`
+	AppleClosedCopy       bool         `json:"-"`
+	Prototype             string       `json:"-"`
+	PrototypeCount        int          `json:"-"`
+	GridSmoke             bool         `json:"-"`
+	Version               bool         `json:"-"`
+	SmokeTest             bool         `json:"-"`
+	BrowseSmoke           bool         `json:"-"`
+	Mode                  string       `json:"mode"`
+	Serve                 bool         `json:"serve"`
+	Listen                string       `json:"listen"`
+	Library               string       `json:"library"`
+	Config                string       `json:"-"`
+	Inspect               string       `json:"-"`
+	Preview               string       `json:"-"`
+	RawDecode             bool         `json:"-"`
 }
 
 func Parse(args []string, output io.Writer) (Options, error) {
@@ -63,6 +66,9 @@ func Parse(args []string, output io.Writer) (Options, error) {
 	var server bool
 	flags := flag.NewFlagSet("piclib", flag.ContinueOnError)
 	flags.SetOutput(output)
+	flags.StringVar(&cli.DriveOAuthConfig, "drive-oauth-config", "", "trusted local Google OAuth client JSON path; never browser supplied or saved in catalog backups")
+	flags.StringVar(&cli.DriveOAuthRedirectURI, "drive-oauth-redirect-uri", "", "registered OAuth callback URI selected by the trusted startup operator")
+	flags.StringVar(&cli.DriveSecretDirectory, "drive-secrets-dir", "", "private credential directory outside the library and backups; defaults to a protected library sibling")
 	flags.BoolVar(&cli.AccessList, "access-list", false, "offline owner administration: list tokens, devices and remote policy without secrets")
 	flags.StringVar(&cli.AccessTokenIssue, "access-token-issue", "", "issue a token for this username; secret is shown once on stdout")
 	flags.StringVar(&cli.AccessTokenRotate, "access-token-rotate", "", "rotate this token ID; requires --access-revision; new secret shown once")
@@ -239,6 +245,32 @@ func Parse(args []string, output io.Writer) (Options, error) {
 		}
 	})
 	options.Config, options.Version, options.SmokeTest = cli.Config, cli.Version, cli.SmokeTest
+	options.DriveOAuthConfig = cli.DriveOAuthConfig
+	options.DriveOAuthRedirectURI = cli.DriveOAuthRedirectURI
+	options.DriveSecretDirectory = cli.DriveSecretDirectory
+	if options.DriveOAuthRedirectURI != "" && options.DriveOAuthConfig == "" {
+		return Options{}, fmt.Errorf("--drive-oauth-redirect-uri requires --drive-oauth-config")
+	}
+	if options.DriveSecretDirectory != "" && options.DriveOAuthConfig == "" {
+		return Options{}, fmt.Errorf("--drive-secrets-dir requires --drive-oauth-config")
+	}
+	if options.DriveSecretDirectory != "" {
+		var err error
+		options.DriveSecretDirectory, err = filepath.Abs(options.DriveSecretDirectory)
+		if err != nil {
+			return Options{}, err
+		}
+	}
+	if options.DriveOAuthConfig != "" {
+		if cli.Version || cli.Inspect != "" || cli.InspectApple != "" || cli.Prototype != "" || cli.SmokeTest || cli.BrowseSmoke || cli.GridSmoke {
+			return Options{}, fmt.Errorf("--drive-oauth-config requires ordinary desktop/server runtime")
+		}
+		var err error
+		options.DriveOAuthConfig, err = filepath.Abs(options.DriveOAuthConfig)
+		if err != nil {
+			return Options{}, err
+		}
+	}
 	options.BrowseSmoke = cli.BrowseSmoke
 	options.Server.AllowRemote = cli.Server.AllowRemote
 	options.AuthorizeRoots = cli.AuthorizeRoots

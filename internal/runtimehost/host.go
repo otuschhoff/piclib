@@ -23,6 +23,7 @@ import (
 
 	"piclib/internal/bootstrap"
 	"piclib/internal/catalog"
+	"piclib/internal/drivesync"
 	"piclib/internal/faceai"
 	"piclib/internal/jobs"
 	"piclib/internal/operations"
@@ -32,6 +33,7 @@ import (
 )
 
 type Actions struct {
+	OpenOAuthURL        func(string) error
 	ConnectionRequested func(DesktopConnectionDTO)
 	LibraryFailure      func(string)
 	ChooseFiles         func()
@@ -48,48 +50,51 @@ type ListenerError struct {
 }
 
 type Host struct {
-	clock            func() time.Time
-	enrollmentMu     sync.Mutex
-	enrollments      map[string]*connectionRequest
-	enrollmentRates  map[string]enrollmentRate
-	admissionMu      sync.Mutex
-	admissions       map[catalog.ID]admission
-	preservationOnce sync.Once
-	preservation     *preservation.Service
-	planSlots        chan struct{}
-	uploadMu         sync.Mutex
-	importMu         sync.Mutex
-	similarityMu     sync.Mutex
-	originalSlots    chan struct{}
-	importIntent     ImportIntent
-	intentRevision   int64
-	scanner          *scanning.Service
-	ai               *faceai.Service
-	jobs             *jobs.Engine
-	operations       *operations.Engine
-	store            *catalog.Store
-	serverConfig     bootstrap.ServerConfig
-	cursorKey        []byte
-	authMu           sync.Mutex
-	authWork         chan struct{}
-	prototype        *prototype.Library
-	opMu             sync.Mutex
-	closeMu          sync.Mutex
-	mu               sync.Mutex
-	assets           fs.FS
-	root             string
-	listen           string
-	smoke            bool
-	closed           bool
-	desktop          *listener
-	browser          *listener
-	browserErr       string
-	revision         int64
-	checks           int64
-	closeAsked       bool
-	actions          Actions
-	subscribers      map[chan struct{}]struct{}
-	Errors           chan ListenerError
+	driveCallbackServer *http.Server
+	driveMu             sync.Mutex
+	drive               *drivesync.Service
+	clock               func() time.Time
+	enrollmentMu        sync.Mutex
+	enrollments         map[string]*connectionRequest
+	enrollmentRates     map[string]enrollmentRate
+	admissionMu         sync.Mutex
+	admissions          map[catalog.ID]admission
+	preservationOnce    sync.Once
+	preservation        *preservation.Service
+	planSlots           chan struct{}
+	uploadMu            sync.Mutex
+	importMu            sync.Mutex
+	similarityMu        sync.Mutex
+	originalSlots       chan struct{}
+	importIntent        ImportIntent
+	intentRevision      int64
+	scanner             *scanning.Service
+	ai                  *faceai.Service
+	jobs                *jobs.Engine
+	operations          *operations.Engine
+	store               *catalog.Store
+	serverConfig        bootstrap.ServerConfig
+	cursorKey           []byte
+	authMu              sync.Mutex
+	authWork            chan struct{}
+	prototype           *prototype.Library
+	opMu                sync.Mutex
+	closeMu             sync.Mutex
+	mu                  sync.Mutex
+	assets              fs.FS
+	root                string
+	listen              string
+	smoke               bool
+	closed              bool
+	desktop             *listener
+	browser             *listener
+	browserErr          string
+	revision            int64
+	checks              int64
+	closeAsked          bool
+	actions             Actions
+	subscribers         map[chan struct{}]struct{}
+	Errors              chan ListenerError
 }
 
 type ownerSession struct {
@@ -277,6 +282,13 @@ func (h *Host) Close() error {
 	h.opMu.Unlock()
 	if desktop != nil {
 		err = errors.Join(err, desktop.stop())
+	}
+	err = errors.Join(err, h.stopDriveCallback())
+	h.driveMu.Lock()
+	drive := h.drive
+	h.driveMu.Unlock()
+	if drive != nil {
+		err = errors.Join(err, drive.Close())
 	}
 	return err
 }

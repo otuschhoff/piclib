@@ -1,0 +1,681 @@
+package drivesync
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"piclib/internal/catalog"
+	"piclib/internal/driveprovider"
+	"piclib/internal/organize"
+)
+
+// New requires trusted local OAuth configuration and a private credential
+// directory outside the library. Without SecretDirectory it uses a private
+// library sibling, keyed by canonical library path. Credentials are only loaded
+// after owner authorization. Empty configuration leaves sync unavailable.
+func New(cfg Config) (*Service, error) {
+	if cfg.Store == nil || cfg.Library == "" {
+		return nil, catalog.ErrInvariant
+	}
+	s := &Service{cfg: cfg, flows: map[string]pendingFlow{}, running: map[string]context.CancelFunc{}}
+	if cfg.OAuthConfigPath == "" {
+		return s, nil
+	}
+	if !filepath.IsAbs(cfg.OAuthConfigPath) {
+		return nil, catalog.ErrInvariant
+	}
+	// A secret store must never be a catalog companion or portable backup input.
+	library, err := filepath.Abs(cfg.Library)
+	if err != nil {
+		return nil, err
+	}
+	library, err = filepath.EvalSymlinks(library)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.SecretDirectory == "" {
+		cfg.SecretDirectory = filepath.Join(filepath.Dir(library), ".piclib-drive-"+hash([]byte(library))[:24])
+		s.cfg.SecretDirectory = cfg.SecretDirectory
+	}
+	if !filepath.IsAbs(cfg.SecretDirectory) {
+		return nil, catalog.ErrInvariant
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(cfg.SecretDirectory))
+	if err != nil || parent != filepath.Clean(filepath.Dir(cfg.SecretDirectory)) {
+		return nil, errors.New("Drive secret parent directory must exist and be canonical")
+	}
+	rel, err := filepath.Rel(library, cfg.SecretDirectory)
+	if err != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, "../") {
+		return nil, catalog.ErrInvariant
+	}
+	if err := cfg.Store.RegisterDriveProtectedPath(context.Background(), cfg.SecretDirectory); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(cfg.SecretDirectory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	secret, err := filepath.EvalSymlinks(cfg.SecretDirectory)
+	if err != nil {
+		return nil, err
+	}
+	rel, err = filepath.Rel(library, secret)
+	if err != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, "../") {
+		return nil, catalog.ErrInvariant
+	}
+	info, err := os.Lstat(cfg.SecretDirectory)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || secret != filepath.Clean(cfg.SecretDirectory) {
+		return nil, errors.New("Drive secret directory must be private, canonical and outside library")
+	}
+	c, err := driveprovider.Load(cfg.OAuthConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.OAuthRedirectURI != "" {
+		s.oauth, err = driveprovider.NewOAuthWithRedirect(c, cfg.HTTPClient, cfg.OAuthRedirectURI)
+	} else {
+		s.oauth, err = driveprovider.NewOAuth(c, cfg.HTTPClient)
+	}
+	return s, err
+}
+
+// Close cancels active transfers and clears in-memory credentials even when
+// saving a refreshed credential to its protected store fails.
+func (s *Service) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for _, cancel := range s.running {
+		cancel()
+	}
+	var result error
+	if s.session != nil {
+		result = s.persistSecret(s.session)
+		s.session.Close()
+	}
+	s.session = nil
+	s.provider = nil
+	s.flows = map[string]pendingFlow{}
+	return result
+}
+
+func (s *Service) owner(ctx context.Context) error {
+	return s.cfg.Store.CheckDriveAuthority(ctx, "", 0)
+}
+func (s *Service) persistCurrent() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session == nil {
+		return nil
+	}
+	return s.persistSecret(s.session)
+}
+func (s *Service) point(name string) error {
+	if s.cfg.Fault != nil {
+		return s.cfg.Fault(name)
+	}
+	return nil
+}
+func hash(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+func digest(v any) string     { b, _ := json.Marshal(v); return hash(b) }
+func (s *Service) records(ctx context.Context, kind string) ([]catalog.DriveRecord, error) {
+	return s.cfg.Store.DriveRecords(ctx, kind)
+}
+func (s *Service) loadAccount(ctx context.Context) (account, int64, error) {
+	rows, err := s.records(ctx, "account")
+	if err != nil {
+		return account{}, 0, err
+	}
+	for _, row := range rows {
+		if row.ID == "account" {
+			var a account
+			err = json.Unmarshal(row.Data, &a)
+			return a, row.Revision, err
+		}
+	}
+	return account{}, 0, nil
+}
+func (s *Service) save(ctx context.Context, kind, id string, rev int64, v any) (int64, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return 0, err
+	}
+	return s.cfg.Store.SaveDriveRecord(ctx, catalog.DriveRecord{Kind: kind, ID: id, Revision: rev, Data: data})
+}
+func (s *Service) selections(ctx context.Context) ([]Selection, error) {
+	rows, err := s.records(ctx, "selection")
+	if err != nil {
+		return nil, err
+	}
+	out := []Selection{}
+	for _, r := range rows {
+		var d selectionDisk
+		if err := json.Unmarshal(r.Data, &d); err != nil {
+			return nil, err
+		}
+		d.Selection.Baseline = d.Baselines
+		d.Selection.ManifestID = d.Manifest
+		d.Selection.ManifestETag = d.ManifestRevision
+		d.Selection.Superseded = d.Superseded
+		d.Selection.revision = r.Revision
+		out = append(out, d.Selection)
+	}
+	return out, nil
+}
+func (s *Service) selection(ctx context.Context, id string) (Selection, error) {
+	list, err := s.selections(ctx)
+	if err != nil {
+		return Selection{}, err
+	}
+	for _, v := range list {
+		if v.ID == id {
+			return v, nil
+		}
+	}
+	return Selection{}, catalog.ErrNotFound
+}
+func (s *Service) saveSelection(ctx context.Context, v *Selection) error {
+	rev, err := s.save(ctx, "selection", v.ID, v.revision, selectionDocument(v))
+	if err == nil {
+		v.revision = rev
+	}
+	return err
+}
+func (s *Service) savePlan(ctx context.Context, p *Plan) error {
+	d := planDocument(p)
+	rev, err := s.save(ctx, "plan", p.ID, p.revision, d)
+	if err == nil {
+		p.revision = rev
+	}
+	return err
+}
+func (s *Service) History(ctx context.Context) ([]Plan, error) {
+	rows, err := s.records(ctx, "plan")
+	if err != nil {
+		return nil, err
+	}
+	out := []Plan{}
+	for _, r := range rows {
+		var d planDisk
+		if err := json.Unmarshal(r.Data, &d); err != nil {
+			return nil, err
+		}
+		p := d.Plan
+		p.Items = []Item{}
+		for _, i := range d.Entries {
+			i.Item.Local = i.LocalFile
+			i.Item.Remote = i.RemoteFile
+			i.Item.Metadata = i.Incoming
+			i.Item.LocalMetadata = i.Outgoing
+			i.Item.Baseline = i.Common
+			p.Items = append(p.Items, i.Item)
+		}
+		p.Epoch = d.AccountEpoch
+		p.SelectionRevision = d.SelectionRev
+		p.CatalogRevision = d.CatalogRev
+		p.Manifest = d.RemoteManifest
+		p.ManifestETag = d.RemoteManifestETag
+		p.ManifestID = d.RemoteManifestID
+		p.ManifestHash = d.RemoteManifestHash
+		p.Approval = d.Approved
+		p.Progress = d.Checkpoints
+		p.Actor = d.Principal
+		p.revision = r.Revision
+		out = append(out, p)
+	}
+	return out, nil
+}
+func (s *Service) plan(ctx context.Context, id string) (Plan, error) {
+	list, err := s.History(ctx)
+	if err != nil {
+		return Plan{}, err
+	}
+	for _, p := range list {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return Plan{}, catalog.ErrNotFound
+}
+
+func (s *Service) Status(ctx context.Context) (Status, error) {
+	if err := s.owner(ctx); err != nil {
+		return Status{}, err
+	}
+	a, _, err := s.loadAccount(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	out := Status{Configured: s.oauth != nil, Connected: a.Connected, Account: a.ID, Limits: Limits{MaxFiles, MaxFileBytes, MaxRunBytes}, Warnings: []string{
+		"Original bytes may disclose all embedded names, dates, locations and annotations, regardless of manifest choices.",
+		"Flat owned My Drive folders only; no shared drives, shortcuts or Google native documents. At most 100 files, 128 MiB/file and 1 GiB/run; one preview or transfer run at a time.",
+		"Transfers use bounded in-memory byte APIs, not end-to-end streaming: upload plus verified readback can retain two payload buffers (up to 256 MiB), with additional bounded provider/HTTP/decoder allocation overhead.",
+		"At most 100 comments, albums and face regions per payload; XMP packets are at most 4 MiB. Incoming metadata is reviewed native catalog data, not a catalog restore.",
+		"Version grouping, edition order, titles and preferred editions/representations are portable. Metadata omission does not delete existing catalog annotations or album memberships.",
+		"Keep-remote payload changes import a new native version; prior local bytes remain intact but are excluded from this selection. Awaiting-import plans require retry after the native operation completes.",
+		"Sync is not independent backup. Missing files never authorize deletion.",
+		"Publication appends immutable hash-linked generations and rechecks the complete inventory before advancing a baseline; it is not a provider CAS. Concurrent forks stop sync rather than choosing a winner. History is bounded to 200 generations/1000 remote objects, with no automatic garbage collection.",
+		"Payload replacement retains old remote blobs. Approved trash affects the selected current object only; prior immutable generations and historical payloads remain recoverable.",
+	}}
+	out.Selections, err = s.selections(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.Plans, err = s.History(ctx)
+	return out, err
+}
+
+func (s *Service) BeginConnect(ctx context.Context, binding string) (string, error) {
+	if err := s.owner(ctx); err != nil {
+		return "", err
+	}
+
+	if s.oauth == nil {
+		return "", ErrDisconnected
+	}
+	a, _ := catalog.ContextAuthority(ctx)
+	account, _, err := s.loadAccount(ctx)
+	if err != nil {
+		return "", err
+	}
+	flow, link, err := s.oauth.Begin()
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", ErrDisconnected
+	}
+	for k, v := range s.flows {
+		if time.Now().After(v.expires) {
+			delete(s.flows, k)
+		}
+	}
+	if len(s.flows) >= 8 {
+		return "", catalog.ErrBusy
+	}
+	s.flows[u.Query().Get("state")] = pendingFlow{flow: flow, binding: hash([]byte(binding)), actor: a.Principal.ID, revision: a.Principal.Revision, expires: time.Now().Add(10 * time.Minute), epoch: account.Epoch}
+	return link, nil
+}
+
+// MatchesCallback lets an HTTP host recover the original, still-active owner
+// session after a cross-site OAuth redirect omits its SameSite=Strict cookie.
+// The host must independently revalidate that session before CompleteConnect.
+func (s *Service) MatchesCallback(state, binding string, principal catalog.Principal) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	flow, ok := s.flows[state]
+	return ok && flow.binding == hash([]byte(binding)) && flow.actor == principal.ID && flow.revision == principal.Revision && time.Now().Before(flow.expires)
+}
+
+func (s *Service) CompleteConnect(ctx context.Context, binding string, q url.Values) error {
+	if err := s.owner(ctx); err != nil {
+		return err
+	}
+	a, _ := catalog.ContextAuthority(ctx)
+	s.mu.Lock()
+	flow, ok := s.flows[q.Get("state")]
+	if !ok || flow.binding != hash([]byte(binding)) || flow.actor != a.Principal.ID || flow.revision != a.Principal.Revision || time.Now().After(flow.expires) {
+		s.mu.Unlock()
+		return catalog.ErrForbidden
+	}
+	delete(s.flows, q.Get("state"))
+	s.mu.Unlock()
+	session, err := flow.flow.Complete(ctx, q)
+	if err != nil {
+		return err
+	}
+	// Native v2 conditions were independently live-proven; v2 validators are
+	// never forwarded to v3 mutations (which ignored a genuinely stale tag).
+	client, err := driveprovider.NewNativeV2(session, s.cfg.HTTPClient)
+	if err != nil {
+		session.Close()
+		return err
+	}
+	identity, err := client.Identity(ctx)
+	if err != nil {
+		session.Close()
+		return err
+	}
+	if err := s.owner(ctx); err != nil {
+		session.Close()
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, rev, err := s.loadAccount(ctx)
+	if err != nil || s.closed || old.Epoch != flow.epoch {
+		session.Close()
+		if err != nil {
+			return err
+		}
+		return ErrDisconnected
+	}
+	for _, cancel := range s.running {
+		cancel()
+	}
+	if s.session != nil {
+		s.session.Close()
+	}
+	if err := s.persistSecret(session); err != nil {
+		session.Close()
+		return err
+	}
+	connected := account{ID: identity.PermissionID, Connected: true, Epoch: old.Epoch + 1}
+	if old.ID == identity.PermissionID {
+		connected.Folders = old.Folders
+		connected.MyDriveRoot = old.MyDriveRoot
+	}
+	_, err = s.save(ctx, "account", "account", rev, connected)
+	if err != nil {
+		session.Close()
+		s.session = nil
+		s.provider = nil
+		_ = os.Remove(filepath.Join(s.cfg.SecretDirectory, "drive.secret"))
+		return err
+	}
+	s.session = session
+	s.provider = client
+	plans, err := s.History(ctx)
+	if err != nil {
+		return err
+	}
+	for _, plan := range plans {
+		if err := s.cancelPlanJobs(ctx, plan); err != nil {
+			return err
+		}
+	}
+	selections, err := s.selections(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range selections {
+		selections[i].Enabled = false
+		selections[i].State = "awaiting_reconfirmation"
+		if err := s.saveSelection(ctx, &selections[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) Disconnect(ctx context.Context) error {
+	if err := s.owner(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, cancel := range s.running {
+		cancel()
+	}
+	a, rev, err := s.loadAccount(ctx)
+	if err != nil {
+		return err
+	}
+	a.Connected = false
+	a.Epoch++
+	if _, err := s.save(ctx, "account", "account", rev, a); err != nil {
+		return err
+	}
+	if s.session != nil {
+		s.session.Close()
+	}
+	s.session = nil
+	s.provider = nil
+	s.flows = map[string]pendingFlow{}
+	if s.cfg.SecretDirectory != "" {
+		if err := os.Remove(filepath.Join(s.cfg.SecretDirectory, "drive.secret")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		entries, err := os.ReadDir(s.cfg.SecretDirectory)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "upload-") && strings.HasSuffix(entry.Name(), ".secret") {
+				if err := os.Remove(filepath.Join(s.cfg.SecretDirectory, entry.Name())); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	plans, err := s.History(ctx)
+	if err != nil {
+		return err
+	}
+	for _, plan := range plans {
+		if err := s.cancelPlanJobs(ctx, plan); err != nil {
+			return err
+		}
+	}
+	list, err := s.selections(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		list[i].Enabled = false
+		list[i].State = "disconnected"
+		if err := s.saveSelection(ctx, &list[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (s *Service) persistSecret(session *driveprovider.Session) error {
+	data, err := session.MarshalSecret()
+	if err != nil {
+		return err
+	}
+	defer clear(data)
+	name := filepath.Join(s.cfg.SecretDirectory, "drive.secret")
+	stage := filepath.Join(s.cfg.SecretDirectory, "."+uuid.NewString()+".secret")
+	f, err := os.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(stage)
+	_, err = f.Write(data)
+	err = errors.Join(err, f.Sync(), f.Close())
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(stage, name); err != nil {
+		return err
+	}
+	dir, err := os.Open(s.cfg.SecretDirectory)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+func (s *Service) client(ctx context.Context) (Provider, account, error) {
+	a, _, err := s.loadAccount(ctx)
+	if err != nil {
+		return nil, a, err
+	}
+	if !a.Connected {
+		return nil, a, ErrDisconnected
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, a, ErrDisconnected
+	}
+	if s.provider != nil {
+		return s.provider, a, nil
+	}
+	if s.oauth == nil {
+		return nil, a, ErrDisconnected
+	}
+	name := filepath.Join(s.cfg.SecretDirectory, "drive.secret")
+	info, err := os.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 16384 {
+		return nil, a, ErrDisconnected
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return nil, a, ErrDisconnected
+	}
+	defer clear(data)
+	session, err := s.oauth.Restore(data)
+	if err != nil {
+		return nil, a, ErrDisconnected
+	}
+	client, err := driveprovider.NewNativeV2(session, s.cfg.HTTPClient)
+	if err != nil {
+		session.Close()
+		return nil, a, err
+	}
+	identity, err := client.Identity(ctx)
+	if err != nil {
+		session.Close()
+		return nil, a, err
+	}
+	if identity.PermissionID != a.ID {
+		session.Close()
+		return nil, a, ErrDisconnected
+	}
+	s.session = session
+	s.provider = client
+	return client, a, nil
+}
+
+func (s *Service) SaveSelection(ctx context.Context, in Selection) (Selection, error) {
+	if err := s.owner(ctx); err != nil {
+		return Selection{}, err
+	}
+	if in.ID == "" {
+		in.ID = uuid.NewString()
+	}
+	if id, err := uuid.Parse(in.ID); err != nil || id.String() != in.ID {
+		return Selection{}, catalog.ErrInvariant
+	}
+	if in.Subpath != "" {
+		if err := sourcePath(in.Subpath); err != nil {
+			return Selection{}, err
+		}
+	}
+	if !in.OriginalMetadataConsent || in.FolderID == "" {
+		return Selection{}, ErrReview
+	}
+	p, a, err := s.client(ctx)
+	if err != nil {
+		return Selection{}, err
+	}
+	root, err := s.cfg.Store.AuthorizedRoot(ctx, in.RootID)
+	if err != nil {
+		return Selection{}, err
+	}
+	if err := root.Source.Available(); err != nil {
+		return Selection{}, err
+	}
+	state, err := root.Source.InspectDestination(ctx, []string{path.Join(in.Subpath, ".piclib-probe-"+uuid.NewString())})
+	if err != nil {
+		return Selection{}, err
+	}
+	if state.ReadOnly || len(state.Issues) > 0 {
+		return Selection{}, ErrReview
+	}
+	if err := s.cfg.Store.CheckDriveAuthority(ctx, root.ID, root.Revision); err != nil {
+		return Selection{}, err
+	}
+	folder, err := p.Get(ctx, in.FolderID)
+	if err != nil {
+		return Selection{}, err
+	}
+	if folder.MIMEType != "application/vnd.google-apps.folder" || folder.DriveID != "" || !folder.OwnedByMe || folder.Trashed || !folder.Capabilities.CanEdit {
+		return Selection{}, ErrUnsupported
+	}
+	ancestors := []string{folder.ID}
+	parent := folder
+	for len(parent.Parents) > 0 {
+		if len(ancestors) >= 64 || len(parent.Parents) != 1 {
+			return Selection{}, ErrUnsupported
+		}
+		// The root ID comes only from a verified app-created top-level folder;
+		// drive.file need not grant arbitrary root-folder metadata access.
+		if a.MyDriveRoot != "" && parent.Parents[0] == a.MyDriveRoot {
+			ancestors = append(ancestors, a.MyDriveRoot)
+			break
+		}
+		parent, err = p.Get(ctx, parent.Parents[0])
+		if err != nil {
+			return Selection{}, err
+		}
+		for _, v := range ancestors {
+			if v == parent.ID {
+				return Selection{}, ErrUnsupported
+			}
+		}
+		ancestors = append(ancestors, parent.ID)
+	}
+	list, err := s.selections(ctx)
+	if err != nil {
+		return Selection{}, err
+	}
+	for _, v := range list {
+		if v.ID == in.ID {
+			if v.Account != a.ID || v.RootID != in.RootID || v.Subpath != in.Subpath || v.FolderID != in.FolderID {
+				return Selection{}, ErrReview
+			}
+			in.Baseline = v.Baseline
+			in.ManifestID = v.ManifestID
+			in.ManifestETag = v.ManifestETag
+			in.Generation = v.Generation
+			in.Superseded = v.Superseded
+			in.revision = v.revision
+			continue
+		}
+		if v.RootID == in.RootID && overlaps(organize.CollisionKey(v.Subpath), organize.CollisionKey(in.Subpath)) {
+			return Selection{}, catalog.ErrRootOverlap
+		}
+		if v.Account == a.ID && (contains(ancestors, v.FolderID) || contains(v.Ancestors, in.FolderID)) {
+			return Selection{}, catalog.ErrRootOverlap
+		}
+	}
+	if in.revision == 0 {
+		files, err := p.ListAll(ctx, in.FolderID)
+		if err != nil {
+			return Selection{}, err
+		}
+		if len(files) != 0 {
+			return Selection{}, fmt.Errorf("%w: a new selection requires an empty disposable/owned folder; unrelated remote content cannot be adopted", ErrReview)
+		}
+	}
+	in.RootRevision = root.Revision
+	in.Account = a.ID
+	in.Enabled = true
+	in.State = "awaiting_review"
+	in.Ancestors = ancestors
+	if err := s.persistCurrent(); err != nil {
+		return Selection{}, err
+	}
+	err = s.saveSelection(ctx, &in)
+	return in, err
+}
+func contains(v []string, k string) bool {
+	for _, x := range v {
+		if x == k {
+			return true
+		}
+	}
+	return false
+}
+func overlaps(a, b string) bool {
+	return a == "" || b == "" || a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}

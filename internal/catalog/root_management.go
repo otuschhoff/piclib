@@ -15,6 +15,9 @@ var ErrUnmanaged = errors.New("unmanaged discovery is read-only; import into a m
 var ErrRootOverlap = errors.New("directories overlap; reconcile existing root registrations")
 
 func checkRootOverlap(ctx context.Context, tx *sql.Tx, name string, sensitive bool) error {
+	if err := checkDriveProtectedRoot(ctx, tx, name); err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, "SELECT path,case_sensitive FROM roots WHERE path!=? AND forgotten=0", name)
 	if err != nil {
 		return err
@@ -72,6 +75,9 @@ func (s *Store) ConfigureRoot(ctx context.Context, id ID, revision int64, kind s
 		}
 		if current != revision {
 			return ErrConflict
+		}
+		if err := checkDriveProtectedRoot(ctx, tx, name); err != nil {
+			return err
 		}
 		if kind == "managed" {
 			staged, err := archiveRoot(ctx, tx, id)

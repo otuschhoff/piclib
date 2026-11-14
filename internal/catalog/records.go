@@ -262,6 +262,9 @@ func (s *Store) AddRoot(ctx context.Context, input Root) (Root, error) {
 	}
 	var id ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := checkDriveProtectedRoot(ctx, tx, input.Path); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, "INSERT INTO roots(path,kind,case_sensitive,normalization) VALUES(?,?,?,?)", input.Path, input.Kind, input.CaseSensitive, input.Normalization)
 		if err != nil {
 			return err

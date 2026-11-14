@@ -7,7 +7,7 @@ BUILD_TAGS := purego,production
 NATIVE_DIR := $(CURDIR)/bin/native/$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)
 export CGO_ENABLED := 0
 
-.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-apple test-catalog test-operations test-preservation package-native target-check
+.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-apple test-catalog test-operations test-preservation test-drive-live package-native target-check
 
 help:
 	@printf '%s\n' \
@@ -32,6 +32,7 @@ help:
 	  'make test-catalog      Durable catalog, migrations, IDs and date/provenance tests' \
 	  'make test-operations   Restart/undo matrix and owned APFS cross-device/full-disk tests' \
 	  'make test-preservation Same-executable offline backup/portable restore gate' \
+	  'make test-drive-live   Explicit generated-only Drive Service/native acceptance (requires protected grant)' \
 	  'make package-native    Stage standalone host and rebuild sources/licenses'
 
 setup:
@@ -72,6 +73,15 @@ test-apple: build
 
 test-preservation: package-native
 	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" $(GO) test -tags="$(BUILD_TAGS),preservation" -count=1 -timeout=120s -v ./tests/preservation
+
+test-drive-live: target-check
+	@test "$${PICLIB_DRIVE_SERVICE_LIVE}" = generated-only && \
+	  test -n "$${PICLIB_DRIVE_OAUTH_CONFIG}" && test -n "$${PICLIB_DRIVE_LIVE_CACHE}" && \
+	  test -n "$${PICLIB_DRIVE_LIVE_ROOT}" || \
+	  { printf '%s\n' 'Explicit generated-only consent, OAuth config, protected live grant and its generated root are required.' >&2; exit 1; }
+	mkdir -p "$(CURDIR)/.build/drive-tests"
+	chmod 700 "$(CURDIR)/.build/drive-tests"
+	TMPDIR="$(CURDIR)/.build/drive-tests" $(GO) test -tags="$(BUILD_TAGS),drivelive" -run='^TestLiveGeneratedServiceNative$$' -count=1 -timeout=25m -v ./internal/drivesync
 
 test-catalog: target-check
 	$(GO) test -tags="$(BUILD_TAGS)" -count=1 -timeout=120s -v ./internal/catalog ./internal/storage

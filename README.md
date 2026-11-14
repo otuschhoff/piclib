@@ -116,6 +116,143 @@ ORF originals are never rewritten. The explicitly labeled runtime-only counter i
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
+### Google Drive OAuth operator setup (Phase 22)
+
+Drive authorization is distinct from Google Photos Takeout import. The trusted
+startup operator supplies a local OAuth client configuration with
+`--drive-oauth-config=/absolute/private/google.json`. This path is not a browser
+setting, is not saved in the catalog, and cannot be set by remote users.
+Protect the file and its containing directory from other local users; the file
+must not be group/world readable or writable. Never commit it, paste its contents
+into chat, or include it in a library export.
+
+Stored grants use a separate canonical `0700` directory, with `0600` secret
+files. By default this is a sibling of the library, named `.piclib-drive-`
+followed by the first 24 hexadecimal characters of SHA-256 of the canonical
+library path. A trusted operator can select another private location with
+`--drive-secrets-dir=/absolute/private/drive-grants`; it must remain outside
+the library, managed payloads and backup/export trees. Neither this override
+nor the OAuth configuration path is accepted from a browser or saved in JSON
+runtime settings. When backing up a whole parent directory independently of
+Piclib, explicitly exclude this credential directory.
+
+Enable the Google Drive API in the client's Google Cloud project, configure the
+OAuth consent screen, and add the owner as an allowed test user when the project
+is in testing. Use only `https://www.googleapis.com/auth/drive.file`: this grants
+access to app-created or explicitly app-selected files, **not** arbitrary
+existing Drive directories merely because their IDs are known. Shared drives,
+Google-native documents, and shortcuts are not photo payloads.
+
+For a Web OAuth client, register the exact callback URI, including scheme,
+hostname, port, and `/auth/callback` path. Select it with the trusted
+`--drive-oauth-redirect-uri` flag when necessary. A remote browser's `localhost`
+means that browser's machine, not the Piclib server. Do not configure a remote
+deployment with a loopback callback unless authorization actually takes place
+on the server's machine. Never broaden Drive scopes to work around an inaccessible
+folder or a callback configuration error.
+
+The opt-in provider feasibility command requires both `--live` and
+`--confirm-create-disposable-folder`:
+
+```sh
+go run ./internal/drivelive \
+  --oauth-config /absolute/private/google.json \
+  --live --confirm-create-disposable-folder
+```
+
+It uses the system-browser OAuth flow and a new disposable Drive folder with
+generated content only. Do not run it against personal originals. A failed
+conditional-write capability check is a failed acceptance gate, not evidence
+that overwrite, rename, or trash is safe. Provider feasibility alone does not
+certify application two-way synchronization.
+
+For the full generated-only provider scenario, add `--scenario full
+--probe-v2-etag --token-cache /absolute/private-test/live-grant.json`. The
+cache directory must already be canonical, owned by the current user and
+`0700`. The grant file is `0600`, expires after two hours, and is bound to the
+new generated root printed by that run. It is not a production credential
+export or a reusable grant for arbitrary Drive folders.
+
+The application-level native/catalog/jobs gate reuses that already-consented
+grant, creates only new generated children under its bound root, and requires
+all four explicit environment values:
+
+```sh
+PICLIB_DRIVE_SERVICE_LIVE=generated-only \
+PICLIB_DRIVE_OAUTH_CONFIG=/absolute/private/google.json \
+PICLIB_DRIVE_LIVE_CACHE=/absolute/private-test/live-grant.json \
+PICLIB_DRIVE_LIVE_ROOT=generated-root-id-from-provider-run \
+make test-drive-live
+```
+
+Missing opt-in inputs fail before the live test starts. The application gate
+uses real Drive operations, native inspection, catalog transactions and durable
+jobs. Its test-only private cached-session seed is **not** evidence of OAuth
+callback authentication: real Google authorization is covered by the provider
+gate, and the original-session callback/receipt/replay/logout protocol has
+separate HTTP tests. Routine native UI tests never initiate Google consent.
+Delete the specific ephemeral grant file when finished; never include it in
+test reports, source control or backups.
+
+#### Owner connection and review workflow
+
+Open **Runtime and browser access → Settings — Google Drive synchronization**.
+Only the authenticated library owner sees Drive administration; editors and
+viewers cannot connect accounts, inspect grants or configure selections.
+Connecting is an explicit action, not an effect of opening Settings. Piclib
+opens Google's consent page in the system browser for desktop sessions and
+provides an official Google authorization link for browser sessions. After
+consent, return to the **original Piclib owner session**, check the completed
+authorization, and explicitly finish connecting. The callback stores only a
+short-lived private receipt in memory; it does not weaken the application's
+strict session cookies or exchange credentials from an unrelated browser.
+
+An HTTP loopback callback can use a dedicated socket, or the configured browser
+listener when its address/port are compatible. Piclib never silently changes a
+registered callback port. If the callback port is occupied by another process,
+startup fails explicitly; choose a different runtime `--listen` port or register
+a different callback with Google. HTTPS callbacks require a matching
+`--public-url` and an active browser server.
+
+Create a new app-authorized Drive folder in Settings, or supply an existing
+folder already accessible to this OAuth app. Select a managed root and relative
+subdirectory. The connection binds account, root, subtree and remote folder
+identities rather than names. Review the original-file privacy disclosure:
+embedded metadata travels with the original bytes and is not scrubbed.
+Portable comments, album membership, edition/representation relationships,
+and people/face geometry have separate explicit controls; biometric vectors
+and keys are never included.
+
+Preview is read-only. Compare each payload and metadata change, select the
+intended conflict decision, and explicitly apply the exact preview. Deletion
+and rename decisions require separate approvals. Local removals use recoverable
+operations; remote removals use Drive trash, never permanent deletion. A missing
+file, inaccessible folder, incomplete listing or absent first-sync baseline
+does not authorize deletion. Disable individual selections or disconnect to
+fence further work; neither action deletes photos.
+
+The initial supported provider is ordinary **My Drive** with JPEG, Olympus ORF,
+PNG, TIFF and XMP payloads. Transfers are bounded to **100 payloads, 128 MiB per payload,
+and 1 GiB per run**; use smaller nonoverlapping selections when necessary.
+Uploads use resumable chunks and durable stable IDs. Downloads use private
+staging, full content verification and native inspection before recoverable
+managed publication. RAW bytes are not converted or rewritten.
+
+Drive v3 does not reliably supply an ETag. Piclib therefore explicitly selects
+the tested native-v2 conditional mutation adapter rather than treating a v2
+validator as interchangeable with a v3 validator. Genuine stale validators
+must produce a conflict. Conditional in-place content updates are limited to
+small objects; larger replacements are staged under a new stable remote ID,
+preserving the old object. Hash-linked metadata generations are published only
+after verified payloads; forks require review rather than timestamp-based
+winner selection. MD5 and SHA-256 are identified separately, never relabeled.
+
+Pause/retry and transfer/error/last-verified state are visible in Settings and
+the durable job system. Retry is explicit, respects provider backoff and
+revalidates authority. Credentials are excluded from catalog backups and
+portable exports. Restored selections remain disabled until reconnect and
+fresh account/folder confirmation.
+
 ### Google Photos Takeout and mixed sources (Phase 21)
 
 In **Sources and managed storage**, discover an authorized parent, then open
@@ -188,7 +325,7 @@ managed destinations or permanent references, and shared editors/viewers cannot
 adopt them. Explicit discard deletes only the owned journaled private stage and
 revokes its source grant; active copies block discard. Already managed copies
 and immutable reports remain. Staging is neither sync nor backup; Google Drive
-synchronization is the next, separate Phase 22.
+synchronization uses the separate Phase 22 owner connection and reviewed plans.
 
 ### Shared users (Phase 19)
 
@@ -411,8 +548,8 @@ The recovery panel exposes durable per-file copy/reuse/sidecar states and errors
 Existing job cancellation/retry/restart and conditional undo apply; undoing reuse
 never removes its keeper. Exact cleanup and file metadata synchronization require
 managed instances and separate approval. An unmanaged instance may be a read-only
-duplicate keeper, but never a cleanup target. Google Drive is not implemented
-by this phase.
+duplicate keeper, but never a cleanup target. Google Drive synchronization is
+the separate Phase 22 workflow and never expands access to unmanaged originals.
 
 **Upgrade safety:** schema 015 does not silently promote historical reference
 roots. It disables their historical write consent and invalidates corresponding

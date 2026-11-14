@@ -65,6 +65,9 @@ func (s *Store) ImportPortable(ctx context.Context, g *PortableGraph, options Po
 				rootPath = b.Path
 				sensitive = b.CaseSensitive
 			}
+			if err := checkDriveProtectedRoot(ctx, tx, rootPath); err != nil {
+				return err
+			}
 			if err := exec("INSERT INTO roots(id,path,kind,case_sensitive,normalization) VALUES(?,?,'reference',?,'NFC')", r.ID, rootPath, sensitive); err != nil {
 				return err
 			}

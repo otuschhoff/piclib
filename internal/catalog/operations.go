@@ -36,6 +36,8 @@ type OperationFile struct {
 	Photo                  *ID `json:",omitempty"`
 	Version                *ID `json:",omitempty"`
 	TargetPhoto            *ID `json:",omitempty"`
+	TargetVersion          *ID `json:",omitempty"`
+	TargetVersionRevision  int64
 	TargetRevision         int64
 	VersionNumber          int
 	Extraction             Extraction
@@ -515,7 +517,27 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 					return ErrInvariant
 				}
 				rep, photo, version = *f.Representation, *f.Photo, *f.Version
-				if f.TargetPhoto != nil {
+				if f.TargetVersion != nil {
+					if f.TargetPhoto == nil {
+						return ErrInvariant
+					}
+					if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND deleted=0 AND revision=?", *f.TargetPhoto, f.TargetRevision)); err != nil {
+						return err
+					}
+					if err := changed(tx.ExecContext(ctx, "UPDATE photo_versions SET revision=revision+1 WHERE id=? AND photo_id=? AND revision=?", *f.TargetVersion, *f.TargetPhoto, f.TargetVersionRevision)); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "UPDATE photo_versions SET preferred_representation_id=NULL WHERE id=?", version); err != nil {
+						return err
+					}
+					if err := changed(tx.ExecContext(ctx, "UPDATE representations SET version_id=?,revision=revision+1 WHERE id=? AND version_id=?", *f.TargetVersion, rep, version)); err != nil {
+						return err
+					}
+					photo, version = *f.TargetPhoto, *f.TargetVersion
+				} else if f.TargetPhoto != nil {
 					if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND deleted=0 AND revision=? AND next_version_number=?", *f.TargetPhoto, f.TargetRevision, f.VersionNumber)); err != nil {
 						return err
 					}
@@ -848,7 +870,14 @@ func (s *Store) CommitOperationUndo(ctx context.Context, op Operation, ordinal i
 				return err
 			}
 			if f.SourceFile == nil {
-				if f.TargetPhoto == nil {
+				if f.TargetVersion != nil {
+					if f.TargetPhoto == nil {
+						return ErrInvariant
+					}
+					if _, err := tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=?", *f.TargetPhoto); err != nil {
+						return err
+					}
+				} else if f.TargetPhoto == nil {
 					if _, err := tx.ExecContext(ctx, "UPDATE photos SET deleted=1,revision=revision+1 WHERE id=?", *f.Photo); err != nil {
 						return err
 					}

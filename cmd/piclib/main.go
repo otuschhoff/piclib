@@ -23,6 +23,7 @@ import (
 	"piclib"
 	"piclib/internal/bootstrap"
 	"piclib/internal/catalog"
+	"piclib/internal/drivesync"
 	"piclib/internal/faceai"
 	"piclib/internal/imaging"
 	"piclib/internal/importers/apple"
@@ -142,7 +143,7 @@ func run() (result error) {
 			return tools, toolsErr
 		}
 		gate := &imaging.PriorityGate{}
-		scanner := scanning.New(catalogStore, func(ctx context.Context, file *os.File) (catalog.Extraction, error) {
+		inspect := func(ctx context.Context, file *os.File) (catalog.Extraction, error) {
 			release, err := gate.Acquire(ctx, false)
 			if err != nil {
 				return catalog.Extraction{}, err
@@ -178,7 +179,8 @@ func run() (result error) {
 				Raw *imaging.RawInfo `json:"raw,omitempty"`
 			}{info.Metadata, info.Raw})
 			return catalog.Extraction{Format: strings.ToLower(info.Format), Width: info.Width, Height: info.Height, Metadata: data, Warnings: info.Metadata.Warnings}, err
-		})
+		}
+		scanner := scanning.New(catalogStore, inspect)
 		render := func(edge int) scanning.Renderer {
 			return func(ctx context.Context, file *os.File) ([]byte, string, error) {
 				release, err := gate.Acquire(ctx, true)
@@ -202,10 +204,32 @@ func run() (result error) {
 		scanner.RenderPreview = render(1280)
 		fileOperations := &operations.Engine{Store: catalogStore, Library: options.Library}
 		host.SetOperations(fileOperations)
-		localAI := &faceai.Service{Store: catalogStore, Scanner: scanner, Library: options.Library}
-		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler(), fileOperations.Handler(), localAI.Handler(), host.Preservation().ExportHandler())
+		drive, err := drivesync.New(drivesync.Config{
+			Store: catalogStore, Library: options.Library, OAuthConfigPath: options.DriveOAuthConfig,
+			OAuthRedirectURI: options.DriveOAuthRedirectURI,
+			SecretDirectory:  options.DriveSecretDirectory,
+			Operations:       fileOperations,
+			Inspect: func(ctx context.Context, root source.Root, path string, signature source.Signature) (extraction catalog.Extraction, err error) {
+				var verifier source.Verifier
+				err = verifier.WithFile(ctx, root, path, signature, func(file *os.File) error {
+					var inspectErr error
+					extraction, inspectErr = inspect(ctx, file)
+					return inspectErr
+				})
+				return extraction, err
+			},
+		})
 		if err != nil {
-			return errors.Join(err, catalogStore.Close())
+			return errors.Join(fmt.Errorf("configure Drive synchronization: %w", err), catalogStore.Close())
+		}
+		host.SetDrive(drive)
+		if err := host.StartDriveCallback(drive.OAuthRedirectURI(), mode == "server" || options.Serve); err != nil {
+			return errors.Join(err, host.Close(), catalogStore.Close())
+		}
+		localAI := &faceai.Service{Store: catalogStore, Scanner: scanner, Library: options.Library}
+		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler(), fileOperations.Handler(), localAI.Handler(), host.Preservation().ExportHandler(), drive.Handler())
+		if err != nil {
+			return errors.Join(err, host.Close(), catalogStore.Close())
 		}
 		host.SetJobs(scheduler)
 		host.SetAI(localAI)
@@ -315,6 +339,7 @@ func run() (result error) {
 	})
 	enrollmentRequests := make(chan runtimehost.DesktopConnectionDTO, 1)
 	host.SetActions(runtimehost.Actions{
+		OpenOAuthURL: app.Browser.OpenURL,
 		ConnectionRequested: func(request runtimehost.DesktopConnectionDTO) {
 			window.Show()
 			if options.BrowseSmoke && options.Serve && request.Label == "Phase 20 native acceptance browser" {

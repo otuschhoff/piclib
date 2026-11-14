@@ -4156,6 +4156,71 @@ including metadata-only changes, interruption, conflicts and reviewed recovery.
 Deterministic fault tests cover budgets, quota/auth failure and duplicate retry.
 No whole-tree atomicity, automatic deletion or backup-equivalence claim.
 
+Delivered on macOS ARM64: migration 020 persists managed-subtree selections,
+privacy choices, three-way plans, immutable baselines, mappings, transfer intents
+and reviewed mutation history. Owner desktop/browser Settings provides connection,
+folder creation, selection/exclusions, itemized previews, conflicts, separate
+rename/deletion approval, progress, pause/retry and filtered history. Unmanaged
+sources are neither uploaded nor used as download destinations. Original embedded
+metadata requires disclosure consent; portable comments, manual albums, edition/
+representation identities and ordering, and optional people/face regions have
+separate choices. Credentials, absolute local paths and AI embeddings are not
+portable folder metadata.
+
+OAuth uses `drive.file`, the system browser and the exact registered callback.
+Cross-site callbacks retain Strict session cookies: they only stage a private
+receipt; the original active owner session must explicitly finish through the
+same-origin/CSRF-protected API before token exchange. Trusted startup-only OAuth
+configuration and secret-directory overrides are not browser settings. Grants
+and resumable session secrets stay in protected external storage, outside catalog
+backups and portable exports. Current/future managed/reference roots and portable
+root bindings cannot capture it, including symlink aliases and missing future
+leaves. Disconnect, actor/root revocation, account epochs, shutdown and restore
+fence work; restore disables selections until explicit reconnection/reconfirmation.
+
+The supported provider is ordinary My Drive with app-created/explicitly accessible
+folders, not arbitrary inaccessible folders, shared drives, shortcuts or Google
+native documents. Eligible exact-byte payloads are JPEG, ORF, PNG, TIFF and XMP;
+limits are 100 files, 128 MiB per payload and 1 GiB per run. Complete bounded
+paginated inventories do not depend on change-cursor continuity. Transfers use
+1 MiB resumable chunks, stable intents, distinct MD5/SHA-256 proof, immutable
+revision downloads and native-verified managed import. Native-v2 conditional
+mutation endpoints were proved with current validators and genuine stale-validator
+412 responses; v2 validators are not assumed to protect v3 writes. Larger
+in-place updates above 2 MiB use staged new IDs while preserving originals.
+Hash-linked immutable manifest generations, fork detection, manifest-last
+publication and atomic catalog settlement prevent unverified payloads from
+becoming a baseline. Reviewed recovery uses verified local recovery or Drive
+trash, never permanent remote deletion. Authority is rechecked before chunks
+and publication; already in-flight bytes cannot be recalled.
+
+Verification includes a real generated-only Service/native/jobs Drive acceptance
+run (1228.083 s): uploads, metadata-only changes both ways, remote native imports,
+concurrent keep-local/remote/both, post-manifest interruption and full restart
+without duplicate IDs, reviewed bidirectional rename, conditional trash and
+exact-byte local recovery. Its private cached-grant fixture is not fresh OAuth
+proof: actual Google OAuth/provider acceptance and the real HTTP callback/receipt/
+session/Host/CSRF/replay/logout tests provide separate evidence. Generated 40 MiB
+provider transfer and 32 MiB native ORF import checks also passed. No personal
+originals were used in live tests; the disposable grant was removed afterward.
+
+`make check` passed with all Go packages, frontend tests, generated contracts,
+formatting/type checks, vet and the CGO-free production build. The final frontend
+suite passed 127 tests, including prevention of reapplying a non-preview plan.
+Packaged native WebKit acceptance passed four consecutive runs (20.14 s,
+18.34 s, 18.35 s, 19.17 s), including actual owner unconfigured Settings and authenticated
+refresh without initiating OAuth, plus the retained photo/preservation/discovery
+workflows and unchanged source inventories/hashes/mtimes. Reevaluation fixed
+initial refresh readiness and a deletion-versus-thumbnail race: a removed file's
+derivatives report explicit source failures, not internal errors or stale cached
+bytes; renderer failures and existing offline-root cache policy are preserved.
+Full catalog
+suites, protected-path/derivative/service/HTTP race checks, packaged headless/
+enrollment/lifecycle, backup/portable restore and real APFS recovery gates passed.
+Linux/Intel native certification, universal account support, whole-tree atomicity
+and backup equivalence remain unclaimed. Phase 23 storage/year accounting remains
+the next implementation phase.
+
 #### Phase 23: Settings overview, storage accounting, and year breakdowns
 
 Prerequisites: phases 09, 13-14, 18 and P19.1 for authorized shared statistics.

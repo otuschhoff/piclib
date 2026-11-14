@@ -78,6 +78,9 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if strings.HasPrefix(r.URL.Path, "/api/v1/imports/") {
 		limit = 128 << 10
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/drive/") {
+		limit = 128 << 10
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil || !utf8.Valid(data) || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '{' {
 		problem(w, http.StatusBadRequest, fmt.Sprintf("request must be a JSON object of at most %d bytes", limit))
@@ -126,10 +129,18 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-	authority := strings.TrimPrefix(strings.TrimPrefix(l.url, "http://"), "https://")
 	if strings.HasPrefix(l.url, "https://") {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	}
+	if r.URL.Path == "/auth/callback" {
+		if l.ctx.Err() != nil {
+			problem(w, http.StatusServiceUnavailable, "listener stopped")
+			return
+		}
+		l.host.DriveCallback(w, r)
+		return
+	}
+	authority := strings.TrimPrefix(strings.TrimPrefix(l.url, "http://"), "https://")
 	if r.Host != authority {
 		problem(w, http.StatusForbidden, "invalid Host")
 		return
@@ -191,6 +202,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/drive/") {
+		l.driveRequest(w, r, session)
+		return
+	}
 	if r.Method == "GET" && (r.URL.Path == "/api/v1/access" || r.URL.Path == "/api/v1/desktop/connections") {
 		if r.URL.Path == "/api/v1/access" {
 			l.accessRequest(w, r)
@@ -341,6 +356,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !session.bearer && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/drive/") {
+		l.driveRequest(w, r, session)
 		return
 	}
 	if r.URL.Path == "/api/v1/archives" || strings.HasPrefix(r.URL.Path, "/api/v1/archives/") {
