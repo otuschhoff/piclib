@@ -2,6 +2,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {Client} from './api';
 import {checkNativeRemoteAccess} from './accessCheck';
 import type {State} from './contracts';
+vi.mock('./nativeSettings',()=>({openNativeSettings:vi.fn(async()=>async()=>{})}));
 function clientFor(host:'browser'|'desktop',role:string,smoke=true){const client=new Client({role:host,smoke,csrf:'test',expiresAt:'1797163200'});client.accessRole=role;return client}
 beforeEach(()=>{vi.useFakeTimers();vi.spyOn(console,'info').mockImplementation(()=>{});vi.stubGlobal('confirm',vi.fn(()=>{throw Error('Native access Settings must not open modal confirmations')}))});
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals()});

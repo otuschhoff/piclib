@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -182,6 +183,28 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+	statistics := testutil.RebuildStatistics(t, client)
+	bytes := int64(len(raw))
+	for _, name := range []string{"one.jpg", "two.jpg"} {
+		info, err := os.Stat(filepath.Join(source, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bytes += info.Size()
+	}
+	verifiedStatistics := false
+	for _, category := range statistics.Categories {
+		if category.ID == "tracked" {
+			if category.Files != "3" || category.Photos != "3" || category.Bytes != strconv.FormatInt(bytes, 10) {
+				t.Fatal("initial Settings accounting did not match the independent generated/licensed source inventory")
+			}
+			verifiedStatistics = true
+		}
+	}
+	if !verifiedStatistics {
+		t.Fatal("initial Settings accounting omitted tracked files")
+	}
+	t.Logf("Externally verified initial native Settings oracle: 3 photos / 3 files / %d payload bytes", bytes)
 	server.Signal(t, os.Interrupt)
 	server.Wait(t)
 	native := testutil.StartRuntime(t, "--mode=desktop", "--library="+server.Library, "--library-smoke-test", "--serve")

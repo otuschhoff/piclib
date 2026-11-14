@@ -111,10 +111,96 @@ Photos Takeout JSON interpretation, reviewed reference/managed-copy imports,
 and owner-private, bounded multipart ZIP staging. Unsupported Apple packages
 remain isolated boundaries; this does not add an Apple schema adapter.
 
+Phase 22 adds reviewed two-way synchronization of selected managed directories
+with ordinary Google Drive, including approved portable metadata, conditional
+writes, durable conflict review and resumable recovery.
+
+Phase 23 adds the top-bar Settings sheet, coherent cached photo/storage/Drive
+accounting, effective UTC capture-year breakdowns and exact contributor
+drilldowns. Both desktop and authenticated server browsers use the same queries.
+Full tag management is the next phase; the Tags tab does not imply it is done.
+
 There is **no permanent photo deletion or automatic recovery purge yet**.
 ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
+
+### Settings and storage accounting (Phase 23)
+
+Open **Settings** in the photo browser's top bar. Overview and Storage distinguish
+logical photos from active physical file instances, managed from unmanaged files,
+recorded payload bytes from unique verified content, and exact-duplicate
+participants from estimated non-keeper redundant bytes. Missing/offline bytes are
+last observed; unknown sizes are excluded from known bytes, not treated as empty
+files. Category rows overlap and must not be summed into a grand total.
+Exact duplicate keepers are the lowest numeric active instance IDs, including
+qualifying missing/offline evidence; the policy does not prefer managed files.
+Similar and low-resolution candidates are separate indexed-evidence counts,
+not exact duplicates or byte-savings estimates. Low-resolution counts include
+only the smaller endpoint of a resized/recompressed suggestion. Unanalyzed/stale
+evidence is excluded, not proof of dissimilarity.
+
+Select a capture year, including **Unknown**, or inspect the per-year table.
+Every instance follows its owning photo's effective UTC capture year, including
+date precision/assumptions. Additive year values reconcile to each all-years
+category. **Show files** opens the exact contributors in bounded 100-row pages;
+**Open photo** uses current library authority, not a cached filesystem bypass.
+Counts and bytes are exact decimal values; sizes show raw B and labeled binary
+units without JavaScript floating-point rounding.
+
+An owner must confirm **Rebuild statistics** to publish the first snapshot or
+re-observe auxiliary storage. The protected rebuild endpoint returns HTTP 202
+with a durable operation ID. Rebuilds are bounded and publish atomically;
+previous complete totals remain visible with explicit stale/error state.
+After initial publication, bounded SQL-only maintenance follows recorded
+catalog and synchronization revisions. **Refresh statistics** reads the cache.
+Opening or refreshing Settings never hashes originals, traverses source roots,
+calls Google, or silently starts an initial rebuild.
+
+Auxiliary sidecars, portable manifests, cache, staging, recovery and backup usage
+are separate from photo payloads. Their timestamps are last observations, not
+continuous disk monitoring. Incomplete observations show known subtotals;
+unavailable and unobserved storage is **Unknown**, never a success-shaped zero.
+Automatically refreshed SQL totals retain the last auxiliary observations until
+an explicit rebuild. These figures are not Google Drive quota/revision usage or
+a promise of reclaimable disk space.
+
+Public Drive accounting reports selected, verified, pending, conflicted and
+failed payloads, metadata divergence, connection state and last verification.
+Selection counters count records; selected-file categories require enabled,
+consented managed JPEG/ORF/PNG/TIFF instances up to 128 MiB. Disabled selections
+are excluded from payload-state categories, but retained in the disabled counter
+and historical last-verification timestamp. Recorded connection/verification is
+not a live provider connectivity probe.
+Owners also get Drive, Users & sessions and Server administration tabs. Other
+roles see explanations rather than private controls, and cannot rebuild through
+the API. The modeless sheet stays open during background refresh/browsing;
+arrow keys, Home/End and Escape support keyboard navigation and focus restoration.
+
+Validation commands:
+
+```sh
+make check
+make typecheck
+make test-browsing             # actual native WebKit; unlocked macOS GUI required
+make test-statistics-browser   # fresh isolated headless Chrome owner/viewer contexts
+make test-native
+make test-preservation
+PICLIB_STATISTICS_PERF=1 go test ./internal/runtimehost \
+  -run '^TestStatisticsAuthorizedHTTPReferenceP95$' -count=1 -v
+```
+
+The native gate independently checks 3 photos / 3 physical files / 14,780,744
+payload bytes, then runs retained photo/import/preservation workflows. Chrome
+checks real rendered totals/year contributors, unchanged source inventories,
+viewer permission denial, keyboard navigation and delayed contributor requests
+not overwriting a newer viewer choice. These gates certify the tested macOS
+ARM64 environment, not Linux/Intel packaging or all browser/provider accounts.
+The authenticated HTTP reference gate uses 10 warmups and 200 samples per real
+generated catalog, including overview/year JSON and authorization. Warm-cache
+p95 was 2.050 ms for 20,000 photos / 30,000 files and 1.607 ms for the
+100,000 / 150,000 stretch catalog, against a 300 ms limit, on darwin ARM64,
+Go 1.27.4 and 10 CPUs. These are measured thresholds, not a speedup comparison.
 
 ### Google Drive OAuth operator setup (Phase 22)
 

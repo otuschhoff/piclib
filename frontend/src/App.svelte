@@ -6,9 +6,8 @@
   import JobCenter from './JobCenter.svelte';
   import ScanCenter from './ScanCenter.svelte';
   import LibraryBrowser from './LibraryBrowser.svelte';
-  import Users from './Users.svelte';
-  import AccessSettings from './AccessSettings.svelte';
-  import DriveSettings from './DriveSettings.svelte';
+  import LibrarySettings from './LibrarySettings.svelte';
+  import StatisticsOverview from './StatisticsOverview.svelte';
   import ConnectionLogin from './ConnectionLogin.svelte';
   import DesktopConnections from './DesktopConnections.svelte';
   import {exchangeToken} from './enrollment';
@@ -44,6 +43,9 @@
   let readySent = false;
   let eventWork = Promise.resolve();
   let runtimeSettingsOpen = $state(true);
+  let settingsOpen=$state(false);
+  let requestedFile=$state<{photoId:string;fileId:string;nonce:number}|null>(null);
+  let recordNonce=0;
   const productionBrowsing = $derived(!!capabilities?.canReadMedia && !prototype?.enabled);
   $effect(() => { if (productionBrowsing) runtimeSettingsOpen = false; });
 
@@ -176,6 +178,7 @@
     events = null;
     client = null; session = null; snapshot = null; prototype = null;
     capabilities = null; library = null;
+    settingsOpen=false;requestedFile=null;
     ownerPassword = ''; currentPassword = ''; code = '';
     loginMethod = 'password';
     signedOut = true; connection = message;
@@ -186,7 +189,13 @@
       endBrowserSession('Session ended; sign in again');
       signedOut = cause.host === 'browser';
     }
+
     error = cause instanceof Error ? cause.message : String(cause);
+  }
+
+  function showStatisticRecord(photoId:string,fileId:string):void {
+    settingsOpen=false;
+    requestedFile={photoId,fileId,nonce:++recordNonce};
   }
 
   async function ownerAction(setup: boolean): Promise<void> {
@@ -260,6 +269,7 @@
     <span>Global search</span>
     <input type="search" placeholder="Search will be available in a later phase" disabled />
   </label>
+  {#if client&&capabilities?.catalogAvailable}<button onclick={()=>{settingsOpen=true}} data-open-settings>Settings</button>{/if}
 </header>
 
 <nav aria-label="Library views">
@@ -274,11 +284,45 @@
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
   {#key capabilities.accessRole}
-  <LibraryBrowser {client} revision={snapshot.revision} desktop={session.role==='desktop'} onfailure={showFailure}/>
+  <LibraryBrowser {client} revision={snapshot.revision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} {requestedFile}/>
   {/key}
 {/if}
 
 <main>
+  {#if client&&snapshot&&capabilities?.catalogAvailable}
+    {#key client}
+    <LibrarySettings {client} bind:open={settingsOpen} revision={snapshot.revision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure}>
+      {#snippet statistics(storage:boolean)}
+        {#if client&&snapshot}<StatisticsOverview {client} revision={snapshot.revision} {storage} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
+      {/snippet}
+      {#snippet server()}
+        {#if client?.isOwner&&snapshot&&session}
+          {#if session.role==='desktop'}
+            <p>Owner authentication required · {capabilities?.tlsConfigured ? 'Direct TLS configured' : capabilities?.reverseProxy ? 'HTTPS via loopback reverse proxy' : 'Private loopback HTTP only'}</p>
+            <p>Remote exposure requires a configured owner, HTTPS deployment settings, and explicit confirmation. Configure HTTPS at startup or while browser access is stopped.</p>
+            <p>{snapshot.browser.running ? 'Running' : 'Stopped'} · {snapshot.browser.connections} active event connections</p>
+            {#if snapshot.browser.url}<p><a href={snapshot.browser.url} target="_blank" rel="noreferrer">{snapshot.browser.url}</a></p>{/if}
+            {#if snapshot.browser.accessFile}<p>Private connection information: <code>{snapshot.browser.accessFile}</code></p>{/if}
+            {#if snapshot.browser.error}<p role="alert">{snapshot.browser.error}</p>{/if}
+            <label>Listen address<input bind:value={listen} disabled={snapshot.browser.running || busy} /></label>
+            <label><input type="checkbox" bind:checked={confirmRemote} disabled={snapshot.browser.running || busy} />Confirm configured remote HTTPS exposure</label>
+            <details><summary>HTTPS settings for this process (desktop only)</summary>
+              <p>These fields replace all HTTPS settings; empty fields clear them. Private key/certificate paths stay on this Mac; key bytes are never uploaded. Persist settings in an explicit startup config for restart.</p>
+              <label>Public HTTPS origin<input bind:value={publicURL} placeholder="https://photos.example.test" disabled={snapshot.browser.running || busy} /></label>
+              <label>Certificate chain path (empty for loopback reverse proxy)<input bind:value={tlsCert} disabled={snapshot.browser.running || busy} /></label>
+              <label>Private key path<input bind:value={tlsKey} disabled={snapshot.browser.running || busy} /></label>
+              <button onclick={() => void act('desktop/browser/configure', { listen, publicURL, tlsCert, tlsKey, confirmRemote })} disabled={snapshot.browser.running || busy}>Apply stopped-listener settings</button>
+            </details>
+            <button onclick={() => void act('desktop/browser/start', { listen, confirmRemote })} disabled={snapshot.browser.running || busy}>Start browser access</button>
+            <button onclick={() => void act('desktop/browser/stop')} disabled={!snapshot.browser.running || busy}>Stop browser access</button>
+            <button onclick={() => void act('desktop/close')} disabled={busy}>Close desktop window</button>
+            <button onclick={() => void act('desktop/quit')} disabled={busy}>Quit everything</button>
+          {:else}<p>Server deployment and listener control require the trusted desktop or startup operator. This browser cannot change private TLS paths or stop the server.</p>{/if}
+        {/if}
+      {/snippet}
+    </LibrarySettings>
+    {/key}
+  {/if}
   <details data-library-settings bind:open={runtimeSettingsOpen}>
   <summary>Runtime and browser access</summary>
   <section aria-labelledby="bootstrap-heading">
@@ -325,9 +369,6 @@
           </form>
         </details>
       {/if}
-      {#if client?.isOwner && capabilities?.canManageUsers}<Users {client} onfailure={showFailure}/>{/if}
-      {#if client && capabilities?.accessRole==='owner'}{#key client}<AccessSettings {client} onfailure={showFailure}/>{/key}{/if}
-      {#if client && capabilities?.accessRole==='owner'}{#key client}<DriveSettings {client} libraryRevision={snapshot.revision} onfailure={showFailure}/>{/key}{/if}
       {#if library}
         <section aria-label="Production catalog transport">
           <h3>Durable catalog</h3>
@@ -341,28 +382,6 @@
       {#if client?.isOwner}<h3>Shared service check</h3>
       <p>Runtime-only checks: {snapshot.checks}. This in-memory counter proves that desktop and browser use one service; it is not photo data.</p>
       <button onclick={() => void act('probe')} disabled={busy}>Check shared service</button>
-      {/if}
-      {#if client?.isOwner && session.role === 'desktop'}
-        <h3>Browser access / Server</h3>
-        <p>Owner authentication required · {capabilities?.tlsConfigured ? 'Direct TLS configured' : capabilities?.reverseProxy ? 'HTTPS via loopback reverse proxy' : 'Private loopback HTTP only'}</p>
-        <p>Remote exposure requires a configured owner, HTTPS deployment settings, and explicit confirmation. Configure HTTPS at startup or while browser access is stopped.</p>
-        <p>{snapshot.browser.running ? 'Running' : 'Stopped'} · {snapshot.browser.connections} active event connections</p>
-        {#if snapshot.browser.url}<p><a href={snapshot.browser.url} target="_blank" rel="noreferrer">{snapshot.browser.url}</a></p>{/if}
-        {#if snapshot.browser.accessFile}<p>Private connection information: <code>{snapshot.browser.accessFile}</code></p>{/if}
-        {#if snapshot.browser.error}<p role="alert">{snapshot.browser.error}</p>{/if}
-        <label>Listen address<input bind:value={listen} disabled={snapshot.browser.running || busy} /></label>
-        <label><input type="checkbox" bind:checked={confirmRemote} disabled={snapshot.browser.running || busy} />Confirm configured remote HTTPS exposure</label>
-        <details><summary>HTTPS settings for this process (desktop only)</summary>
-          <p>These fields replace all HTTPS settings; empty fields clear them. Private key/certificate paths stay on this Mac; key bytes are never uploaded. Persist settings in an explicit startup config for restart.</p>
-          <label>Public HTTPS origin<input bind:value={publicURL} placeholder="https://photos.example.test" disabled={snapshot.browser.running || busy} /></label>
-          <label>Certificate chain path (empty for loopback reverse proxy)<input bind:value={tlsCert} disabled={snapshot.browser.running || busy} /></label>
-          <label>Private key path<input bind:value={tlsKey} disabled={snapshot.browser.running || busy} /></label>
-          <button onclick={() => void act('desktop/browser/configure', { listen, publicURL, tlsCert, tlsKey, confirmRemote })} disabled={snapshot.browser.running || busy}>Apply stopped-listener settings</button>
-        </details>
-        <button onclick={() => void act('desktop/browser/start', { listen, confirmRemote })} disabled={snapshot.browser.running || busy}>Start browser access</button>
-        <button onclick={() => void act('desktop/browser/stop')} disabled={!snapshot.browser.running || busy}>Stop browser access</button>
-        <button onclick={() => void act('desktop/close')} disabled={busy}>Close desktop window</button>
-        <button onclick={() => void act('desktop/quit')} disabled={busy}>Quit everything</button>
       {/if}
     {/if}
   </section>

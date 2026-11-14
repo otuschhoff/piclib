@@ -30,6 +30,7 @@ import (
 	"piclib/internal/preservation"
 	"piclib/internal/prototype"
 	"piclib/internal/scanning"
+	"piclib/internal/statistics"
 )
 
 type Actions struct {
@@ -50,6 +51,7 @@ type ListenerError struct {
 }
 
 type Host struct {
+	statistics          *statistics.Service
 	driveCallbackServer *http.Server
 	driveMu             sync.Mutex
 	drive               *drivesync.Service
@@ -96,6 +98,8 @@ type Host struct {
 	subscribers         map[chan struct{}]struct{}
 	Errors              chan ListenerError
 }
+
+func (h *Host) SetStatistics(service *statistics.Service) { h.statistics = service }
 
 type ownerSession struct {
 	principal catalog.Principal
@@ -284,6 +288,9 @@ func (h *Host) Close() error {
 		err = errors.Join(err, desktop.stop())
 	}
 	err = errors.Join(err, h.stopDriveCallback())
+	if h.statistics != nil {
+		err = errors.Join(err, h.statistics.Close())
+	}
 	h.driveMu.Lock()
 	drive := h.drive
 	h.driveMu.Unlock()

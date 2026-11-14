@@ -1,4 +1,5 @@
 import type {Client} from './api';
+import {openNativeSettings} from './nativeSettings';
 
 export async function checkNativeRemoteAccess(client:Client):Promise<void>{
   if(!client.session.smoke||client.session.role!=='desktop'||!client.isOwner)return;
@@ -56,11 +57,10 @@ async function runNativeRemoteAccess(client:Client,deadline:number,active:()=>vo
   button(pending,'Approve connection');
   await until(()=>!prompt(),'waiting for browser enrollment to consume approval');
 
-  const runtime=document.querySelector<HTMLDetailsElement>('details[data-library-settings]');
+  const restoreSettings=await openNativeSettings('users');
   const settings=document.querySelector<HTMLDetailsElement>('details[aria-label="Remote access settings"]');
-  if(!runtime||!settings)throw Error('Native access check: owner access Settings missing');
-  const wasOpen=runtime.open;
-  runtime.open=true;settings.open=true;
+  if(!settings){await restoreSettings();throw Error('Native access check: owner access Settings missing')}
+  settings.open=true;
   const label='Phase 20 native acceptance show-once '+Date.now();
   try{
     const enabled=(text:string)=>[...settings.querySelectorAll<HTMLButtonElement>('button')].some(element=>element.innerText===text&&!element.disabled&&!element.matches(':disabled'));
@@ -93,6 +93,6 @@ async function runNativeRemoteAccess(client:Client,deadline:number,active:()=>vo
     progress('complete');
   }finally{
     const close=[...settings.querySelectorAll<HTMLButtonElement>('button')].find(element=>element.innerText==='Close and forget token');
-    close?.click();settings.open=false;runtime.open=wasOpen;
+    close?.click();settings.open=false;await restoreSettings();
   }
 }

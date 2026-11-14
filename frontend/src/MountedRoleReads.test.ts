@@ -51,7 +51,7 @@ afterEach(()=>{
 describe('mounted non-owner browsing reads',()=>{
   for(const role of ['viewer','editor'])it(`${role} mount callbacks start only authorized browsing reads`,()=>{
     const client=clientFor(role);
-    const body=mount(LibraryBrowser,{client,revision:1,desktop:false,onfailure});
+    const body=mount(LibraryBrowser,{client,revision:1,desktop:false,onfailure,onsettings:()=>{}});
     for(const text of ['Optional local face AI','Portable migration','File operation recovery','Save map provider settings','metadata synchronization'])expect(body).not.toContain(text);
     mount(Comments,{client,photo:'1',onfailure});
     mount(MetadataEditor,{client,photo:'1',onfailure});

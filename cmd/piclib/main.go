@@ -34,6 +34,7 @@ import (
 	"piclib/internal/runtimehost"
 	"piclib/internal/scanning"
 	"piclib/internal/source"
+	"piclib/internal/statistics"
 )
 
 func main() {
@@ -247,6 +248,20 @@ func run() (result error) {
 		}()
 	}
 	var cleanupErr error
+	accounting, err := statistics.New(statistics.Config{
+		Store:            catalogStore,
+		DriveConfigured:  options.Prototype == "" && !options.SmokeTest && options.DriveOAuthConfig != "",
+		ObserveAuxiliary: statistics.LibraryAuxiliary(options.Library, catalogStore),
+		Changed:          host.Invalidate,
+	})
+	if err != nil {
+		var schedulerErr error
+		if scheduler != nil {
+			schedulerErr = scheduler.Close()
+		}
+		return errors.Join(fmt.Errorf("configure library statistics: %w", err), host.Close(), schedulerErr, catalogStore.Close())
+	}
+	host.SetStatistics(accounting)
 	cleanup := func() {
 		once.Do(func() {
 			cleanupErr = host.Close()

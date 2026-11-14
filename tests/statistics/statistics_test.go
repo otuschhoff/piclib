@@ -1,0 +1,279 @@
+//go:build statisticsbrowser
+
+package statistics_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/jpeg"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"piclib/internal/runtimehost"
+	"piclib/internal/testutil"
+)
+
+type browserAccount struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Role     string `json:"role"`
+}
+
+func TestRealBrowserSharedSettings(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "photos")
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	type observed struct {
+		hash     [32]byte
+		modified time.Time
+	}
+	originals := map[string]observed{}
+	var expectedBytes int64
+	for index, name := range []string{"one.jpg", "two.jpg", "three.jpg"} {
+		path := filepath.Join(source, name)
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encodeErr := jpeg.Encode(file, image.NewRGBA(image.Rect(0, 0, 64+index, 48+index)), nil)
+		if err := errors.Join(encodeErr, file.Close()); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		originals[name] = observed{sha256.Sum256(data), info.ModTime()}
+		expectedBytes += info.Size()
+	}
+	server := testutil.StartRuntime(t, "--server", "--authorize-root="+source)
+	client := testutil.PairRuntime(t, server.Access(t))
+	ownerPassword, viewerPassword := "Owned-phase23-"+rand.Text(), "Viewer-phase23-"+rand.Text()
+	body, err := json.Marshal(runtimehost.PasswordSetup{Password: ownerPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := client.Request(t, "POST", "/api/v1/account/setup", string(body), 200)
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	client = testutil.PairRuntime(t, server.Access(t))
+	body, err = json.Marshal(runtimehost.PrincipalCommand{Username: "statistics-viewer", Role: "viewer", Password: viewerPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = client.Request(t, "POST", "/api/v1/users", string(body), 200)
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response = client.Request(t, "GET", "/api/v1/roots", "", 200)
+	var roots runtimehost.RootList
+	if err := json.NewDecoder(response.Body).Decode(&roots); err != nil {
+		t.Fatal(err)
+	}
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(roots.Roots) != 1 {
+		t.Fatal("owned browser source was not registered")
+	}
+	body, err = json.Marshal(runtimehost.ScanCommand{RootID: roots.Roots[0].ID, RequestKey: "phase23-browser-owned"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = client.Request(t, "POST", "/api/v1/scans/start", string(body), 200)
+	var job runtimehost.JobDTO
+	if err := json.NewDecoder(response.Body).Decode(&job); err != nil {
+		t.Fatal(err)
+	}
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	scanned := false
+	for !scanned {
+		response = client.Request(t, "GET", "/api/v1/scans", "", 200)
+		var runs runtimehost.ScanList
+		if err := json.NewDecoder(response.Body).Decode(&runs); err != nil {
+			t.Fatal(err)
+		}
+		if err := response.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range runs.Scans {
+			if run.ID != job.ID {
+				continue
+			}
+			if run.State == "failed" || run.State == "completed_with_errors" {
+				t.Fatal("owned browser fixture scan failed")
+			}
+			if run.State == "completed" {
+				if run.Cataloged != 3 {
+					t.Fatal("owned browser fixture scan omitted a photo")
+				}
+				scanned = true
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("owned browser fixture scan did not finish")
+		}
+		if !scanned {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	data := testutil.RebuildStatistics(t, client)
+	verified := false
+	for _, row := range data.Categories {
+		if row.ID == "tracked" {
+			if row.Photos != "3" || row.Files != "3" || row.Bytes != strconv.FormatInt(expectedBytes, 10) {
+				t.Fatal("accounting did not match the independent physical fixture inventory")
+			}
+			verified = true
+		}
+	}
+	if !verified {
+		t.Fatal("tracked statistics category was omitted")
+	}
+	fixture := struct {
+		URL      string           `json:"url"`
+		Accounts []browserAccount `json:"accounts"`
+		Expected struct {
+			Files  string `json:"files"`
+			Photos string `json:"photos"`
+			Bytes  string `json:"bytes"`
+		} `json:"expected"`
+	}{URL: client.URL, Accounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"statistics-viewer", viewerPassword, "viewer"}}}
+	fixture.Expected.Files, fixture.Expected.Photos, fixture.Expected.Bytes = "3", "3", strconv.FormatInt(expectedBytes, 10)
+	body, err = json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "fixture.json")
+	if err := os.WriteFile(config, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	profile := t.TempDir()
+	chrome := os.Getenv("PICLIB_TEST_BROWSER")
+	if chrome == "" {
+		chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+	}
+	if !filepath.IsAbs(chrome) {
+		t.Fatal("PICLIB_TEST_BROWSER must be an absolute installed Chrome executable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--disable-default-apps", "--disable-extensions", "--no-first-run", "--no-default-browser-check", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir="+profile, "about:blank")
+	var chromeOutput bytes.Buffer
+	command.Stdout, command.Stderr = &chromeOutput, &chromeOutput
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var chromeErr error
+	go func() { chromeErr = command.Wait(); close(done) }()
+	t.Cleanup(func() {
+		select {
+		case <-done:
+			cancel()
+			return
+		default:
+		}
+		if err := command.Process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("interrupt isolated Chrome: %v", err)
+		}
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			cancel()
+			<-done
+		}
+		cancel()
+	})
+	deadline = time.Now().Add(10 * time.Second)
+	debuggerReady := false
+	for !debuggerReady {
+		select {
+		case <-done:
+			t.Fatalf("isolated Chrome exited before readiness: %v\n%s", chromeErr, chromeOutput.String())
+		default:
+		}
+		portFile, err := os.ReadFile(filepath.Join(profile, "DevToolsActivePort"))
+		if err == nil {
+			port, err := strconv.Atoi(strings.Split(string(portFile), "\n")[0])
+			if err != nil || port <= 0 || port > 65535 {
+				t.Fatal("isolated Chrome published an invalid debugger port")
+			}
+			probe := &http.Client{Timeout: time.Second}
+			response, err := probe.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/json/version")
+			if err == nil {
+				debuggerReady = response.StatusCode == 200
+				if err := response.Body.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("isolated Chrome did not become responsive\n%s", chromeOutput.String())
+		}
+		if !debuggerReady {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.CommandContext(ctx, node, "browser.mjs", config, profile).CombinedOutput()
+	if err != nil {
+		t.Fatalf("real browser Settings acceptance failed: %v\n%s", err, output)
+	}
+	t.Log(string(output))
+	select {
+	case <-done:
+		if chromeErr != nil {
+			t.Fatalf("isolated Chrome did not exit cleanly: %v", chromeErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("browser acceptance did not gracefully close the isolated Chrome process")
+	}
+	entries, err := os.ReadDir(source)
+	if err != nil || len(entries) != len(originals) {
+		t.Fatal("browser workflow changed the source inventory")
+	}
+	for name, before := range originals {
+		path := filepath.Join(source, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sha256.Sum256(data) != before.hash || !info.ModTime().Equal(before.modified) {
+			t.Fatal("browser workflow changed an original photo")
+		}
+	}
+	server.Signal(t, os.Interrupt)
+	server.Wait(t)
+}

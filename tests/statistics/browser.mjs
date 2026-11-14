@@ -1,0 +1,184 @@
+import {readFile} from 'node:fs/promises';
+
+const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
+const target=new URL(fixture.url);
+if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
+const port=(await readFile(process.argv[3]+'/DevToolsActivePort','utf8')).split('\n')[0];
+if(!/^\d+$/.test(port))throw Error('Invalid isolated Chrome debugger port');
+const info=await fetch('http://127.0.0.1:'+port+'/json/version').then(response=>response.json());
+const socket=new WebSocket(info.webSocketDebuggerUrl);
+await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true})});
+let sequence=0;
+const pending=new Map();
+const requests=new Map();
+socket.addEventListener('message',event=>{
+  const message=JSON.parse(event.data);
+  if(message.method==='Network.requestWillBeSent'){
+    const entries=requests.get(message.sessionId);
+    if(entries)entries.push({method:message.params.request.method,path:new URL(message.params.request.url).pathname});
+  }
+  const item=pending.get(message.id);
+  if(!item)return;
+  pending.delete(message.id);clearTimeout(item.timer);
+  if(message.error)item.reject(Error('Chrome protocol failed: '+message.error.message));
+  else item.resolve(message.result);
+});
+function call(method,params={},sessionId){
+  const id=++sequence;
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('Chrome protocol timed out: '+method))},15000);
+    pending.set(id,{resolve,reject,timer});
+    socket.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));
+  });
+}
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function nextEvent(method,sessionId,accept=()=>true){
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{socket.removeEventListener('message',listen);reject(Error('Chrome event timed out: '+method))},15000);
+    function listen(event){
+      const message=JSON.parse(event.data);
+      if(message.method===method&&message.sessionId===sessionId&&accept(message.params)){
+        clearTimeout(timer);socket.removeEventListener('message',listen);resolve(message.params);
+      }
+    }
+    socket.addEventListener('message',listen);
+  });
+}
+function completedRequest(url,sessionId){
+  return new Promise((resolve,reject)=>{
+    let id;
+    const timer=setTimeout(()=>{socket.removeEventListener('message',listen);reject(Error('Owned browser request did not complete'))},15000);
+    function listen(event){
+      const message=JSON.parse(event.data);
+      if(message.sessionId!==sessionId)return;
+      if(message.method==='Network.requestWillBeSent'&&message.params.request.url===url)id=message.params.requestId;
+      if(id&&message.method==='Network.loadingFinished'&&message.params.requestId===id){
+        clearTimeout(timer);socket.removeEventListener('message',listen);resolve();
+      }
+    }
+    socket.addEventListener('message',listen);
+  });
+}
+const reports=[];
+try{
+  for(const account of fixture.accounts){
+    const {browserContextId}=await call('Target.createBrowserContext');
+    try{
+      const {targetId}=await call('Target.createTarget',{url:fixture.url,browserContextId});
+      const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
+      const traffic=[];requests.set(sessionId,traffic);
+      await call('Network.enable',{},sessionId);
+      async function evaluate(expression){
+        const result=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);
+        if(result.exceptionDetails)throw Error('Browser assertion failed: '+(result.result?.description??result.exceptionDetails.text));
+        return result.result.value;
+      }
+      async function until(expression,label){
+        const deadline=Date.now()+15000;
+        while(!await evaluate(expression)){
+          if(Date.now()>deadline){
+            const detail=await evaluate(`(()=>{
+              const sheet=document.querySelector('[data-library-preferences]');
+              return {open:sheet?.open,tab:document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-settings-tab'),statisticsAlerts:[...document.querySelectorAll('.statistics [role="alert"]')].map(node=>node.textContent),statisticsStatus:[...document.querySelectorAll('.statistics [role="status"]')].map(node=>node.textContent)};
+            })()`);
+            throw Error('Browser acceptance timed out: '+label+' '+JSON.stringify(detail));
+          }
+          await pause(50);
+        }
+      }
+      async function click(selector){
+        await evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(selector)});if(!button||button.disabled)throw Error('Expected enabled browser control');button.click()})()`);
+      }
+      await until('!!document.querySelector(\'input[autocomplete="username"]\')','password login');
+      await evaluate(`(()=>{
+        const username=document.querySelector('input[autocomplete="username"]');
+        const password=document.querySelector('input[autocomplete="current-password"]');
+        if(!username||!password)throw Error('Password login unavailable');
+        username.value=${JSON.stringify(account.username)};username.dispatchEvent(new Event('input',{bubbles:true}));
+        password.value=${JSON.stringify(account.password)};password.dispatchEvent(new Event('input',{bubbles:true}));
+        username.closest('form').requestSubmit();
+      })()`);
+      await until('!!document.querySelector(".production-library")','production photo browsing');
+      const before=await evaluate('fetch("/api/v1/jobs").then(response=>response.json()).then(data=>data.jobs.map(job=>job.id).sort())');
+      const requestStart=traffic.length;
+      await click('[data-open-settings]');
+      await until('!!document.querySelector("[data-library-preferences]")?.open&&!!document.querySelector("[data-statistics-total]")','published statistics');
+      const after=await evaluate('fetch("/api/v1/jobs").then(response=>response.json()).then(data=>data.jobs.map(job=>job.id).sort())');
+      if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Opening Settings unexpectedly queued a job');
+      if(traffic.slice(requestStart).some(request=>request.path.startsWith('/api/v1/drive')||request.path==='/api/v1/operations/roots'||request.method==='POST'))throw Error('Opening Overview unexpectedly contacted private administration or mutation endpoints');
+      const metrics=await evaluate(`(()=>{
+        const row=document.querySelector('[data-statistics-total]');
+        const value=key=>row.querySelector('[data-statistic-metric="'+key+'"]').getAttribute('data-value');
+        return {files:value('files'),photos:value('photos'),bytes:value('bytes'),text:row.textContent};
+      })()`);
+      for(const key of ['files','photos','bytes'])if(metrics[key]!==fixture.expected[key])throw Error('Browser statistics oracle mismatch: '+key);
+      if(!metrics.text.includes(BigInt(fixture.expected.bytes).toLocaleString('en-US')+' B'))throw Error('Exact byte units were not visibly rendered');
+      await evaluate('document.querySelector(\'[data-settings-tab="overview"]\').focus()');
+      await call('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39},sessionId);
+      await call('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39},sessionId);
+      await until('document.activeElement?.getAttribute("data-settings-tab")==="storage"&&document.activeElement?.getAttribute("aria-selected")==="true"','real browser keyboard tab navigation');
+      await evaluate(`(()=>{const search=document.querySelector('input[type="search"]');search.value='one.jpg';search.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+      await until('document.body.innerText.includes("1 matching photos")','browsing while Settings stays open');
+      if(!await evaluate('document.querySelector("[data-library-preferences]").open'))throw Error('Background browse refresh closed Settings');
+      await click('[data-settings-tab="storage"]');
+      await until('!!document.querySelector("[data-statistics-year]")','Storage year filter');
+      await evaluate(`(()=>{
+        const select=document.querySelector('[data-statistics-year]');
+        const unknown=[...select.options].find(option=>option.textContent.includes('Unknown'));
+        if(!unknown)throw Error('Unknown capture-date bucket missing');
+        select.value=unknown.value;select.dispatchEvent(new Event('change',{bubbles:true}));
+      })()`);
+      await click('[data-statistics-total] [data-statistics-drill]');
+      await until('document.querySelectorAll("[data-statistics-record]").length===3','exact contributing records');
+      const records=await evaluate('[...document.querySelectorAll("[data-statistics-record]")].map(row=>({photo:row.dataset.photoId,bytes:row.dataset.bytes}))');
+      if(new Set(records.map(record=>record.photo)).size!==3||records.reduce((sum,record)=>sum+BigInt(record.bytes),0n).toString()!==fixture.expected.bytes)throw Error('Browser drill-down does not reconcile to exact totals');
+      if(account.role==='viewer'){
+        if(await evaluate('!!document.querySelector("[data-statistics-rebuild]")&&!document.querySelector("[data-statistics-rebuild]").disabled'))throw Error('Viewer received enabled rebuild administration');
+        const status=await evaluate(`(async()=>{
+          const {csrf}=await fetch('/api/v1/session').then(response=>response.json());
+          return (await fetch('/api/v1/statistics/rebuild',{method:'POST',headers:{'Content-Type':'application/json','X-Piclib-CSRF':csrf},body:'{"confirmed":true}'})).status;
+        })()`);
+        if(status!==403)throw Error('Viewer rebuild request was not forbidden');
+        for(const tab of ['users','drive','server']){
+          await click('[data-settings-tab="'+tab+'"]');
+          if(await evaluate('!!document.querySelector("[aria-label=\\"Remote access settings\\"]")||!!document.querySelector("[data-drive-settings]")||!!document.querySelector("[data-library-preferences] input[type=\\"password\\"]")'))throw Error('Viewer received private administration controls');
+        }
+        await click('[data-settings-tab="storage"]');
+        await until('!!document.querySelector("[data-statistics-total]")','viewer storage remount');
+        await click('[data-statistics-total] [data-statistics-drill]');
+        await until('document.querySelectorAll("[data-statistics-record]").length===3','viewer exact contributor records');
+      }
+      await click('[data-statistics-record] [data-statistics-open-photo]');
+      await until('!!document.querySelector(".production-viewer[open] .viewer-image")?.naturalWidth','exact contributing photo viewer');
+      if(await evaluate('document.querySelector("[data-library-preferences]").open'))throw Error('Opening an exact contributor did not settle the Settings action');
+      await click('.production-viewer[open] button[data-close-viewer]');
+      if(account.role==='owner'){
+        await click('[data-open-settings]');
+        await until('!!document.querySelector("[data-statistics-total]")','reopened owner statistics');
+        await click('[data-statistics-total] [data-statistics-drill]');
+        await until('document.querySelectorAll("[data-statistics-record]").length===3','owner request-race contributors');
+        const delayed=await evaluate('[...document.querySelectorAll("[data-statistics-record]")].find(row=>row.textContent.includes("two.jpg"))?.dataset.photoId');
+        if(!delayed)throw Error('Owned second-photo contributor was not available for the request-order test');
+        const photoURL=fixture.url+'/api/v1/library/photos/'+encodeURIComponent(delayed);
+        await call('Fetch.enable',{patterns:[{urlPattern:photoURL,requestStage:'Response'}]},sessionId);
+        try{
+          const paused=nextEvent('Fetch.requestPaused',sessionId,params=>params.request.url===photoURL);
+          const filesFinished=completedRequest(photoURL+'/files',sessionId);
+          await evaluate(`[...document.querySelectorAll('[data-statistics-record]')].find(row=>row.dataset.photoId===${JSON.stringify(delayed)}).querySelector('[data-statistics-open-photo]').click()`);
+          const interception=await paused;
+          await evaluate(`document.querySelector('.photo-button').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
+          await until('document.querySelector(".production-viewer[open] .viewer-image")?.naturalWidth>0&&document.querySelector(".production-viewer[open] .viewer-image")?.alt.endsWith("one.jpg")','newer direct viewer choice');
+          const finished=nextEvent('Network.loadingFinished',sessionId,params=>params.requestId===interception.networkId);
+          await call('Fetch.continueResponse',{requestId:interception.requestId},sessionId);
+          await Promise.all([finished,filesFinished]);
+          await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+          if(!await evaluate('document.querySelector(".production-viewer[open] .viewer-image")?.alt.endsWith("one.jpg")'))throw Error('An obsolete contributor response overwrote the newer viewer choice');
+          await click('.production-viewer[open] button[data-close-viewer]');
+        }finally{await call('Fetch.disable',{},sessionId)}
+      }
+      reports.push({role:account.role,files:metrics.files,photos:metrics.photos,bytes:metrics.bytes,records:records.length,engine:await evaluate('navigator.userAgent')});
+    }finally{await call('Target.disposeBrowserContext',{browserContextId})}
+  }
+  console.log('PASS real isolated Chrome Settings, exact totals/year contributors, live browsing and viewer authorization');
+  console.log(JSON.stringify(reports));
+}finally{await call('Browser.close');socket.close()}

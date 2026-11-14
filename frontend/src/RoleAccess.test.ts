@@ -15,7 +15,7 @@ import type {PrincipalDTO} from './contracts';
 
 const onfailure=()=>{};
 function clientFor(role:string){const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});client.accessRole=role;return client}
-function browse(role:string){return render(LibraryBrowser,{props:{client:clientFor(role),revision:1,desktop:true,onfailure}}).body}
+function browse(role:string){return render(LibraryBrowser,{props:{client:clientFor(role),revision:1,desktop:true,onfailure,onsettings:()=>{}}}).body}
 
 describe('named-user access surfaces',()=>{
   it('keeps host identity separate and fails closed for unknown access roles',()=>{

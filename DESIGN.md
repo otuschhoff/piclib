@@ -4218,8 +4218,8 @@ Full catalog
 suites, protected-path/derivative/service/HTTP race checks, packaged headless/
 enrollment/lifecycle, backup/portable restore and real APFS recovery gates passed.
 Linux/Intel native certification, universal account support, whole-tree atomicity
-and backup equivalence remain unclaimed. Phase 23 storage/year accounting remains
-the next implementation phase.
+and backup equivalence remain unclaimed. Phase 23 storage/year accounting is
+delivered below; complete tag workflows are the next implementation phase.
 
 #### Phase 23: Settings overview, storage accounting, and year breakdowns
 
@@ -4245,6 +4245,59 @@ Exit: exact fixture/year/category reconciliation and real native/browser
 Settings acceptance pass; opening the dialog performs no filesystem scan,
 hashing or provider call. Owners see administration; other roles cannot
 use Settings to access secrets or elevate permissions.
+
+**Delivered implementation and evidence:**
+
+- Durable catalog/sync-revision-fenced accounting snapshots distinguish logical
+  photos, active instances, managed/unmanaged ownership, verified unique bytes,
+  unknown sizes, missing/offline observations, exact duplicate groups and
+  deterministic non-keeper redundant-byte estimates. UTC effective-year buckets
+  and exact file contributors reconcile for every additive category metric.
+  Keepers are the lowest numeric active instance IDs, including qualifying
+  missing/offline evidence; group counts follow keeper years and redundant bytes
+  follow nonkeeper years. Similar/low-resolution indexed-evidence participants
+  are separate categories, never exact duplicates or savings estimates.
+  Low-resolution counts include only smaller resized/recompressed endpoints.
+  Current rejected pairs are excluded. Unanalyzed/stale evidence is not treated
+  as dissimilarity. Candidate rebuilds have a one-million-comparison bound and a
+  two-minute deadline; oversized graphs fail without publishing partial totals.
+- Protected overview/record queries and generated typed contracts expose only
+  public accounting. Owner-only, confirmed HTTP 202 rebuilds have durable IDs,
+  bounded execution, atomic publication and explicit error/stale/revision state.
+  Initial publication and auxiliary filesystem re-observation are explicit;
+  existing snapshots converge through bounded SQL-only maintenance after domain
+  or sync edits. Reads never hash originals, traverse roots or call a provider.
+- Auxiliary observations are separate payload-excluded subtotals, with explicit
+  observed/incomplete/unavailable/not-observed states and observation timestamps.
+  Automatic SQL maintenance retains those observations. Drive states preserve
+  metadata divergence and last verification; no quota or reclaimable-space
+  claims are derived from catalog file sizes.
+- The production desktop/browser top bar opens an accessible modeless Settings
+  sheet with labeled Overview, Storage, Drive, Users & sessions, Tags and Server
+  tabs. Keyboard navigation, focus restoration, background refresh, retained
+  year/category filters and bounded 100-record contributor pages are tested.
+  Private administration mounts only when an owner opens its tab. Tags explicitly
+  remains a Phase 24 placeholder, not a completed management surface.
+- Real packaged native WebKit reconciles an independently measured initial
+  **3-photo / 3-file / 14,780,744-byte** oracle, exercises year/contributor
+  controls and retains the full native photo/import/preservation workflow.
+  Real isolated Chrome owner/viewer contexts reconcile **3 / 3 / 1,987 bytes**,
+  test keyboard tabs and browsing with the sheet open, deny viewer rebuild/private
+  controls, verify exact source viewing and delay a contributor response to prove
+  it cannot overwrite a newer direct viewer choice. Fixture inventories,
+  original hashes and mtimes remain unchanged.
+- `make check`, `make typecheck`, packaged headless enrollment/restart/artifact
+  tests, and same-executable offline backup/portable restore pass. Validation is
+  on macOS ARM64 with the actual native WebKit and installed isolated Chrome;
+  Linux/Intel or universal browser/provider-account certification is unclaimed.
+- The actual authenticated HTTP overview/year gate includes authorization,
+  transport and JSON, 10 warmups and 200 samples per hierarchical generated
+  catalog, including cross-year exact copies and persisted similarity evidence.
+  Warm-cache p95 is **2.050 ms at 20,000 photos / 30,000 files** and **1.607 ms
+  at 100,000 / 150,000**, both below **300 ms**, on darwin ARM64, Go 1.27.4,
+  10 CPUs. Focused catalog/service/router races and migration/portable/backup
+  restoration tests pass. This proves the specified cached-read threshold, not
+  an optimization speedup or exhaustive similarity retrieval.
 
 #### Phase 24: Complete photo tags and bulk label workflows
 

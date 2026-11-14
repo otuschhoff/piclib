@@ -7,7 +7,7 @@ BUILD_TAGS := purego,production
 NATIVE_DIR := $(CURDIR)/bin/native/$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)
 export CGO_ENABLED := 0
 
-.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-apple test-catalog test-operations test-preservation test-drive-live package-native target-check
+.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-statistics-browser test-apple test-catalog test-operations test-preservation test-drive-live package-native target-check
 
 help:
 	@printf '%s\n' \
@@ -28,6 +28,7 @@ help:
 	  'make test-imaging      Real native imaging/metadata fixture gate (macOS)' \
 	  'make test-grid         Real WebKit 20k/100k photo-grid decision gate (macOS)' \
 	  'make test-browsing     Real native production library/viewer/pair/drop gate (macOS)' \
+	  'make test-statistics-browser Real isolated Chrome owner/viewer Settings and exact-contributor gate' \
 	  'make test-apple        Read-only packaged Apple inspection/safety gate (synthetic)' \
 	  'make test-catalog      Durable catalog, migrations, IDs and date/provenance tests' \
 	  'make test-operations   Restart/undo matrix and owned APFS cross-device/full-disk tests' \
@@ -67,6 +68,9 @@ test-grid: build
 
 test-browsing: package-native
 	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),browsing" -count=1 -timeout=120s -v ./tests/browsing
+
+test-statistics-browser: package-native
+	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" $(GO) test -tags="$(BUILD_TAGS),statisticsbrowser" -count=1 -timeout=120s -v ./tests/statistics
 
 test-apple: build
 	PICLIB_TEST_BINARY="$(BIN)" $(GO) test -tags="$(BUILD_TAGS),apple" -count=1 -timeout=120s -v ./tests/apple

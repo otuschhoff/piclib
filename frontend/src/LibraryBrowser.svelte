@@ -22,7 +22,10 @@
   import MapServices from './MapServices.svelte';
   import { checkProductionLibrary } from './libraryCheck';
 
-  let {client,revision,desktop,onfailure}:{client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void}=$props();
+  let {client,revision,desktop,onfailure,onsettings,requestedFile=null}:{
+    client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;
+    requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
+  }=$props();
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
   let view=$state('Grid'),size=$state(160),fit=$state(true);
   let bucket=$state(''),bounds=$state(''),noLocation=$state(false),person=$state(''),faceState=$state(''),place=$state(''),cell=$state('');
@@ -161,8 +164,9 @@
     selected=next;focus=index;if(!event.shiftKey)anchor=index;
   }
   function leaveDraft():boolean{if(commentDirty&&!confirm('Discard the unsaved comment draft before leaving this picture?'))return false;commentDirty=false;return true}
-  function closeViewer(){if(leaveDraft())viewer=null}
-  function open(photo:BrowseItem):void{if(viewer?.id!==photo.id&&!leaveDraft())return;viewer=photo;previewError='';zoom=1}
+  let viewerRequest=0;
+  function closeViewer(){if(leaveDraft()){viewerRequest++;viewer=null}}
+  function open(photo:BrowseItem):void{if(viewer?.id!==photo.id&&!leaveDraft())return;viewerRequest++;viewer=photo;previewError='';zoom=1}
   function selectAlbum(id:string,manual:boolean){if(!leaveDraft())return;album=id;manualAlbum=manual;sort=manual?'album':'added';reset(true)}
   function grouped(id:string){const retained=selected.get(id);selected=retained?new Map([[id,retained]]):new Map();reset(false)}
   function dragPicture(event:DragEvent,photo:BrowseItem){
@@ -175,12 +179,13 @@
     if(node){node.open=true;node.scrollIntoView()}
   }
   async function openPair(id:string,fileID:string):Promise<void>{
+    const request=++viewerRequest,active=client;
     try{
-      const [p,files]=await Promise.all([client.library.photo(id),client.library.files(id)]);
-      if(!mounted)return;
-      const file=files.files.find(x=>x.id===fileID&&x.status!=='retired');if(!file)throw Error('Paired picture has no available source instance');
+      const [p,files]=await Promise.all([active.library.photo(id),active.library.files(id)]);
+      if(!mounted||request!==viewerRequest||client!==active)return;
+      const file=files.files.find(x=>x.id===fileID&&x.status!=='retired');if(!file)throw Error('Requested photo has no active source instance');
       open({id:p.id,description:p.description,revision:p.revision,fileId:file.id,fileRevision:file.revision,rootId:file.rootId,path:file.path,status:file.status,format:file.format,width:file.width,height:file.height,date:'',camera:'',sourceRevision:file.sourceRevision,dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:''});
-    }catch(cause){fail(cause)}
+    }catch(cause){if(mounted&&request===viewerRequest&&client===active)fail(cause)}
   }
   function moveViewer(delta:number):void{
     if(!viewer)return;
@@ -233,6 +238,7 @@
   $effect(()=>{geometry.start;geometry.end;pages;updatePages()});
   $effect(()=>{pool.want([...visible.map(x=>x.photo),...(viewer?filmstrip:[])].filter(x=>x.fileId).map(key))});
   $effect(()=>{revision;if(mounted){dirty=true;void loadIntent()}});
+  $effect(()=>{const request=requestedFile;if(mounted&&request)void openPair(request.photoId,request.fileId)});
   $effect(()=>{const value=query;clearTimeout(debounce);debounce=setTimeout(()=>{if(search!==value){search=value;reset(true)}},180)});
   $effect(()=>{if(viewer&&dialog&&!dialog.open)dialog.showModal()});
   $effect(()=>{if((intent||browserIntent)&&importDialog&&!importDialog.open)importDialog.showModal()});
@@ -255,6 +261,7 @@
 <header class="application-bar">
   <h1>Piclib</h1>
   <label><span>Global search</span><input type="search" bind:value={query} maxlength="256" placeholder="Descriptions, filenames, camera, date or photo ID"/></label>
+  <button onclick={onsettings} data-open-settings>Settings</button>
   <span>Reference-only library</span>
 </header>
 <nav aria-label="Library views">
@@ -338,7 +345,7 @@
     <p>{viewer.format==='orf'?'RAW preview — embedded JPEG when available,     otherwise supported libraw-go ORF rendering; not the original RAW pixels.':'Oriented read-only preview'} · {viewer.width} x {viewer.height} · {viewer.status}</p>
     <p>Photo {viewer.id} · File {viewer.fileId||'none'} · {viewer.date||'Unknown capture date'} · {viewer.camera}</p>
     <div class="grid-toolbar">
-      <button onclick={closeViewer}>Close viewer</button><button onclick={()=>moveViewer(-1)}>Previous</button><button onclick={()=>moveViewer(1)}>Next</button>
+      <button onclick={closeViewer} data-close-viewer>Close viewer</button><button onclick={()=>moveViewer(-1)}>Previous</button><button onclick={()=>moveViewer(1)}>Next</button>
       <button onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}>Zoom out</button><button onclick={()=>{zoom=Math.min(8,zoom*1.5)}}>Zoom in</button><button onclick={()=>{zoom=1}}>Fit preview</button>
       {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer">Download unchanged original</a>{/if}
     </div>

@@ -202,6 +202,14 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/statistics" {
+		l.statisticsOverview(w, r)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/statistics/records" {
+		l.statisticsRecords(w, r)
+		return
+	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/drive/") {
 		l.driveRequest(w, r, session)
 		return
@@ -356,6 +364,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !session.bearer && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if r.URL.Path == "/api/v1/statistics/rebuild" {
+		l.rebuildStatistics(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/drive/") {

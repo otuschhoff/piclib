@@ -163,6 +163,9 @@ func (s *Store) PrepareRestoredSnapshot(ctx context.Context, water HighWater) er
 			"DELETE FROM remote_sessions",
 			"DELETE FROM access_tokens",
 			"DELETE FROM remote_keys",
+			"DELETE FROM statistics_files",
+			"DELETE FROM statistics_snapshot",
+			"UPDATE statistics_rebuild SET generation=0,job_id='',state='idle',actor_id=NULL,actor_revision=NULL,error=''",
 			"UPDATE drive_records SET data=json_set(data,'$.enabled',json('false'),'$.connected',json('false'),'$.state','restored_requires_reconnect'),revision=revision+1",
 			"UPDATE authorized_roots SET active=0,revision=revision+1",
 			"UPDATE write_authorities SET active=0",
@@ -212,6 +215,16 @@ func scrubRemoteSnapshot(ctx context.Context, path string) (result error) {
 func scrubRemoteCredentials(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, "PRAGMA secure_delete=ON; DELETE FROM remote_sessions; DELETE FROM access_tokens; DELETE FROM remote_keys"); err != nil {
 		return err
+	}
+	var statistics bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='statistics_snapshot' AND type='table')").Scan(&statistics); err != nil {
+		return err
+	}
+	if statistics {
+		if _, err := db.ExecContext(ctx, `DELETE FROM statistics_files; DELETE FROM statistics_snapshot;
+			UPDATE statistics_rebuild SET generation=0,job_id='',state='idle',actor_id=NULL,actor_revision=NULL,error=''`); err != nil {
+			return err
+		}
 	}
 	var drive bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='drive_records' AND type='table')").Scan(&drive); err != nil {

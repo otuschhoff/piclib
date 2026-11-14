@@ -173,7 +173,7 @@ func routeCapability(method, path string) catalog.Capability {
 	p := strings.TrimPrefix(path, "/api/v1/")
 	if method == "GET" {
 		switch p {
-		case "session", "state", "events", "capabilities", "library", "library/photos", "library/browse", "roots", "jobs", "scans", "maps/provider", "maps/tile", "people/list", "operations/roots", "albums":
+		case "session", "state", "events", "capabilities", "library", "library/photos", "library/browse", "roots", "jobs", "scans", "maps/provider", "maps/tile", "people/list", "operations/roots", "albums", "statistics", "statistics/records":
 			return catalog.ReadLibrary
 		case "operations":
 			return catalog.EditLibrary
