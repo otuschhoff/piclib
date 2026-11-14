@@ -214,7 +214,8 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 		default:
 		}
 		portFile, err := os.ReadFile(filepath.Join(profile, "DevToolsActivePort"))
-		if err == nil {
+		// Chrome can create the file before publishing the complete port line.
+		if err == nil && strings.Contains(string(portFile), "\n") {
 			port, err := strconv.Atoi(strings.Split(string(portFile), "\n")[0])
 			if err != nil || port <= 0 || port > 65535 {
 				t.Fatal("isolated Chrome published an invalid debugger port")
@@ -227,7 +228,7 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}
 		if time.Now().After(deadline) {

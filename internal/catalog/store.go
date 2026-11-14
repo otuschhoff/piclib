@@ -187,9 +187,15 @@ func (s *Store) write(ctx context.Context, fn func(context.Context, *sql.Tx) err
 	return s.writeTimeout(ctx, operationTimeout, fn)
 }
 
-func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func(context.Context, *sql.Tx) error) error {
+func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func(context.Context, *sql.Tx) error) (result error) {
+	requestContext := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	defer func() {
+		if requestContext.Err() == nil && ctx.Err() == context.DeadlineExceeded && errors.Is(result, context.DeadlineExceeded) {
+			result = errors.Join(ErrBusy, result)
+		}
+	}()
 	select {
 	case s.queue <- struct{}{}:
 		defer func() { <-s.queue }()
@@ -200,6 +206,9 @@ func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func
 	case s.writers <- struct{}{}:
 		defer func() { <-s.writers }()
 	case <-ctx.Done():
+		if requestContext.Err() == nil {
+			return ErrBusy
+		}
 		return ctx.Err()
 	}
 	s.mu.RLock()
@@ -218,6 +227,9 @@ func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func
 		return catalogError(errors.Join(err, rollback(tx)))
 	}
 	if err := auditAuthority(ctx, tx); err != nil {
+		return catalogError(errors.Join(err, rollback(tx)))
+	}
+	if err := refreshTagProjection(ctx, tx); err != nil {
 		return catalogError(errors.Join(err, rollback(tx)))
 	}
 	if err := refreshPhotoViews(ctx, tx); err != nil {
@@ -265,6 +277,7 @@ func (s *Store) Backup(ctx context.Context, destination string) error {
 
 type HighWater struct {
 	Photos, Versions, Representations, FileInstances int64
+	Tags, TagHistory                                 int64
 }
 
 // ReconcileCounters accepts additional published IDs recovered from manifests or history.
@@ -276,6 +289,7 @@ func (s *Store) ReconcileCounters(ctx context.Context, water HighWater) error {
 	}{
 		{"photos", water.Photos}, {"photo_versions", water.Versions},
 		{"representations", water.Representations}, {"file_instances", water.FileInstances},
+		{"tags", water.Tags}, {"tag_history", water.TagHistory},
 	}
 	for _, value := range values {
 		if value.high < 0 {

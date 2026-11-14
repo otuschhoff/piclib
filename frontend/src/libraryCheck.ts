@@ -8,6 +8,7 @@ import {checkTakeoutCollections} from './collectionCheck';
 import {checkNativeArchives} from './archiveCheck';
 import {checkNativeDriveSettings} from './driveCheck';
 import {checkNativeStatistics} from './statisticsCheck';
+import {checkNativeTags} from './tagCheck';
 
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -26,6 +27,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await checkNativeRemoteAccess(client);
   await checkNativeDriveSettings(client);
   await checkNativeStatistics(client);
+  await checkNativeTags(client);
   await until(()=>document.body.innerText.includes('3 matching photos'));
   await until(()=>[...document.querySelectorAll<HTMLImageElement>('.production-library .thumbnail img')].length===3&&[...document.querySelectorAll<HTMLImageElement>('.production-library .thumbnail img')].every(x=>x.naturalWidth>0));
   if(!document.body.innerText.includes('Choose files for import intent'))throw Error('Native chooser not advertised');

@@ -43,6 +43,7 @@ type PortableExportOptions struct {
 	Versions                                                        []ID
 	IncludeComments, IncludeHistory, IncludeLocation, IncludePeople bool
 	IncludeAlbums, IncludeRelationships                             bool
+	IncludeTags                                                     bool
 }
 
 // PortableGraph contains no filesystem authority, source paths, raw extraction,
@@ -70,6 +71,9 @@ type PortableGraph struct {
 	People                           []PortablePerson
 	Faces                            []PortableFace
 	Pairs                            []PortablePair
+	Tags                             []Tag
+	TagAliases                       []tagAlias
+	TagHistory                       []PortableTagHistory
 	Omissions                        []string
 }
 
@@ -78,6 +82,7 @@ type PortableGraph struct {
 type PortableCounters struct {
 	Photos, Versions, Representations, Files, Roots, Metadata, Albums, Pairs int64
 	GroupHistory, Jobs, ScanEntries, ScanDecisions                           int64
+	Tags, TagHistory                                                         int64
 }
 
 func (c *PortableCounters) entries() []struct {
@@ -93,6 +98,7 @@ func (c *PortableCounters) entries() []struct {
 		{"roots", &c.Roots}, {"metadata_values", &c.Metadata}, {"albums", &c.Albums},
 		{"raw_jpeg_pairs", &c.Pairs}, {"photo_group_history", &c.GroupHistory},
 		{"jobs", &c.Jobs}, {"scan_entries", &c.ScanEntries}, {"scan_decisions", &c.ScanDecisions},
+		{"tags", &c.Tags}, {"tag_history", &c.TagHistory},
 	}
 }
 
@@ -139,6 +145,10 @@ type PortableCommentRevision struct {
 // and explicitly opted-in locations are supported. Raw date text is replaced
 // by its validated calendar value. Native override tokens remain functional.
 type PortableMetadata struct{ Metadata }
+type PortableTagHistory struct {
+	TagHistory
+	Before, After tagSnapshot
+}
 type PortablePerson struct {
 	ID, Name string
 	Revision int64
@@ -225,8 +235,8 @@ func (o PortableExportOptions) validate() error {
 	if err := validIDs(o.Photos, 200); err != nil {
 		return err
 	}
-	if o.IncludeHistory && !o.IncludeComments {
-		return portableError("history requires comments")
+	if o.IncludeHistory && !o.IncludeComments && !o.IncludeTags {
+		return portableError("history requires comments or tags")
 	}
 	switch o.PayloadScope {
 	case PortablePreferredVersions, PortableAllVersions:
@@ -249,11 +259,12 @@ func (g *PortableGraph) Validate() error {
 	if g == nil {
 		return portableError("nil graph")
 	}
-	nodes := len(g.Photos) + len(g.Versions) + len(g.Representations) + len(g.Roots) + len(g.Files) + len(g.Aliases) + len(g.Metadata) + len(g.Albums) + len(g.Members) + len(g.Comments) + len(g.CommentHistory) + len(g.People) + len(g.Faces) + len(g.Pairs) + len(g.Omissions)
+	nodes := len(g.Photos) + len(g.Versions) + len(g.Representations) + len(g.Roots) + len(g.Files) + len(g.Aliases) + len(g.Metadata) + len(g.Albums) + len(g.Members) + len(g.Comments) + len(g.CommentHistory) + len(g.People) + len(g.Faces) + len(g.Pairs) + len(g.Omissions) + len(g.Tags) + len(g.TagAliases) + len(g.TagHistory)
 	if nodes > PortableMaxNodes {
 		return portableError("node budget")
 	}
-	if g.Version != PortableVersion || g.SchemaVersion != len(migrationNames) || !portableUUID(g.LibraryUUID) || g.LibraryRevision <= 0 || g.LibraryRevision == math.MaxInt64 || g.CatalogRevision <= 0 || g.CatalogRevision > math.MaxInt64-PortableMaxNodes*20 {
+	legacySchema := g.SchemaVersion == 23 && !g.Options.IncludeTags && len(g.Tags)+len(g.TagAliases)+len(g.TagHistory) == 0
+	if g.Version != PortableVersion || g.SchemaVersion != len(migrationNames) && !legacySchema || !portableUUID(g.LibraryUUID) || g.LibraryRevision <= 0 || g.LibraryRevision == math.MaxInt64 || g.CatalogRevision <= 0 || g.CatalogRevision > math.MaxInt64-PortableMaxNodes*20 {
 		return portableError("identity/schema/revision")
 	}
 	if _, err := validateZone(g.Timezone); err != nil {
@@ -267,6 +278,12 @@ func (g *PortableGraph) Validate() error {
 	}
 	if !g.Options.IncludeRelationships && len(g.Pairs) != 0 {
 		return portableError("relationships require explicit inclusion")
+	}
+	if !g.Options.IncludeTags && (len(g.Tags) > 0 || len(g.TagAliases) > 0 || len(g.TagHistory) > 0) {
+		return portableError("tags require explicit inclusion")
+	}
+	if !g.Options.IncludeHistory && len(g.TagHistory) > 0 {
+		return portableError("tag history requires explicit inclusion")
 	}
 	for _, c := range g.Counters.entries() {
 		if *c.value < 0 {
@@ -418,7 +435,7 @@ func (g *PortableGraph) Validate() error {
 	metadata := map[int64]bool{}
 	for _, m := range g.Metadata {
 		safeRef := m.SourceRef == overrideRef || strings.HasPrefix(m.SourceRef, "portable:provenance:") && canonicalHash(strings.TrimPrefix(m.SourceRef, "portable:provenance:"))
-		if metadata[m.ID] || m.ID <= 0 || m.ID > g.Counters.Metadata || !subjectOK(m.Subject) || len(m.Value) > 65536 || !portableMetadataValue(m.Metadata, g.Options.IncludeLocation) || !safeRef || !canonicalHash(m.SourceRevision) || !text(m.CreatedAt, 64) {
+		if metadata[m.ID] || m.ID <= 0 || m.ID > g.Counters.Metadata || !subjectOK(m.Subject) || len(m.Value) > 65536 || !portableMetadataValue(m.Metadata, g.Options.IncludeLocation, g.Options.IncludeTags) || !safeRef || !canonicalHash(m.SourceRevision) || !text(m.CreatedAt, 64) {
 			return portableError("metadata/privacy")
 		}
 		if m.SourceKind != "user" && m.SourceKind != "sidecar" && m.SourceKind != "source_catalog" && m.SourceKind != "embedded" && m.SourceKind != "inferred" && m.SourceKind != "filesystem" {
@@ -428,6 +445,9 @@ func (g *PortableGraph) Validate() error {
 			return portableError("metadata confidence")
 		}
 		metadata[m.ID] = true
+	}
+	if err := validatePortableTags(g, metadata, selected); err != nil {
+		return err
 	}
 	comments := map[string]Comment{}
 	for _, c := range g.Comments {
@@ -518,13 +538,20 @@ func (g *PortableGraph) Validate() error {
 
 // Only known, structurally validated values cross the privacy boundary.
 // Arbitrary strings, tags, raw snapshots and unrecognized fields are omitted.
-func portableMetadataValue(m Metadata, location bool) bool {
+func portableMetadataValue(m Metadata, location bool, tags ...bool) bool {
+	includeTags := len(tags) > 0 && tags[0]
 	if bytes.Equal(bytes.TrimSpace(m.Value), []byte("null")) {
-		return !m.Accepted && (m.Field == "rating" || m.Field == "orientation" || m.Field == "capture_date" || m.Field == "location" && location)
+		return !m.Accepted && (m.Field == "rating" || m.Field == "orientation" || m.Field == "capture_date" || m.Field == "location" && location || m.Field == "tags" && includeTags)
 	}
 	d := json.NewDecoder(bytes.NewReader(m.Value))
 	d.DisallowUnknownFields()
 	switch m.Field {
+	case "tags":
+		if !includeTags {
+			return false
+		}
+		_, err := tagStrings(m.Value)
+		return err == nil
 	case "rating":
 		var n int
 		if err := d.Decode(&n); err != nil || n < 0 || n > 5 {

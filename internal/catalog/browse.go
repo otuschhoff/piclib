@@ -24,9 +24,25 @@ type BrowseQuery struct {
 	Cell                                    string
 	Bounds                                  *Bounds
 	NoLocation                              bool
+	TagAny, TagAll, TagExclude              []ID
 }
 
 func (q BrowseQuery) Validate() error {
+	if len(q.TagAny)+len(q.TagAll)+len(q.TagExclude) > 100 {
+		return fmt.Errorf("tag filter requires at most 100 stable IDs")
+	}
+	for _, ids := range [][]ID{q.TagAny, q.TagAll, q.TagExclude} {
+		seen := map[ID]bool{}
+		for _, id := range ids {
+			if _, err := id.Int64(); err != nil {
+				return err
+			}
+			if seen[id] {
+				return fmt.Errorf("duplicate stable tag ID")
+			}
+			seen[id] = true
+		}
+	}
 	if q.Cell != "" {
 		if _, _, err := mapCell(q.Cell); err != nil {
 			return err

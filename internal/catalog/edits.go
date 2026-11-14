@@ -9,11 +9,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
-	"unicode"
-
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
 )
 
 const overrideRef = "piclib:override"
@@ -72,22 +67,18 @@ func (input MetadataEdit) values(zone string) (map[string]json.RawMessage, error
 		}
 	}
 	if input.Tags != nil {
-		if len(*input.Tags) > 32 {
-			return nil, fmt.Errorf("at most 32 tags are allowed")
-		}
 		tags := make([]string, 0, len(*input.Tags))
 		seen := map[string]bool{}
 		for _, tag := range *input.Tags {
-			tag = norm.NFC.String(strings.TrimSpace(tag))
-			if tag == "" || !text(tag, 64) || strings.ContainsFunc(tag, unicode.IsControl) {
-				return nil, fmt.Errorf("tags must contain 1-64 UTF-8 bytes without controls")
+			label, key, err := NormalizeTag(tag)
+			if err != nil {
+				return nil, err
 			}
-			key := cases.Fold().String(tag)
 			if seen[key] {
 				return nil, fmt.Errorf("duplicate tag %q", tag)
 			}
 			seen[key] = true
-			tags = append(tags, tag)
+			tags = append(tags, label)
 		}
 		if err := put("tags", tags); err != nil {
 			return nil, err
@@ -127,13 +118,22 @@ func (input MetadataEdit) values(zone string) (map[string]json.RawMessage, error
 }
 
 func (s *Store) EditMetadata(ctx context.Context, id ID, expected int64, input MetadataEdit) error {
+	if input.Tags != nil || slices.Contains(input.Clear, "tags") {
+		if err := requireTagEdit(ctx); err != nil {
+			return err
+		}
+	}
 	if _, err := id.Int64(); err != nil {
 		return err
 	}
 	if expected <= 0 {
 		return fmt.Errorf("invalid photo revision")
 	}
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	timeout := operationTimeout
+	if input.Tags != nil || slices.Contains(input.Clear, "tags") {
+		timeout = projectionMaintenanceTimeout
+	}
+	return s.writeTimeout(ctx, timeout, func(ctx context.Context, tx *sql.Tx) error {
 		var zone string
 		var policyRevision int64
 		if err := tx.QueryRowContext(ctx, "SELECT timezone,revision FROM library_info WHERE singleton=1").Scan(&zone, &policyRevision); err != nil {
@@ -145,6 +145,39 @@ func (s *Store) EditMetadata(ctx context.Context, id ID, expected int64, input M
 		values, err := input.values(zone)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidMetadata, err)
+		}
+		if value, supplied := values["tags"]; supplied {
+			labels, err := tagStrings(value)
+			if err != nil {
+				return err
+			}
+			for _, label := range labels {
+				_, key, err := NormalizeTag(label)
+				if err != nil {
+					return err
+				}
+				var deleted bool
+				err = tx.QueryRowContext(ctx, "SELECT t.deleted FROM tags t JOIN tag_aliases a ON a.tag_id=t.id WHERE a.normalized=?", key).Scan(&deleted)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if deleted {
+					return fmt.Errorf("%w: tag label is reserved by a deleted identity; restore it explicitly", ErrConflict)
+				}
+			}
+		}
+		tagChange := input.Tags != nil || slices.Contains(input.Clear, "tags")
+		var tagBefore tagSnapshot
+		var priorTags []ID
+		if tagChange {
+			tagBefore, err = captureTagState(ctx, tx, nil, []ID{id})
+			if err != nil {
+				return err
+			}
+			priorTags, err = tagPhotoIDs(ctx, tx, id)
+			if err != nil {
+				return err
+			}
 		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", id, expected)); err != nil {
 			return err
@@ -171,6 +204,13 @@ func (s *Store) EditMetadata(ctx context.Context, id ID, expected int64, input M
 			if _, err := tx.ExecContext(ctx, `INSERT INTO metadata_values(photo_id,field,value_json,source_kind,source_ref,source_revision,accepted) VALUES(?,?,?,'user',?,?,?)`, id, field, string(value), overrideRef, strconv.FormatInt(expected+1, 10), accepted); err != nil {
 				return err
 			}
+		}
+		if tagChange {
+			action := "replace"
+			if input.Tags == nil {
+				action = "reset"
+			}
+			return recordMetadataTagHistory(ctx, tx, id, tagBefore, priorTags, action)
 		}
 		return nil
 	})
@@ -295,6 +335,17 @@ func metadataViewWithScope(ctx context.Context, tx *sql.Tx, id ID, version, repr
 			return view, selectionErr
 		}
 		result.Selection = selection
+		if field == "tags" && selection.Value != nil {
+			labels, err := projectedTagLabels(ctx, tx, selection.Value.Value)
+			if err == nil {
+				value := *selection.Value
+				value.Value, err = json.Marshal(labels)
+				if err != nil {
+					return view, err
+				}
+				result.Selection.Value = &value
+			}
+		}
 		if errors.Is(selectionErr, ErrMetadataConflict) {
 			result.Issue = ErrMetadataConflict.Error()
 		}

@@ -4,6 +4,7 @@
   import AccessSettings from './AccessSettings.svelte';
   import DriveSettings from './DriveSettings.svelte';
   import Users from './Users.svelte';
+  import TagManagement from './TagManagement.svelte';
   import {nextSettingsTab,settingsTabs,type SettingsTab} from './settingsNavigation';
   let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure}:{
     client:Client;open?:boolean;revision:number;canManageUsers:boolean;
@@ -57,9 +58,7 @@
           <AccessSettings {client} {onfailure}/>
         {:else}<p>Only the library owner can administer users, tokens, devices and session lifetime. Your current role is {client.accessRole}.</p><button disabled>Manage users and sessions (owner only)</button>{/if}
       {:else if tab==='tags'}
-        <h3>Photo tags</h3>
-        <p>Existing per-photo keywords are available in the catalog metadata editor and search. Dedicated tag management and bulk labeling are the next implementation phase; they are not enabled here yet.</p>
-        <button disabled>Manage tags (not yet implemented)</button>
+        <TagManagement {client} {onfailure}/>
       {:else}
         <h3>Server</h3>
         {#if client.isOwner}{@render server()}

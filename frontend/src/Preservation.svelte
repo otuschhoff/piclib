@@ -3,7 +3,7 @@
   import type {PreservationDTO,PortableExportDTO,BackupVerificationDTO,SourceVerificationsDTO,PreservationArtifactsDTO} from './contracts';
   let {client,photos,onfailure}:{client:Client;photos:string[];onfailure:(cause:unknown)=>void}=$props();
   let consent=$state(false),biometrics=$state(false),busy=$state(false),error=$state(''),backup=$state<PreservationDTO|null>(null);
-  let scope=$state('preferred'),versions=$state(''),comments=$state(false),history=$state(false),location=$state(false),people=$state(false),albums=$state(false),relationships=$state(false),sidecars=$state(false),originalMetadataConsent=$state(false);
+  let scope=$state('preferred'),versions=$state(''),comments=$state(false),history=$state(false),tags=$state(true),location=$state(false),people=$state(false),albums=$state(false),relationships=$state(false),sidecars=$state(false),originalMetadataConsent=$state(false);
   let exportBusy=$state(false),exportResult=$state<PortableExportDTO|null>(null),requestID=$state(''),verification=$state<BackupVerificationDTO|null>(null),samples=$state<SourceVerificationsDTO|null>(null);
   let selectionStamp='';
   let artifacts=$state<PreservationArtifactsDTO|null>(null),artifactConfirmed=$state(false);
@@ -34,7 +34,7 @@
     if(exportBusy)return;exportBusy=true;error='';
     const next=photos.join(',');if(next!==selectionStamp){selectionStamp=next;newSnapshot()}
     if(!requestID)requestID=crypto.randomUUID();
-    try{exportResult=await client.library.exportPortable({requestId:requestID,photos:[...photos],scope,versions:scope==='selected'?versions.split(/[\s,]+/).filter(Boolean):[],comments,history,location,people,albums,relationships,sidecars,originalMetadataConsent})}
+    try{exportResult=await client.library.exportPortable({requestId:requestID,photos:[...photos],scope,versions:scope==='selected'?versions.split(/[\s,]+/).filter(Boolean):[],comments,history,tags,location,people,albums,relationships,sidecars,originalMetadataConsent})}
     catch(cause){fail(cause)}finally{exportBusy=false}
   }
   async function refreshExport():Promise<void>{
@@ -84,6 +84,7 @@
       {#if scope==='selected'}<label>Version IDs (spaces or commas)<input bind:value={versions} oninput={newSnapshot}/></label>{/if}
       <label><input type="checkbox" bind:checked={comments}/> Include comments</label>
       <label><input type="checkbox" bind:checked={history}/> Include supported metadata/comment history</label>
+      <label><input type="checkbox" bind:checked={tags}/> Include logical tag identities and assignments (tag recovery history follows the history option)</label>
       <label><input type="checkbox" bind:checked={location}/> Include catalog location data</label>
       <label><input type="checkbox" bind:checked={people}/> Include manual people/face annotations (never biometric vectors)</label>
       <label><input type="checkbox" bind:checked={albums}/> Include albums and memberships</label>

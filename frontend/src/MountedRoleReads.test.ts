@@ -65,7 +65,7 @@ describe('mounted non-owner browsing reads',()=>{
     const allowed=new Set([
       'GET albums','GET roots','GET library/browse','GET annotations/photos/1',
       'GET editions/photos/1','GET library/photos/1/metadata','GET library/photos/1/pairs',
-      'GET people/list','GET people/photos/1','POST people/context','GET maps/provider',
+      'GET people/list','GET people/photos/1','POST people/context','GET maps/provider','GET tags',
     ]);
     expect(new Set(requests)).toEqual(allowed);
     expect(onfailure).not.toHaveBeenCalled();

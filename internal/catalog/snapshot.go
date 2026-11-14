@@ -83,6 +83,7 @@ func (s *Store) Snapshot(ctx context.Context, destination string, companions fun
 	}{
 		{"photos", &inventory.HighWater.Photos}, {"photo_versions", &inventory.HighWater.Versions},
 		{"representations", &inventory.HighWater.Representations}, {"file_instances", &inventory.HighWater.FileInstances},
+		{"tags", &inventory.HighWater.Tags}, {"tag_history", &inventory.HighWater.TagHistory},
 	} {
 		if err := s.db.QueryRowContext(ctx, "SELECT max(coalesce((SELECT seq FROM sqlite_sequence WHERE name=?),0),coalesce(max(id),0)) FROM "+counter.name, counter.name).Scan(counter.value); err != nil {
 			return err

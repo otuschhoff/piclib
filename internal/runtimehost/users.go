@@ -172,6 +172,9 @@ var (
 func routeCapability(method, path string) catalog.Capability {
 	p := strings.TrimPrefix(path, "/api/v1/")
 	if method == "GET" {
+		if p == "tags" || regexp.MustCompile(`^tags/[^/]+(/history)?$`).MatchString(p) || regexp.MustCompile(`^library/photos/[^/]+/tags$`).MatchString(p) {
+			return catalog.ReadLibrary
+		}
 		switch p {
 		case "session", "state", "events", "capabilities", "library", "library/photos", "library/browse", "roots", "jobs", "scans", "maps/provider", "maps/tile", "people/list", "operations/roots", "albums", "statistics", "statistics/records":
 			return catalog.ReadLibrary
@@ -186,6 +189,12 @@ func routeCapability(method, path string) catalog.Capability {
 		}
 	}
 	if method == "POST" {
+		if p == "tags/selection" || regexp.MustCompile(`^tags/[^/]+/merge-preview$`).MatchString(p) {
+			return catalog.ReadLibrary
+		}
+		if p == "tags" || p == "tags/mutate" || regexp.MustCompile(`^tags/[^/]+/(rename|merge|delete|restore)$`).MatchString(p) {
+			return catalog.EditLibrary
+		}
 		switch p {
 		case "session/logout", "duplicates/exact", "duplicates/compare", "duplicates/candidates", "people/context", "annotations/preview", "organization/preview", "organization/recheck", "editions/group/preview", "maps/reverse":
 			return catalog.ReadLibrary

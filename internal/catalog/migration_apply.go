@@ -201,8 +201,8 @@ func sourceFieldValue(field migration.Field, zone string) (string, bool, error) 
 		}
 		return string(value), true, nil
 	case "tags":
-		var v []string
-		if err := json.Unmarshal(value, &v); err != nil {
+		v, err := tagStrings(value)
+		if err != nil {
 			return "", false, err
 		}
 		input.Tags = &v

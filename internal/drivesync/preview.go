@@ -75,6 +75,28 @@ func (s *Service) permit(ctx context.Context, selection Selection, epoch int64) 
 
 func (s *Service) metadata(ctx context.Context, selection Selection, f catalog.PlanningFile) (Metadata, error) {
 	out := Metadata{}
+	if selection.Tags {
+		tags := []SyncTag{}
+		cursor := ""
+		for {
+			page, err := s.cfg.Store.TagSelection(ctx, []catalog.ID{f.Photo}, cursor, 100)
+			if err != nil {
+				return out, err
+			}
+			for _, tag := range page.Tags {
+				id, err := s.cfg.Store.DriveMetadataIdentity(ctx, selection.ID, "tag", string(tag.ID))
+				if err != nil {
+					return out, err
+				}
+				tags = append(tags, SyncTag{id, tag.Label})
+			}
+			cursor = page.NextCursor
+			if cursor == "" {
+				break
+			}
+		}
+		out.Tags = &tags
+	}
 	if selection.Comments {
 		comments, err := s.cfg.Store.Comments(ctx, f.Photo)
 		if err != nil {
@@ -673,6 +695,16 @@ func validateMetadata(m Metadata) error {
 		return ErrUnsupported
 	}
 	seen := map[string]bool{}
+	if m.Tags != nil {
+		for _, tag := range *m.Tags {
+			_, key, err := catalog.NormalizeTag(tag.Label)
+			if err != nil || tag.ID == "" || len(tag.ID) > 128 || seen["t:"+tag.ID] || seen["label:"+key] {
+				return ErrReview
+			}
+			seen["t:"+tag.ID] = true
+			seen["label:"+key] = true
+		}
+	}
 	for _, c := range m.Comments {
 		if c.ID == "" || len(c.ID) > 128 || seen["c:"+c.ID] {
 			return ErrReview
@@ -736,7 +768,7 @@ func validateMetadata(m Metadata) error {
 	return nil
 }
 func metadataConsent(sel Selection, m Metadata) error {
-	if !sel.Comments && len(m.Comments) > 0 || !sel.Albums && len(m.Albums) > 0 || !sel.People && len(m.People) > 0 || !sel.Relationships && m.Version != nil {
+	if !sel.Comments && len(m.Comments) > 0 || !sel.Albums && len(m.Albums) > 0 || !sel.People && len(m.People) > 0 || !sel.Relationships && m.Version != nil || !sel.Tags && m.Tags != nil {
 		return ErrReview
 	}
 
@@ -747,6 +779,11 @@ func metadataFields(m *Metadata) map[string]string {
 	out := map[string]string{}
 	if m == nil {
 		return out
+	}
+	if m.Tags != nil {
+		for _, tag := range *m.Tags {
+			out["tag:"+tag.ID] = digest(tag)
+		}
 	}
 	for _, c := range m.Comments {
 		out["comment:"+c.ID] = digest(c)

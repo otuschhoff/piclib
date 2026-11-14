@@ -327,11 +327,19 @@ func TestAllocationBoundariesInEveryNamespace(t *testing.T) {
 	}{{31, "10"}, {1023, "100"}, {32767, "1000"}} {
 		t.Run(string(boundary.next), func(t *testing.T) {
 			store, _ := testStore(t)
-			if err := store.ReconcileCounters(context.Background(), HighWater{boundary.high, boundary.high, boundary.high, boundary.high}); err != nil {
+			if err := store.ReconcileCounters(context.Background(), HighWater{Photos: boundary.high, Versions: boundary.high, Representations: boundary.high, FileInstances: boundary.high, Tags: boundary.high, TagHistory: boundary.high}); err != nil {
 				t.Fatal(err)
 			}
 			photo, version, representation, _, file := testGraph(t, store)
-			for _, id := range []ID{photo.ID, version.ID, representation.ID, file.ID} {
+			tag, err := store.CreateTag(context.Background(), "boundary")
+			if err != nil {
+				t.Fatal(err)
+			}
+			history, err := store.TagHistory(context.Background(), tag.ID, "", 100)
+			if err != nil || len(history.History) != 1 {
+				t.Fatal(history, err)
+			}
+			for _, id := range []ID{photo.ID, version.ID, representation.ID, file.ID, tag.ID, history.History[0].ID} {
 				if id != boundary.next {
 					t.Fatalf("allocation crossed boundary incorrectly: %s != %s", id, boundary.next)
 				}

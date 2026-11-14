@@ -21,6 +21,7 @@ func exifCaptureDate(tags map[string]json.RawMessage) (DateInput, bool) {
 		if json.Unmarshal(tags["IFD0/Exif:"+suffix], &text) == nil {
 			return strings.TrimRight(text, "\x00 ")
 		}
+
 		return ""
 	}
 	original := tag("DateTimeOriginal")
@@ -52,4 +53,39 @@ func exifCaptureDate(tags map[string]json.RawMessage) (DateInput, bool) {
 		return DateInput{}, false
 	}
 	return date, true
+}
+
+func exifKeywords(tags map[string]json.RawMessage) ([]string, bool) {
+	out := []string{}
+	seen := map[string]bool{}
+	found := false
+	for _, key := range []string{"XMP:Subject", "XMP-dc:Subject", "IPTC:Keywords", "IPTC:Keyword", "IFD0:XPKeywords"} {
+		value, ok := tags[key]
+		if !ok {
+			continue
+		}
+		var labels []string
+		if err := json.Unmarshal(value, &labels); err != nil {
+			var label string
+			if json.Unmarshal(value, &label) != nil {
+				continue
+			}
+			labels = []string{label}
+		} else if labels == nil {
+			continue
+		}
+		found = true
+		for _, label := range labels {
+			display, normalized, err := NormalizeTag(label)
+			if err != nil {
+				out = append(out, label)
+				continue
+			}
+			if !seen[normalized] {
+				out = append(out, display)
+				seen[normalized] = true
+			}
+		}
+	}
+	return out, found
 }

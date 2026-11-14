@@ -1294,8 +1294,15 @@ func (s *Service) mergeMetadata(ctx context.Context, sel Selection, file catalog
 		return err
 	}
 	in := catalog.DriveMetadata{}
-	if !sel.Comments && len(m.Comments) > 0 || !sel.Albums && len(m.Albums) > 0 || !sel.People && len(m.People) > 0 || !sel.Relationships && m.Version != nil {
+	if !sel.Comments && len(m.Comments) > 0 || !sel.Albums && len(m.Albums) > 0 || !sel.People && len(m.People) > 0 || !sel.Relationships && m.Version != nil || !sel.Tags && m.Tags != nil {
 		return ErrReview
+	}
+	if m.Tags != nil {
+		tags := []catalog.DriveTag{}
+		for _, tag := range *m.Tags {
+			tags = append(tags, catalog.DriveTag{ID: tag.ID, Label: tag.Label})
+		}
+		in.Tags = &tags
 	}
 	for _, c := range m.Comments {
 		in.Comments = append(in.Comments, catalog.DriveComment{ID: c.ID, Source: c.Source, Format: c.Format, Author: c.Author, Deleted: c.Deleted, VersionScoped: c.VersionScoped})

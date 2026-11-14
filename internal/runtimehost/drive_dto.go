@@ -37,6 +37,7 @@ type DriveSelectionDTO struct {
 	Albums                  bool   `json:"albums"`
 	Relationships           bool   `json:"relationships"`
 	People                  bool   `json:"people"`
+	Tags                    bool   `json:"tags"`
 	RootRevision            string `json:"rootRevision"`
 	Generation              string `json:"generation"`
 	VerifiedAt              string `json:"verifiedAt"`
@@ -79,10 +80,16 @@ type DriveDecisionDTO struct {
 	Choice string `json:"choice"`
 }
 type DriveMetadataDTO struct {
-	Comments []DriveCommentDTO `json:"comments"`
-	Albums   []DriveAlbumDTO   `json:"albums"`
-	Version  DriveVersionDTO   `json:"version"`
-	People   []DriveFaceDTO    `json:"people"`
+	Comments     []DriveCommentDTO `json:"comments"`
+	Albums       []DriveAlbumDTO   `json:"albums"`
+	Version      DriveVersionDTO   `json:"version"`
+	People       []DriveFaceDTO    `json:"people"`
+	Tags         []DriveTagDTO     `json:"tags"`
+	TagsIncluded bool              `json:"tagsIncluded"`
+}
+type DriveTagDTO struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
 }
 type DriveCommentDTO struct {
 	ID            string `json:"id"`
@@ -133,7 +140,7 @@ func driveSelectionsView(in []drivesync.Selection) []DriveSelectionDTO {
 	return out
 }
 func driveSelectionView(s drivesync.Selection) DriveSelectionDTO {
-	return DriveSelectionDTO{ID: s.ID, RootID: string(s.RootID), Subpath: s.Subpath, FolderID: s.FolderID, Account: s.Account, Enabled: s.Enabled, State: s.State, OriginalMetadataConsent: s.OriginalMetadataConsent, Comments: s.Comments, Albums: s.Albums, Relationships: s.Relationships, People: s.People, RootRevision: strconv.FormatInt(s.RootRevision, 10), Generation: strconv.FormatInt(s.Generation, 10), VerifiedAt: s.VerifiedAt}
+	return DriveSelectionDTO{ID: s.ID, RootID: string(s.RootID), Subpath: s.Subpath, FolderID: s.FolderID, Account: s.Account, Enabled: s.Enabled, State: s.State, OriginalMetadataConsent: s.OriginalMetadataConsent, Comments: s.Comments, Albums: s.Albums, Relationships: s.Relationships, People: s.People, Tags: s.Tags, RootRevision: strconv.FormatInt(s.RootRevision, 10), Generation: strconv.FormatInt(s.Generation, 10), VerifiedAt: s.VerifiedAt}
 }
 func drivePlansView(in []drivesync.Plan) []DrivePlanDTO {
 	out := []DrivePlanDTO{}
@@ -154,9 +161,15 @@ func drivePlanView(p drivesync.Plan) DrivePlanDTO {
 	return out
 }
 func driveMetadataView(m *drivesync.Metadata) DriveMetadataDTO {
-	out := DriveMetadataDTO{Comments: []DriveCommentDTO{}, Albums: []DriveAlbumDTO{}, People: []DriveFaceDTO{}}
+	out := DriveMetadataDTO{Comments: []DriveCommentDTO{}, Albums: []DriveAlbumDTO{}, People: []DriveFaceDTO{}, Tags: []DriveTagDTO{}}
 	if m == nil {
 		return out
+	}
+	if m.Tags != nil {
+		out.TagsIncluded = true
+		for _, tag := range *m.Tags {
+			out.Tags = append(out.Tags, DriveTagDTO{tag.ID, tag.Label})
+		}
 	}
 	for _, c := range m.Comments {
 		out.Comments = append(out.Comments, DriveCommentDTO{ID: c.ID, Source: c.Source, Format: c.Format, Author: c.Author, Deleted: c.Deleted, VersionScoped: c.VersionScoped})

@@ -23,6 +23,7 @@ type DriveFace struct {
 	ID, Person, Name, State string
 	Region                  geometry.Rect
 }
+type DriveTag struct{ ID, Label string }
 type DriveMetadata struct {
 	Comments                                         []DriveComment
 	Albums                                           []DriveAlbum
@@ -33,6 +34,7 @@ type DriveMetadata struct {
 	Position                                         int
 	PreferredRepresentation                          bool
 	SourcePhoto, SourceVersion, SourceRepresentation string
+	Tags                                             *[]DriveTag
 }
 
 func (s *Store) DrivePerson(ctx context.Context, id string) (out Person, err error) {
@@ -48,7 +50,7 @@ func (s *Store) DrivePerson(ctx context.Context, id string) (out Person, err err
 // DriveMetadataIdentity preserves a selection's portable provenance identity
 // when a received entity has a different native catalog identifier.
 func (s *Store) DriveMetadataIdentity(ctx context.Context, namespace, kind, local string) (string, error) {
-	if namespace == "" || local == "" || (kind != "comment" && kind != "album" && kind != "face" && kind != "person" && kind != "photo" && kind != "version" && kind != "representation") {
+	if namespace == "" || local == "" || (kind != "comment" && kind != "album" && kind != "face" && kind != "person" && kind != "photo" && kind != "version" && kind != "representation" && kind != "tag") {
 		return "", ErrInvariant
 	}
 	remote := local
@@ -123,6 +125,22 @@ func (s *Store) MergeDriveMetadata(ctx context.Context, namespace string, file I
 		}
 		if err := writeAuthority(ctx, tx, root, rootRevision); err != nil {
 			return err
+		}
+		var tagBefore tagSnapshot
+		var priorTags []ID
+		if in.Tags != nil {
+			var err error
+			tagBefore, err = captureTagState(ctx, tx, nil, []ID{photo})
+			if err != nil {
+				return err
+			}
+			priorTags, err = tagPhotoIDs(ctx, tx, photo)
+			if err != nil {
+				return err
+			}
+			if err := mergeDriveTags(ctx, tx, namespace, photo, *in.Tags); err != nil {
+				return err
+			}
 		}
 		for _, entity := range []struct{ kind, remote, local string }{
 			{"photo", in.SourcePhoto, string(photo)},
@@ -360,8 +378,13 @@ func (s *Store) MergeDriveMetadata(ctx context.Context, namespace string, file I
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=?", photo)
-		return err
+		if _, err := tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=?", photo); err != nil {
+			return err
+		}
+		if in.Tags != nil {
+			return recordMetadataTagHistory(ctx, tx, photo, tagBefore, priorTags, "replace")
+		}
+		return nil
 	})
 }
 func driveEntity(ctx context.Context, tx *sql.Tx, namespace, kind, remote, local string) (string, error) {

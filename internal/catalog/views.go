@@ -239,6 +239,29 @@ func viewWhere(q BrowseQuery) (string, []any) {
 func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any, error) {
 	where := " WHERE 1=1"
 	args := []any{}
+	for _, filter := range []struct {
+		ids  []ID
+		mode string
+	}{{q.TagAny, "any"}, {q.TagAll, "all"}, {q.TagExclude, "exclude"}} {
+		if len(filter.ids) == 0 {
+			continue
+		}
+		params := make([]string, len(filter.ids))
+		for i, id := range filter.ids {
+			params[i] = "?"
+			args = append(args, id)
+		}
+		condition := `SELECT photo_id FROM photo_tags WHERE tag_id IN (` + strings.Join(params, ",") + `)`
+		if filter.mode == "all" {
+			condition += ` GROUP BY photo_id HAVING count(DISTINCT tag_id)=?`
+			args = append(args, len(filter.ids))
+		}
+		operator := " IN "
+		if filter.mode == "exclude" {
+			operator = " NOT IN "
+		}
+		where += " AND id" + operator + "(" + condition + ")"
+	}
 	if q.Search != "" {
 		extra, values := searchWhere(q.Search)
 		where += extra

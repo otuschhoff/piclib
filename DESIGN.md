@@ -4276,8 +4276,8 @@ use Settings to access secrets or elevate permissions.
   sheet with labeled Overview, Storage, Drive, Users & sessions, Tags and Server
   tabs. Keyboard navigation, focus restoration, background refresh, retained
   year/category filters and bounded 100-record contributor pages are tested.
-  Private administration mounts only when an owner opens its tab. Tags explicitly
-  remains a Phase 24 placeholder, not a completed management surface.
+  Private administration mounts only when an owner opens its tab. At Phase 23's
+  exit, Tags remained a placeholder; Phase 24's delivery below completes it.
 - Real packaged native WebKit reconciles an independently measured initial
   **3-photo / 3-file / 14,780,744-byte** oracle, exercises year/contributor
   controls and retains the full native photo/import/preservation workflow.
@@ -4325,6 +4325,60 @@ managed/unmanaged roots. Batch changes, rename/merge/delete/restore, search,
 restart and portable round trips preserve exact assignments and provenance.
 No fixed small tag-count cap, unintended source writes, file moves or deletes.
 Final release also requires the Drive integration acceptance when shipping sync.
+
+Delivered implementation and acceptance:
+
+- Migration 024 extends the existing tag/assignment store with stable identities,
+  aliases, scoped reconciliation and revisioned actor/history, not a parallel
+  tag database. Labels use trimmed NFC display spelling and NFC full Unicode
+  casefold identity, with 1-256 UTF-8 bytes for both. Public normalized collisions
+  return HTTP 409; explicit identity reuse/merge is required. Deleted identities
+  stay suppressed through extraction/rescan while source provenance remains.
+  Full legacy replacement, explicit empty overrides and reset retain scoped
+  authority rather than flattening representation/version keywords.
+- Protected generated APIs support paginated dictionaries, exact tag reads,
+  selected-ID membership, create/add/remove/rename/merge/delete and conditional
+  history recovery. Pages and assignment commands are bounded to 100. Commands
+  freeze explicit photo IDs/revisions, preserve unrelated assignments, return
+  exact per-photo outcomes and do not implicitly retarget/retry conflicts.
+  Global management covers all members, not only the displayed page. Recovery
+  checks current tag and affected-photo/involved-tag fences; ascending history
+  IDs identify the exact action to restore.
+- Production desktop/browser Settings management, inspector chips, mixed bulk
+  controls, keyboard-accessible pickers and any/all/exclude filters share those
+  APIs and the global-search projection. Drafts and reviewed consent survive
+  appropriate failures; choice/selection/role/disposal fences reject obsolete
+  replies. Viewers remain read-only. Lost read permission hides retained labels
+  and stops new membership/management reads.
+- Grouping/detach/undo and imports preserve logical edges and scoped keywords.
+  Approved portable export retains selected stable IDs/aliases and separately
+  approved history. Cross-selection events are omitted with disclosure and
+  historical global counts are zeroed. Omitted/false API tag consent excludes
+  that projection without rewriting original payloads; tag-free schema-23
+  archives remain compatible. Private backup/restoration retains tag recovery.
+- Separately approved managed XMP/JPEG writes and conditional exact undo use
+  the effective tag projection. Actual isolated Drive Service tests verify
+  roundtrip, restart, removal, history recovery and original preservation.
+  Drive tag consent defaults off; legacy/omitted incoming fields preserve local
+  assignments and approved empty arrays explicitly clear them. No catalog tag
+  operation needs source writes, file movement or a provider connection.
+- Full `make check`, type checks/generated consistency, native packaging and
+  focused races pass. The final frontend suite has **163 tests / 34 files**.
+  Backend evidence includes **1,107** assignments across pagination/restart,
+  **1,101** legacy API chips, **1,100** portable tags, 100-photo assignment
+  batches and untruncated **299-member** merge/delete/recovery.
+- Final actual native WebKit acceptance passes the retained production workflow
+  and real tag creation/bulk assignment/catalog-only cleanup. Final isolated
+  Chrome passes normalized collision/draft preservation, mixed add/remove,
+  any/all/exclude/global search, stable rename, reviewed merge/exact-action
+  restoration, deletion and actual viewer HTTP 403. Both retain independently
+  measured Settings oracles and unchanged original inventories/hashes/mtimes.
+  The final same packaged executable passes headless enrollment/revocation,
+  durable restart, embedded assets and backup/portable restore.
+- Acceptance is the tested **macOS ARM64** environment and isolated
+  provider/Service boundary. No new live-Google-account certification or
+  Linux/Intel release claim is made. Phase 25 still owns the complete release
+  matrix, real Apple-schema fixtures and explicitly authorized target runners.
 
 #### Phase 25: Final release hardening and packaging
 

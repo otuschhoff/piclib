@@ -202,6 +202,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.Method == "GET" && (r.URL.Path == "/api/v1/tags" || strings.HasPrefix(r.URL.Path, "/api/v1/tags/") || strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/tags")) {
+		l.tagsRequest(w, r)
+		return
+	}
 	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/statistics" {
 		l.statisticsOverview(w, r)
 		return
@@ -364,6 +368,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !session.bearer && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if r.URL.Path == "/api/v1/tags" || strings.HasPrefix(r.URL.Path, "/api/v1/tags/") {
+		l.tagsRequest(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/statistics/rebuild" {

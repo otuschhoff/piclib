@@ -179,14 +179,20 @@ type membership struct {
 }
 type alias struct{ ID, Photo ID }
 type groupSnapshot struct {
-	Photos      []Photo
-	Editions    []Edition
-	Comments    []commentOwner
-	Metadata    []metadataOwner
-	Memberships []membership
-	Aliases     []alias
-	Created     ID     `json:",omitempty"`
-	Restored    *Photo `json:",omitempty"`
+	Photos            []Photo
+	Editions          []Edition
+	Comments          []commentOwner
+	Metadata          []metadataOwner
+	Memberships       []membership
+	Aliases           []alias
+	TagAssignments    []tagPhotoLabels
+	AddedTagOverrides []int64
+	Created           ID     `json:",omitempty"`
+	Restored          *Photo `json:",omitempty"`
+}
+type tagPhotoLabels struct {
+	Photo  ID
+	Labels []string
 }
 type GroupResult struct {
 	ID, Photo       ID
@@ -209,6 +215,11 @@ func captureGroup(ctx context.Context, tx *sql.Tx, ids []ID) (out groupSnapshot,
 			return out, err
 		}
 		out.Photos = append(out.Photos, p)
+		labels, err := effectiveTagLabels(ctx, tx, id)
+		if err != nil {
+			return out, err
+		}
+		out.TagAssignments = append(out.TagAssignments, tagPhotoLabels{id, labels})
 		v, err := readEditions(ctx, tx, id)
 		if err != nil {
 			return out, err
@@ -397,6 +408,9 @@ func (s *Store) PreviewGroup(ctx context.Context, in GroupInput) (out GroupPrevi
 	return
 }
 func recordGroup(ctx context.Context, tx *sql.Tx, kind string, photo ID, snapshot groupSnapshot) (out GroupResult, err error) {
+	if err := refreshTagProjection(ctx, tx); err != nil {
+		return out, err
+	}
 	data, err := json.Marshal(snapshot)
 	if err != nil {
 		return out, err
@@ -492,6 +506,34 @@ func (s *Store) GroupPhotos(ctx context.Context, in GroupInput) (out GroupResult
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE photos SET description=?,preferred_version_id=?,revision=revision+1 WHERE id=?", description, in.Preferred, in.Retained); err != nil {
 			return err
+		}
+		union := []string{}
+		seen := map[string]bool{}
+		for _, assignment := range snap.TagAssignments {
+			for _, label := range assignment.Labels {
+				_, key, err := NormalizeTag(label)
+				if err != nil {
+					return err
+				}
+				if !seen[key] {
+					union = append(union, label)
+					seen[key] = true
+				}
+			}
+		}
+		if len(union) > 0 {
+			photo, err := readPhoto(ctx, tx, in.Retained)
+			if err != nil {
+				return err
+			}
+			if err := putTagOverride(ctx, tx, in.Retained, photo.Revision, union); err != nil {
+				return err
+			}
+			var metadataID int64
+			if err := tx.QueryRowContext(ctx, "SELECT max(id) FROM metadata_values WHERE photo_id=? AND field='tags'", in.Retained).Scan(&metadataID); err != nil {
+				return err
+			}
+			snap.AddedTagOverrides = append(snap.AddedTagOverrides, metadataID)
 		}
 		out, err = recordGroup(ctx, tx, "group", in.Retained, snap)
 		return err
@@ -615,6 +657,58 @@ ORDER BY g.id DESC LIMIT 1`, version, photo, photo).Scan(&originSnapshot, &origi
 		if _, err := tx.ExecContext(ctx, "UPDATE photos SET preferred_version_id=?,revision=revision+1 WHERE id=?", version, newPhoto); err != nil {
 			return err
 		}
+		if snap.Restored != nil {
+			originOnly := map[ID]bool{}
+			for _, assignment := range original.TagAssignments {
+				if assignment.Photo == origin {
+					for _, label := range assignment.Labels {
+						id, err := ensureTag(ctx, tx, label)
+						if err != nil {
+							return err
+						}
+						originOnly[id] = true
+					}
+				}
+			}
+			for _, assignment := range original.TagAssignments {
+				if assignment.Photo != origin {
+					for _, label := range assignment.Labels {
+						id, err := ensureTag(ctx, tx, label)
+						if err != nil {
+							return err
+						}
+						delete(originOnly, id)
+					}
+				}
+			}
+			labels, err := effectiveTagLabels(ctx, tx, photo)
+			if err != nil {
+				return err
+			}
+			retainedLabels := []string{}
+			for _, label := range labels {
+				id, err := ensureTag(ctx, tx, label)
+				if err != nil {
+					return err
+				}
+				if !originOnly[id] {
+					retainedLabels = append(retainedLabels, label)
+				}
+			}
+			labels = retainedLabels
+			current, err := readPhoto(ctx, tx, photo)
+			if err != nil {
+				return err
+			}
+			if err := putTagOverride(ctx, tx, photo, current.Revision, labels); err != nil {
+				return err
+			}
+			var metadataID int64
+			if err := tx.QueryRowContext(ctx, "SELECT max(id) FROM metadata_values WHERE photo_id=? AND field='tags'", photo).Scan(&metadataID); err != nil {
+				return err
+			}
+			snap.AddedTagOverrides = append(snap.AddedTagOverrides, metadataID)
+		}
 		out, err = recordGroup(ctx, tx, "detach", newPhoto, snap)
 		return err
 	})
@@ -655,6 +749,11 @@ func (s *Store) UndoGroup(ctx context.Context, id ID) (out GroupResult, err erro
 		}
 		for _, m := range snap.Metadata {
 			if _, err := tx.ExecContext(ctx, "UPDATE metadata_values SET photo_id=?,source_ref=?,accepted=? WHERE id=?", m.Photo, m.Ref, m.Accepted, m.ID); err != nil {
+				return err
+			}
+		}
+		for _, metadataID := range snap.AddedTagOverrides {
+			if _, err := tx.ExecContext(ctx, "UPDATE metadata_values SET accepted=0 WHERE id=?", metadataID); err != nil {
 				return err
 			}
 		}
@@ -703,6 +802,9 @@ func (s *Store) UndoGroup(ctx context.Context, id ID) (out GroupResult, err erro
 			return err
 		}
 		out.ID, out.Photo = id, snap.Photos[0].ID
+		if err := refreshTagProjection(ctx, tx); err != nil {
+			return err
+		}
 		return tx.QueryRowContext(ctx, "SELECT revision FROM catalog_clock").Scan(&out.CatalogRevision)
 	})
 	return

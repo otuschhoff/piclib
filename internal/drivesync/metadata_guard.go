@@ -35,6 +35,7 @@ func (s *Service) guardOriginalAnnotations(ctx context.Context, sel Selection, p
 			}
 		}
 		expected.Albums = checkpoint.Metadata.Albums
+		expected.Tags = checkpoint.Metadata.Tags
 		if digest(actual) == digest(expected) {
 			return nil
 		}

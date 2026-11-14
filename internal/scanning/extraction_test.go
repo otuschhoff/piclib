@@ -1,14 +1,152 @@
 package scanning
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"piclib/internal/catalog"
+	"piclib/internal/metadata"
+	"piclib/internal/metasync"
 )
+
+func TestAuthorizedScanImportsScopedXMPKeywordsPreservesOverrideAndOriginal(t *testing.T) {
+	s, store, _, root, path := setup(t)
+	ctx := context.Background()
+	filename := filepath.Join(path, "keywords.jpg")
+	photo(t, filename)
+	raster, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := []string{"Cafe\u0301", "Café", "Straße", "STRASSE", "flat / keyword"}
+	var source bytes.Buffer
+	if _, err := metasync.RewriteJPEG(ctx, bytes.NewReader(raster), &source, metasync.Metadata{Tags: &tags}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filename, source.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err := os.Stat(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalExtract := s.Extract
+	s.Extract = func(ctx context.Context, file *os.File) (catalog.Extraction, error) {
+		x, err := originalExtract(ctx, file)
+		if err != nil {
+			return x, err
+		}
+		m, err := (metadata.Reader{}).ReadFile(ctx, file)
+		if err != nil {
+			return x, err
+		}
+		x.Metadata, err = json.Marshal(m)
+		return x, err
+	}
+	scan := complete(t, s, root.ID, "xmp-keywords")
+	if scan.State != "completed" || scan.Cataloged != 1 {
+		t.Fatal(scan)
+	}
+	file, err := store.ObservedPath(ctx, root.ID, "keywords.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.TagSelection(ctx, []catalog.ID{file.PhotoID}, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := []string{}
+	for _, tag := range page.Tags {
+		labels = append(labels, tag.Label)
+	}
+	slices.Sort(labels)
+	if !slices.Equal(labels, []string{"Café", "Straße", "flat / keyword"}) {
+		t.Fatal("scan normalized identities incorrectly", labels)
+	}
+	rep, err := store.Representation(ctx, file.RepresentationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := store.MetadataValues(ctx, catalog.Subject{Photo: file.PhotoID, Version: &rep.VersionID, Representation: &rep.ID}, "tags")
+	if err != nil || len(scoped) != 1 || !scoped[0].Accepted || scoped[0].SourceRef != "file:"+string(file.ID) {
+		t.Fatal("scope/provenance lost", scoped, err)
+	}
+	p, err := store.Photo(ctx, file.PhotoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit := []string{"Explicit only"}
+	if err := store.EditMetadata(ctx, p.ID, p.Revision, catalog.MetadataEdit{Tags: &explicit}); err != nil {
+		t.Fatal(err)
+	}
+	if scan := complete(t, s, root.ID, "xmp-repeat"); scan.State != "completed" {
+		t.Fatal(scan)
+	}
+	page, err = store.TagSelection(ctx, []catalog.ID{file.PhotoID}, "", 100)
+	if err != nil || len(page.Tags) != 1 || page.Tags[0].Label != "Explicit only" {
+		t.Fatal("rescan superseded explicit override", page, err)
+	}
+	p, err = store.Photo(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EditMetadata(ctx, p.ID, p.Revision, catalog.MetadataEdit{Clear: []string{"tags"}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = store.TagSelection(ctx, []catalog.ID{file.PhotoID}, "", 100)
+	if err != nil || len(page.Tags) != 3 {
+		t.Fatal("reset lost scoped keywords", page, err)
+	}
+	var keyword catalog.Tag
+	for _, membership := range page.Tags {
+		if membership.Label == "Café" {
+			keyword = membership.Tag
+		}
+	}
+	p, err = store.Photo(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit = []string{"Café", "explicit kept"}
+	if err := store.EditMetadata(ctx, p.ID, p.Revision, catalog.MetadataEdit{Tags: &explicit}); err != nil {
+		t.Fatal(err)
+	}
+	keyword, err = store.Tag(ctx, keyword.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := store.ManageTag(ctx, keyword.ID, keyword.Revision, "delete", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scan := complete(t, s, root.ID, "deleted-keyword-repeat"); scan.State != "completed" {
+		t.Fatal(scan)
+	}
+	page, err = store.TagSelection(ctx, []catalog.ID{p.ID}, "", 100)
+	if err != nil || len(page.Tags) != 1 || page.Tags[0].Label != "explicit kept" {
+		t.Fatal("authorized rescan resurrected deleted source spelling", page, err)
+	}
+	if _, err := store.RestoreTagHistory(ctx, keyword.ID, deleted.HistoryID, deleted.Tag.Revision); err != nil {
+		t.Fatal("stable rescan prevented exact explicit-edge recovery", err)
+	}
+	page, err = store.TagSelection(ctx, []catalog.ID{p.ID}, "", 100)
+	if err != nil || len(page.Tags) != 2 {
+		t.Fatal("recovery flattened source-only keywords", page, err)
+	}
+	after, err := os.ReadFile(filename)
+	if err != nil || !bytes.Equal(after, source.Bytes()) {
+		t.Fatal("scan/catalog wrote original", err)
+	}
+	afterInfo, err := os.Stat(filename)
+	if err != nil || !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Fatal("scan/catalog changed original mtime", err)
+	}
+}
 
 func TestPartialMetadataRecoversWithoutChangingSourceIdentity(t *testing.T) {
 	s, store, _, root, path := setup(t)

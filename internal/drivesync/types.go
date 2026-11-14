@@ -58,6 +58,7 @@ type Privacy struct {
 	Albums                  bool `json:"albums"`
 	Relationships           bool `json:"relationships"`
 	People                  bool `json:"people"`
+	Tags                    bool `json:"tags"`
 }
 type Selection struct {
 	ID       string     `json:"id"`
@@ -252,7 +253,9 @@ type Metadata struct {
 	Albums   []SyncAlbum   `json:"albums,omitempty"`
 	Version  *SyncVersion  `json:"version,omitempty"`
 	People   []SyncFace    `json:"people,omitempty"`
+	Tags     *[]SyncTag    `json:"tags,omitempty"`
 }
+type SyncTag struct{ ID, Label string }
 type SyncComment struct {
 	ID, Source, Format, Author string
 	Deleted                    bool

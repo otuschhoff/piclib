@@ -65,7 +65,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, values := range query {
 		switch key {
-		case "q", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "groups", "level", "after", "cell":
+		case "q", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude":
 		default:
 			problem(w, 400, "Unsupported browse query")
 			return
@@ -81,6 +81,21 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	q.FaceState = query.Get("faceState")
 	q.Place = query.Get("place")
 	q.Cell = query.Get("cell")
+	for _, filter := range []struct {
+		key string
+		ids *[]catalog.ID
+	}{{"tagAny", &q.TagAny}, {"tagAll", &q.TagAll}, {"tagExclude", &q.TagExclude}} {
+		if query.Has(filter.key) {
+			for _, value := range strings.Split(query.Get(filter.key), ",") {
+				id, err := catalog.ParseID(value)
+				if err != nil {
+					problem(w, 400, "Invalid stable tag ID")
+					return
+				}
+				*filter.ids = append(*filter.ids, id)
+			}
+		}
+	}
 	if query.Has("noLocation") {
 		if query.Get("noLocation") != "true" {
 			problem(w, 400, "Invalid no-location filter")

@@ -5,7 +5,7 @@
   let {client,onfailure,libraryRevision=0}:{client:Client;onfailure:(cause:unknown)=>void;libraryRevision?:number}=$props();
   let mounted=$state(false);
   let revision=$state(0),selectionId=$state(''),rootId=$state(''),subpath=$state(''),folderId=$state('');
-  let originalConsent=$state(false),comments=$state(false),albums=$state(false),relationships=$state(false),people=$state(false);
+  let originalConsent=$state(false),comments=$state(false),albums=$state(false),relationships=$state(false),people=$state(false),tags=$state(false);
   let folderName=$state('Piclib managed photos'),folderConsent=$state(false),finishConsent=$state(false);
   let connectConsent=$state(false),disconnectConsent=$state(false),applyConsent=$state(false),deleteConsent=$state(false),renameConsent=$state(false);
   let decisions=$state<Record<string,string>>({});
@@ -66,17 +66,18 @@
         event.preventDefault();
         if(!selectedRoot||!originalConsent)return;
         resetReview();
-        void model.saveSelection({id:selectionId,rootId,subpath,folderId,originalMetadataConsent:originalConsent,comments,albums,relationships,people});
+        void model.saveSelection({id:selectionId,rootId,subpath,folderId,originalMetadataConsent:originalConsent,comments,albums,relationships,people,tags});
       }}>
         <fieldset disabled={view.busy}>
           <legend>{selectionId?'Edit an existing selection':'Select a managed subtree and authorized Drive folder'}</legend>
-          {#if selectionId}<p>Editing selection {selectionId}. Changed bindings require fresh review.</p><button type="button" onclick={()=>{selectionId='';rootId='';subpath='';folderId='';originalConsent=false;comments=false;albums=false;relationships=false;people=false;resetReview()}}>Start a new selection instead</button>{/if}
+          {#if selectionId}<p>Editing selection {selectionId}. Changed bindings require fresh review.</p><button type="button" onclick={()=>{selectionId='';rootId='';subpath='';folderId='';originalConsent=false;comments=false;albums=false;relationships=false;people=false;tags=false;resetReview()}}>Start a new selection instead</button>{/if}
           <label>Managed root<select bind:value={rootId} required><option value="">Choose managed root</option>{#each view.roots as item}<option value={item.root.id}>{item.root.name} {item.writeApproved?'(write approved)':'(read only)'}</option>{/each}</select></label>
           <label>Relative managed subdirectory<input bind:value={subpath} placeholder="Empty selects the root" maxlength="1024"/></label>
           <label>App-authorized Drive folder ID<input bind:value={folderId} required maxlength="256" autocomplete="off"/></label>
           <p>Names are not identities. Folder/account/root IDs and revisions bind this selection. Overlapping subtrees or remote folders are rejected. An arbitrary existing folder ID does not grant Piclib access.</p>
           <label><input type="checkbox" bind:checked={originalConsent} required/>I approve uploading original payloads, including any embedded names, dates, locations or other metadata. Embedded metadata is not scrubbed.</label>
           <label><input type="checkbox" bind:checked={comments}/>Include portable comments and their approved annotation content</label>
+          <label><input type="checkbox" bind:checked={tags}/>Include logical tag labels and assignments in approved portable metadata (embedded original tags are not scrubbed)</label>
           <label><input type="checkbox" bind:checked={albums}/>Include portable album names and memberships</label>
           <label><input type="checkbox" bind:checked={relationships}/>Include portable edition/version relationships</label>
           <label><input type="checkbox" bind:checked={people}/>Separately approve portable person names and face geometry (never biometric vectors or keys)</label>
@@ -87,7 +88,7 @@
       <ul>{#each view.data.selections as selection(selection.id)}
         <li>Managed root {selection.rootId} / {selection.subpath||'(root)'} → Drive folder {selection.folderId} · {selection.state} · {selection.enabled?'enabled':'disabled'} · last verified {selection.verifiedAt||'never'}
           <button disabled={view.busy||!selection.enabled} onclick={()=>void preview(selection.id)}>Preview selection {selection.id}</button>
-          <button disabled={view.busy} onclick={()=>{selectionId=selection.id;rootId=selection.rootId;subpath=selection.subpath;folderId=selection.folderId;originalConsent=false;comments=selection.comments;albums=selection.albums;relationships=selection.relationships;people=selection.people;resetReview()}}>Edit selection {selection.id}</button>
+          <button disabled={view.busy} onclick={()=>{selectionId=selection.id;rootId=selection.rootId;subpath=selection.subpath;folderId=selection.folderId;originalConsent=false;comments=selection.comments;albums=selection.albums;relationships=selection.relationships;people=selection.people;tags=selection.tags;resetReview()}}>Edit selection {selection.id}</button>
           <label><input type="checkbox" checked={stateConsent[selection.id]??false} onchange={event=>{stateConsent={...stateConsent,[selection.id]:event.currentTarget.checked}}}/>Approve {selection.enabled?'disabling':'re-enabling'} this selection; fresh review is still required before any transfer.</label>
           <button disabled={view.busy||!stateConsent[selection.id]} onclick={()=>{stateConsent={...stateConsent,[selection.id]:false};resetReview();void model.selectionState(selection.id,!selection.enabled)}}>{selection.enabled?'Disable':'Re-enable'} selection {selection.id}</button>
         </li>

@@ -118,7 +118,7 @@ writes, durable conflict review and resumable recovery.
 Phase 23 adds the top-bar Settings sheet, coherent cached photo/storage/Drive
 accounting, effective UTC capture-year breakdowns and exact contributor
 drilldowns. Both desktop and authenticated server browsers use the same queries.
-Full tag management is the next phase; the Tags tab does not imply it is done.
+Phase 24 completes the Tags tab and photo/bulk label workflows described below.
 
 There is **no permanent photo deletion or automatic recovery purge yet**.
 ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
@@ -201,6 +201,89 @@ generated catalog, including overview/year JSON and authorization. Warm-cache
 p95 was 2.050 ms for 20,000 photos / 30,000 files and 1.607 ms for the
 100,000 / 150,000 stretch catalog, against a 300 ms limit, on darwin ARM64,
 Go 1.27.4 and 10 CPUs. These are measured thresholds, not a speedup comparison.
+
+### Photo tags and bulk labeling (Phase 24)
+
+Open **Settings → Tags** to search/create labels and inspect their stable IDs,
+revisions and assignment counts. Labels are flat: `/` and other punctuation do
+not create a hierarchy. Lookup trims whitespace, applies Unicode NFC and full
+Unicode case folding, while preserving the chosen display spelling. Empty,
+control-character and display or normalized labels over **256 UTF-8 bytes** are rejected
+explicitly. A normalization collision preserves the draft and existing tag:
+find/select that existing identity, or explicitly review a merge.
+
+Tags belong to logical photos. One photo can retain many tags and one tag can
+label many managed or unmanaged photos. Inspector chips show assigned tags in
+bounded pages; the searchable picker adds/removes one label without replacing
+unrelated assignments. Existing representation/version keywords and their
+provenance remain separate from explicit logical-photo overrides. The advanced
+metadata editor's full tag override/reset controls retain revision conflict
+review. A full replacement with an empty list explicitly masks source keywords;
+resetting reveals existing scoped authority, not a union of every source's
+keywords. Neither action rewrites embedded keywords. Deleted tag identities and
+aliases remain reserved; extraction/rescan cannot silently resurrect them.
+
+Select photos in the grid/list, then open **Tag selected photos**. Membership
+shows **all / some / none** for the chosen tag. Add/remove freezes the explicit
+photo IDs and revisions, processes at most **100 photos per request**, and
+reports per-photo applied/unchanged/conflict/not-found outcomes. There is no
+small per-photo assignment cap and no hidden “all search results” target.
+Changing grid selection during a running operation does not retarget it.
+Already completed batches remain recorded if a later batch fails. Review
+conflicts, explicitly refresh counts/photo revisions, and retry only after
+review; the UI never silently retries against changed identities or revisions.
+
+The Tags sidebar has independent **any / all / exclude** stable-ID filters.
+Choosing a tag in another mode moves that tag between modes rather than creating
+a contradictory duplicate. Tag labels also participate in global search.
+Clearing tag filters preserves source/date/location/people filters.
+
+Rename retains the stable tag identity. Merge previews both source/target
+revisions and assignment impact; deletion previews only the tag/assignment
+impact. Both require explicit confirmation. Neither operation deletes photos,
+files, versions or albums. Read paginated recoverable history and conditionally
+restore a prior assignment/rename/merge/delete operation. Concurrent changes
+can block restoration; no current state is overwritten automatically. History
+pages are ordered by ascending event ID: select the intended action, not an
+arbitrary first row. Restoring requires the current tag revision and unchanged
+affected-photo/involved-tag fences.
+Owners/editors can mutate tags; viewers have read-only picker/history controls
+and server-enforced mutation denial.
+
+Catalog tag edits require no managed destination, hashing, filesystem write or
+provider connection. Writing selected tags to XMP/JPEG still requires the
+existing separately approved managed-file conflict/recovery workflow; unmanaged
+discoveries and ORF originals remain read-only. Portable export offers an
+explicit logical-tag option, selected by default in the UI; tag recovery history
+additionally follows the history option. API exports with `tags` omitted or
+false exclude the logical tag projection. Selected originals are never redacted:
+embedded keywords can remain in their bytes. Portable stable identities/aliases
+and approved history cover only selected photos. Cross-selection history events
+are omitted completely with disclosure, and historical global membership counts
+are zeroed rather than exposing excluded photos.
+
+Drive's separate **logical tags** consent defaults to off, including older
+selections without that flag. Approved metadata uses the same tag projection.
+An omitted/legacy incoming tags field preserves local assignments; an explicitly
+approved empty list clears the logical assignments. Local tag workflows remain
+usable without Drive or a network connection.
+
+Validation reuses `make check`, `make typecheck`, `make test-browsing`,
+`make test-statistics-browser`, `make test-native` and `make test-preservation`.
+The final frontend suite has **163 tests in 34 files**. Catalog/transport tests
+cover 1,107 assignments across pagination/restart, 1,101 legacy metadata chips,
+1,100-tag portable restoration and untruncated 299-photo management/recovery.
+The actual native WebKit gate and isolated Chrome exercise production tag
+controls; Chrome additionally verifies normalization conflicts, mixed bulk
+changes, filters/search, rename/merge/history restoration and viewer mutation
+denial. Original inventories, hashes and mtimes remain unchanged.
+
+Focused race tests pass. Approved XMP/JPEG publication and exact undo, actual
+isolated Drive Service roundtrip/removal/history recovery, and same-executable
+backup/portable restoration pass. This is macOS ARM64 and isolated provider
+evidence, **not new live-Google certification or Linux/Intel release support**.
+Phase 25 remains final release hardening; its Apple-fixture and target-platform
+gates are not waived by these results.
 
 ### Google Drive OAuth operator setup (Phase 22)
 

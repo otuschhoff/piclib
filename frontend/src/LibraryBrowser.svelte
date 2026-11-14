@@ -21,6 +21,9 @@
   import PeopleView from './PeopleView.svelte';
   import MapServices from './MapServices.svelte';
   import { checkProductionLibrary } from './libraryCheck';
+  import PhotoTags from './PhotoTags.svelte';
+  import TagFiltersPanel from './TagFilters.svelte';
+  import type {TagFilters} from './tagSelection';
 
   let {client,revision,desktop,onfailure,onsettings,requestedFile=null}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;
@@ -28,6 +31,7 @@
   }=$props();
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
   let view=$state('Grid'),size=$state(160),fit=$state(true);
+  let tagFilters=$state<TagFilters>({any:[],all:[],exclude:[]});
   let bucket=$state(''),bounds=$state(''),noLocation=$state(false),person=$state(''),faceState=$state(''),place=$state(''),cell=$state('');
   let mapProvider=$state<MapProviderDTO|null>(null);
   let album=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
@@ -85,6 +89,7 @@
     if(person)p.set('person',person);
     if(faceState)p.set('faceState',faceState);
     if(place)p.set('place',place);
+    for(const [kind,tags] of Object.entries(tagFilters))if(tags.length)p.set('tag'+kind[0]!.toUpperCase()+kind.slice(1),tags.map(tag=>tag.id).join(','));
     return p;
   }
   const viewFilters=$derived.by(()=>{const p=parameters(0);p.delete('revision');p.delete('at');return p.toString()});
@@ -260,7 +265,7 @@
 <svelte:window ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
 <header class="application-bar">
   <h1>Piclib</h1>
-  <label><span>Global search</span><input type="search" bind:value={query} maxlength="256" placeholder="Descriptions, filenames, camera, date or photo ID"/></label>
+  <label><span>Global search</span><input type="search" bind:value={query} maxlength="256" placeholder="Descriptions, tags, filenames, camera, date or photo ID"/></label>
   <button onclick={onsettings} data-open-settings>Settings</button>
   <span>Reference-only library</span>
 </header>
@@ -279,6 +284,7 @@
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
     <label>Catalog source state<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
     <label>Saved place name<input bind:value={place} maxlength="256" onchange={changeFilters}/></label>
+    <TagFiltersPanel {client} filters={tagFilters} onchange={filters=>{tagFilters=filters;reset(true)}} {onfailure}/>
     {#if bucket||bounds||cell||noLocation||person||faceState||place}<p>View filters: {bucket} {bounds} {cell} {noLocation?'No location / review':''} {person?'Selected identity':''} {faceState} {place}</p><button onclick={()=>{bucket='';bounds='';cell='';noLocation=false;person='';faceState='';place='';reset(true)}}>Clear date/place/people filters</button>{/if}
     <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. Imports and organization require the separate verified preview and write-approval workflow below. Embedded JPEG XMP changes require separate conflict review, explicit consent and a recoverable metadata operation; ORF originals are never rewritten.</p>
     {#if client.canEdit}{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}{/if}
@@ -291,7 +297,7 @@
       <label><input type="checkbox" bind:checked={fit}/> Fit instead of fill</label>
       <button onclick={()=>reset(false)}>Refresh</button>
       <button disabled={!selected.size} onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
-      <button onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
+      <button data-clear-photo-selection onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
     </div>
     {#if view==='Timeline'||view==='Map'}{#key view}<ViewNavigator {client} {view} {revision} filters={viewFilters} provider={mapProvider} onbucket={chooseBucket} onbounds={chooseBounds} {onfailure}/>{/key}{/if}
     {#if view==='Map'}<MapServices {client} photo={selected.values().next().value} ontiles={provider=>mapProvider=provider} onchanged={()=>reset(false)} {onfailure}/>{/if}
@@ -299,6 +305,7 @@
     {#if view==='Map'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}{/if}{/if}
     {#if client.canEdit}<Discovery {client} {revision} {desktop} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>{/if}
     <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
+    {#if selected.size}<PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision}))} {revision} bulk={true} {onfailure} onchanged={()=>reset(false)}/>{/if}
     {#if client.canEdit}<FileOperations {client} {onfailure}/>{/if}
     {#if client.isOwner}<Migrations {client} {onfailure}/>
     <Preservation {client} photos={[...selected.keys()]} {onfailure}/>{/if}
@@ -359,6 +366,7 @@
     <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{photo.path||photo.id}</button>{/each}</div>
     <SourceDetails {client} photo={viewer.id} {revision} onfailure={onfailure}/>
     {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/><Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)}/><MetadataEditor {client} photo={viewer.id} {onfailure}/>{#if client.isOwner}<MetadataSync {client} photo={viewer.id} initialFile={viewer.fileId} {onfailure}/>{/if}{/key}
+    {#key viewer.id}<PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision}]} {revision} {onfailure} onchanged={()=>reset(false)}/>{/key}
     <PairPanel {client} photo={viewer.id} {revision} candidates={[...selected.values(),viewer]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
   </dialog>
 {/if}

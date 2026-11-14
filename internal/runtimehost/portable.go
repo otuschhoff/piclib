@@ -22,6 +22,7 @@ type PortableExportCommand struct {
 	People                  bool     `json:"people"`
 	Albums                  bool     `json:"albums"`
 	Relationships           bool     `json:"relationships"`
+	Tags                    bool     `json:"tags"`
 	Sidecars                bool     `json:"sidecars"`
 	OriginalMetadataConsent bool     `json:"originalMetadataConsent"`
 }
@@ -69,7 +70,7 @@ func (l *listener) portableRequest(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &in) {
 			return
 		}
-		options := preservation.ExportOptions{ID: in.RequestID, OriginalMetadataConsent: in.OriginalMetadataConsent, Sidecars: in.Sidecars, Catalog: catalog.PortableExportOptions{PayloadScope: catalog.PortablePayloadScope(in.Scope), IncludeComments: in.Comments, IncludeHistory: in.History, IncludeLocation: in.Location, IncludePeople: in.People, IncludeAlbums: in.Albums, IncludeRelationships: in.Relationships}}
+		options := preservation.ExportOptions{ID: in.RequestID, OriginalMetadataConsent: in.OriginalMetadataConsent, Sidecars: in.Sidecars, Catalog: catalog.PortableExportOptions{PayloadScope: catalog.PortablePayloadScope(in.Scope), IncludeComments: in.Comments, IncludeHistory: in.History, IncludeLocation: in.Location, IncludePeople: in.People, IncludeAlbums: in.Albums, IncludeRelationships: in.Relationships, IncludeTags: in.Tags}}
 		for _, value := range in.Photos {
 			id, err := catalog.ParseID(value)
 			if err != nil {

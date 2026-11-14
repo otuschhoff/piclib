@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"piclib/internal/source"
@@ -139,6 +140,59 @@ VALUES(?,?,?,?,?,?,?,?)`, f.ID, fmt.Sprint(b.Signature.Identity.Device), fmt.Spr
 		for _, m := range g.Metadata {
 			if err := exec(`INSERT INTO metadata_values(id,photo_id,version_id,representation_id,field,value_json,source_kind,source_ref,source_revision,confidence,accepted,created_at)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.Subject.Photo, m.Subject.Version, m.Subject.Representation, m.Field, string(m.Value), m.SourceKind, m.SourceRef, m.SourceRevision, m.Confidence, m.Accepted, m.CreatedAt); err != nil {
+				return err
+			}
+		}
+		for _, t := range g.Tags {
+			var merged *ID
+			if t.MergedInto != "" {
+				id := ID(t.MergedInto)
+				merged = &id
+			}
+			if err := exec("INSERT INTO tags(id,label,normalized,revision,deleted,merged_into) VALUES(?,?,?,?,?,?)", t.ID, t.Label, t.Normalized, t.Revision, t.Deleted, merged); err != nil {
+				return err
+			}
+		}
+		for _, alias := range g.TagAliases {
+			if err := exec("INSERT INTO tag_aliases(normalized,tag_id) VALUES(?,?)", alias.Normalized, alias.Tag); err != nil {
+				return err
+			}
+		}
+		for _, h := range g.TagHistory {
+			before, err := json.Marshal(h.Before)
+			if err != nil {
+				return err
+			}
+			after, err := json.Marshal(h.After)
+			if err != nil {
+				return err
+			}
+			outcomes, err := json.Marshal(h.Outcomes)
+			if err != nil {
+				return err
+			}
+			if err := exec("INSERT INTO tag_history(id,tag_id,action,actor,before_json,after_json,outcomes,restored,created_at) VALUES(?,?,?,?,?,?,?,?,?)", h.ID, h.TagID, h.Action, h.Actor, string(before), string(after), string(outcomes), h.Restored, h.CreatedAt); err != nil {
+				return err
+			}
+			ids := []ID{h.TagID}
+			for _, snapshot := range []tagSnapshot{h.Before, h.After} {
+				for _, tag := range snapshot.Tags {
+					if !slices.Contains(ids, tag.ID) {
+						ids = append(ids, tag.ID)
+					}
+				}
+			}
+			for _, id := range ids {
+				if err := exec("INSERT INTO tag_history_tags(history_id,tag_id) VALUES(?,?)", h.ID, id); err != nil {
+					return err
+				}
+			}
+		}
+		if err := refreshTagProjection(ctx, tx); err != nil {
+			return err
+		}
+		for _, t := range g.Tags {
+			if err := exec("UPDATE tags SET revision=? WHERE id=?", t.Revision, t.ID); err != nil {
 				return err
 			}
 		}

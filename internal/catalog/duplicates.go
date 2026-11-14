@@ -135,6 +135,14 @@ func (s *Store) MergeDuplicateMetadata(ctx context.Context, from, to ID, fromRev
 			return err
 		}
 		seen := map[string]bool{}
+		tagBefore, err := captureTagState(ctx, tx, nil, []ID{to})
+		if err != nil {
+			return err
+		}
+		priorTags, err := tagPhotoIDs(ctx, tx, to)
+		if err != nil {
+			return err
+		}
 		for _, id := range ids {
 			var field, value string
 			if err := tx.QueryRowContext(ctx, "SELECT field,value_json FROM metadata_values WHERE id=? AND photo_id=? AND accepted=1", id, from).Scan(&field, &value); err != nil {
@@ -199,6 +207,12 @@ func (s *Store) MergeDuplicateMetadata(ctx context.Context, from, to ID, fromRev
 				return err
 			}
 		}
-		return changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", to, toRevision))
+		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", to, toRevision)); err != nil {
+			return err
+		}
+		if seen["tags"] {
+			return recordMetadataTagHistory(ctx, tx, to, tagBefore, priorTags, "replace")
+		}
+		return nil
 	})
 }

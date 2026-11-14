@@ -51,6 +51,12 @@ func (s *Store) ExportPortable(ctx context.Context, options PortableExportOption
 	if !options.IncludeRelationships {
 		omitted["native source relationships"] = true
 	}
+	if !options.IncludeTags {
+		omitted["tag labels identities aliases and history"] = true
+	}
+	if options.IncludeTags && !options.IncludeHistory {
+		omitted["tag recovery history"] = true
+	}
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
@@ -238,7 +244,7 @@ FROM metadata_values WHERE photo_id IN `+in+" ORDER BY id", args, func(r *sql.Ro
 					m.Value, _ = json.Marshal(d)
 				}
 			}
-			if !portableMetadataValue(m, options.IncludeLocation) {
+			if !portableMetadataValue(m, options.IncludeLocation, options.IncludeTags) {
 				omitted["unrecognized or privacy-sensitive metadata fields"] = true
 				return nil
 			}
@@ -253,6 +259,14 @@ FROM metadata_values WHERE photo_id IN `+in+" ORDER BY id", args, func(r *sql.Ro
 		})
 		if err != nil {
 			return err
+		}
+		if options.IncludeTags {
+			if err := exportPortableTags(ctx, tx, g); err != nil {
+				return err
+			}
+			if err := budget.account(g); err != nil {
+				return err
+			}
 		}
 		if options.IncludeAlbums {
 			// Albums include the complete bounded tree; membership is selection-only.
@@ -410,7 +424,7 @@ WHERE raw_file_id IN (SELECT f.id FROM file_instances f JOIN representations r O
 
 type portableExportBudget struct {
 	used int
-	seen [15]int
+	seen [18]int
 }
 
 func portableSliceBudget[T any](values []T, seen *int, used *int) error {
@@ -445,6 +459,9 @@ func (b *portableExportBudget) account(g *PortableGraph) error {
 		portableSliceBudget(g.Faces, &b.seen[12], &b.used),
 		portableSliceBudget(g.Pairs, &b.seen[13], &b.used),
 		portableSliceBudget(g.Omissions, &b.seen[14], &b.used),
+		portableSliceBudget(g.Tags, &b.seen[15], &b.used),
+		portableSliceBudget(g.TagAliases, &b.seen[16], &b.used),
+		portableSliceBudget(g.TagHistory, &b.seen[17], &b.used),
 	} {
 		if err != nil {
 			return err

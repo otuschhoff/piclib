@@ -378,7 +378,7 @@ func TestPortableStrictSelectionAndGraphValidation(t *testing.T) {
 	}
 	mutations := map[string]func(*PortableGraph){
 		"format downgrade":         func(g *PortableGraph) { g.Version = 0 },
-		"schema downgrade":         func(g *PortableGraph) { g.SchemaVersion-- },
+		"schema downgrade":         func(g *PortableGraph) { g.SchemaVersion = 22 },
 		"schema newer":             func(g *PortableGraph) { g.SchemaVersion++ },
 		"UUID":                     func(g *PortableGraph) { g.LibraryUUID = "invalid" },
 		"negative counter":         func(g *PortableGraph) { g.Counters.Jobs = -1 },
@@ -448,6 +448,7 @@ func TestPortableBindingsConflictsAndAtomicity(t *testing.T) {
 	}
 	dst, _ := testStore(t)
 	before, _ := dst.Info(ctx)
+	beforeSequences := portableCount(t, dst, "sqlite_sequence")
 	missing := filepath.Join(t.TempDir(), "missing")
 	for name, change := range map[string]func(*PortableFileBinding){
 		"hash":          func(b *PortableFileBinding) { b.SHA256 = strings.Repeat("c", 64) },
@@ -478,7 +479,7 @@ func TestPortableBindingsConflictsAndAtomicity(t *testing.T) {
 		t.Fatalf("expected transactional path collision: %v", err)
 	}
 	after, _ := dst.Info(ctx)
-	if after.UUID != before.UUID || portableCount(t, dst, "photos") != 0 || portableCount(t, dst, "roots") != 0 || portableCount(t, dst, "sqlite_sequence") != 4 {
+	if after.UUID != before.UUID || portableCount(t, dst, "photos") != 0 || portableCount(t, dst, "roots") != 0 || portableCount(t, dst, "sqlite_sequence") != beforeSequences {
 		t.Fatalf("partial import after collision: %+v", after)
 	}
 	if err := dst.ImportPortable(ctx, g, PortableImportOptions{MissingRootPath: missing}); err != nil {

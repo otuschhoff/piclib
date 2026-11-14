@@ -92,6 +92,15 @@ func putExtraction(ctx context.Context, tx *sql.Tx, file, photo, version, repres
 			return err
 		}
 	}
+	if labels, ok := exifKeywords(meta.Tags); ok {
+		data, err := json.Marshal(labels)
+		if err != nil {
+			return err
+		}
+		if err := insert("tags", data, "embedded"); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

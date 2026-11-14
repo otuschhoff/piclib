@@ -21,6 +21,7 @@ type DriveSelectionCommand struct {
 	Albums                  bool   `json:"albums"`
 	Relationships           bool   `json:"relationships"`
 	People                  bool   `json:"people"`
+	Tags                    bool   `json:"tags"`
 }
 type DrivePreviewCommand struct {
 	SelectionID string `json:"selectionId"`
@@ -328,7 +329,7 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 			problem(w, 400, "Managed root ID required")
 			return
 		}
-		out, err := service.SaveSelection(ctx, drivesync.Selection{ID: in.ID, RootID: id, Subpath: in.Subpath, FolderID: in.FolderID, Privacy: drivesync.Privacy{OriginalMetadataConsent: in.OriginalMetadataConsent, Comments: in.Comments, Albums: in.Albums, Relationships: in.Relationships, People: in.People}})
+		out, err := service.SaveSelection(ctx, drivesync.Selection{ID: in.ID, RootID: id, Subpath: in.Subpath, FolderID: in.FolderID, Privacy: drivesync.Privacy{OriginalMetadataConsent: in.OriginalMetadataConsent, Comments: in.Comments, Albums: in.Albums, Relationships: in.Relationships, People: in.People, Tags: in.Tags}})
 		if err != nil {
 			l.driveProblem(w, err)
 			return

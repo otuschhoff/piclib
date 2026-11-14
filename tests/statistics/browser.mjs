@@ -1,4 +1,5 @@
 import {readFile} from 'node:fs/promises';
+import {checkBrowserTags} from './tags.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
 const target=new URL(fixture.url);
@@ -79,7 +80,7 @@ try{
           if(Date.now()>deadline){
             const detail=await evaluate(`(()=>{
               const sheet=document.querySelector('[data-library-preferences]');
-              return {open:sheet?.open,tab:document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-settings-tab'),statisticsAlerts:[...document.querySelectorAll('.statistics [role="alert"]')].map(node=>node.textContent),statisticsStatus:[...document.querySelectorAll('.statistics [role="status"]')].map(node=>node.textContent)};
+              return {open:sheet?.open,tab:document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-settings-tab'),statisticsAlerts:[...document.querySelectorAll('.statistics [role="alert"]')].map(node=>node.textContent),statisticsStatus:[...document.querySelectorAll('.statistics [role="status"]')].map(node=>node.textContent),tagAlerts:[...document.querySelectorAll('[data-tag-manager] [role="alert"]')].map(node=>node.textContent)};
             })()`);
             throw Error('Browser acceptance timed out: '+label+' '+JSON.stringify(detail));
           }
@@ -177,6 +178,7 @@ try{
         }finally{await call('Fetch.disable',{},sessionId)}
       }
       reports.push({role:account.role,files:metrics.files,photos:metrics.photos,bytes:metrics.bytes,records:records.length,engine:await evaluate('navigator.userAgent')});
+      await checkBrowserTags({evaluate,until,click,role:account.role});
     }finally{await call('Target.disposeBrowserContext',{browserContextId})}
   }
   console.log('PASS real isolated Chrome Settings, exact totals/year contributors, live browsing and viewer authorization');

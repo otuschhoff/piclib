@@ -92,6 +92,14 @@ func (r Reader) ReadFile(ctx context.Context, file *os.File) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("go-exif extraction: %w", err)
 	}
+	if keywords, err := jpegKeywords(ctx, input, info.Size()); err != nil {
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		result.Warnings = append(result.Warnings, "JPEG XMP keywords require review: "+err.Error())
+	} else if keywords != nil {
+		result.Tags["XMP:Subject"] = keywords
+	}
 	after, err := file.Stat()
 	if err != nil {
 		return Result{}, err
@@ -117,7 +125,7 @@ func extractContext(ctx context.Context, input io.ReaderAt, size int64) (Result,
 	result := Result{
 		Tool: GoExifModule, ToolVersion: GoExifVersion, Orientation: 1, Assumed: true,
 		Tags:     map[string]json.RawMessage{},
-		Warnings: []string{"EXIF-only coverage: IPTC/XMP and vendor MakerNotes are not decoded; unknown tags may be omitted"},
+		Warnings: []string{"IPTC, non-keyword XMP and vendor MakerNotes are not decoded; unknown tags may be omitted"},
 	}
 	source, found, err := exifSource(input, size)
 	if err != nil {

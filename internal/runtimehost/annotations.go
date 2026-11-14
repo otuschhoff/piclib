@@ -71,7 +71,7 @@ func (l *listener) organizationProblem(w http.ResponseWriter, err error) {
 		l.jobProblem(w, err)
 		return
 	}
-	if !errors.Is(err, catalog.ErrInvariant) && !errors.Is(err, annotations.ErrInvalidInput) {
+	if !errors.Is(err, catalog.ErrInvariant) && !errors.Is(err, catalog.ErrInvalidMetadata) && !errors.Is(err, annotations.ErrInvalidInput) {
 		l.catalogProblem(w, err)
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -41,14 +42,31 @@ func TestMetadataSynchronizationPreservationAndUndo(t *testing.T) {
 				t.Fatal(err)
 			}
 			caption := "Explicit synchronization fixture"
-			if err := store.EditMetadata(ctx, observed.PhotoID, view.Photo.Revision, catalog.MetadataEdit{Description: &caption}); err != nil {
+			tags := []string{"Tag / flat", "Straße"}
+			originalInfo, err := os.Stat(original)
+			if err != nil {
 				t.Fatal(err)
+			}
+			if err := store.EditMetadata(ctx, observed.PhotoID, view.Photo.Revision, catalog.MetadataEdit{Description: &caption, Tags: &tags}); err != nil {
+				t.Fatal(err)
+			}
+			tagPage, err := store.Tags(ctx, "Tag / flat", "", 100, false)
+			if err != nil || len(tagPage.Tags) != 1 {
+				t.Fatal(tagPage, err)
+			}
+			tag := tagPage.Tags[0]
+			if _, err := store.ManageTag(ctx, tag.ID, tag.Revision, "rename", "Renamed / flat", "", 0); err != nil {
+				t.Fatal(err)
+			}
+			afterCatalogInfo, err := os.Stat(original)
+			if err != nil || !afterCatalogInfo.ModTime().Equal(originalInfo.ModTime()) {
+				t.Fatal("catalog tags wrote an original", err)
 			}
 			before, err := os.ReadFile(original)
 			if err != nil {
 				t.Fatal(err)
 			}
-			input := MetadataSyncCommand{RequestID: uuid.NewString(), File: file.ID, JPEG: jpegWrite, Description: true, Provenance: true}
+			input := MetadataSyncCommand{RequestID: uuid.NewString(), File: file.ID, JPEG: jpegWrite, Description: true, Provenance: true, Tags: true}
 			preview := decodeResponse[MetadataSyncDTO](t, client.call("POST", "/api/v1/sync/preview", jsonCommand(t, input), 200))
 			if preview.NewHash == "" || !preview.WriteApproved || preview.Target == "" {
 				t.Fatal("incomplete preview", preview)
@@ -84,6 +102,9 @@ func TestMetadataSynchronizationPreservationAndUndo(t *testing.T) {
 				if inspection.Metadata.Description == nil || *inspection.Metadata.Description != caption {
 					t.Fatal("JPEG XMP was not synchronized")
 				}
+				if inspection.Metadata.Tags == nil || !slices.Equal(*inspection.Metadata.Tags, []string{"Renamed / flat", "Straße"}) {
+					t.Fatal("stable renamed tags were not written to JPEG", inspection.Metadata.Tags)
+				}
 				want, err := metasync.FingerprintJPEG(ctx, bytes.NewReader(before))
 				if err != nil {
 					t.Fatal(err)
@@ -107,6 +128,9 @@ func TestMetadataSynchronizationPreservationAndUndo(t *testing.T) {
 				metadata, err := metasync.ParseXMP(packet)
 				if err != nil || metadata.Description == nil || *metadata.Description != caption {
 					t.Fatal("XMP sidecar was not synchronized", err)
+				}
+				if metadata.Tags == nil || !slices.Equal(*metadata.Tags, []string{"Renamed / flat", "Straße"}) {
+					t.Fatal("stable renamed tags were not written to sidecar", metadata.Tags)
 				}
 			}
 			client.call("POST", "/api/v1/operations/undo", jsonCommand(t, OperationCommand{ID: op.ID, Confirmed: true}), 200).Body.Close()
