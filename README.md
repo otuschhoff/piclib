@@ -282,8 +282,9 @@ Focused race tests pass. Approved XMP/JPEG publication and exact undo, actual
 isolated Drive Service roundtrip/removal/history recovery, and same-executable
 backup/portable restoration pass. This is macOS ARM64 and isolated provider
 evidence, **not new live-Google certification or Linux/Intel release support**.
-Phase 25 remains final release hardening; its Apple-fixture and target-platform
-gates are not waived by these results.
+Phase 25 is the planned photo-first GUI usability redesign in DESIGN section
+10.7. Phase 26 now owns final release hardening; its Apple-fixture and
+target-platform gates are not waived by these results.
 
 ### Google Drive OAuth operator setup (Phase 22)
 

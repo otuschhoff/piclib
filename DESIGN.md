@@ -1793,6 +1793,205 @@ Do not hash originals, traverse disconnected roots or call Google merely
 to open Settings. Initial target: p95 <=300 ms for cached overview/year
 queries on the section-13 reference catalog; rebuilds run as bounded jobs.
 
+### 10.7 Photo-first GUI usability redesign
+
+Status: **design recorded, implementation pending**. Recorded
+2026-11-14 after the Phase 24 delivery. Phase 25 below implements this design;
+Phase 26 retains final release hardening. Recording recommendations does not
+establish that the proposed interface or its usability gates have passed.
+
+#### Objective
+
+Make Piclib understandable as a personal photo application rather than a
+catalog administration console. A user should be able to browse, find, annotate
+and organize photos without learning catalog revisions, root authority,
+checkpoint terminology or storage-accounting internals.
+
+The redesign must:
+
+- Make photographs the dominant content and ordinary actions easy to find.
+- Separate view modes, library scopes, photo inspection and administration.
+- Replace scattered forms with guided, task-oriented workflows.
+- Establish consistent visual hierarchy, spacing, controls and language.
+- Keep safety decisions understandable at the point of action, preserving all
+  existing authorization, provenance, revision, recovery and consent boundaries.
+- Use the same frontend in native desktop and authenticated server browsers.
+  This is a frontend usability redesign, not a framework replacement or a new
+  backend implementation.
+
+#### Findings and evidence limits
+
+The assessment inspected current components and styling, not a rendered
+screenshot or a usability study. P25.1 must capture the actual baseline before
+making visual claims. The observed implementation issues are:
+
+| Finding | Current evidence | Required design response |
+| --- | --- | --- |
+| Administrative workflows compete with photos | [LibraryBrowser.svelte](frontend/src/LibraryBrowser.svelte) places discovery, organization, operations, migrations, preservation, duplicate review and grouping disclosures before the grid | Remove the permanent workflow stack from browsing; use dedicated destinations and contextual sheets |
+| Navigation mixes concepts | Details and Albums appear alongside Grid, Timeline, Map and other view modes | Make Details an inspector and Albums a sidebar scope; retain the seven specified visible view destinations |
+| Technical terminology dominates | Reference-only library, catalog source state, stable IDs, revisions and precision states appear in ordinary browsing | Use task/status language; retain precise technical information in Advanced details |
+| Development copy is stale | [App.svelte](frontend/src/App.svelte) still describes imports/uploads as unimplemented | Audit visible capability claims against actual functionality; remove obsolete bootstrap messaging |
+| Viewer is a long administrative page | Technical paragraphs precede the image; several forms follow it vertically | Use an image-first canvas, filmstrip and collapsible inspector |
+| Controls lack hierarchy | [style.css](frontend/src/style.css) primarily styles global HTML elements; most buttons look equally important | Introduce shared visual tokens and a small set of purposeful control variants |
+| Safety information becomes background noise | Repeated explanations of authority, unchanged originals and verification surround routine browsing | Keep short contextual assurances and put full disclosure in the applicable review/approval step |
+| Overview starts with accounting internals | [StatisticsOverview.svelte](frontend/src/StatisticsOverview.svelte) exposes long explanations and an eleven-column table | Present readable summaries first, retaining exact accounting in Storage details |
+| Page and content scrolling compete | The grid has a fixed/clamped viewport height while preceding forms grow the surrounding page | Let browsing fill the remaining window; preserve virtualized grid scrolling and explicit panel scroll areas |
+
+#### Target information architecture
+
+```text
++-----------------------------------------------------------------------+
+| Piclib   [Search your photos........................] Add photos Settings|
+|          Grid  Timeline  List  Map  People  Folders  Compare             |
++----------------+------------------------------------------------------+
+| LIBRARY        | All photos                       Filters  Newest first|
+| All photos     | [Travel x] [2024 x]                                  |
+| Recently added |                                                      |
+|                |                     PHOTO GRID                       |
+| ALBUMS         |                                                      |
+| Summer trip    |                                                      |
+| Family         |                                                      |
+|                |                                                      |
+| Tags           |                                                      |
+| Sources        +------------------------------------------------------+
+| Duplicates     | 12 selected    Album   Tags   Compare   More...         |
+| Needs attention|                           [background activity status]|
++----------------+------------------------------------------------------+
+```
+
+- Keep persistent global search and the visible seven-destination view bar
+  from section 10.1. Compare remains visible with its selection requirement
+  explained; it is not an unexplained disabled control.
+- Sidebar items select scopes or task destinations, not alternative rendering
+  modes. Albums live here; Details becomes an inspector. Distinguish a source
+  management destination from the Folders view of physical locations.
+- Use a compact content toolbar with scope/title, Filters, sort and thumbnail
+  size. Date taken, Date added and Filename replace implementation-oriented
+  sort labels. Preserve UTC bucketing, partial precision and Unknown semantics;
+  show the applicable timezone once and assumptions where relevant.
+- Put advanced format, availability and structured conditions inside Filters.
+  Active filters remain visible as removable chips. Preserve explicit global
+  versus album/folder search scope and compatible filters across view changes.
+- Show the batch action bar only for a nonempty explicit selection. Preserve
+  stable IDs, actual selected counts, bounded requests and partial outcomes;
+  no hidden whole-query selection or implicit retry.
+- Surface Activity through a compact progress/attention indicator and a
+  dedicated panel with errors, retry and cancellation. Do not hide failures.
+- On narrow screens, use a collapsible sidebar and an inspector sheet.
+  The view bar may scroll horizontally; search and labels remain accessible.
+
+#### Guided workflows and safety
+
+**Add photos** is the common entry point, with clearly differentiated choices:
+
+1. **Scan a folder:** "Find photos and add them to your library. Files stay
+   where they are." Explicit read authorization and scan approval still occur;
+   selecting/dropping a path alone does neither.
+2. **Copy into managed storage:** "Copy selected photos into Piclib's organized
+   folders. Originals stay unchanged." Require an eligible destination,
+   separate write consent and review of the exact copy/reuse plan.
+
+Desktop selection and browser upload remain different capabilities. A browser
+path is never server filesystem authority. Restricted users get the permitted
+existing-source/upload workflow or an explanation, not new root permissions.
+Include Takeout/collection detection and coverage review inside this flow;
+unsupported Apple adapters must remain explicitly unsupported.
+
+Sources uses readable folder cards with location, scan state, last scan and
+photo/file counts. Role changes, forgetting references and write permissions
+are explicit advanced actions, never side effects of the Add photos wizard.
+Duplicates uses visual comparison, evidence level and understandable outcomes;
+do not add permanent photo deletion or promise reclaimable bytes.
+Migration infrastructure, recovery journals and low-level preservation tools
+remain reachable through Advanced tools rather than the browsing canvas.
+
+Ordinary tag, album and comment edits should not require filesystem-style
+warning checkboxes. The user action still submits revisioned catalog commands.
+Risk-bearing writes, merges/deletions, role changes and recovery retain their
+applicable review/confirmation and server-side fences. A simpler flow must not
+auto-approve a destination, bypass a stale plan, overwrite newer work or discard
+drafts. Closing a sheet does not erase already committed batch/job outcomes.
+
+#### Viewer and inspector
+
+- Use a full-window image canvas, compact previous/next/zoom controls and a
+  bottom filmstrip. The inspector is optional and beside the image on desktop,
+  not a stack of forms underneath it.
+- Inspector sections: Photo; Tags & albums; Comments; Versions; File
+  information; Advanced. Show useful caption/date/location/rating first.
+  Put IDs, hashes, revisions, raw extraction and detailed provenance last.
+- Remove internal IDs from thumbnail captions. Prefer caption or filename;
+  use sparse, accessible badges for RAW, versions and attention states.
+- Keep RAW rendering provenance and bounded-preview zoom limits accurate.
+  Do not label a scaled preview as original-pixel 100% inspection.
+- Retain global search access, representation-specific face geometry, version
+  selection, exact source errors, unsaved-draft guards, keyboard navigation,
+  filmstrip selection and restored browse position when leaving the viewer.
+
+#### Visual system and interface language
+
+Use the existing Svelte stack and extract only genuinely shared UI patterns.
+Do not introduce a large component framework or rewrite working models solely
+for appearance.
+
+- Shared tokens for neutral surfaces, text, borders, focus, one accent,
+  selection, success, warning and error. Use a charcoal image canvas.
+- Spacing scale: 4, 8, 12, 16 and 24 px; consistent control heights and corner
+  radii. Default UI text around 14 px with readable secondary text; no essential
+  information available only as tiny captions.
+- Primary, secondary, quiet and destructive action variants. Use quiet sidebar
+  rows and compact toolbar controls rather than full-width bordered buttons.
+  Red is for actual destructive actions/errors, not ordinary operations.
+- Icons supplement labels; they do not replace required navigation labels.
+  Preserve WCAG 2.2 AA contrast, visible focus, keyboard access, non-color
+  status indicators and reduced motion. Verify both light and dark themes.
+- Prefer "Scan a folder", "File availability", "Loading photos" and
+  "Statistics are up to date". Retain precise details through disclosure rather
+  than turning unknown/offline/error states into misleading success text.
+- Differentiate an empty new library, no search matches, missing authorization
+  and failed loading. Each state gets its correct next action.
+
+Settings starts with summaries of library photos, known storage, Drive state
+and duplicates needing review, followed by per-year information. Preserve
+separate photo/file counts, explicit unknown/last-observed sizes and exact units.
+The complete tables, raw bytes, snapshot revisions, rebuild control and exact
+contributors remain in Storage details. Do not chart overlapping categories
+as a partition, label estimates as guaranteed savings or initiate a scan,
+rebuild/provider call merely by opening the sheet. Settings remains modeless
+and stable across background updates; restricted tabs use a concise owner-only
+explanation rather than repeated disabled action clusters.
+
+#### Acceptance policy
+
+These are proposed gates, not measurements already obtained:
+
+- At 1440x900 and 1024x768 desktop viewports, default browsing has no permanent
+  administrative form stack before the photos and no outer page scroll needed
+  to reach the grid. The grid occupies at least 70% of the vertical space
+  remaining below the application/view bars, including any visible selection
+  bar in that denominator. Record actual bounding boxes.
+- At a 390x844 browser viewport, no horizontal page overflow; search, view
+  navigation, filters, selection actions and inspector remain operable.
+  Deliberately scrollable view bars/tables are not page overflow.
+- With the inspector closed, the viewer has no administration forms above
+  the image or underneath the canvas/filmstrip. Opening the inspector must not
+  hide the image or lose selection/drafts.
+- Test owner, editor, viewer and revoked/anonymous states; preserve lazily
+  mounted private controls, server denial and late-response fences.
+- Actual native WebKit and isolated Chrome must exercise the redesigned
+  workflows with generated/licensed authorized fixtures and unchanged original
+  inventories, hashes and mtimes. Capture before/after screens without secrets
+  or personal library data. Chrome alone does not certify native rendering.
+- Retain section-13 performance budgets, bounded rendering/queries and coherent
+  exact statistics. Record the existing bundle-size advisory as a baseline;
+  do not raise warning limits or claim a performance improvement without data.
+- With at least three people unfamiliar with Piclib, test finding a known
+  photo, scanning without moving files, applying a tag, creating/using an album
+  and reviewing a duplicate. Each should complete at least four of five tasks
+  without procedural coaching and correctly explain scan versus managed copy.
+  Record failures and iterate. If participants are unavailable, human usability
+  acceptance is blocked; an LLM walkthrough is not equivalent evidence.
+
 ## 11. Commands, media access, and background work
 
 ### 11.1 Application surface
@@ -2332,7 +2531,12 @@ count/size breakdowns with exact category semantics, plus complete many-to-many
 tag management, bulk assignment and filtering. Drive is opt-in; its absence
 never blocks local discovery, album or tag workflows.
 
-### Milestone 6: final release hardening and packaging
+### Milestone 6: photo-first usability and final release hardening
+
+Implement the section-10.7 usability redesign as Phase 25 before final release
+hardening. Reorganize existing capabilities, validate actual native/browser
+screens and ordinary tasks, and preserve the feature/safety acceptance already
+earned. A CSS-only reskin does not satisfy this milestone.
 
 After required feature acceptance, run full accessibility, security-boundary,
 performance, upgrade/restore and clean-install gates; produce signed/notarized
@@ -2388,23 +2592,29 @@ UI investment.
 delivers discovery-first managed/unmanaged workflows, auditing/reusing existing
 scan/import primitives rather than assuming this complete UX already exists.
 The previously planned phases 18-22 move one step to 19-23 respectively.
-A dedicated tags phase is Phase 24. Final release hardening, originally
-Phase 18 and then Phase 23, moves to **Phase 25**; its original release packets
-P18.1/P18.2/P18.3 (subsequently P23.1/P23.2/P23.3) become P25.1/P25.2/P25.3.
+A dedicated tags phase is Phase 24. At that amendment, final release hardening,
+originally Phase 18 and then Phase 23, moved to Phase 25.
 Phase 18's native discovery/import, Phase 19's concurrent shared-user and
-Phase 20's enrollment/session implementations are delivered below; phases 21-24 remain planned, not claimed
-complete.
+Phase 20's enrollment/session implementations were delivered at amendment time;
+phases 21-24 were then planned. Their subsequent delivery evidence is recorded
+below.
 Historical Phase 06 single-owner and restart-invalidated-session descriptions
 remain evidence of that delivery; Phase 19 supersedes the single-owner boundary,
 and Phase 20 explicitly supersedes browser restart invalidation. The blocked real
 Phase 15 Apple adapters remain blocked; the new Takeout path reuses its native
 infrastructure without claiming Apple compatibility.
 
-The default next eligible packet is P21.1. Dependencies, not phase numbers,
+**2026-11-14 GUI usability amendment:** phases 00-24 retain their IDs and
+historical evidence. New **Phase 25** implements the section-10.7 photo-first
+redesign. Final hardening moves to **Phase 26**; its original three release
+packets, most recently P25.1/P25.2/P25.3, become P26.1/P26.2/P26.3.
+The current next eligible packet is **P25.1**, not the historical P21.1.
+
+Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
 independently after their listed prerequisites; P23.3 needs Drive acceptance.
 The discovery phase can use existing tags without depending on the later
-complete tag-management phase. Final Phase 25 cannot bypass any required
+complete tag-management phase. Final Phase 26 cannot bypass any required
 feature, real-fixture or target-platform gate.
 Within each new phase, packets execute in listed order and depend on the
 preceding packet's verified outcome in addition to the phase prerequisites.
@@ -2766,7 +2976,7 @@ against restored rows; `ReconcileCounters` also accepts higher recovered
 published-ID watermarks. An older backup cannot reveal later published IDs
 whose history was lost: reconcile available manifests/history before new
 writes. The user-facing restore workflow is delivered in Phase 17; final
-clean-install/upgrade restore acceptance belongs to Phase 25.
+clean-install/upgrade restore acceptance belongs to Phase 26.
 
 Effective metadata uses latest accepted values per source and explicit
 authority; competing highest-priority values report conflicts. Valid
@@ -4377,29 +4587,149 @@ Delivered implementation and acceptance:
   durable restart, embedded assets and backup/portable restore.
 - Acceptance is the tested **macOS ARM64** environment and isolated
   provider/Service boundary. No new live-Google-account certification or
-  Linux/Intel release claim is made. Phase 25 still owns the complete release
+  Linux/Intel release claim is made. Phase 26 now owns the complete release
   matrix, real Apple-schema fixtures and explicitly authorized target runners.
 
-#### Phase 25: Final release hardening and packaging
+#### Phase 25: Photo-first GUI usability redesign
+
+Status: **pending**, including visual and human usability validation.
+Prerequisites: delivered ordinary browsing/viewer, catalog editing and phases
+18-24; optional AI UI is included only if that feature is enabled. Reuse existing
+API/model authority and the tested macOS ARM64 execution scope. Real Apple
+adapters, new OS runners, live Drive certification, permanent deletion, image
+editing and a frontend-framework replacement are out of scope.
+
+Each packet specifies an observable result, not just a styling activity.
+Execute in order; a packet depends on the verified outcome of its predecessor.
+Split further when necessary rather than claiming an unfinished packet complete.
+Consult sections 10.1-10.7 and the relevant current components before editing.
+
+- **P25.1: Establish the baseline and approved visual direction.**
+  - Scope: inspect actual production desktop/browser screens with authorized
+    fixtures, inventory entry points and misleading copy, and record relevant
+    DOM/layout and section-13 performance baselines. Define the shared tokens,
+    action hierarchy and target shell/inspector composition using existing
+    frontend tooling. Do not yet replace production workflows.
+  - Deliverable: sanitized before screens and a working bounded visual
+    prototype of the proposed shell/viewer, with light/dark and narrow layouts.
+    Keep prototype-only data/controls explicitly separate from production.
+  - Acceptance: map every existing capability to a reachable proposed entry
+    point; explain scope versus view versus inspector. Obtain user approval of
+    the visual direction before P25.2. Missing screenshot permission/fixtures
+    or missing approval is a blocker, not permission to invent visual evidence.
+  - Validation: existing frontend checks and applicable prototype tests;
+    record native/browser identities, viewport sizes and baseline results.
+
+- **P25.2: Implement the browsing shell, navigation and filters.**
+  - Scope: primarily App, LibraryBrowser, sidebar/Albums/TagFilters and shared
+    styles. Replace the permanent pre-grid workflow stack with the approved
+    photo-first shell. Preserve reachable existing workflow entry points while
+    later packets refine their contents; do not strand a feature behind a
+    placeholder. Implement contextual selection actions and compact Activity
+    access using the existing jobs model.
+  - Acceptance: seven visible view destinations, persistent global search,
+    album scopes, Details-as-inspector, filter chips and conditional selection
+    bar. Preserve query/scope/compatible filters, stable selections and scroll
+    position. Meet the section-10.7 grid-height/overflow gates.
+  - Validation: targeted browse/navigation/filter/role tests, frontend checks,
+    real native/Chrome browse acceptance and measured layout screenshots.
+
+- **P25.3: Implement the image-first viewer and inspector.**
+  - Scope: viewer composition and SourceDetails, Comments, Versions, MetadataEditor,
+    PhotoTags, PairPanel and enabled face controls. Reuse their models and
+    mutations; reorganize common information versus Advanced details.
+  - Acceptance: canvas, filmstrip and collapsible inspector; no administrative
+    page stack. Preserve exact representation/source selection, accurate RAW
+    preview/zoom explanations, comment drafts, conditional edits/recovery,
+    global search access and browse restoration.
+  - Validation: targeted viewer/annotation/version/role tests plus actual
+    native/Chrome open/navigate/inspect/edit/conflict/close flows. Verify that
+    source errors never substitute an unrelated image and originals stay intact.
+
+- **P25.4: Consolidate Add photos and source management.**
+  - Scope: Discovery, collection/archive intake, import intent/upload,
+    organization preview and source/scan controls. Implement the two-choice
+    Scan a folder / Copy into managed storage flow with explicit step state.
+    Preserve supported Takeout review and unsupported Apple coverage.
+  - Acceptance: a new library has a clear Add photos action; no-result search
+    has filter/search recovery instead. Selection/drop is not authorization.
+    Scan-in-place changes no originals. Copy requires separate destination
+    consent and an exact fresh plan. Browser/editor/viewer restrictions,
+    bounded selections, cancellation, partial results and resumable jobs remain
+    explicit. No automatic root-role conversion or managed writes.
+  - Validation: existing source/import/upload/Takeout/role and conflict tests,
+    actual native/browser guided flows with and without managed storage, and
+    full original-inventory/hash/mtime comparisons.
+
+- **P25.5: Refine Duplicates, Activity and Advanced tools.**
+  - Scope: DuplicateReview/SimilarityReview, grouping, JobCenter/FileOperations,
+    migrations, preservation and recovery entry points. Move these out of
+    ordinary browsing into purposeful task panels/screens without losing
+    existing approved-operation or restore functionality.
+  - Acceptance: visual comparison distinguishes exact duplicates, similar
+    candidates and versions. No automatic deletion/merge or invented savings.
+    Activity shows current progress and actionable failures, cancellation and
+    retry; partial completion survives closing/reopening. Advanced tools remain
+    discoverable with their real capabilities/limitations and authorization.
+  - Validation: targeted duplicate/grouping/job/recovery/preservation tests;
+    native/browser reachability and operation/conflict/recovery acceptance.
+    Catalog-only review does not grant filesystem writes.
+
+- **P25.6: Simplify Settings and finish shared styling/copy.**
+  - Scope: LibrarySettings/StatisticsOverview, Drive/users/server/tag settings
+    presentation, authentication screens and shared control variants. Do not
+    alter accounting definitions, credential handling or provider consent.
+  - Acceptance: summary-first Overview, useful per-year information and
+    complete exact Storage details/contributors. Preserve coherent unknown/
+    stale/error states, owner rebuild confirmation, modeless focus behavior,
+    drafts and lazy private tabs. Remove obsolete development copy; apply the
+    approved tokens and language consistently across ordinary and advanced
+    screens. Restricted tabs give concise explanations without exposing secrets.
+  - Validation: frontend/component/role tests, exact native/Chrome statistics
+    oracles, delayed-response fences and light/dark/narrow visual checks.
+    Opening Settings starts no scan, rebuild, hashing or provider call.
+
+- **P25.7: Verify usability and regression completeness.**
+  - Scope: execute all section-10.7 proposed gates, capture final screens and
+    conduct the five-task human study. Fix measured deficiencies within their
+    responsible surfaces and rerun affected tests; do not substitute an LLM
+    evaluation for participants or screenshots for behavioral checks.
+  - Acceptance: approved visual direction implemented; all features mapped in
+    P25.1 reachable; role/accessibility/viewport/source-preservation gates pass;
+    at least three unfamiliar participants satisfy the stated task criteria.
+    Record unresolved or unavailable evidence explicitly.
+  - Validation: `make check`, `make typecheck`, `make package-native`, actual
+    `make test-browsing`, `make test-statistics-browser`, `make test-native` and
+    `make test-preservation`, plus the relevant section-13 performance gates
+    and focused races if models or concurrent behavior changed. Use existing
+    native/Chrome harnesses; add bounded layout/capture checks where needed.
+
+Exit: a verified photo-first interface, not a CSS-only reskin. Every preserved
+workflow remains reachable and safe, proposed visual/usability gates have
+recorded results, and directly related operator documentation is updated.
+Blocked human/native/platform checks must remain blocked. Phase 25 neither
+certifies Linux/Intel nor waives the real Apple/provider gates in Phase 26.
+
+#### Phase 26: Final release hardening and packaging
 
 Original release-hardening Phase 18, subsequently Phase 23, now moved after
-the new features; not already complete.
-Prerequisites: all required phases 00-15 and 17-24; include phase 16 acceptance
+the new features and GUI redesign; not already complete.
+Prerequisites: all required phases 00-15 and 17-25; include phase 16 acceptance
 if shipping AI. Preserve the real Phase 15 Apple-fixture blocker and the
 macOS ARM64 execution policy; unsupported targets cannot be advertised.
 
-- **P25.1:** Run the full section-14 acceptance matrix, crash/recovery tests,
+- **P26.1:** Run the full section-14 acceptance matrix, crash/recovery tests,
   authorization/access-boundary tests, accessibility checks, and the
   reference/stress benchmarks, including multi-user load, remote-session
   lifecycle, discovery/import source preservation, tags, Takeout, two-way
   Drive and exact Settings accounting. Address measured regressions, not
   speculative optimizations.
-- **P25.2:** Produce Linux desktop/server/container artifacts and macOS
+- **P26.2:** Produce Linux desktop/server/container artifacts and macOS
   Apple Silicon/Intel packages, including native dependencies, notices,
   signing/notarization, configuration examples, and operational instructions.
   Deferred targets require explicit scope expansion and actual runners before
   execution; a macOS ARM64 package alone does not satisfy those gates.
-- **P25.3:** Install on clean target systems; test the same artifact in all
+- **P26.3:** Install on clean target systems; test the same artifact in all
   runtime modes, Apple migration, backup/restore, upgrades/migrations, and
   rollback constraints, plus restored-user ownership and disabled credentials/
   sync/session state. Publish the exact supported OS/schema/codec/provider
@@ -4475,6 +4805,7 @@ the entire conversation or treating unfinished work as complete.
 | Misleading storage statistics | Explicit instance/blob/category semantics, coherent snapshots, unknown/stale labels and exact year reconciliation |
 | Confusing discovery with import | Explicit root kinds, no unmanaged writes, separate copy/reuse approval and original-preservation acceptance |
 | Tag/keyword scope divergence | Reuse existing records and metadata precedence, explicit photo assignments, collision review and round-trip tests |
+| Administrative UI overwhelms photo tasks | Phase 25 photo-first shell, guided workflows, contextual safety disclosures, actual native/browser layout gates and human usability evidence before release |
 
 ## 17. Source notes
 
