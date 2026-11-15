@@ -1795,10 +1795,13 @@ queries on the section-13 reference catalog; rebuilds run as bounded jobs.
 
 ### 10.7 Photo-first GUI usability redesign
 
-Status: **design recorded, implementation pending**. Recorded
-2026-11-14 after the Phase 24 delivery. Phase 25 below implements this design;
-Phase 26 retains final release hardening. Recording recommendations does not
-establish that the proposed interface or its usability gates have passed.
+Status: **P25.1 delivered with user-authorized direct production changes;
+remaining Phase 25 packets pending**. Recorded 2026-11-14 after the Phase 24
+delivery. The user subsequently waived an exhaustive before-state inventory and
+separate prototype/approval pause, asking to change the actual GUI instead.
+Phase 25 below records that amended scope and measured implementation evidence;
+Phase 26 retains final release hardening. This does not establish completion of
+the later guided-workflow, large-library or human-usability gates.
 
 #### Objective
 
@@ -1821,11 +1824,14 @@ The redesign must:
 
 #### Findings and evidence limits
 
-The assessment inspected current components and styling, not a rendered
-screenshot or a usability study. P25.1 must capture the actual baseline before
-making visual claims. The observed implementation issues are:
+The original assessment inspected components and styling, not a rendered
+screenshot or a usability study. The following findings describe that recorded
+before state, not the subsequently changed interface. The user waived an
+exhaustive before-state inventory; P25.1 instead captures and tests the actual
+production result with generated/authorized fixtures. It does not invent before
+screens or claim a human usability study.
 
-| Finding | Current evidence | Required design response |
+| Finding | As-recorded evidence | Required design response |
 | --- | --- | --- |
 | Administrative workflows compete with photos | [LibraryBrowser.svelte](frontend/src/LibraryBrowser.svelte) places discovery, organization, operations, migrations, preservation, duplicate review and grouping disclosures before the grid | Remove the permanent workflow stack from browsing; use dedicated destinations and contextual sheets |
 | Navigation mixes concepts | Details and Albums appear alongside Grid, Timeline, Map and other view modes | Make Details an inspector and Albums a sidebar scope; retain the seven specified visible view destinations |
@@ -2608,7 +2614,9 @@ infrastructure without claiming Apple compatibility.
 historical evidence. New **Phase 25** implements the section-10.7 photo-first
 redesign. Final hardening moves to **Phase 26**; its original three release
 packets, most recently P25.1/P25.2/P25.3, become P26.1/P26.2/P26.3.
-The current next eligible packet is **P25.1**, not the historical P21.1.
+P25.1 is delivered under the user's direct-production amendment. The next
+eligible packet is **P25.2**: finish and verify its remaining acceptance against
+the implemented shell rather than replacing it with another prototype.
 
 Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
@@ -4592,7 +4600,11 @@ Delivered implementation and acceptance:
 
 #### Phase 25: Photo-first GUI usability redesign
 
-Status: **pending**, including visual and human usability validation.
+Status: **P25.1 delivered under the direct-production amendment below**.
+Some shell/viewer foundations of P25.2/P25.3 are therefore already implemented;
+those packets must assess and finish their remaining acceptance, not be marked
+complete by implication. Later workflow/copy, large-library and human usability
+validation remains pending.
 Prerequisites: delivered ordinary browsing/viewer, catalog editing and phases
 18-24; optional AI UI is included only if that feature is enabled. Reuse existing
 API/model authority and the tested macOS ARM64 execution scope. Real Apple
@@ -4604,21 +4616,69 @@ Execute in order; a packet depends on the verified outcome of its predecessor.
 Split further when necessary rather than claiming an unfinished packet complete.
 Consult sections 10.1-10.7 and the relevant current components before editing.
 
-- **P25.1: Establish the baseline and approved visual direction.**
-  - Scope: inspect actual production desktop/browser screens with authorized
-    fixtures, inventory entry points and misleading copy, and record relevant
-    DOM/layout and section-13 performance baselines. Define the shared tokens,
-    action hierarchy and target shell/inspector composition using existing
-    frontend tooling. Do not yet replace production workflows.
-  - Deliverable: sanitized before screens and a working bounded visual
-    prototype of the proposed shell/viewer, with light/dark and narrow layouts.
-    Keep prototype-only data/controls explicitly separate from production.
-  - Acceptance: map every existing capability to a reachable proposed entry
-    point; explain scope versus view versus inspector. Obtain user approval of
-    the visual direction before P25.2. Missing screenshot permission/fixtures
-    or missing approval is a blocker, not permission to invent visual evidence.
-  - Validation: existing frontend checks and applicable prototype tests;
-    record native/browser identities, viewport sizes and baseline results.
+- **P25.1: Establish and implement the visual direction (delivered, amended).**
+  - User amendment: "I've never used the existing GUI (just briefly looked at
+    it), so you dont need a complete visual inventory of the as-is state. Just
+    go for it and change it." This explicitly replaces the exhaustive before
+    inventory, isolated prototype and separate approval pause with direct
+    production implementation. It does not waive permission, recovery,
+    source-preservation, actual-rendering or later usability/performance gates.
+  - Delivered: shared light/dark surface/control/focus tokens; a window-filling
+    production photo shell; persistent search and its Cmd/Ctrl+K shortcut;
+    seven view destinations; album/sidebar scopes; compact sorting/filters and
+    removable chips; nonempty-selection actions; Add photos and reachable
+    modeless tools; compact account/activity access with independently visible,
+    dismissible failures. No new backend authority or fake controls.
+  - Delivered viewer direction: fitted image canvas, bounded-preview zoom,
+    filmstrip, persistent search and collapsible inspector, preserving the
+    existing photo/file identities, mutations, drafts and explicit approvals.
+    Resize/inspector toggles refit the image without cropping at Fit. Escape and
+    close restore focus; tools retain a visible close/navigation header.
+  - Capability reachability:
+
+    | Existing capability | Actual production entry point |
+    | --- | --- |
+    | Grid/list/timeline/map/people/folders/version comparison | Seven-destination view bar; existing models and filters |
+    | Manual/smart albums, folders, membership/drop/order/edit | Albums sidebar; per-album Actions; create/edit disclosure |
+    | Global/structured search, sort, thumbnail size/fit | Top search and compact toolbar; Filters and removable chips |
+    | Source authorization/scans and pending jobs | Sources & imports / Add photos; Manage sources and scans / Account & activity |
+    | Discovery, selected-file import/reuse, Takeout/collection/archive review | Existing Sources disclosure inside Add photos & sources |
+    | Desktop named-file intent and browser-upload explanation | Add photos & sources, with existing host/role distinction |
+    | Bulk tags | Selection bar Tags; tag names/merge/history remain in Settings |
+    | Organization preview and version grouping/undo | Selection bar Organize; existing reviewed workflows |
+    | Exact/perceptual duplicates | Duplicates destination in Library tools |
+    | Staging, approved copy/move and recovery | Advanced tools, Verified imports/write approvals/recovery |
+    | Normalized migration, portable export and backup/restore | Owner-only Advanced tools |
+    | Preview/download, tags, comments, editions, metadata/provenance, RAW/JPEG pairs | Photo viewer Info inspector; original components and role checks |
+    | Metadata-sync preview/approval/undo | Owner-only inspector and selected-photo Advanced tools |
+    | Storage/statistics, Drive, users/sessions, server controls | Top-bar Settings; unchanged protected tabs/APIs |
+    | Runtime connection/authentication, jobs, refresh/failure handling | Account & activity; failures also visible when collapsed |
+
+  - Validation/evidence: frontend type checks have zero errors/warnings and all
+    163 tests pass. The actual packaged macOS ARM64 Wails/WebKit production gate
+    exercises the retained native workflow, JPEG/ORF identities, drafts/
+    conflicts, tags, albums/versions, scans/import/recovery, migration,
+    preservation and source hashes/mtimes. Isolated Chrome 157 tests both owner
+    and viewer, actual pointer/keyboard actions, Settings exact accounting and
+    tag mutation denial, including light/dark desktop/narrow screenshots.
+    Desktop grid height is 82.3% of the post-view-bar height at 1440x900 and
+    78.7% at 1024x768, above the 70% gate; with contextual selection actions it
+    remains 75.3% and 70.3%, respectively. The 390x844 light/dark layouts have
+    no horizontal page overflow or outer-page scrolling. Native 1100x850
+    independently checks the same grid-height/overflow requirement.
+  - Reproduction: `make test-browsing` and `make test-statistics-browser`.
+    Optionally set `PICLIB_GUI_EVIDENCE=/absolute/generated-fixture-output`
+    for generated-fixture PNGs, viewport/engine measurements and a bounded
+    60-frame, three-photo baseline. Capture refuses populated password forms;
+    it does not capture the personal desktop. The same packaged executable
+    also passes native headless/restart/assets and offline backup/portable
+    restoration gates.
+  - Limits: the three-photo browser/frame baseline and native fixture flow are
+    not section-13 20k/100k production performance certification. No before/after
+    speedup, human study, new Apple adapter, live-Google certification or
+    Linux/Intel release claim. The production bundle still exceeds Vite's
+    existing 500-kB advisory; the warning threshold was not raised. The tools
+    retain existing technical workflow interiors for P25.4-P25.6 to simplify.
 
 - **P25.2: Implement the browsing shell, navigation and filters.**
   - Scope: primarily App, LibraryBrowser, sidebar/Albums/TagFilters and shared

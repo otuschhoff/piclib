@@ -26,10 +26,10 @@ export async function configureManagedDiscovery(client:Client,until:Until,click:
   const after=await client.library.roots();
   if(!after.roots.some(x=>x.name==='native-managed'&&x.kind==='managed'&&x.default))throw Error('Native managed root choice was not persisted');
   await until(()=>!!document.querySelector('.photo-button[aria-label*="; jpeg;"]')&&!!document.querySelector('.photo-button[aria-label*="; orf;"]'));
-  const clear=[...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>/^Clear \d+ selected$/.test(button.innerText));
+  const clear=document.querySelector<HTMLButtonElement>('[data-clear-photo-selection]');
   if(!clear)throw Error('Native discovery selection control missing');
-  if(clear.innerText!=='Clear 0 selected')click(clear.innerText);
-  await until(()=>document.body.innerText.includes('Clear 0 selected'));
+  if(document.querySelector('[data-selection-count]')?.getAttribute('data-selection-count')!=='0')click(clear.textContent!.trim());
+  await until(()=>document.querySelector('[data-selection-count]')?.getAttribute('data-selection-count')==='0');
 }
 export async function checkDiscovery(client:Client,until:Until,click:Click):Promise<void>{
   const view=panel();

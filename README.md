@@ -119,6 +119,8 @@ Phase 23 adds the top-bar Settings sheet, coherent cached photo/storage/Drive
 accounting, effective UTC capture-year breakdowns and exact contributor
 drilldowns. Both desktop and authenticated server browsers use the same queries.
 Phase 24 completes the Tags tab and photo/bulk label workflows described below.
+P25.1 now applies the photo-first visual direction directly to production:
+window-filling browsing, quieter navigation/tools and an image-first viewer.
 
 There is **no permanent photo deletion or automatic recovery purge yet**.
 ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
@@ -282,9 +284,61 @@ Focused race tests pass. Approved XMP/JPEG publication and exact undo, actual
 isolated Drive Service roundtrip/removal/history recovery, and same-executable
 backup/portable restoration pass. This is macOS ARM64 and isolated provider
 evidence, **not new live-Google certification or Linux/Intel release support**.
-Phase 25 is the planned photo-first GUI usability redesign in DESIGN section
-10.7. Phase 26 now owns final release hardening; its Apple-fixture and
-target-platform gates are not waived by these results.
+Phase 25 is the photo-first GUI usability redesign in DESIGN section 10.7;
+P25.1 is delivered under the user's direct-production scope amendment below.
+Phase 26 owns final release hardening; its Apple-fixture and target-platform
+gates are not waived by these results.
+
+### Photo-first interface (P25.1, direct-production direction)
+
+The user explicitly asked to skip an exhaustive old-GUI inventory and isolated
+prototype approval and change the working interface instead. The production
+app now opens with photos, not a stack of administrative forms.
+
+- Search is always at the top; **Cmd/Ctrl+K** focuses it, including in the viewer.
+- **Grid, Timeline, List, Map, People, Folders and Compare** are view modes.
+  Albums are scopes in the sidebar, not another rendering mode. On narrow
+  screens, **Menu** opens the sidebar and the view bar scrolls horizontally.
+- **Filters** contains source, format, availability, place and tag conditions.
+  Active conditions remain visible; selection actions appear only when photos
+  are selected. Sort, thumbnail size and fit stay in the compact toolbar.
+- **Add photos** and **Sources & imports** open the existing source/discovery
+  workflows. **Organize**, **Duplicates** and **Advanced tools** keep their
+  existing previews, approvals and recovery controls outside ordinary browsing.
+  These workflow interiors are retained, not yet the later guided wizard.
+- Double-click a photo or use **Open selected** for the image-first viewer.
+  **Info** toggles the inspector containing original download, tags, source
+  details, comments, versions, metadata and RAW/JPEG links. Fit shows the entire
+  bounded preview; zoom is relative to that fitted preview, not RAW sensor pixels.
+  Existing comment-draft and revision-conflict handling is preserved.
+- **Settings** retains storage/Drive/tag/user/server controls. **Account &
+  activity** opens connection, source/scan and job controls. Errors remain
+  visible even when that panel is collapsed; moving controls grants no new role
+  permissions or filesystem authority.
+
+Light/dark and narrow layouts use shared surface/control/focus styles. Actual
+Chrome 157 owner/viewer checks measure grid height at **82.3%** of the remaining
+post-view-bar height at 1440x900 and **78.7%** at 1024x768 (70% required), with no
+outer-page scrolling or horizontal page overflow at 390x844. Real macOS ARM64
+native WebKit additionally exercises the retained workflows and unchanged source
+inventories/hashes/mtimes. All 163 frontend tests and type checks pass; the same
+packaged executable passes restart/assets and backup/portable restore checks.
+
+Run `make test-browsing` and `make test-statistics-browser`. To save screenshots,
+layout/engine measurements and a bounded three-generated-photo frame baseline:
+
+```sh
+PICLIB_GUI_EVIDENCE=/absolute/generated-fixture-output make test-statistics-browser
+```
+
+Only the isolated generated-fixture browser is captured, never the personal
+desktop; populated password forms are refused. This small-fixture baseline is
+**not** 20k/100k production performance certification or a before/after speedup.
+P25.2/P25.3 must finish their remaining shell/viewer acceptance rather than repeat
+these foundations. P25.4-P25.7 still own guided intake, workflow/Settings copy
+refinement, large-library checks and the human usability study. The existing
+Vite 500-kB bundle advisory remains visible. Linux/Intel and real Apple adapter
+release gates are unchanged.
 
 ### Google Drive OAuth operator setup (Phase 22)
 

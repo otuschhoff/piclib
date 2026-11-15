@@ -5,13 +5,20 @@ import LibraryBrowser from './LibraryBrowser.svelte';
 import PairPanel from './PairPanel.svelte';
 import MetadataEditor from './MetadataEditor.svelte';
 import OrganizationPreview from './OrganizationPreview.svelte';
-describe('production reference-only browsing',()=>{
+describe('photo-first production browsing',()=>{
   const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
   it('exposes working browsing affordances without importing or future face/map features',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
-    for(const text of ['Global search','Timeline','List','Details','Folders','Filename','Capture date','All formats','All states','Open selected','About browser upload'])expect(body).toContain(text);
+    for(const text of ['Global search','Timeline','List','Folders','Filename','Date taken','All formats','All states','Open selected','About browser upload'])expect(body).toContain(text);
     expect(body).toContain('role="grid"');expect(body).not.toContain('Choose files for import intent');
-    expect(body).toContain('separate verified preview and write-approval workflow');
+    expect(body).toContain('managed-file writes require separate review and approval');
+    expect(body).not.toContain('Reference-only library');
+    const navigation=body.match(/<nav class="library-views"[\s\S]*?<\/nav>/)?.[0]??'';
+    expect(navigation.match(/aria-pressed=/g)).toHaveLength(7);
+    expect(navigation).not.toContain('>Details<');expect(navigation).not.toContain('>Albums<');
+    expect(body.indexOf('id="photo-library-grid"')).toBeLessThan(body.indexOf('data-tool-section="sources"'));
+    expect(body).toMatch(/class="workflow-sheet"[^>]*hidden/);
+    expect(body).toMatch(/class="browse-filters"[^>]*hidden/);
   });
   it('offers a native-only non-executing file intent',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:true,onfailure:()=>{},onsettings:()=>{}}});

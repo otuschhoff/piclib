@@ -1,5 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {checkBrowserTags} from './tags.mjs';
+import {checkPhotoFirstLayout} from './layout.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
 const target=new URL(fixture.url);
@@ -100,6 +101,7 @@ try{
         username.closest('form').requestSubmit();
       })()`);
       await until('!!document.querySelector(".production-library")','production photo browsing');
+      await checkPhotoFirstLayout({call,evaluate,until,click,sessionId,role:account.role});
       const before=await evaluate('fetch("/api/v1/jobs").then(response=>response.json()).then(data=>data.jobs.map(job=>job.id).sort())');
       const requestStart=traffic.length;
       await click('[data-open-settings]');

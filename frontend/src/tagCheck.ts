@@ -34,6 +34,7 @@ export async function checkNativeTags(client:Client):Promise<void>{
   if(photos.length!==3)throw Error('Native tag acceptance needs the isolated three-photo fixture');
   photos[0]!.click();photos[1]!.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true}));
   await until(()=>!!document.querySelector('[data-tag-bulk]'),'stable bulk selection');
+  click(document.body,'[data-selection-tags]');
   const panel=document.querySelector<HTMLDetailsElement>('[data-tag-bulk]')!;
   panel.open=true;
   input(panel,'[data-tag-search]',labels[0]!);
@@ -50,6 +51,7 @@ export async function checkNativeTags(client:Client):Promise<void>{
     if(!data.tags.includes(labels[0]!))throw Error('Native bulk assignment did not update authoritative metadata');
   }
   click(document.body,'[data-clear-photo-selection]');
+  click(document.body,'[data-close-tools]');
   const cleanup=await openNativeSettings('tags');
   try{
     const scope=document.querySelector('[data-tag-manager]')!;

@@ -19,8 +19,9 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
     throw Error('Production library check timed out after '+step+': '+document.body.innerText.slice(-4000));
   }
   function click(text:string):void{
-    const button=[...document.querySelectorAll('button')].find(x=>x.innerText===text);
+    const button=[...document.querySelectorAll('button')].find(x=>x.textContent?.trim()===text);
     if(!button||button.disabled)throw Error('Production library check: unavailable '+text);
+    for(let parent=button.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
     step=text;button.click();
   }
   const picture=()=>document.querySelector<HTMLImageElement>('dialog[open] .viewer-image');
@@ -28,6 +29,11 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await checkNativeDriveSettings(client);
   await checkNativeStatistics(client);
   await checkNativeTags(client);
+  const gridBox=document.querySelector('.grid-viewport')?.getBoundingClientRect();
+  const barBottom=document.querySelector('.library-views')?.getBoundingClientRect().bottom;
+  if(!gridBox||barBottom===undefined||gridBox.height/(innerHeight-barBottom)<.7||document.documentElement.scrollWidth>innerWidth)throw Error('Native photo-first shell failed height/overflow gate');
+  document.querySelector<HTMLButtonElement>('[data-open-tools]')!.click();
+  await until(()=>!document.querySelector<HTMLElement>('.workflow-sheet')?.hidden);
   await until(()=>document.body.innerText.includes('3 matching photos'));
   await until(()=>[...document.querySelectorAll<HTMLImageElement>('.production-library .thumbnail img')].length===3&&[...document.querySelectorAll<HTMLImageElement>('.production-library .thumbnail img')].every(x=>x.naturalWidth>0));
   if(!document.body.innerText.includes('Choose files for import intent'))throw Error('Native chooser not advertised');
@@ -127,7 +133,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   step='clear search';input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));
   await until(()=>document.body.innerText.includes('3 matching photos'));
   await client.command('probe');
-  click('Details');await wait(30);await client.command('probe');
+  click('Open selected');await until(()=>!!picture()?.naturalWidth);click('Close viewer');await client.command('probe');
   click('Timeline');await wait(30);await client.command('probe');
   click('Folders');await wait(30);await client.command('probe');
   click('Grid');await wait(30);

@@ -6,10 +6,10 @@ describe('bootstrap interface', () => {
   it('renders the application and accurately states its scope', () => {
     const { body } = render(App);
     expect(body).toContain('<h1>Piclib</h1>');
-    expect(body).toContain('Sources are accessed only by explicitly authorized read-only jobs; no source files are changed.');
+    expect(body).toContain('Scanning adds photos without moving originals.');
     expect(body).not.toContain('No photos have been read or changed.');
-    expect(body).toContain('production read-only browsing are available.');
-    expect(body).toContain('durable catalog and authenticated API are available');
+    expect(body).toContain('Importing copies, metadata writes and browser access require their separate permissions and approvals.');
+    expect(body).not.toContain('Imports, uploads and source editing are not implemented');
   });
 
   it('exposes top search and view navigation without fake working controls', () => {

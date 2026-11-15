@@ -288,7 +288,10 @@
   {/key}
 {/if}
 
-<main>
+{#if productionBrowsing&&error}
+  <div class="production-notice" role="alert"><span>{error}</span><button aria-label="Dismiss notification" onclick={()=>{error=''}}>Dismiss</button></div>
+{/if}
+<main class:production-runtime={productionBrowsing}>
   {#if client&&snapshot&&capabilities?.catalogAvailable}
     {#key client}
     <LibrarySettings {client} bind:open={settingsOpen} revision={snapshot.revision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure}>
@@ -324,13 +327,13 @@
     {/key}
   {/if}
   <details data-library-settings bind:open={runtimeSettingsOpen}>
-  <summary>Runtime and browser access</summary>
+  <summary>{productionBrowsing?'Account & activity':'Runtime and browser access'}</summary>
   <section aria-labelledby="bootstrap-heading">
-    <p class="eyebrow">Shared runtime</p>
-    <h2 id="bootstrap-heading">A foundation for your photo library</h2>
-    <p>{prototype?.enabled ? 'Only the explicitly selected licensed fixtures have been read. Your photos have not been scanned or changed.' : 'Sources are accessed only by explicitly authorized read-only jobs; no source files are changed. Reference-only scanning and production read-only browsing are available.'} Imports, uploads and source editing are not implemented. The durable catalog and authenticated API are available.</p>
+    <p class="eyebrow">Library connection</p>
+    <h2 id="bootstrap-heading">Account &amp; background activity</h2>
+    <p>{prototype?.enabled ? 'Only explicitly selected licensed fixtures are shown. Your photos have not been scanned or changed.' : 'Scanning adds photos without moving originals. Importing copies, metadata writes and browser access require their separate permissions and approvals.'}</p>
     <p role="status">{connection}{session ? ` · ${session.role} host` : ''}{session && capabilities ? ` · ${capabilities.username} (${capabilities.accessRole})` : ''}</p>
-    {#if error}<p role="alert">{error}</p>{/if}
+    {#if error&&!productionBrowsing}<p role="alert">{error}</p>{/if}
     {#if signedOut}
       <form onsubmit={(event) => { event.preventDefault(); void login(); }}>
         <h3>Sign in to the library</h3>

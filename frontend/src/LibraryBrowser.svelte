@@ -30,7 +30,11 @@
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
-  let view=$state('Grid'),size=$state(160),fit=$state(true);
+  let view=$state('Grid'),size=$state(180),fit=$state(true);
+  let sidebarOpen=$state(false),filtersOpen=$state(false),toolsOpen=$state(false),infoOpen=$state(true);
+  let toolsPanel:HTMLElement,searchInput:HTMLInputElement;
+  let toolsOpener:HTMLElement|null=null,viewerOpener:HTMLElement|null=null;
+  let viewerOriginPhoto='';
   let tagFilters=$state<TagFilters>({any:[],all:[],exclude:[]});
   let bucket=$state(''),bounds=$state(''),noLocation=$state(false),person=$state(''),faceState=$state(''),place=$state(''),cell=$state('');
   let mapProvider=$state<MapProviderDTO|null>(null);
@@ -40,6 +44,8 @@
   let selected=$state(new Map<string,BrowseItem>()),focus=$state(-1);
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
   let viewer=$state<BrowseItem|null>(null),previewError=$state(''),zoom=$state(1);
+  let canvasWidth=$state(0),canvasHeight=$state(0),previewSize=$state({width:0,height:0});
+  const fittedWidth=$derived(previewSize.width&&canvasWidth&&canvasHeight?Math.min(canvasWidth/previewSize.width,canvasHeight/previewSize.height)*previewSize.width:0);
   let intent=$state<ImportIntent|null>(null),browserIntent=$state(false);
   let viewport:HTMLDivElement;
   let dialog=$state<HTMLDialogElement>();
@@ -54,7 +60,7 @@
   let refreshingRoots=false,grantStamp='';
   let debounce:ReturnType<typeof setTimeout>;
   const positions=new Map<string,{top:number;sort:string;direction:string}>();
-  const geometry=$derived(layout(total,width,height,size,top,view==='List'||view==='Details'));
+  const geometry=$derived(layout(total,width,height,size,top,view==='List'));
   const rows=$derived(Array.from({length:Math.max(0,geometry.last-geometry.first)},(_,i)=>geometry.first+i));
   const visible=$derived.by(()=>{
     const result:{index:number;photo:BrowseItem}[]=[];
@@ -156,7 +162,6 @@
   }
   function select(index:number,event:{shiftKey:boolean;metaKey:boolean;ctrlKey:boolean}):void{
     const photo=at(index);if(!photo)return;
-    if(view==='Details'&&!leaveDraft())return;
     const next=event.metaKey||event.ctrlKey||event.shiftKey?new Map(selected):new Map<string,BrowseItem>();
     if(event.shiftKey&&anchor>=0){
       if(Math.abs(index-anchor)>199){message='Range selection is limited to 200 loaded records; select a smaller range.';return}
@@ -170,8 +175,19 @@
   }
   function leaveDraft():boolean{if(commentDirty&&!confirm('Discard the unsaved comment draft before leaving this picture?'))return false;commentDirty=false;return true}
   let viewerRequest=0;
-  function closeViewer(){if(leaveDraft()){viewerRequest++;viewer=null}}
-  function open(photo:BrowseItem):void{if(viewer?.id!==photo.id&&!leaveDraft())return;viewerRequest++;viewer=photo;previewError='';zoom=1}
+  async function closeViewer(){
+    if(!leaveDraft())return;
+    viewerRequest++;viewer=null;await tick();
+    const origin=viewerOriginPhoto?viewport?.querySelector<HTMLButtonElement>(`[data-photo-id="${CSS.escape(viewerOriginPhoto)}"]`):null;
+    if(viewerOpener?.isConnected&&viewerOpener.getClientRects().length)viewerOpener.focus();
+    else (origin??viewport??searchInput)?.focus();
+  }
+  function open(photo:BrowseItem):void{
+    if(viewer?.id!==photo.id&&!leaveDraft())return;
+    if(!viewer){viewerOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;viewerOriginPhoto=viewerOpener?.dataset.photoId??''}
+    if(!viewer||viewer.id!==photo.id||viewer.fileId!==photo.fileId||viewer.sourceRevision!==photo.sourceRevision)previewSize={width:0,height:0};
+    viewerRequest++;viewer=photo;previewError='';zoom=1;
+  }
   function selectAlbum(id:string,manual:boolean){if(!leaveDraft())return;album=id;manualAlbum=manual;sort=manual?'album':'added';reset(true)}
   function grouped(id:string){const retained=selected.get(id);selected=retained?new Map([[id,retained]]):new Map();reset(false)}
   function dragPicture(event:DragEvent,photo:BrowseItem){
@@ -182,6 +198,26 @@
   function settings():void{
     const node=document.querySelector<HTMLDetailsElement>('[data-library-settings]');
     if(node){node.open=true;node.scrollIntoView()}
+  }
+  async function showTools(section='sources'):Promise<void>{
+    if(!toolsOpen)toolsOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    toolsOpen=true;sidebarOpen=false;
+    await tick();
+    const target=toolsPanel?.querySelector<HTMLElement>(`[data-tool-section="${section}"]`);
+    target?.scrollIntoView({block:'start'});target?.focus();
+  }
+  function closeTools():void{toolsOpen=false;if(toolsOpener?.isConnected&&toolsOpener.getClientRects().length)toolsOpener.focus();else searchInput?.focus()}
+  function searchShortcut(event:KeyboardEvent):void{
+    if(event.defaultPrevented)return;
+    if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
+      const field=viewer?dialog?.querySelector<HTMLInputElement>('[data-viewer-search]'):searchInput;
+      if(field){event.preventDefault();field.focus()}
+    }
+    if(event.key==='Escape'&&!viewer&&!intent&&!browserIntent){
+      if(toolsOpen){event.preventDefault();closeTools()}
+      else if(filtersOpen){event.preventDefault();filtersOpen=false;document.querySelector<HTMLButtonElement>('[data-toggle-filters]')?.focus()}
+      else sidebarOpen=false;
+    }
   }
   async function openPair(id:string,fileID:string):Promise<void>{
     const request=++viewerRequest,active=client;
@@ -262,63 +298,72 @@
   });
 </script>
 
-<svelte:window ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
+<svelte:window onkeydown={searchShortcut} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
+<div class="photo-app">
 <header class="application-bar">
-  <h1>Piclib</h1>
-  <label><span>Global search</span><input type="search" bind:value={query} maxlength="256" placeholder="Descriptions, tags, filenames, camera, date or photo ID"/></label>
-  <button onclick={onsettings} data-open-settings>Settings</button>
-  <span>Reference-only library</span>
+  <button class="quiet sidebar-toggle" aria-label="Toggle library sidebar" aria-expanded={sidebarOpen} onclick={()=>sidebarOpen=!sidebarOpen}>Menu</button>
+  <h1 class="wordmark">piclib<span>.</span></h1>
+  <label class="global-search"><span class="sr-only">Global search</span><input bind:this={searchInput} type="search" bind:value={query} maxlength="256" placeholder="Search photos, tags, filenames..." aria-keyshortcuts="Control+K Meta+K"/></label>
+  {#if client.canEdit}<button class="primary" data-add-photos onclick={()=>void showTools('sources')}>+ Add photos</button>{/if}
+  <button class="quiet" onclick={onsettings} data-open-settings>Settings</button>
 </header>
-<nav aria-label="Library views">
-  {#each ['Grid','Timeline','List','Details','Albums','Folders','Map','People','Compare'] as destination}
-    <button aria-pressed={view===destination} onclick={()=>void changeView(destination)} title={destination}>{destination}</button>
+<nav class="library-views" aria-label="Library views">
+  {#each ['Grid','Timeline','List','Map','People','Folders','Compare'] as destination}
+    <button class="quiet" aria-pressed={view===destination} onclick={()=>{sidebarOpen=false;void changeView(destination)}} title={destination}>{destination}</button>
   {/each}
 </nav>
-<div class="production-library">
-  <aside aria-label="Library filters">
-    <h2>Library</h2><p>{total.toLocaleString()} matching photos</p>
+<div class="production-library" class:sidebar-open={sidebarOpen}>
+  <aside class="library-sidebar" aria-label="Library">
+    <h2>Your library</h2>
     <Albums {client} selected={[...selected.keys()]} active={album} onselect={selectAlbum} {onfailure}/>
-    <button onclick={settings}>{client.canEdit?'Manage sources and scans':'Session settings'}</button>
-    <button onclick={()=>{const panel=document.querySelector<HTMLDetailsElement>('[data-duplicate-review]');if(panel){panel.open=true;panel.scrollIntoView({block:'start'})}}}>Review duplicates and related editions</button>
-    <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'unmanaged'}, {r.availability})</option>{/each}</select></label>
-    <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
-    <label>Catalog source state<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
-    <label>Saved place name<input bind:value={place} maxlength="256" onchange={changeFilters}/></label>
-    <TagFiltersPanel {client} filters={tagFilters} onchange={filters=>{tagFilters=filters;reset(true)}} {onfailure}/>
-    {#if bucket||bounds||cell||noLocation||person||faceState||place}<p>View filters: {bucket} {bounds} {cell} {noLocation?'No location / review':''} {person?'Selected identity':''} {faceState} {place}</p><button onclick={()=>{bucket='';bounds='';cell='';noLocation=false;person='';faceState='';place='';reset(true)}}>Clear date/place/people filters</button>{/if}
-    <p class="grid-hint">State filters use catalog observations. Offline/changed originals remain visible with errors. Imports and organization require the separate verified preview and write-approval workflow below. Embedded JPEG XMP changes require separate conflict review, explicit consent and a recoverable metadata operation; ORF originals are never rewritten.</p>
-    {#if client.canEdit}{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}{/if}
+    <h2>Organize</h2>
+    <button class="quiet" data-open-tools onclick={()=>void showTools('sources')}>Sources &amp; imports</button>
+    <button class="quiet" onclick={()=>void showTools('duplicates')}>Duplicates</button>
+    <button class="quiet" onclick={()=>void showTools('tags')} disabled={!selected.size}>Tag selected photos</button>
+    <button class="quiet" onclick={()=>void showTools('advanced')}>Advanced tools</button>
+    <button class="quiet" onclick={settings}>Account &amp; activity</button>
+    <p class="sidebar-note">Your photos, in one place.<br/>Original files stay unchanged until you approve a file operation.</p>
   </aside>
   <div class="photo-workspace">
-    <div class="grid-toolbar">
-      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Added / stable ID</option><option value="name">Filename</option><option value="date">Capture date (UTC; partial precision retained)</option>{#if manualAlbum}<option value="album">Custom album order</option>{/if}</select></label>
-      <label>Direction<select bind:value={direction} onchange={changeFilters}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
-      <label>Thumbnail size<input type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
-      <label><input type="checkbox" bind:checked={fit}/> Fit instead of fill</label>
-      <button onclick={()=>reset(false)}>Refresh</button>
-      <button disabled={!selected.size} onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
-      <button data-clear-photo-selection onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
+    <div class="workspace-heading"><div><h2>{album?'Album':root?roots.find(r=>r.id===root)?.name??'Folder':'All photos'}</h2><p>{total.toLocaleString()} matching photos</p></div>
+      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} data-toggle-filters onclick={()=>filtersOpen=!filtersOpen}>Filters</button><button class="quiet" onclick={()=>reset(false)} aria-label="Refresh photos">Refresh</button></div>
     </div>
+    <div class="grid-toolbar browse-options">
+      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken (UTC)</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
+      <label>Order<select bind:value={direction} onchange={changeFilters}><option value="asc">Oldest / A-Z first</option><option value="desc">Newest / Z-A first</option></select></label>
+      <label class="thumbnail-size">Size<input aria-label="Thumbnail size" type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={fit}/> Fit photos</label>
+      <button class="quiet" onclick={()=>void showTools('help')}>Help</button>
+    </div>
+    <div class="browse-filters" hidden={!filtersOpen} aria-label="Photo filters">
+    <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'unmanaged'}, {r.availability})</option>{/each}</select></label>
+    <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
+    <label>File availability<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
+    <label>Saved place name<input bind:value={place} maxlength="256" onchange={changeFilters}/></label>
+    <TagFiltersPanel {client} filters={tagFilters} onchange={filters=>{tagFilters=filters;reset(true)}} {onfailure}/>
+    </div>
+    <div class="active-filters" aria-label="Active photo filters">
+      {#if root}<button onclick={()=>{root='';reset(true)}}>Source: {roots.find(r=>r.id===root)?.name??root} ×</button>{/if}
+      {#if format}<button onclick={()=>{format='';reset(true)}}>{format.toUpperCase()} ×</button>{/if}
+      {#if status}<button onclick={()=>{status='';reset(true)}}>{status} ×</button>{/if}
+      {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode}: {tag.label} ×</button>{/each}{/each}
+    {#if bucket||bounds||cell||noLocation||person||faceState||place}<p>View filters: {bucket} {bounds} {cell} {noLocation?'No location / review':''} {person?'Selected identity':''} {faceState} {place}</p><button onclick={()=>{bucket='';bounds='';cell='';noLocation=false;person='';faceState='';place='';reset(true)}}>Clear date/place/people filters</button>{/if}
+    </div>
+    <div class="view-context" hidden={!['Timeline','Map','People','Folders','Compare'].includes(view)}>
     {#if view==='Timeline'||view==='Map'}{#key view}<ViewNavigator {client} {view} {revision} filters={viewFilters} provider={mapProvider} onbucket={chooseBucket} onbounds={chooseBounds} {onfailure}/>{/key}{/if}
     {#if view==='Map'}<MapServices {client} photo={selected.values().next().value} ontiles={provider=>mapProvider=provider} onchanged={()=>reset(false)} {onfailure}/>{/if}
     {#if view==='People'}<PeopleView {client} {revision} selected={[...selected.values()]} photo={selected.values().next().value} onfilter={choosePerson} onchanged={()=>reset(false)} {onfailure}/>{/if}
     {#if view==='Map'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}{/if}{/if}
-    {#if client.canEdit}<Discovery {client} {revision} {desktop} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>{/if}
-    <OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
-    {#if selected.size}<PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision}))} {revision} bulk={true} {onfailure} onchanged={()=>reset(false)}/>{/if}
-    {#if client.canEdit}<FileOperations {client} {onfailure}/>{/if}
-    {#if client.isOwner}<Migrations {client} {onfailure}/>
-    <Preservation {client} photos={[...selected.keys()]} {onfailure}/>{/if}
-    {#if client.isOwner && selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
-    <DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/>
-    {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
-    <p class="grid-hint">Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p>
+    {#if view==='Folders'}<h3>Photo folders</h3><p>Browse a source without moving its files.</p><div class="folder-choices">{#each roots as r(r.id)}<button aria-pressed={root===r.id} onclick={()=>{root=r.id;reset(true)}}>{r.name} <small>{r.availability}</small></button>{/each}</div>{/if}
+    {#if view==='Compare'&&selected.size<2}<p>Select at least two photos to compare their versions. <button onclick={()=>void changeView('Grid')}>Choose photos in Grid</button></p>{/if}
+    {#if view==='Compare'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<Versions {client} photo={photo.id} {onfailure} onchanged={()=>reset(false)}/>{/key}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}{/if}
+    </div>
     {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
-    {#if awaiting}<p role="status">Loading authoritative library window…</p>{/if}
+    {#if awaiting}<p class="browse-status" role="status">Loading photos…</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
-    <div id="photo-library-grid" class:list={view==='List'||view==='Details'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>
+    <div id="photo-library-grid" class:list={view==='List'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>
       <div class="grid-space" style:height={`${geometry.height}px`}>
-        {#if total===0&&!awaiting}<p class="empty-grid">No matching photos. Authorize a source and run a reference scan, or change the search/filters.</p>{/if}
+        {#if total===0&&!awaiting}<div class="empty-grid"><h3>{search||root||format||status||album||bucket||bounds||cell||noLocation||person||faceState||place||Object.values(tagFilters).some(tags=>tags.length)?'No matching photos':'Welcome to your photo library'}</h3><p>{search||root||format||status||album||bucket||bounds||cell||noLocation||person||faceState||place||Object.values(tagFilters).some(tags=>tags.length)?'Try another search or remove a filter.':'Add a folder to find your photos. Scanning leaves files where they are.'}</p>{#if client.canEdit}<button class="primary" onclick={()=>void showTools('sources')}>Add photos</button>{/if}</div>{/if}
         {#each rows as row(row)}
           <div class="photo-row" role="row" style:top={`${row*geometry.rowHeight}px`} style:height={`${geometry.rowHeight}px`} style:grid-template-columns={`repeat(${geometry.columns},minmax(0,1fr))`}>
             {#each Array.from({length:Math.min(geometry.columns,total-row*geometry.columns)},(_,column)=>row*geometry.columns+column) as index(index)}
@@ -327,10 +372,10 @@
                 {#if photo}
                   {@const thumbnail=image(photo)}
                   <button class="photo-button" data-photo-id={photo.id} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
-                    <span class="thumbnail" style:height={`${view==='List'||view==='Details'?80:size}px`}>
+                    <span class="thumbnail" style:height={`${view==='List'?80:size}px`}>
                       {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
                     </span>
-                    <span class="photo-caption">{#if view==='Timeline'&&(index===0||at(index-1)?.bucket!==photo.bucket)}<strong>{photo.bucket}</strong>{/if}{photo.description||photo.path||'Untitled'}<small>{view==='Timeline'?`${timelineDate(photo)} · ${photo.precision||'unknown precision'} · ${photo.dateState}`:view==='Map'?`${photo.place||photo.locationState}${photo.locationState==='located'?` · ${photo.latitude}, ${photo.longitude}`:''}`:`${photo.format.toUpperCase()} · ${photo.status}`} · {photo.id}</small></span>
+                    <span class="photo-caption">{#if view==='Timeline'&&(index===0||at(index-1)?.bucket!==photo.bucket)}<strong>{photo.bucket}</strong>{/if}{photo.description||photo.path.split('/').pop()||'Untitled'}<small>{view==='Timeline'?`${timelineDate(photo)} · ${photo.precision||'unknown precision'} · ${photo.dateState}`:view==='Map'?`${photo.place||photo.locationState}${photo.locationState==='located'?` · ${photo.latitude}, ${photo.longitude}`:''}`:`${photo.format.toUpperCase()}${photo.status==='present'?'':' · '+photo.status}`}</small></span>
                   </button>
                   {#if thumbnail?.error}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
                 {:else}<span class="loading">{failures[Math.floor(index/200)*200]||'Loading library window…'}</span>{/if}
@@ -340,34 +385,72 @@
         {/each}
       </div>
     </div>
-    {#if (view==='Details'||view==='Compare')&&selected.size&&!viewer}
-      {@const photo=selected.values().next().value}
-      {#if photo}{#key photo.id}<Versions {client} photo={photo.id} {onfailure} onchanged={()=>reset(false)}/>{#if view==='Details'}<Comments {client} photo={photo.id} {onfailure} ondirty={value=>commentDirty=value}/><MetadataEditor {client} photo={photo.id} {onfailure}/>{/if}{/key}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}
-    {/if}
+    <div class="selection-actions" hidden={!selected.size} data-selection-count={selected.size}>
+      <strong>{selected.size} selected</strong>
+      <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
+      <button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}>Tags</button>
+      <button class="quiet" onclick={()=>void showTools('organize')}>Organize</button>
+      <button class="quiet" onclick={()=>void changeView('Compare')}>Compare selected</button>
+      <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
+    </div>
   </div>
 </div>
+</div>
+<div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
+  <div class="sheet-chrome">
+  <header class="sheet-header"><div><p class="eyebrow">Library tools</p><h2 id="workflow-title">Organize your collection</h2></div><button class="quiet" data-close-tools onclick={closeTools}>Close tools</button></header>
+  <nav aria-label="Library tools"><button onclick={()=>void showTools('sources')}>Sources</button><button onclick={()=>void showTools('tags')}>Tags</button><button onclick={()=>void showTools('organize')}>Organize</button><button onclick={()=>void showTools('duplicates')}>Duplicates</button><button onclick={()=>void showTools('advanced')}>Advanced</button></nav>
+  </div>
+  <section data-tool-section="sources" tabindex="-1"><h3>Add photos &amp; sources</h3><p>Scan folders to see your photos without moving them. Import selected photos only when you are ready to create organized copies.</p>
+    {#if client.canEdit}{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}<Discovery {client} {revision} {desktop} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>{/if}
+    <button onclick={settings}>Manage sources and scans</button>
+  </section>
+  <section data-tool-section="tags" tabindex="-1"><h3>Tags</h3>{#if selected.size}<PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision}))} {revision} bulk={true} {onfailure} onchanged={()=>reset(false)}/>{:else}<p>Select photos in the grid to add or remove tags. Manage tag names in Settings.</p>{/if}</section>
+  <section data-tool-section="organize" tabindex="-1"><h3>Organize selected photos</h3><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
+    {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
+  </section>
+  <section data-tool-section="duplicates" tabindex="-1"><h3>Duplicate review</h3><DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/></section>
+  <section data-tool-section="advanced" tabindex="-1"><h3>Advanced tools &amp; recovery</h3>
+    {#if client.canEdit}<FileOperations {client} {onfailure}/>{/if}
+    {#if client.isOwner}<Migrations {client} {onfailure}/><Preservation {client} photos={[...selected.keys()]} {onfailure}/>{/if}
+    {#if client.isOwner && selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
+  </section>
+  <section data-tool-section="help" tabindex="-1"><h3>Browsing help</h3><p>Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p><p>File availability reflects the last scan. Originals and ORF files are never rewritten by catalog edits; managed-file writes require separate review and approval.</p></section>
+</div>
 {#if viewer}
-  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={event=>{if(!leaveDraft())event.preventDefault();else viewer=null}} onkeydown={event=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,[contenteditable]'))return;if(event.key==='ArrowLeft'){event.preventDefault();moveViewer(-1)}if(event.key==='ArrowRight'){event.preventDefault();moveViewer(1)}}} aria-label="Photo viewer">
-    <h2>{viewer.description||viewer.path||'Photo '+viewer.id}</h2>
-    <p>{viewer.format==='orf'?'RAW preview — embedded JPEG when available,     otherwise supported libraw-go ORF rendering; not the original RAW pixels.':'Oriented read-only preview'} · {viewer.width} x {viewer.height} · {viewer.status}</p>
-    <p>Photo {viewer.id} · File {viewer.fileId||'none'} · {viewer.date||'Unknown capture date'} · {viewer.camera}</p>
-    <div class="grid-toolbar">
-      <button onclick={closeViewer} data-close-viewer>Close viewer</button><button onclick={()=>moveViewer(-1)}>Previous</button><button onclick={()=>moveViewer(1)}>Next</button>
-      <button onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}>Zoom out</button><button onclick={()=>{zoom=Math.min(8,zoom*1.5)}}>Zoom in</button><button onclick={()=>{zoom=1}}>Fit preview</button>
-      {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer">Download unchanged original</a>{/if}
-    </div>
-    <p class="grid-hint">Zoom {Math.round(zoom*100)}% of the bounded 1280-pixel preview. Download preserves original bytes. Missing, changed or revoked originals are never substituted.</p>
+  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={event=>{if(event.target instanceof Element&&event.target.closest('input,textarea,select,button,a,[contenteditable]'))return;if(event.key==='ArrowLeft'){event.preventDefault();moveViewer(-1)}if(event.key==='ArrowRight'){event.preventDefault();moveViewer(1)}}} aria-label="Photo viewer">
+    <header class="viewer-header">
+      <button class="quiet" onclick={closeViewer} data-close-viewer>Close viewer</button>
+      <h2>{viewer.description||viewer.path.split('/').pop()||'Photo'}</h2>
+      <label class="viewer-search"><span class="sr-only">Global search</span><input data-viewer-search type="search" bind:value={query} maxlength="256" placeholder="Search photos..."/></label>
+      <button class="quiet" aria-expanded={infoOpen} aria-controls="photo-inspector" data-viewer-info onclick={()=>infoOpen=!infoOpen}>Info</button>
+    </header>
+    <div class="viewer-body" class:inspector-open={infoOpen}>
+    <div class="viewer-visual">
     {#if previewError}<p role="alert">{previewError}</p><button onclick={()=>{previewError='';previewNonce++}}>Retry preview</button>{/if}
     {#if viewer.fileId}
-      {#key viewer.id+viewer.sourceRevision+previewNonce}
-        <div class="viewer-pan"><img class="viewer-image" src={media(viewer,'preview')} alt={`Oriented preview of ${viewer.path}`} style:width={`${zoom*100}%`} onerror={()=>{previewError='Preview unavailable: source may be missing, changed, revoked or metadata unreadable. Refresh or rescan; no substitute original is served.'}}/></div>
+      {#key viewer.id+viewer.fileId+viewer.sourceRevision+previewNonce}
+        <div class="viewer-pan" bind:offsetWidth={canvasWidth} bind:offsetHeight={canvasHeight}><img class="viewer-image" src={media(viewer,'preview')} alt={`Oriented preview of ${viewer.path}`} style:width={fittedWidth?`${fittedWidth*zoom}px`:'100%'} onload={event=>{if(event.currentTarget instanceof HTMLImageElement)previewSize={width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight}}} onerror={()=>{previewError='Preview unavailable: source may be missing, changed, revoked or metadata unreadable. Refresh or rescan; no substitute original is served.'}}/></div>
       {/key}
     {/if}
-    <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{photo.path||photo.id}</button>{/each}</div>
+    <div class="viewer-controls">
+      <button onclick={()=>moveViewer(-1)}>Previous</button><button onclick={()=>moveViewer(1)}>Next</button>
+      <button data-viewer-zoom="out" onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}>Zoom out</button><button data-viewer-zoom="in" onclick={()=>{zoom=Math.min(8,zoom*1.5)}}>Zoom in</button><button data-viewer-zoom="fit" onclick={()=>{zoom=1}}>Fit preview</button>
+    </div>
+    <p class="preview-scale">Zoom {Math.round(zoom*100)}% of the fitted bounded 1280-pixel preview. {viewer.format==='orf'?'RAW preview, not original sensor pixels.':'Oriented preview.'}</p>
+    <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button aria-label={'Open '+(photo.description||photo.path||'Photo')} aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}</button>{/each}</div>
+    </div>
+    <aside class="viewer-inspector" id="photo-inspector" aria-label="Photo inspector" hidden={!infoOpen}>
+    <h3>Photo details</h3>
+    <p>{viewer.date||'Unknown capture date'}<br/>{viewer.camera||'Camera not recorded'}<br/>{viewer.format.toUpperCase()} · {viewer.width} × {viewer.height}{viewer.status==='present'?'':' · '+viewer.status}</p>
+    {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer">Download unchanged original</a>{/if}
+    <p class="grid-hint">{viewer.format==='orf'?'RAW preview uses an embedded JPEG when available or supported libraw-go rendering.':''} Download preserves original bytes. Missing, changed or revoked originals are never substituted.</p>
+    {#key viewer.id}<PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision}]} {revision} {onfailure} onchanged={()=>reset(false)}/>{/key}
     <SourceDetails {client} photo={viewer.id} {revision} onfailure={onfailure}/>
     {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/><Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)}/><MetadataEditor {client} photo={viewer.id} {onfailure}/>{#if client.isOwner}<MetadataSync {client} photo={viewer.id} initialFile={viewer.fileId} {onfailure}/>{/if}{/key}
-    {#key viewer.id}<PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision}]} {revision} {onfailure} onchanged={()=>reset(false)}/>{/key}
     <PairPanel {client} photo={viewer.id} {revision} candidates={[...selected.values(),viewer]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
+    </aside>
+    </div>
   </dialog>
 {/if}
 {#if intent||browserIntent}

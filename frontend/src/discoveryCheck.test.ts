@@ -13,7 +13,8 @@ describe('native managed-discovery checkpoint',()=>{
       .mockResolvedValueOnce({roots:[{name:'native-managed',kind:'managed',default:true} as RootDTO]});
     let gridReady=false,waitedForReload=false;
     const button={innerText:'Use native-managed as managed destination',disabled:false};
-    const clear={innerText:`Clear ${initialSelection} selected`},body={innerText:`Clear ${initialSelection} selected`};
+    let selection=initialSelection;
+    const clear={get textContent(){return `Clear ${selection} selected`}},body={innerText:`Clear ${initialSelection} selected`};
     let explicitlyCleared=false;
     const view={
       open:false,
@@ -24,7 +25,7 @@ describe('native managed-discovery checkpoint',()=>{
     };
     vi.stubGlobal('document',{
       body,
-      querySelector:(selector:string)=>selector==='[data-discovery]'?view:gridReady?{}:null,
+      querySelector:(selector:string)=>selector==='[data-discovery]'?view:selector==='[data-clear-photo-selection]'?clear:selector==='[data-selection-count]'?{getAttribute:()=>String(selection)}:gridReady?{}:null,
       querySelectorAll:()=>[clear],
     });
     const until=async(predicate:()=>boolean)=>{
@@ -37,7 +38,7 @@ describe('native managed-discovery checkpoint',()=>{
     };
     await configureManagedDiscovery(client,until,label=>{
       if(label==='Use native-managed as managed destination')view.textContent='Default managed destination';
-      else if(label===clear.innerText){explicitlyCleared=true;clear.innerText='Clear 0 selected';body.innerText=clear.innerText}
+      else if(label===clear.textContent){explicitlyCleared=true;selection=0;body.innerText=clear.textContent}
       else throw Error('Unexpected native action: '+label);
     });
     expect(waitedForReload).toBe(true);

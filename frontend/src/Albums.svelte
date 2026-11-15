@@ -6,7 +6,7 @@
   let albums=$state<AlbumDTO[]>([]),editing=$state<AlbumDTO|null>(null);
   let name=$state(''),description=$state(''),parent=$state(''),kind=$state('manual'),position=$state(0);
   let search=$state(''),format=$state(''),year=$state(''),rating=$state('');
-  let error=$state(''),message=$state(''),busy=$state(false);
+  let error=$state(''),message=$state(''),busy=$state(false),formOpen=$state(false);
   const current=$derived(albums.find(a=>a.id===active));
   const tree=$derived.by(()=>{
     const result:AlbumDTO[]=[];
@@ -16,7 +16,7 @@
   function fail(cause:unknown){error=String(cause);onfailure(cause)}
   async function load(){try{albums=(await client.library.albums()).albums;error=''}catch(cause){fail(cause)}}
   function command(a:AlbumDTO,action:string,photos:string[]=[]):AlbumCommand{return {id:a.id,parentId:a.parentId,kind:a.kind,name:a.name,description:a.description,rule:a.rule,position:a.position,action,photos,expectedRevision:a.revision}}
-  function edit(a:AlbumDTO|null){editing=a;name=a?.name??'';description=a?.description??'';parent=a?.parentId??'';kind=a?.kind??'manual';position=a?.position??0;search=a?.rule.search??'';format=a?.rule.format??'';year=a?.rule.year??'';rating=a?.rule.minRating===null||a?.rule.minRating===undefined?'':String(a.rule.minRating)}
+  function edit(a:AlbumDTO|null){if(a)formOpen=true;editing=a;name=a?.name??'';description=a?.description??'';parent=a?.parentId??'';kind=a?.kind??'manual';position=a?.position??0;search=a?.rule.search??'';format=a?.rule.format??'';year=a?.rule.year??'';rating=a?.rule.minRating===null||a?.rule.minRating===undefined?'':String(a.rule.minRating)}
   async function save(){
     busy=true;try{
       const result=await client.library.saveAlbum({id:editing?.id??'',parentId:parent,kind,name,description,position,expectedRevision:editing?.revision??'',action:'save',photos:[],rule:{search:kind==='smart'?search:'',format:kind==='smart'?format:'',year:kind==='smart'?year:'',minRating:kind==='smart'&&rating!==''?Number(rating):null}});
@@ -53,15 +53,14 @@
   onMount(()=>{void load()});
 </script>
 <section class="albums-panel" aria-label="Album organization">
-  <h2>Albums and folders</h2>
+  <h2>Albums</h2>
   <button onclick={()=>{onselect('',false)}} aria-pressed={!active}>All photos</button>
-  <button onclick={()=>void load()}>Refresh albums</button>
   {#if error}<p role="alert">{error} Refresh current albums before explicitly retrying; form drafts are retained.</p>{/if}
   {#if message}<p role="status">{message}</p>{/if}
   <ul>{#each tree as a(a.id)}
     <li style:margin-left={`${depth(a)*10}px`}>
       <button aria-pressed={a.id===active} onclick={()=>{if(a.kind==='folder')edit(a);else onselect(a.id,a.kind==='manual')}} ondragover={event=>{if(a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}} ondrop={event=>drop(event,a)}>{a.kind==='folder'?'Folder: ':a.kind==='smart'?'Smart: ':''}{a.name}</button>
-      {#if client.canEdit}<button aria-label={`Edit album ${a.name}`} onclick={()=>edit(a)}>Edit</button><button aria-label={`Remove album ${a.name}`} onclick={()=>void remove(a)}>Remove</button>{/if}
+      {#if client.canEdit}<details class="album-actions"><summary aria-label={'Actions for '+a.name}>Actions</summary><button aria-label={`Edit album ${a.name}`} onclick={()=>edit(a)}>Edit</button><button aria-label={`Remove album ${a.name}`} onclick={()=>void remove(a)}>Remove</button></details>{/if}
     </li>
   {/each}</ul>
   {#if client.canEdit && current?.kind==='manual'}
@@ -69,7 +68,7 @@
     <button disabled={busy||!selected.length} onclick={()=>void members(current!,'remove')}>Remove selected from album</button>
     <button disabled={busy||selected.length!==1} onclick={()=>void reorder(-1)}>Earlier in album</button><button disabled={busy||selected.length!==1} onclick={()=>void reorder(1)}>Later in album</button>
   {/if}
-  {#if client.canEdit}<details><summary>Create or edit album/folder</summary>
+  {#if client.canEdit}<details bind:open={formOpen}><summary>Create or edit album/folder</summary>
     <button onclick={()=>edit(null)}>New album or folder</button>
     <form onsubmit={event=>{event.preventDefault();void save()}}>
       <label>Name<input bind:value={name} maxlength="256" required/></label>
@@ -86,5 +85,5 @@
       <button type="submit" disabled={busy||!name.trim()}>Save album</button>
     </form>
   </details>{/if}
-  <p>{client.canEdit?'Internal picture drops add membership only. Disk file drops never grant paths or add membership. ':''}Smart albums evaluate saved filters; folders never contain image bytes. All albums are shared.</p>
+  <details class="album-help"><summary>About albums</summary><p>{client.canEdit?'Drop library photos onto an album to add them without moving files. Disk file drops never grant paths or add membership. ':''}Smart albums use saved filters. Albums are shared.</p><button onclick={()=>void load()}>Refresh albums</button></details>
 </section>

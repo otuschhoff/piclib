@@ -42,11 +42,14 @@ export async function checkBrowserTags({evaluate,until,click,role}){
   await until('!!document.querySelector("[data-tag-manager] [role=alert]")','normalization collision is explicit');
   if(!await evaluate('document.querySelector("[data-tag-create-label]").value===" PHASE24 CAFE\\u0301 "'))throw Error('Normalization collision destroyed the label draft');
   await click('[data-close-settings]');
+  await until('!!document.querySelector(".production-notice[role=alert]")','failure remains visible outside collapsed account/activity');
+  await click('.production-notice button');
   await evaluate(`(()=>{
     const photos=[...document.querySelectorAll('.photo-button')];
     photos[0].click();photos[1].dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true}));
   })()`);
   await until('!!document.querySelector("[data-tag-bulk]")','mounted stable bulk controls');
+  await click('[data-selection-tags]');
   await evaluate('document.querySelector("[data-tag-bulk]").open=true');
   await choose('[data-tag-bulk]',shared);await click('[data-tag-bulk] [data-tag-apply]');
   await until('document.querySelector("[data-tag-bulk] [data-tag-membership]")?.dataset.tagMembership==="all"','shared all-selected membership');
@@ -67,6 +70,8 @@ export async function checkBrowserTags({evaluate,until,click,role}){
   await until('document.body.innerText.includes("2 matching photos")','immediate tag global search');
   await input('header.application-bar input[type="search"]','');
   await until('document.body.innerText.includes("3 matching photos")','clear global search');
+  await click('[data-close-tools]');
+  await click('[data-toggle-filters]');
   for(const [mode,label,count] of [['any',shared,2],['all',independent,1],['exclude',independent,1]]){
     await evaluate(`(()=>{const field=document.querySelector('[data-tag-filter-mode]');field.value=${JSON.stringify(mode)};field.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     await choose('[data-tag-filters]',label);
