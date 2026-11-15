@@ -24,6 +24,13 @@ describe('photo-first production browsing',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:true,onfailure:()=>{},onsettings:()=>{}}});
     expect(body).toContain('Choose files for import intent');expect(body).not.toContain('About browser upload');
   });
+  it('keeps task models mounted but presents only the chosen workflow',()=>{
+    const body=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}}).body;
+    for(const task of ['tags','organize','duplicates','advanced','help'])expect(body).toMatch(new RegExp(`data-tool-section="${task}" hidden`));
+    expect(body).toContain('data-open-activity');
+    expect(body).toContain('Opening this panel never starts');
+    expect(body).toContain('Apple library schemas');
+  });
   it('explains independent pair identities and revision-guarded manual association',()=>{
     const {body}=render(PairPanel,{props:{client,photo:'1',revision:1,candidates:[],onopen:()=>{},onfailure:()=>{}}});
     expect(body).toContain('Expand RAW/JPEG pair');

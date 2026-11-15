@@ -35,10 +35,11 @@ export async function checkNativeTags(client:Client):Promise<void>{
   photos[0]!.click();photos[1]!.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true}));
   await until(()=>!!document.querySelector('[data-tag-bulk]'),'stable bulk selection');
   click(document.body,'[data-selection-tags]');
+  await until(()=>document.querySelector<HTMLElement>('[data-tool-section="tags"]')?.hidden===false,'visible tag task');
   const panel=document.querySelector<HTMLDetailsElement>('[data-tag-bulk]')!;
   panel.open=true;
   input(panel,'[data-tag-search]',labels[0]!);
-  await until(()=>[...panel.querySelectorAll('[data-tag-choice]')].some(row=>row.textContent===labels[0]),'matching shared tag');
+  await until(()=>[...panel.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].some(row=>row.textContent===labels[0]&&!row.matches(':disabled')),'matching shared tag');
   [...panel.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].find(row=>row.textContent===labels[0])!.click();
   await until(()=>!!panel.querySelector<HTMLButtonElement>('[data-tag-apply]')&&!panel.querySelector<HTMLButtonElement>('[data-tag-apply]')!.disabled,'chosen tag membership readiness');
   click(panel,'[data-tag-apply]');

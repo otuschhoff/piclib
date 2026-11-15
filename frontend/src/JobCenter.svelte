@@ -18,6 +18,7 @@
   let busy = $state(false);
   let error = $state('');
   let loadError = $state('');
+  let loaded = $state(false);
   let mounted = false;
   let loading = false;
   let pending: { key: string; intent: string } | null = null;
@@ -43,6 +44,7 @@
       ]);
       if (!mounted || client !== active) return;
       roots = rootPage.roots;
+      loaded = true;
       if (before === jobCursor) { jobs = jobPage.jobs; nextBefore = jobPage.nextBefore; }
       if (selected === selection && after === itemCursor) detail = itemPage;
       const latest=latestPage??jobPage;
@@ -84,10 +86,51 @@
 </script>
 
 <section aria-labelledby="job-center-heading" data-job-center>
-  <h3 id="job-center-heading">Job center</h3>
-  <p>Read-only SHA-256 verification of explicitly named files. No directory scanning, source edits, imports, or deletion. Completed items are checkpoints; an interrupted file is reread from its beginning.</p>
+  <h3 id="job-center-heading" tabindex="-1">Background jobs</h3>
+  <p>Closing Activity does not cancel work. Completed items are durable checkpoints; reopen a job for its current progress, failures and available actions.</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if loadError}<p role="alert">{loadError} <button onclick={()=>void load()}>Retry activity</button></p>{/if}
+  <button disabled={busy} onclick={() => { before = ''; void load(); }}>Latest jobs / refresh</button>
+  <button disabled={busy || !nextBefore} onclick={() => { before = nextBefore; void load(); }}>Older jobs</button>
+  <p>Showing one bounded {before?'older':'latest'} page, not library-wide totals.{#if loadError} Last observed results below may be out of date.{/if}</p>
+  {#if !loaded&&!loadError}<p role="status">Loading background jobs...</p>{/if}
+  {#if loaded&&!loadError&&!jobs.length}<p>No jobs on this page. Start a scan in Add photos, or explicitly choose another task.</p>{/if}
+  <ul class="activity-jobs" aria-label="Durable jobs">
+    {#each jobs as job (job.id)}
+      <li class:needs-attention={['failed','interrupted','completed_with_errors'].includes(job.state)} data-job-state={job.state}>
+        <button aria-pressed={selected===job.id} data-job-id={job.id} onclick={() => { selected = job.id; detail = null; after = 0; void load(); }}>{job.kind.replace(/-v\d+$/,'').replaceAll('-',' ')} · Job {job.id}</button>
+        <strong>{job.state.replaceAll('_',' ')}</strong>
+        <progress aria-label={`Processed items for job ${job.id}`} max={Math.max(1,job.total)} value={job.total?job.completed+job.failed+job.cancelled:undefined}></progress>
+        <span>{job.completed} completed · {job.failed} failed · {job.cancelled} cancelled · {job.running} running / {job.total} total</span>
+        <JobActions {client} {job}/>
+      </li>
+    {/each}
+  </ul>
+  {#if selected&&!detail&&!loadError}<p role="status">Loading selected job...</p>{/if}
+  {#if detail}
+    <section class="activity-detail" aria-label="Selected job" data-selected-job={detail.job.id} data-state={detail.job.state}>
+    <h4>Job {detail.job.id}: {detail.job.state.replaceAll('_',' ')}</h4>
+    <progress aria-label="Processed items" max={Math.max(1,detail.job.total)} value={detail.job.total?detail.job.completed + detail.job.failed + detail.job.cancelled:undefined}></progress>
+    <p>Completed {detail.job.completed}; failed {detail.job.failed}; cancelled {detail.job.cancelled}; running {detail.job.running}; total {detail.job.total}.</p>
+    {#if !detail.job.total}<p>Item inventory is not yet available. No completion estimate is shown.</p>{/if}
+    {#if detail.job.failed||['failed','interrupted','completed_with_errors'].includes(detail.job.state)}<p role="status">Review the failed items below and check source availability, permissions and task-specific recovery before retrying. Successful checkpoints are retained; retry never grants new write access.</p>{/if}
+    {#if detail.job.kind==='scan-reference-v1'}<p>This job tracks an inventory pass. Open Add photos → Source management &amp; scan history for per-file outcomes and partial failures. Start a new incremental scan rather than retrying this pass.</p>{/if}
+    <JobActions {client} job={detail.job} {busy} oncontrol={control}/>
+    <ul aria-label="Job item outcomes">
+      {#each detail.items as item (item.ordinal)}
+        <li><strong>{item.path}</strong> · {item.state}
+          {#if item.errorCode}<p role="status">{item.errorCode}{item.errorCode === 'interrupted' ? ' (resumes from item checkpoints)' : item.retryable ? ' (transient; bounded retry)' : ' (intervention required)'}</p>{/if}
+          <details><summary>Item evidence</summary><p>Attempt {item.attempts} · {item.bytes} bytes</p>
+          {#if item.sha256}<code>{detail.job.kind==='scan-reference-v1'?'Run receipt':'SHA-256'} {item.sha256}</code>{/if}</details>
+        </li>
+      {/each}
+    </ul>
+    <button disabled={busy || !after} onclick={() => { after = 0; void load(); }}>First item page</button>
+    <button disabled={busy || !detail.nextAfter} onclick={nextItems}>Next item page</button>
+    </section>
+  {/if}
+  <details data-integrity-tools><summary>Advanced: verify explicit files &amp; source authorization</summary>
+  <p>Read-only SHA-256 verification of explicitly named files. No directory scanning, source edits, imports, or deletion. Completed items are checkpoints; an interrupted file is reread from its beginning.</p>
   {#if client.isOwner && desktop}
     <form onsubmit={(event) => { event.preventDefault(); void act(async () => { await client.library.authorizeRoot(rootPath); rootPath = ''; }); }}>
       <label>Authorize a read-only source directory<input bind:value={rootPath} placeholder="/absolute/photo/source" required /></label>
@@ -110,28 +153,13 @@
     <p>1-200 files, at most 8 GiB each; symlinks, hardlinks, mount crossings, cloud placeholders, and unsafe paths are rejected. Retries retain the submitted file identity; submit a new job after replacing a source.</p>
     <button disabled={busy || !roots.some((root) => root.id === rootID && root.active && root.availability === 'available')} type="submit">Verify explicit files</button>
   </form>
-  <button disabled={busy} onclick={() => { before = ''; void load(); }}>Latest jobs / refresh</button>
-  <button disabled={busy || !nextBefore} onclick={() => { before = nextBefore; void load(); }}>Older jobs</button>
-  <ul aria-label="Durable jobs">
-    {#each jobs as job (job.id)}
-      <li><button onclick={() => { selected = job.id; detail = null; after = 0; void load(); }}>Job {job.id}</button> · {job.kind} · {job.state} · finished {job.completed}/{job.total} · failed {job.failed} · cancelled {job.cancelled}<JobActions {client} {job}/></li>
-    {/each}
-  </ul>
-  {#if detail}
-    <h4>Job {detail.job.id}: {detail.job.state}</h4>
-    <progress aria-label="Processed items" max={detail.job.total} value={detail.job.completed + detail.job.failed + detail.job.cancelled}></progress>
-    <p>Finished {detail.job.completed}; failed {detail.job.failed}; cancelled {detail.job.cancelled}; running {detail.job.running}; total {detail.job.total}.</p>
-    {#if detail.job.kind==='scan-reference-v1'}<p>This job tracks an inventory pass. Per-file scan outcomes, reviews and partial failures are shown in Reference-only scans below. Start a new incremental scan rather than retrying this pass.</p>{/if}
-    <JobActions {client} job={detail.job} {busy} oncontrol={control}/>
-    <ul aria-label="Job item outcomes">
-      {#each detail.items as item (item.ordinal)}
-        <li><code>{item.path}</code> · {item.state} · attempt {item.attempts} · {item.bytes} bytes
-          {#if item.errorCode}<strong>{item.errorCode}{item.errorCode === 'interrupted' ? ' (resumes from item checkpoints)' : item.retryable ? ' (transient; bounded retry)' : ' (intervention required)'}</strong>{/if}
-          {#if item.sha256}<code>{detail.job.kind==='scan-reference-v1'?'Run receipt':'SHA-256'} {item.sha256}</code>{/if}
-        </li>
-      {/each}
-    </ul>
-    <button disabled={busy || !after} onclick={() => { after = 0; void load(); }}>First item page</button>
-    <button disabled={busy || !detail.nextAfter} onclick={nextItems}>Next item page</button>
-  {/if}
+  </details>
 </section>
+<style>
+  .activity-jobs{list-style:none;padding:0;display:grid;gap:.75rem}
+  .activity-jobs li,.activity-detail{border:1px solid var(--line);border-radius:12px;padding:1rem;overflow-wrap:anywhere}
+  .activity-jobs li{display:grid;gap:.5rem}
+  .activity-jobs button{text-align:left;text-transform:capitalize}
+  .needs-attention{border-left:4px solid var(--warning,#ab7014)!important}
+  progress{width:100%;accent-color:var(--accent,#477767)}
+</style>

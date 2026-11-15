@@ -26,8 +26,8 @@
   import {libraryViews,browseContext,restorePosition,type LibraryView,type BrowsePosition} from './browseNavigation';
   import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
 
-  let {client,revision,desktop,onfailure,onsettings,requestedFile=null}:{
-    client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;
+  let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null}:{
+    client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
@@ -242,6 +242,13 @@
     if(viewer){await closeViewer();if(viewer)return}
     intent=null;browserIntent=false;addFlow='copy';await showTools('sources');
   }
+  async function showRecovery():Promise<void>{
+    addFlow='copy';await showTools('sources');
+    for(const selector of ['[data-file-operations]','[data-import-recovery]']){
+      const panel=toolsPanel?.querySelector<HTMLDetailsElement>(selector);if(panel)panel.open=true;
+    }
+    await tick();toolsPanel?.querySelector('[data-import-recovery]')?.scrollIntoView({block:'center'});
+  }
   function closeTools():void{toolsOpen=false;if(toolsOpener?.isConnected&&toolsOpener.getClientRects().length)toolsOpener.focus();else searchInput?.focus()}
   function searchShortcut(event:KeyboardEvent):void{
     if(event.defaultPrevented)return;
@@ -249,7 +256,7 @@
       const field=viewer?dialog?.querySelector<HTMLInputElement>('[data-viewer-search]'):searchInput;
       if(field){event.preventDefault();field.focus()}
     }
-    if(event.key==='Escape'&&!viewer&&!intent&&!browserIntent){
+    if(event.key==='Escape'&&!viewer&&!intent&&!browserIntent&&!(event.target instanceof Element&&event.target.closest('[data-library-settings]'))){
       if(toolsOpen){event.preventDefault();closeTools()}
       else if(filtersOpen){event.preventDefault();filtersOpen=false;document.querySelector<HTMLButtonElement>('[data-toggle-filters]')?.focus()}
       else sidebarOpen=false;
@@ -374,7 +381,8 @@
     <Albums {client} {revision} selected={[...selected.keys()]} active={album} onselect={selectAlbum} onname={name=>albumName=name} {onfailure}/>
     <h2>Organize</h2>
     <button class="quiet" data-open-tools onclick={()=>void showTools('sources')}>Sources &amp; imports</button>
-    <button class="quiet" onclick={()=>void showTools('duplicates')}>Duplicates</button>
+    <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}>Duplicates</button>
+    {#if client.canEdit}<button class="quiet" data-open-activity onclick={onactivity}>Activity</button>{/if}
     <button class="quiet" onclick={()=>void showTools('tags')} disabled={!selected.size}>Tag selected photos</button>
     <button class="quiet" onclick={()=>void showTools('advanced')}>Advanced tools</button>
     <button class="quiet" onclick={settings}>Account &amp; activity</button>
@@ -461,25 +469,27 @@
 </div>
 <div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
   <div class="sheet-chrome">
-  <header class="sheet-header"><div><p class="eyebrow">Library tools</p><h2 id="workflow-title">{toolSection==='sources'?'Add photos':'Organize your collection'}</h2></div><button class="quiet" data-close-tools onclick={closeTools}>Close tools</button></header>
-  <nav aria-label="Library tools"><button aria-pressed={toolSection==='sources'} onclick={()=>void showTools('sources')}>Add photos</button><button onclick={()=>void showTools('tags')}>Tags</button><button onclick={()=>void showTools('organize')}>Organize</button><button onclick={()=>void showTools('duplicates')}>Duplicates</button><button onclick={()=>void showTools('advanced')}>Advanced</button></nav>
+  <header class="sheet-header"><div><p class="eyebrow">Library tools</p><h2 id="workflow-title">{{sources:'Add photos',tags:'Photo tags',organize:'Organize selected photos',duplicates:'Duplicates & related photos',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet" data-close-tools onclick={closeTools}>Close tools</button></header>
+  <nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Tags'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'advanced',label:'Advanced'}] as task}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/each}</nav>
   </div>
-  <section data-tool-section="sources" tabindex="-1"><h3>Add photos &amp; sources</h3><p>Scan folders to see your photos without moving them. Import selected photos only when you are ready to create organized copies.</p>
+  <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1"><h3>Add photos &amp; sources</h3><p>Scan folders to see your photos without moving them. Import selected photos only when you are ready to create organized copies.</p>
     {#if client.canEdit}{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}<Discovery {client} {revision} {desktop} bind:flow={addFlow} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
     <button data-manage-sources onclick={()=>void manageSources()}>Manage sources and scans</button>{:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
-  <section data-tool-section="tags" tabindex="-1"><h3>Tags</h3>{#if selected.size}<PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision}))} {revision} bulk={true} {onfailure} onchanged={()=>reset(false)}/>{:else}<p>Select photos in the grid to add or remove tags. Manage tag names in Settings.</p>{/if}</section>
-  <section data-tool-section="organize" tabindex="-1"><h3>Organize selected photos</h3><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
-    {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
+  <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><h3>Tags</h3>{#if selected.size}<PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision}))} {revision} bulk={true} {onfailure} onchanged={()=>reset(false)}/>{:else}<p>Select photos in the grid to add or remove tags. Manage tag names in Settings.</p>{/if}</section>
+  <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
+    {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} selected={[...selected.values()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
   </section>
-  <section data-tool-section="duplicates" tabindex="-1"><h3>Duplicate review</h3><DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/></section>
-  <section data-tool-section="advanced" tabindex="-1"><h3>Advanced tools &amp; recovery</h3>
+  <section data-tool-section="duplicates" hidden={toolSection!=='duplicates'} tabindex="-1"><DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)} onrecovery={()=>void showRecovery()} onversions={()=>{if(client.canEdit)void showTools('organize');else{const photo=selected.values().next().value;if(photo)open(photo)}}}/></section>
+  <section data-tool-section="advanced" hidden={toolSection!=='advanced'} tabindex="-1"><h3>Advanced tools &amp; recovery</h3>
+    <p>These tasks use separate previews and approvals. Opening this panel never starts a migration, export, backup, metadata write or recovery operation.</p>
     {#if !client.canEdit}<p>Your viewer role can inspect photos but cannot import or change files. Ask an owner or editor for file operations; backup and migration administration require the owner.</p>{/if}
-    {#if client.canEdit}<button onclick={()=>{addFlow='copy';void showTools('sources')}}>Imports, uploads &amp; file recovery</button>{/if}
+    {#if client.canEdit}<button data-open-file-recovery onclick={()=>void showRecovery()}>Imports, uploads &amp; file recovery</button><button onclick={onactivity}>Open Activity &amp; job outcomes</button>{/if}
+    {#if client.isOwner}<p>Portable migration validates normalized manifests, not Apple library schemas. Backups and portable exports have different privacy scopes and separate consent; neither silently changes originals. Restore/undo is conditional on unchanged files and catalog state.</p>{/if}
     {#if client.isOwner}<Migrations {client} {onfailure}/><Preservation {client} photos={[...selected.keys()]} {onfailure}/>{/if}
     {#if client.isOwner && selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
   </section>
-  <section data-tool-section="help" tabindex="-1"><h3>Browsing help</h3><p>Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p><p>File availability reflects the last scan. Originals and ORF files are never rewritten by catalog edits; managed-file writes require separate review and approval.</p></section>
+  <section data-tool-section="help" hidden={toolSection!=='help'} tabindex="-1"><h3>Browsing help</h3><p>Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p><p>File availability reflects the last scan. Originals and ORF files are never rewritten by catalog edits; managed-file writes require separate review and approval.</p></section>
 </div>
 {#if viewer}
   <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>

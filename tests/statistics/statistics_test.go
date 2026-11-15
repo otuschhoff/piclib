@@ -46,6 +46,10 @@ func TestRealBrowserGuidedIntake(t *testing.T) {
 	testRealBrowser(t, "intake")
 }
 
+func TestRealBrowserTaskReview(t *testing.T) {
+	testRealBrowser(t, "review")
+}
+
 func testRealBrowser(t *testing.T, scenario string) {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "photos")

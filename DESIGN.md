@@ -1795,7 +1795,7 @@ queries on the section-13 reference catalog; rebuilds run as bounded jobs.
 
 ### 10.7 Photo-first GUI usability redesign
 
-Status: **P25.1-P25.4 delivered; P25.5-P25.7 pending**.
+Status: **P25.1-P25.5 delivered; P25.6-P25.7 pending**.
 P25.1 used user-authorized direct production changes. Recorded 2026-11-14 after the Phase 24
 delivery. The user subsequently waived an exhaustive before-state inventory and
 separate prototype/approval pause, asking to change the actual GUI instead.
@@ -2614,9 +2614,9 @@ infrastructure without claiming Apple compatibility.
 historical evidence. New **Phase 25** implements the section-10.7 photo-first
 redesign. Final hardening moves to **Phase 26**; its original three release
 packets, most recently P25.1/P25.2/P25.3, become P26.1/P26.2/P26.3.
-P25.1-P25.4 are delivered under the user's direct-production amendment.
-The next eligible packet is **P25.5**: refine Duplicates, Activity and Advanced
-tools without losing approved-operation, partial-result or recovery workflows.
+P25.1-P25.5 are delivered under the user's direct-production amendment.
+The next eligible packet is **P25.6**: simplify Settings and finish shared
+styling/copy without changing accounting, credentials or provider consent.
 
 Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
@@ -4600,8 +4600,8 @@ Delivered implementation and acceptance:
 
 #### Phase 25: Photo-first GUI usability redesign
 
-Status: **P25.1-P25.4 delivered under the direct-production amendment below**.
-P25.5 is next. Remaining workflow/Settings presentation, large-library and human
+Status: **P25.1-P25.5 delivered under the direct-production amendment below**.
+P25.6 is next. Remaining Settings presentation, large-library and human
 usability validation remains pending.
 Prerequisites: delivered ordinary browsing/viewer, catalog editing and phases
 18-24; optional AI UI is included only if that feature is enabled. Reuse existing
@@ -4926,7 +4926,7 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
     live Google accounts, Apple schemas or new Linux/Intel release runners.
     Vite's existing 500-kB bundle advisory remains visible.
 
-- **P25.5: Refine Duplicates, Activity and Advanced tools.**
+- **P25.5: Refine Duplicates, Activity and Advanced tools (delivered).**
   - Scope: DuplicateReview/SimilarityReview, grouping, JobCenter/FileOperations,
     migrations, preservation and recovery entry points. Move these out of
     ordinary browsing into purposeful task panels/screens without losing
@@ -4939,6 +4939,76 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
   - Validation: targeted duplicate/grouping/job/recovery/preservation tests;
     native/browser reachability and operation/conflict/recovery acceptance.
     Catalog-only review does not grant filesystem writes.
+
+  **P25.5 delivery and reevaluation record (2026-11-15):**
+
+  - Library tools now present only the selected task, rather than stacking
+    unrelated forms. Models stay mounted across task switches and closing:
+    exact/similarity choices, grouping drafts/consent, migration checkpoints,
+    upload state, preservation results and recovery entry points are retained.
+    No second importer or global job poller was introduced.
+  - Duplicates has separate Exact copies, Similar photos and Versions choices.
+    Exact cards use current file-specific preview revisions, path, source,
+    format, dimensions and availability; identities and keeper strategy are
+    expandable. Keeper state survives bounded physical-location pages.
+    Failed previews remain visibly unavailable, never substitute another file.
+    Cleanup still needs managed-file authority, current hashes, separate write
+    consent and both explicit approvals, and retains source-local recovery.
+    Conflict/authorization failures invalidate obsolete review consent while
+    ambiguous transport failures preserve the exact idempotent retry intent.
+  - Similarity keeps explicit local eight-file analysis pages and six-candidate
+    indexed pages. Source/candidate images compare side by side, stacking on
+    narrow screens. The displayed anchor stays bound to its actual request,
+    not a subsequently changed grid selection. Acceptance waits for both
+    previews; failure/retry has keyed attempt fencing and focus recovery.
+    Analysis/recipe/identity detail is disclosed rather than dominating a
+    loaded comparison. Pairwise evidence is not identity/capture proof,
+    automatic grouping/removal permission or a savings estimate.
+  - Versions leads to explicit catalog grouping with visual edition cards,
+    recognizable selected filenames, retained identity/metadata/preference,
+    conflict preview and confirmation. In-flight preview results are fenced
+    against changed intent. Conflict responses invalidate preview/consent.
+    Reevaluation found selection refresh overwrote a successful grouping
+    receipt; the receipt and selection notice now have separate state.
+    Existing graph/annotation preservation and conditional owner undo remain.
+  - Sidebar Activity opens the existing poller's summary-first job view;
+    Account & connection and advanced read-only verification/source controls
+    are distinct. Rows expose actual state/counters, attribution, bounded-page
+    scope and selected item outcomes. Errors retain last observations with
+    explicit unavailable/retry state, not zero totals. Zero-item inventory
+    uses indeterminate progress rather than a fabricated completion estimate.
+    Cancellation/retry remains actor-scoped; successful checkpoints survive
+    closing. Escape closes only the focused Activity surface, restores focus
+    and preserves a task panel behind it. The collapse summary stays reachable
+    when outcomes are scrolled on narrow screens.
+  - Advanced explains normalized-manifest/unsupported Apple-schema boundaries,
+    owner-only migration/preservation and privacy consent, and conditional
+    recovery. Both Advanced and exact review route to the same mounted import/
+    recovery panel with manifests, outcomes and undo; catalog review never
+    changes source roles or grants writes. Native acceptance was updated to
+    navigate the real task tabs and await enabled tag commands rather than
+    interacting with hidden or loading controls.
+  - Validation: 187 frontend tests in 38 files; zero Svelte/TypeScript errors
+    or warnings. Targeted runtimehost duplicate/similarity/job/import/
+    organization/migration APIs and jobs/catalog grouping, exact-copy,
+    similarity and cancellation/retry/checkpoint tests pass. Actual macOS
+    ARM64 Wails/WebKit retains exact cleanup/conditional restore, perceptual
+    accept/reject, grouping, migrations, preservation and intake workflows.
+    All five actual Chrome scenarios pass twice, including a new three-role
+    task scenario over 243 generated sources / 241 identical file locations:
+    visual comparisons, bounded keeper retention, blocked preview/retry,
+    stale grouping approval rejection and fresh consent, real grouping/owner
+    undo, advanced/recovery access, failed-job retry and close/reopen, focused
+    Escape, narrow light/dark and direct viewer denials. Explicit original
+    inventories, SHA-256 and modification-time oracles remain unchanged.
+    The packaged executable also passes server/assets/auth/restart and
+    isolated offline backup/portable restore gates.
+  - Visual reevaluation moved technical explanation behind disclosures and
+    retained the photo/source comparison as the loaded task's primary content.
+    Captures use generated fixtures only. Existing 500-kB bundle advisory,
+    macOS ARM64 scope, unsupported real Apple schemas, absent live provider
+    certification, 20k/100k performance gates and the three-person human
+    usability study remain explicit limits, not waived or claimed complete.
 
 - **P25.6: Simplify Settings and finish shared styling/copy.**
   - Scope: LibrarySettings/StatisticsOverview, Drive/users/server/tag settings

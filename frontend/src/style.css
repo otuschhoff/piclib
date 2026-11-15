@@ -236,6 +236,7 @@ pre { max-width:100%;overflow:auto }
 .production-runtime summary small { display:block;font-size:11px;line-height:1.4;margin-top:3px }
 .production-runtime .activity-attention { font-weight:700;color:var(--text) }
 .production-runtime>details[open] { width:min(660px,calc(100vw - 24px));max-height:85dvh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:0 6px 30px #0003 }
+.production-runtime>details[open]>summary { position:sticky;top:0;z-index:3 }
 .production-runtime>details section { padding:16px;max-width:none }
 .production-notice { position:fixed;z-index:28;bottom:72px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 32px);max-height:30dvh;overflow:auto;padding:12px 16px;border:1px solid #bd5252;border-radius:10px;background:var(--surface);color:var(--text);box-shadow:0 4px 24px #0003;font-size:13px }
 .production-notice span { overflow-wrap:anywhere;min-width:0 }

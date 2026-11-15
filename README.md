@@ -289,7 +289,7 @@ P25.1-P25.3 are delivered under the user's direct-production scope amendment bel
 Phase 26 owns final release hardening; its Apple-fixture and target-platform
 gates are not waived by these results.
 
-### Photo-first interface (P25.1-P25.4)
+### Photo-first interface (P25.1-P25.5)
 
 The user explicitly asked to skip an exhaustive old-GUI inventory and isolated
 prototype approval and change the working interface instead. The production
@@ -336,9 +336,26 @@ app now opens with photos, not a stack of administrative forms.
   partial batches, private multipart staging and separate managed-copy consent.
   Aperture/iPhoto/Photos packages remain detected but unsupported; export their
   originals separately. Archive stages never become permanent reference sources.
-  **Organize**, **Duplicates** and **Advanced tools** retain their existing
-  previews and recovery workflows; the Advanced import/recovery entry routes
-  back to the same copy flow rather than mounting a second import form.
+  Task navigation presents one workflow at a time while retaining mounted
+  drafts, comparison choices, approval snapshots and progress.
+- **Duplicates** separates **Exact copies**, **Similar photos** and **Versions**.
+  Exact-file cards show source-specific previews, paths, format, dimensions and
+  availability; full identities and keeper evidence remain expandable.
+  Keeper choice survives bounded location pages. Similarity analysis is local,
+  explicit and bounded, with side-by-side source/candidate images. Acceptance
+  waits for both previews; failed previews have an explicit retry and obsolete
+  image attempts cannot enable acceptance. Suggestions remain pairwise:
+  no automatic version grouping, cleanup or space-savings claim.
+  **Versions** leads to deliberate catalog grouping: compare editions, choose
+  retained identity/metadata/preferred edition, review conflicts, then confirm.
+  A changed selection or stale catalog preview invalidates consent. Grouping
+  receipts survive selection refresh, with conditional owner undo retained.
+- **Advanced tools** keeps normalized migrations, preservation and permitted
+  metadata synchronization outside ordinary browsing. Limitations and role
+  requirements remain explicit. **Imports, uploads & file recovery** and
+  duplicate review's **Open File recovery** route to the same mounted copy and
+  recovery flow, including manifests, per-file outcomes and conditional undo.
+  Opening these panels grants no write consent and starts no operation.
 - Double-click a photo or use **Open selected** for the image-first viewer.
   **Info** shows common photo information, unchanged-original download, tags
   and comments. **More details & editing** contains versions, catalog metadata
@@ -356,21 +373,29 @@ app now opens with photos, not a stack of administrative forms.
   refresh/reapplication. Source-specific write previews reset on file changes.
   Failed previews show an error, never a substitute image; **Retry preview**
   rereads that exact source and rejects obsolete image completions.
-- **Settings** retains storage/Drive/tag/user/server controls. **Account &
-  activity** opens connection and job controls. Errors remain
+- **Settings** retains storage/Drive/tag/user/server controls. Sidebar **Activity**
+  and **Account & activity** open summary-first background jobs, with a separate
+  **Account & connection** tab. Errors remain
   visible even when that panel is collapsed; moving controls grants no new role
   permissions or filesystem authority.
   Its compact Activity summary reuses existing job polling and describes only
   the latest bounded page, not all jobs. Observation failures show unavailable/
   retry rather than false zero counts. Viewers do not receive job controls or
   editor/owner summary state.
+  Job rows show actual processed/completed/failed/cancelled/running counts,
+  attribution and current states. Select a job for failed-item guidance, evidence
+  and permitted cancellation/retry. Closing/reopening retains selection and
+  checkpoints; Escape closes only the focused Activity panel and restores its
+  opener. The collapse control stays reachable while scrolling outcomes.
+  Read-only integrity verification and native-only source authorization are
+  deliberate advanced disclosures, not the first thing in Activity.
 
 Light/dark and narrow layouts use shared surface/control/focus styles. Actual
 Chrome 157 owner/viewer checks measure grid height at **82.3%** of the remaining
 post-view-bar height at 1440x900 and **78.7%** at 1024x768 (70% required), with no
 outer-page scrolling or horizontal page overflow at 390x844. Real macOS ARM64
 native WebKit additionally exercises the retained workflows and unchanged source
-inventories/hashes/mtimes. All 185 frontend tests and type checks pass; the same
+inventories/hashes/mtimes. All 187 frontend tests and type checks pass; the same
 packaged executable passes restart/assets and backup/portable restore checks.
 An independent actual Chrome navigation scenario checks owner/editor/viewer
 against 243 generated files, including real records beyond the 200-record
@@ -387,7 +412,12 @@ checks actual owner/editor/viewer guided scans, explicit destination role/write
 consent, revocation invalidation, fresh exact copies, private staging and
 inspect/approve/copy, retained resume IDs and job progress. It also checks failed
 source-read recovery, direct viewer denials and narrow Activity clearance.
-All four Chrome scenarios pass twice consecutively; light/dark desktop/narrow
+A fifth scenario checks all three roles against 241 identical file locations:
+bounded exact comparison/keeper retention, explicit similarity analysis and
+preview failure/retry, visual catalog grouping, stale approval rejection, owner
+undo, recovery/advanced routes and real failed-job retry. Catalog review leaves
+source grants and write consent unchanged. Viewer mutations are denied.
+All five Chrome scenarios pass twice consecutively; light/dark desktop/narrow
 screenshots and actual native workflows also pass. Native WebKit explicitly
 scans without managed storage before configuring a destination and copying.
 
@@ -401,8 +431,8 @@ PICLIB_GUI_EVIDENCE=/absolute/generated-fixture-output make test-statistics-brow
 Only the isolated generated-fixture browser is captured, never the personal
 desktop; populated password forms are refused. This small-fixture baseline is
 **not** 20k/100k production performance certification or a before/after speedup.
-**P25.5 is next**: Duplicates, Activity and Advanced tools. P25.5-P25.7 still own
-the remaining task/Settings presentation and copy
+**P25.6 is next**: simplify Settings and finish shared styling/copy. P25.6-P25.7 own
+the remaining Settings presentation and copy
 refinement, large-library checks and the human usability study. The existing
 Vite 500-kB bundle advisory remains visible. Linux/Intel and real Apple adapter
 release gates are unchanged.

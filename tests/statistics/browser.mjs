@@ -4,9 +4,10 @@ import {checkPhotoFirstLayout} from './layout.mjs';
 import {checkShellNavigation} from './navigation.mjs';
 import {checkPhotoViewer} from './viewer.mjs';
 import {checkGuidedIntake} from './intake.mjs';
+import {checkTaskReview} from './review.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','intake'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','intake','review'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 const port=(await readFile(process.argv[3]+'/DevToolsActivePort','utf8')).split('\n')[0];
@@ -87,7 +88,8 @@ try{
               const sheet=document.querySelector('[data-library-preferences]');
               return {open:sheet?.open,tab:document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-settings-tab'),statisticsAlerts:[...document.querySelectorAll('.statistics [role="alert"]')].map(node=>node.textContent),statisticsStatus:[...document.querySelectorAll('.statistics [role="status"]')].map(node=>node.textContent),tagAlerts:[...document.querySelectorAll('[data-tag-manager] [role="alert"]')].map(node=>node.textContent),intakeAlerts:[...document.querySelectorAll('[data-discovery] [role="alert"]')].map(node=>node.textContent),intakeStatus:[...document.querySelectorAll('[data-discovery] [role="status"]')].map(node=>node.textContent),intakeSteps:[...document.querySelectorAll('[data-intake-step]')].map(node=>node.dataset.intakeStep)};
             })()`);
-            throw Error('Browser acceptance timed out: '+label+' '+JSON.stringify(detail));
+            const review=await evaluate(`({alerts:[...document.querySelectorAll('[data-duplicate-review] [role=alert],.group-versions [role=alert]')].map(x=>x.textContent),group:[...document.querySelectorAll('.group-versions [role=status]')].map(x=>x.textContent)})`);
+            throw Error('Browser acceptance timed out: '+label+' '+JSON.stringify(detail)+' review '+JSON.stringify(review));
           }
           await pause(50);
         }
@@ -115,6 +117,10 @@ try{
       }
       if(fixture.scenario==='intake'){
         await checkGuidedIntake({call,evaluate,until,sessionId,role:account.role,fixture,traffic});
+        continue;
+      }
+      if(fixture.scenario==='review'){
+        await checkTaskReview({call,evaluate,until,sessionId,role:account.role,fixture});
         continue;
       }
       await checkPhotoFirstLayout({call,evaluate,until,click,sessionId,role:account.role});

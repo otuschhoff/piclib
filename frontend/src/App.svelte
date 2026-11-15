@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { APIError, Client, request, sessionFrom, stateFrom } from './api';
   import type { Session, State, Capabilities, LibraryInfo } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
@@ -43,6 +43,17 @@
   let readySent = false;
   let eventWork = Promise.resolve();
   let runtimeSettingsOpen = $state(true);
+  let runtimeTab=$state('activity');
+  let activityOpener:HTMLElement|null=null;
+  async function openActivity():Promise<void>{
+    activityOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    runtimeTab='activity';runtimeSettingsOpen=true;await tick();
+    document.querySelector<HTMLElement>('#job-center-heading')?.focus();
+  }
+  async function closeActivity():Promise<void>{
+    runtimeSettingsOpen=false;await tick();
+    (activityOpener?.isConnected?activityOpener:document.querySelector<HTMLElement>('[data-activity-status]'))?.focus();
+  }
   let activity=$state<JobActivity|null>(null);
   $effect(()=>{client;activity=null});
   let settingsOpen=$state(false);
@@ -255,7 +266,7 @@
     return () => events?.close();
   });
 </script>
-<svelte:window onkeydown={event=>{if(productionBrowsing&&event.key==='Escape'&&event.target instanceof Element&&event.target.closest('[data-library-settings]')){event.preventDefault();runtimeSettingsOpen=false;document.querySelector<HTMLElement>('[data-library-settings]>summary')?.focus()}}}/>
+<svelte:window onkeydown={event=>{if(productionBrowsing&&event.key==='Escape'&&event.target instanceof Element&&event.target.closest('[data-library-settings]')){event.preventDefault();void closeActivity()}}}/>
 
 <svelte:head>
   <meta name="description" content="Piclib personal photo library" />
@@ -287,7 +298,7 @@
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
   {#key capabilities.accessRole}
-  <LibraryBrowser {client} revision={snapshot.revision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} {requestedFile}/>
+  <LibraryBrowser {client} revision={snapshot.revision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile}/>
   {/key}
 {/if}
 
@@ -329,9 +340,15 @@
     </LibrarySettings>
     {/key}
   {/if}
-  <details data-library-settings bind:open={runtimeSettingsOpen}>
+  <details data-library-settings bind:open={runtimeSettingsOpen} ontoggle={event=>{const summary=event.currentTarget.querySelector('summary');if(event.currentTarget.open&&document.activeElement===summary)activityOpener=summary}}>
   <summary data-activity-status>{productionBrowsing?'Account & activity':'Runtime and browser access'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
-  <section aria-labelledby="bootstrap-heading">
+  <section aria-label="Account and activity">
+    {#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}
+      <header class="sheet-header"><h2>Activity</h2><button data-close-activity onclick={()=>void closeActivity()}>Close Activity</button></header>
+      <nav aria-label="Activity and connection"><button data-activity-tab aria-pressed={runtimeTab==='activity'} onclick={()=>runtimeTab='activity'}>Activity</button><button data-connection-tab aria-pressed={runtimeTab==='account'} onclick={()=>runtimeTab='account'}>Account &amp; connection</button></nav>
+    {/if}
+    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&runtimeTab!=='activity'}>{#key client}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}</div>{/if}
+    <div hidden={productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable&&runtimeTab==='activity'}>
     <p class="eyebrow">Library connection</p>
     <h2 id="bootstrap-heading">Account &amp; background activity</h2>
     <p>{prototype?.enabled ? 'Only explicitly selected licensed fixtures are shown. Your photos have not been scanned or changed.' : 'Scanning adds photos without moving originals. Importing copies, metadata writes and browser access require their separate permissions and approvals.'}</p>
@@ -356,7 +373,6 @@
         <p>Browser session expires at <time datetime={exactTime(session.expiresAt)}>{exactTime(session.expiresAt)}</time> (absolute expiry; activity does not extend it).</p>
         <button onclick={() => void logout()} disabled={busy}>Sign out this browser</button>
       {/if}
-      {#if client && capabilities?.jobsAvailable && client.canEdit}{#key client}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}{/if}
       {#if client?.isOwner && capabilities?.canSetupOwner}
         <form onsubmit={(event) => { event.preventDefault(); void ownerAction(true); }}>
           <h3>Set up the single library owner</h3>
@@ -390,6 +406,7 @@
       <button onclick={() => void act('probe')} disabled={busy}>Check shared service</button>
       {/if}
     {/if}
+    </div>
   </section>
   </details>
   {#if session?.role === 'desktop' && snapshot?.closeRequested}

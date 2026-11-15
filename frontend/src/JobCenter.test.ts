@@ -9,7 +9,10 @@ describe('job center authorization and scope', () => {
   const client = new Client({ role: 'browser', csrf: 'fixture', smoke: false, expiresAt: '1797163200' });
   it('renders honest read-only scope and never offers browser root authorization', () => {
     const { body } = render(JobCenter, { props: { client, revision: 1, desktop: false, onfailure: () => {} } });
-    expect(body).toContain('Job center');
+    expect(body).toContain('Background jobs');
+    expect(body).toContain('Closing Activity does not cancel work');
+    expect(body.indexOf('Durable jobs')).toBeLessThan(body.indexOf('data-integrity-tools'));
+    expect(body).toContain('Loading background jobs');
     expect(body).toContain('No directory scanning, source edits, imports, or deletion');
     expect(body).toContain('an interrupted file is reread from its beginning');
     expect(body).not.toContain('>Authorize directory</button>');

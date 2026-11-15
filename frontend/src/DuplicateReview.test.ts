@@ -13,4 +13,12 @@ describe('duplicate review safeguards',()=>{
     expect(parseExactPage({revision:'9223372036854775807',groups:[{sha256:'a'.repeat(64),bytes:'8589934592',copies:3}],members:[],more:false}).groups[0]?.bytes).toBe('8589934592');
     expect(()=>parseExactPage({revision:2,groups:[],members:[],more:false})).toThrow();
   });
+  it('starts with exact copies and retains separate similarity and version entry points',()=>{
+    const body=render(DuplicateReview,{props:{client:new Client({role:'desktop',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;
+    expect(body).toContain('data-review-mode="exact" aria-pressed="true"');
+    expect(body).toContain('data-review-mode="similar" aria-pressed="false"');
+    expect(body).toContain('data-review-mode="versions"');
+    expect(body).toContain('Open File recovery');
+    expect(body).not.toContain('No exact-copy groups on this catalog page');
+  });
 });

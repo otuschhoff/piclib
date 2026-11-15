@@ -30,6 +30,11 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
     for(let parent=button.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
     step=text;button.click();
   }
+  async function task(section:string):Promise<void>{
+    const button=document.querySelector<HTMLButtonElement>(`[data-open-task="${section}"]`);
+    if(!button)throw Error('Native task navigation missing: '+section);
+    button.click();await until(()=>document.querySelector<HTMLElement>(`[data-tool-section="${section}"]`)?.hidden===false);
+  }
   const picture=()=>document.querySelector<HTMLImageElement>('dialog[open] .viewer-image');
   await checkNativeRemoteAccess(client);
   await checkNativeDriveSettings(client);
@@ -122,6 +127,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   if(!restoredJPEG||!restoredRAW)throw Error('Original discovery selection unavailable after root configuration');
   restoredJPEG.click();restoredRAW.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
   await until(()=>document.body.innerText.includes('Clear 2 selected'));
+  await task('organize');
   const organizer=[...document.querySelectorAll<HTMLDetailsElement>('details')].find(x=>x.querySelector('summary')?.innerText.startsWith('Organization and naming preview'));
   if(!organizer)throw Error('Organization preview missing');organizer.open=true;
   click('Refresh authorized destinations');
@@ -153,16 +159,16 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await client.command('probe');
   await wait(1800);
   if(!document.querySelector<HTMLDetailsElement>('[data-source-manager]')?.open||!document.body.innerText.includes('Clear 2 selected'))throw Error('Invalidation discarded native UI state');
-  await checkCatalogOrganization(client,rawPhoto.id,until,click,field,wait);
+  await task('organize');await checkCatalogOrganization(client,rawPhoto.id,until,click,field,wait);
   await client.command('probe');
-  await checkVerifiedImport(client,until,click,field,wait);
+  await task('sources');await checkVerifiedImport(client,until,click,field,wait);
   await client.command('probe');
   await checkCatalogViews(client,until,click,field);
   await client.command('probe');
-  await checkNormalizedMigration(client,until,click,field);
+  await task('advanced');await checkNormalizedMigration(client,until,click,field);
   await client.command('probe');
   await checkPreservation(client,until,click);
-  await checkDiscovery(client,until,click);
+  await task('sources');await checkDiscovery(client,until,click);
   await checkTakeoutCollections(client,until,click,field);
   await checkNativeArchives(client,until,click,field);
   await client.command('desktop/quit');
@@ -256,6 +262,8 @@ async function checkDuplicateCleanup(client:Client,panel:HTMLDetailsElement,keep
   if(!copy)throw Error('Exact review imported copy missing');
   const originalFiles=await client.library.files(keeperPhoto);
   const keeper=originalFiles.files.find(x=>x.id===keeperFile);if(!keeper)throw Error('Native exact keeper missing');
+  document.querySelector<HTMLButtonElement>('[data-open-task="duplicates"]')!.click();
+  await until(()=>document.querySelector<HTMLElement>('[data-tool-section="duplicates"]')?.hidden===false);
   const review=document.querySelector<HTMLDetailsElement>('[data-duplicate-review]');if(!review)throw Error('Duplicate panel absent');review.open=true;
   click('Refresh exact-copy groups');
   await until(()=>[...review.querySelectorAll('button')].some(x=>x.textContent?.includes(keeper.sha256)));
@@ -273,6 +281,8 @@ async function checkDuplicateCleanup(client:Client,panel:HTMLDetailsElement,keep
   }
   await until(()=>!retire.disabled);click('Retire approved exact copy to recovery');
   const operation=await completed('exact-cleanup','completed');
+  click('Open File recovery');
+  await until(()=>document.querySelector<HTMLElement>('[data-tool-section="sources"]')?.hidden===false);
   click('Refresh operations and write grants');
   await until(()=>panel.textContent?.includes(operation)===true);
   const recovery=panel.querySelector<HTMLElement>('[aria-label="File operation recovery"]')!;
@@ -287,6 +297,10 @@ async function checkDuplicateCleanup(client:Client,panel:HTMLDetailsElement,keep
 }
 
 async function checkSimilarityReview(client:Client,photo:string,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{
+  document.querySelector<HTMLButtonElement>('[data-open-task="duplicates"]')!.click();
+  await until(()=>document.querySelector<HTMLElement>('[data-tool-section="duplicates"]')?.hidden===false);
+  document.querySelector<HTMLButtonElement>('[data-review-mode="similar"]')!.click();
+  await until(()=>!!document.querySelector<HTMLElement>('[aria-label="Perceptual similarity review"]')?.getBoundingClientRect().height);
   const review=document.querySelector<HTMLElement>('[aria-label="Perceptual similarity review"]');if(!review)throw Error('Native similarity review missing');
   click('Start / recheck similarity analysis');
   await until(()=>review.textContent?.includes('Reached the end')===true||!!review.querySelector('[role=alert]')||review.textContent?.includes('Page analyzed')===true);
@@ -320,11 +334,11 @@ async function checkSimilarityReview(client:Client,photo:string,until:(test:()=>
     if(review.querySelector('[data-similarity-preview-error]'))throw Error('Native similarity preview failed: '+review.querySelector('[data-similarity-preview-error]')?.textContent);
   }
   click('Accept relationship suggestion');
-  await until(()=>review.textContent?.includes('State: accepted')===true);
+  await until(()=>review.textContent?.includes('Review: accepted')===true);
   const candidates=await client.library.similarityCandidates({fileId:anchor.id,after:'',limit:6});
   if(!candidates.candidates.some(x=>x.reviewState==='accepted'))throw Error('Native accepted relationship was not persisted');
   click('Reject relationship suggestion');
-  await until(()=>review.textContent?.includes('State: rejected')===true);
+  await until(()=>review.textContent?.includes('Review: rejected')===true);
 }
 
 async function checkCatalogOrganization(client:Client,photo:string,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{
