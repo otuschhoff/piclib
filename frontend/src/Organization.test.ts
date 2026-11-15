@@ -9,7 +9,7 @@ describe('catalog organization surfaces',()=>{
   const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure=()=>{};
   it('exposes explicit comment saves, literal format and safe previews with draft warnings',()=>{
     const body=render(Comments,{props:{client,photo:'1',onfailure}}).body;
-    for(const text of ['Save comment','Plain text','Markdown','Preview comment','Export comments JSON','Refresh comments (keep draft)','Raw HTML and image loading are disabled'])expect(body).toContain(text);
+    for(const text of ['Save comment','Plain text','Markdown','Preview comment','Export comments JSON','Refresh comments (keep draft)','Embedded HTML and remote images are disabled','Comment options'])expect(body).toContain(text);
     expect(body).not.toContain('<img');
   });
   it('distinguishes version grouping and comparison from format pairing and file operations',()=>{

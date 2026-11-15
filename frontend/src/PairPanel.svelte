@@ -5,11 +5,13 @@
   let {client,photo,revision,candidates,onopen,onfailure}:{client:Client;photo:string;revision:number;candidates:BrowseItem[];onopen:(photo:string,file:string)=>void;onfailure:(cause:unknown)=>void}=$props();
   let pairs=$state<PairDTO[]>([]),raw=$state(''),jpeg=$state(''),rawRevision=$state(''),jpegRevision=$state(''),error=$state(''),busy=$state(false);
   let mounted=false,loading=false;
+  let observedPhoto='';
+  let observedClient:Client|undefined;
   async function load():Promise<void>{
     if(!mounted||loading)return;loading=true;
-    const id=photo;
-    try{const data=await client.library.pairs(id);if(mounted&&id===photo)pairs=data.pairs}
-    catch(cause){fail(cause)}finally{loading=false}
+    const id=photo,active=client;
+    try{const data=await active.library.pairs(id);if(mounted&&id===photo&&active===client)pairs=data.pairs}
+    catch(cause){if(id===photo&&active===client)fail(cause)}finally{loading=false;if(mounted&&(id!==photo||active!==client))void load()}
   }
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function useSelection():void{
@@ -26,7 +28,7 @@
     try{await client.library.unpair(pair.id,pair.revision);await load()}catch(cause){fail(cause)}finally{busy=false}
   }
   $effect(()=>{photo;revision;void load()});
-  $effect(()=>{photo;pairs=[];error=''});
+  $effect(()=>{const id=photo,active=client;if(observedPhoto!==id||observedClient!==active){observedPhoto=id;observedClient=active;pairs=[];error=''}});
   onMount(()=>{mounted=true;void load();const timer=setInterval(()=>void load(),1500);return()=>{mounted=false;clearInterval(timer)}});
 </script>
 <details>

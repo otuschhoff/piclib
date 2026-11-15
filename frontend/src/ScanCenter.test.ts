@@ -16,7 +16,7 @@ describe('reference scanning scope', () => {
   });
   it('does not request original or thumbnail bytes before opening details', () => {
     const { body } = render(SourceDetails, { props: { client, photo: '1', revision: 1, onfailure: () => {} } });
-    expect(body).toContain('Source details and thumbnail');
+    expect(body).toContain('Source details &amp; original files');
     expect(body).not.toContain('<img');
     expect(body).not.toContain('/original');
   });

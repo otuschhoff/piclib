@@ -16,8 +16,8 @@
   $effect(()=>{void revision;void signature;if(mounted)untrack(()=>model.setTargets(photos))});
 </script>
 {#if readable}<details data-photo-tags data-tag-bulk={bulk?true:undefined} aria-busy={view.busy||view.reading}>
-  <summary>{bulk?'Tag selected photos':'Photo tags'} ({photos.length} explicit photo IDs)</summary>
-  <p>Add/remove one label without replacing any other assignment. Mixed-state counts distinguish tags on all, some or none of the selection. Mutations freeze IDs/revisions and process at most 100 photos per request; errors/conflicts are not automatically retried. Source files remain unchanged.</p>
+  <summary>{bulk?'Tag selected photos ('+photos.length+' explicit photo IDs)':'Photo tags'}</summary>
+  {#if bulk}<p>Add/remove one label without replacing any other assignment. Mixed-state counts distinguish tags on all, some or none of the selection. Mutations freeze IDs/revisions and process at most 100 photos per request; errors/conflicts are not automatically retried. Source files remain unchanged.</p>{:else}<p>Labels help find this photo. Adding or removing a tag leaves the original unchanged.</p>{/if}
   {#if view.error}<p role="alert">{view.error}</p>{/if}
   {#if view.message}<p role="status">{view.message}</p>{/if}
   {#if view.reading}<p role="status">Reading exact selected-photo tag membership.</p>{/if}

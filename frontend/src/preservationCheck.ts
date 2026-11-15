@@ -27,6 +27,9 @@ export async function checkPreservation(client:Client,until:(test:()=>boolean)=>
   const button=document.querySelector<HTMLButtonElement>(`.photo-button[data-photo-id="${photo.id}"]`)!;button.click();
   click('Open selected');
   await until(()=>!!document.querySelector('dialog [data-metadata-sync]'));
+  const advanced=document.querySelector<HTMLDetailsElement>('dialog [data-viewer-advanced]');
+  if(!advanced)throw Error('Native advanced photo details unavailable');
+  advanced.open=true;
   const sync=document.querySelector<HTMLDetailsElement>('dialog [data-metadata-sync]')!;sync.open=true;
   await until(()=>sync.querySelector<HTMLInputElement>('input')?.value===photo.fileId);
   const media='/api/v1/media/files/'+encodeURIComponent(photo.fileId)+'/original?revision='+encodeURIComponent(photo.sourceRevision);

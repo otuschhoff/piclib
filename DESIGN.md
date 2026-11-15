@@ -1795,7 +1795,7 @@ queries on the section-13 reference catalog; rebuilds run as bounded jobs.
 
 ### 10.7 Photo-first GUI usability redesign
 
-Status: **P25.1 and P25.2 delivered; P25.3-P25.7 pending**.
+Status: **P25.1-P25.3 delivered; P25.4-P25.7 pending**.
 P25.1 used user-authorized direct production changes. Recorded 2026-11-14 after the Phase 24
 delivery. The user subsequently waived an exhaustive before-state inventory and
 separate prototype/approval pause, asking to change the actual GUI instead.
@@ -2614,9 +2614,9 @@ infrastructure without claiming Apple compatibility.
 historical evidence. New **Phase 25** implements the section-10.7 photo-first
 redesign. Final hardening moves to **Phase 26**; its original three release
 packets, most recently P25.1/P25.2/P25.3, become P26.1/P26.2/P26.3.
-P25.1 and P25.2 are delivered under the user's direct-production amendment.
-The next eligible packet is **P25.3**: finish and verify the image-first
-viewer/inspector acceptance against the implemented foundation.
+P25.1-P25.3 are delivered under the user's direct-production amendment.
+The next eligible packet is **P25.4**: consolidate Add photos and source
+management into the guided scan/copy workflow without weakening authority.
 
 Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
@@ -4600,10 +4600,9 @@ Delivered implementation and acceptance:
 
 #### Phase 25: Photo-first GUI usability redesign
 
-Status: **P25.1 and P25.2 delivered under the direct-production amendment below**.
-P25.3 must assess and finish its remaining viewer/inspector acceptance against
-the implemented foundation, not be marked complete by implication. Later
-workflow/copy, large-library and human usability validation remains pending.
+Status: **P25.1-P25.3 delivered under the direct-production amendment below**.
+P25.4 is next. Guided intake, later workflow/copy, large-library and human
+usability validation remains pending.
 Prerequisites: delivered ordinary browsing/viewer, catalog editing and phases
 18-24; optional AI UI is included only if that feature is enabled. Reuse existing
 API/model authority and the tested macOS ARM64 execution scope. Real Apple
@@ -4749,12 +4748,13 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
     read-only Advanced tools guidance and narrow-screen Activity overlap.
     The browser gate now checks the footer against the grid and selection
     controls, not only page dimensions.
-  - Limits remain unchanged: P25.3-P25.7, human usability, 20k/100k production
-    performance, Apple adapters and additional target-platform gates are not
-    complete. No new live-Google certification or production Go/API authority
+  - At P25.2 delivery, P25.3-P25.7 remained pending; later packet records below
+    supersede that phase status. Human usability, 20k/100k production
+    performance, Apple adapters and additional target-platform gates remain
+    incomplete. No new live-Google certification or production Go/API authority
     changes. Vite's existing 500-kB bundle advisory remains visible.
 
-- **P25.3: Implement the image-first viewer and inspector.**
+- **P25.3: Implement the image-first viewer and inspector (delivered).**
   - Scope: viewer composition and SourceDetails, Comments, Versions, MetadataEditor,
     PhotoTags, PairPanel and enabled face controls. Reuse their models and
     mutations; reorganize common information versus Advanced details.
@@ -4765,6 +4765,83 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
   - Validation: targeted viewer/annotation/version/role tests plus actual
     native/Chrome open/navigate/inspect/edit/conflict/close flows. Verify that
     source errors never substitute an unrelated image and originals stay intact.
+  - Delivered 2026-11-15: retained the fitted image canvas, bounded-preview
+    zoom, filmstrip, persistent search and collapsible Info inspector. The
+    ordinary inspector shows file/capture/camera/source information, available
+    rating/place, unchanged-original download, tags and comments. Versions,
+    catalog corrections/provenance, exact source selection, RAW/JPEG links and
+    owner-only synchronization live under More details & editing. Source IDs,
+    hashes/extraction, comment origin/revision/history and other technical
+    evidence remain available without leading ordinary browsing.
+  - Common photo information uses the existing metadata read/save model, not
+    another poller. Successful saves and explicit conflict reads update the
+    displayed information while preserving local drafts. Clearing a description
+    immediately restores the displayed filename; blank camera data is labeled
+    unknown rather than rendered as an empty row. Capture precision, assumed
+    UTC, original source dimensions and RAW-versus-preview explanations remain
+    explicit. Fit displays the entire oriented bounded preview, not sensor
+    pixels; zoom is limited to 25%-800% of Fit, and unavailable/boundary actions
+    are disabled visibly as well as semantically.
+  - Filmstrip navigation uses a bounded opening set of at most 24 selected/
+    nearby photos, extended by explicitly opened linked pictures; it does not
+    pretend to cover the full catalog. Its order no longer changes when
+    background browse windows temporarily clear or refresh. Previous/Next
+    boundaries, left/right, +/minus, 0 (Fit) and I (Info) work from viewer
+    controls without intercepting text/edit fields. Search continues to change
+    the library behind the viewer. Closing restores browse query, selection,
+    scroll and the opening photo/fallback focus.
+  - Choosing a source keeps its exact file ID/source revision in the canvas,
+    active filmstrip tile and original download. Background browse refreshes
+    update photo-level data without silently restoring the preferred file.
+    Same-photo source changes preserve comment/metadata/version-title drafts;
+    source-specific write previews reset instead of approving another file.
+    Source/pair lists clear only for an actual photo/client change, not every
+    same-photo reactive update, and obsolete responses cannot repopulate them.
+  - Loading, unavailable-preview and requested-source-lookup failures are
+    explicit inside the viewer. A failed lookup identifies that the current
+    photo has not changed. Failed preview pixels are hidden rather than
+    presenting an old image as the new source. Retry rereads that exact file
+    observation and uses a fresh attempt identity. Image completion/error
+    handlers are fenced by photo/file/source-revision/attempt, including
+    detached old image events. Removing a completed retry control restores
+    usable viewer focus. Source-thumbnail errors persist independently of
+    successful metadata polling and have an explicit retry.
+  - Leaving a photo or unloading checks comment, catalog-metadata and
+    version-title drafts. Info collapse and same-photo source inspection do not
+    discard them. Existing explicit save, safe Markdown, optimistic conflict,
+    refresh/reapply, deleted-comment history, version comparison/title/order/
+    preference/detach/undo, pairing and XMP preview/approval/recovery models are
+    retained. Version title drafts can be explicitly discarded; successful
+    saves adopt authoritative titles, and failed/obsolete refreshes do not
+    erase them. Enabled manual/AI face workflows remain in People, with their
+    existing role and representation-scoped consent, rather than a new editor.
+  - Verified outcome: **179 frontend tests in 37 files**, zero Svelte/type
+    errors or warnings. Three independent actual Chrome 157 scenarios
+    (Settings/responsive layout, 243-file navigation and viewer) pass twice
+    consecutively against the final packaged executable, retaining existing
+    per-scenario deadlines. Owner/editor/viewer viewer acceptance covers
+    keyboard boundaries and 25%/800% limits, safe Markdown, cancelled discard,
+    comment/metadata conflicts and explicit reapplication, saved version
+    titles, actual two-version comparison, exact alternate-source SHA-256
+    downloads, source-specific write-control binding, a real catalog refresh,
+    stable filmstrip order, blocked source lookup/preview, explicit retry,
+    detached-image races, readonly controls/HTTP 403 and metadata-read recovery.
+  - The same macOS ARM64 Wails/WebKit executable passes retained JPEG/ORF,
+    metadata/comment conflicts, versions/grouping/undo, RAW/JPEG pairing,
+    imports, representation-scoped face workflows and preservation/recovery.
+    Native checks now explicitly open the moved advanced disclosures. The
+    final executable also passes headless/assets/auth/restart and offline
+    backup/portable restore. Original source inventories, SHA-256 and mtimes
+    remain unchanged. Actual light/dark desktop/narrow screenshots were
+    reviewed; fit/no-overflow/focus gates remain, as do the P25.2 desktop grid
+    ratios and narrow Activity clearance.
+  - Reproduce with `make test-browsing`, `make test-statistics-browser`, optional
+    `PICLIB_GUI_EVIDENCE`, and the same-executable native/preservation gates.
+    No dependencies, backend API authority or source-writing defaults changed.
+    P25.4-P25.7 remain separate: guided intake, remaining task/Settings copy,
+    large-library performance and human usability are not certified here.
+    Existing Apple-adapter, live-Google and Linux/Intel release limits and the
+    Vite 500-kB bundle advisory remain unchanged.
 
 - **P25.4: Consolidate Add photos and source management.**
   - Scope: Discovery, collection/archive intake, import intent/upload,

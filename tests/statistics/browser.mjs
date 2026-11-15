@@ -2,8 +2,10 @@ import {readFile} from 'node:fs/promises';
 import {checkBrowserTags} from './tags.mjs';
 import {checkPhotoFirstLayout} from './layout.mjs';
 import {checkShellNavigation} from './navigation.mjs';
+import {checkPhotoViewer} from './viewer.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
+if(!['settings','navigation','viewer'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 const port=(await readFile(process.argv[3]+'/DevToolsActivePort','utf8')).split('\n')[0];
@@ -64,7 +66,7 @@ function completedRequest(url,sessionId){
 }
 const reports=[];
 try{
-  for(const account of fixture.navigationOnly?fixture.navigationAccounts.map(account=>({...account,navigation:true})):fixture.accounts){
+  for(const account of fixture.scenario==='settings'?fixture.accounts:fixture.navigationAccounts){
     const {browserContextId}=await call('Target.createBrowserContext');
     try{
       const {targetId}=await call('Target.createTarget',{url:fixture.url,browserContextId});
@@ -102,8 +104,12 @@ try{
         username.closest('form').requestSubmit();
       })()`);
       await until('!!document.querySelector(".production-library")','production photo browsing');
-      if(account.navigation){
+      if(fixture.scenario==='navigation'){
         await checkShellNavigation({call,evaluate,until,sessionId,role:account.role,root:fixture.navigationRoot});
+        continue;
+      }
+      if(fixture.scenario==='viewer'){
+        await checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role:account.role});
         continue;
       }
       await checkPhotoFirstLayout({call,evaluate,until,click,sessionId,role:account.role});
@@ -188,7 +194,7 @@ try{
       await checkBrowserTags({evaluate,until,click,role:account.role});
     }finally{await call('Target.disposeBrowserContext',{browserContextId})}
   }
-  if(fixture.navigationOnly)console.log('PASS isolated Chrome owner/editor/viewer production navigation and activity');
+  if(fixture.scenario!=='settings')console.log('PASS isolated Chrome owner/editor/viewer production '+fixture.scenario);
   else{
     console.log('PASS real isolated Chrome Settings, exact totals/year contributors, live browsing and viewer authorization');
     console.log(JSON.stringify(reports));

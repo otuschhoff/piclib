@@ -237,11 +237,17 @@ pre { max-width:100%;overflow:auto }
 .viewer-body { display:grid;grid-template-columns:minmax(0,1fr);height:calc(100% - 65px);min-height:0 }
 .viewer-body.inspector-open { grid-template-columns:minmax(0,1fr) 340px }
 .viewer-visual { display:flex;flex-direction:column;min-height:0;min-width:0;background:#171b20;color:#edf0f5;padding:16px 12px 0 }
-.viewer-pan { flex:1;min-height:0;height:auto;display:flex;align-items:safe center;justify-content:safe center;overflow:auto;background:#171b20 }
+.viewer-pan { position:relative;flex:1;min-height:0;height:auto;display:flex;align-items:safe center;justify-content:safe center;overflow:auto;background:#171b20 }
+.viewer-placeholder { position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;color:#edf0f5 }
+.photo-overview { display:grid;grid-template-columns:65px minmax(0,1fr);gap:8px;font-size:12px }
+.photo-overview dt { color:var(--muted) }
+.photo-overview dd { margin:0;overflow-wrap:anywhere }
+.inspector-advanced>summary { font-weight:700 }
 .production-viewer .viewer-image { flex-shrink:0;display:block;margin:auto;max-width:none;max-height:none;object-fit:contain }
 .viewer-controls { display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;padding-top:8px }
 .viewer-controls button { font-size:12px;min-height:30px;background:#2c3440;border-color:#556171;color:#f5f7fb }
 .viewer-controls button:hover:not(:disabled) { background:#3d4d62 }
+.viewer-controls button:disabled { opacity:.45;cursor:default }
 .preview-scale { font-size:11px;text-align:center;color:#c0ccdb;margin:4px 0 8px }
 .production-viewer .filmstrip { flex-shrink:0;gap:6px;padding:6px 0 10px }
 .production-viewer .filmstrip button { min-width:70px;max-width:90px;padding:2px;background:#2c3440;border-color:transparent;margin:0 }

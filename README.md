@@ -285,11 +285,11 @@ isolated Drive Service roundtrip/removal/history recovery, and same-executable
 backup/portable restoration pass. This is macOS ARM64 and isolated provider
 evidence, **not new live-Google certification or Linux/Intel release support**.
 Phase 25 is the photo-first GUI usability redesign in DESIGN section 10.7;
-P25.1 and P25.2 are delivered under the user's direct-production scope amendment below.
+P25.1-P25.3 are delivered under the user's direct-production scope amendment below.
 Phase 26 owns final release hardening; its Apple-fixture and target-platform
 gates are not waived by these results.
 
-### Photo-first interface (P25.1-P25.2)
+### Photo-first interface (P25.1-P25.3)
 
 The user explicitly asked to skip an exhaustive old-GUI inventory and isolated
 prototype approval and change the working interface instead. The production
@@ -314,10 +314,22 @@ app now opens with photos, not a stack of administrative forms.
   existing previews, approvals and recovery controls outside ordinary browsing.
   These workflow interiors are retained, not yet the later guided wizard.
 - Double-click a photo or use **Open selected** for the image-first viewer.
-  **Info** toggles the inspector containing original download, tags, source
-  details, comments, versions, metadata and RAW/JPEG links. Fit shows the entire
-  bounded preview; zoom is relative to that fitted preview, not RAW sensor pixels.
-  Existing comment-draft and revision-conflict handling is preserved.
+  **Info** shows common photo information, unchanged-original download, tags
+  and comments. **More details & editing** contains versions, catalog metadata
+  and provenance, exact source selection, RAW/JPEG links and permitted
+  synchronization controls. Technical IDs/history remain available, not at
+  the top of ordinary inspection.
+  Fit shows the entire bounded preview; 25%-800% zoom is relative to Fit, not
+  RAW sensor pixels. Left/right navigate, +/minus zoom, **0** fits and **I**
+  toggles Info; typing in inspector fields never navigates photos.
+  The filmstrip keeps up to 24 opening selected/nearby photos and explicitly
+  opened linked pictures, not the whole catalog. Background refreshes cannot
+  reorder it or replace a chosen source with the preferred file.
+  Same-photo source changes and Info toggles retain drafts. Leaving checks
+  unsaved comments, metadata and version titles; conflicts require explicit
+  refresh/reapplication. Source-specific write previews reset on file changes.
+  Failed previews show an error, never a substitute image; **Retry preview**
+  rereads that exact source and rejects obsolete image completions.
 - **Settings** retains storage/Drive/tag/user/server controls. **Account &
   activity** opens connection, source/scan and job controls. Errors remain
   visible even when that panel is collapsed; moving controls grants no new role
@@ -332,7 +344,7 @@ Chrome 157 owner/viewer checks measure grid height at **82.3%** of the remaining
 post-view-bar height at 1440x900 and **78.7%** at 1024x768 (70% required), with no
 outer-page scrolling or horizontal page overflow at 390x844. Real macOS ARM64
 native WebKit additionally exercises the retained workflows and unchanged source
-inventories/hashes/mtimes. All 174 frontend tests and type checks pass; the same
+inventories/hashes/mtimes. All 179 frontend tests and type checks pass; the same
 packaged executable passes restart/assets and backup/portable restore checks.
 An independent actual Chrome navigation scenario checks owner/editor/viewer
 against 243 generated files, including real records beyond the 200-record
@@ -340,6 +352,12 @@ window, resize/rapid-switch restoration, album folders/scopes, filter recovery
 and failed/recovered Activity observation. The additional 240 files reuse
 synthetic JPEG bytes; they are not 240 distinct natural photographs. Source
 inventories, SHA-256 hashes and modification times remain unchanged.
+An independent viewer scenario additionally checks owner/editor/viewer
+annotation/conflict/navigation flows, exact source/download hashes, stable
+filmstrip/source identity across catalog refresh, blocked preview/lookup retry,
+stale image events, readonly mutation denial and metadata-read recovery.
+All three Chrome scenarios pass twice consecutively against the final package;
+light/dark desktop/narrow screenshots and actual native workflows also pass.
 
 Run `make test-browsing` and `make test-statistics-browser`. To save screenshots,
 layout/engine measurements and a bounded three-generated-photo frame baseline:
@@ -351,8 +369,8 @@ PICLIB_GUI_EVIDENCE=/absolute/generated-fixture-output make test-statistics-brow
 Only the isolated generated-fixture browser is captured, never the personal
 desktop; populated password forms are refused. This small-fixture baseline is
 **not** 20k/100k production performance certification or a before/after speedup.
-**P25.3 is next**: finish the viewer/inspector acceptance rather than repeat
-these foundations. P25.4-P25.7 still own guided intake, workflow/Settings copy
+**P25.4 is next**: guided Add photos and source management. P25.4-P25.7 still own
+guided intake, workflow/Settings copy
 refinement, large-library checks and the human usability study. The existing
 Vite 500-kB bundle advisory remains visible. Linux/Intel and real Apple adapter
 release gates are unchanged.

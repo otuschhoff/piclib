@@ -1,0 +1,190 @@
+import {browserControls} from './controls.mjs';
+
+export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role}){
+  const {click,input,key,escape,select}=browserControls({call,evaluate,sessionId});
+  await call('Page.enable',{},sessionId);
+  await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  await call('Network.setCacheDisabled',{cacheDisabled:true},sessionId);
+  async function api(path,body,expected=0){
+    return evaluate(`(async()=>{
+      const {csrf}=await fetch('/api/v1/session').then(response=>response.json());
+      const response=await fetch('/api/v1/'+${JSON.stringify(path)},{method:${JSON.stringify(body?'POST':'GET')},headers:{'Content-Type':'application/json','X-Piclib-CSRF':csrf},${body?'body:'+JSON.stringify(JSON.stringify(body)):''}});
+      if(${expected?`response.status!==${expected}`:'!response.ok'})throw Error('Viewer fixture request failed: '+${JSON.stringify(path)}+' HTTP '+response.status);
+      return ${expected?'response.status':'response.json()'};
+    })()`);
+  }
+  async function confirmation(action,accept){
+    const opening=nextEvent('Page.javascriptDialogOpening',sessionId);
+    const clicked=click(action);
+    const dialog=await opening;
+    if(dialog.type!=='confirm')throw Error('Expected an explicit discard confirmation');
+    await call('Page.handleJavaScriptDialog',{accept},sessionId);
+    await clicked;
+  }
+  async function disclosure(selector){
+    if(!await evaluate(`document.querySelector(${JSON.stringify(selector)}).open`))await click(selector+'>summary');
+  }
+  const browse=await api('library/browse?sort=name&direction=asc');
+  if(role==='owner'){
+    const photos=browse.items.slice(0,2);
+    const editions=await Promise.all(photos.map(photo=>api('editions/photos/'+photo.id)));
+    const versions=editions.flatMap(result=>result.editions);
+    const command={photos:photos.map(photo=>photo.id),retained:photos[0].id,metadataPhoto:photos[0].id,preferred:editions[0].photo.preferredVersion,order:versions.map(version=>version.id),titles:versions.map(version=>({id:version.id,title:version.title})),expectedCatalogRevision:'',confirm:false};
+    const preview=await api('editions/group/preview',command);
+    await api('editions/group/apply',{...command,expectedCatalogRevision:preview.catalogRevision,confirm:true});
+  }
+  const current=await api('library/browse?sort=name&direction=asc');
+  const candidates=await Promise.all(current.items.map(async photo=>({photo,files:(await api('library/photos/'+photo.id+'/files')).files})));
+  const target=candidates.find(candidate=>candidate.files.length===2);
+  if(!target||current.total!==2)throw Error('Owned two-source version fixture is not available');
+  const {photo,files}=target;
+  const search='header.application-bar input[type=search]';
+  await input(search,'jpg');
+  await until('document.body.innerText.includes("2 matching photos")&&!document.querySelector(".browse-status")','scoped viewer library');
+  const opener='.photo-button[data-photo-id="'+photo.id+'"]';
+  await click(opener);
+  const before=await evaluate('({top:document.querySelector(".grid-viewport").scrollTop,selection:document.querySelector("[data-selection-count]").dataset.selectionCount})');
+  await click(opener,2);
+  const ready='document.querySelector(".production-viewer")?.dataset.previewState==="ready"';
+  await until(ready,'exact source preview');
+  const openingStrip=await evaluate('[...document.querySelectorAll("[data-viewer-thumbnail]")].map(button=>button.dataset.viewerThumbnail)');
+  await until('document.querySelector("[data-photo-overview]").textContent.includes("Unknown capture date")','authoritative common photo information');
+  if(!await evaluate('!document.querySelector("[data-viewer-advanced]").open&&!document.querySelector(".viewer-inspector").innerText.includes('+JSON.stringify(photo.id)+')'))throw Error('Default inspector exposes administrative identity instead of common information');
+  const nextPhoto=current.items.find(item=>item.id!==photo.id);
+  await evaluate('window.__p253OldImage=document.querySelector(".viewer-image")');
+  await call('Network.setBlockedURLs',{urls:['*/api/v1/media/files/'+nextPhoto.fileId+'/preview*']},sessionId);
+  await key('ArrowRight','ArrowRight',39);
+  await until('document.querySelector(".production-viewer").dataset.previewState==="error"','actual blocked source preview on first navigation');
+  if(!await evaluate('[...document.querySelectorAll("[data-viewer-zoom]")].every(button=>button.disabled)'))throw Error('Unavailable preview exposes nonfunctional zoom actions');
+  await evaluate('window.__p253OldImage.dispatchEvent(new Event("load"));window.__p253FailedImage=document.querySelector(".viewer-image")');
+  if(!await evaluate(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(nextPhoto.id)}&&document.querySelector(".production-viewer").dataset.previewState==="error"&&document.querySelector(".viewer-image").style.visibility==="hidden"`))throw Error('Late image completion substituted a stale preview');
+  await click('.filmstrip button[aria-pressed=true]');
+  if(!await evaluate('document.querySelector(".production-viewer").dataset.previewState==="error"'))throw Error('Reselecting a failed source silently erased its error');
+  await call('Network.setBlockedURLs',{urls:[]},sessionId);
+  await click('[data-retry-preview]');
+  await until(ready,'explicit preview retry');
+  await evaluate('window.__p253FailedImage.dispatchEvent(new Event("error"));delete window.__p253OldImage;delete window.__p253FailedImage');
+  if(!await evaluate(ready))throw Error('An obsolete retry event replaced the recovered preview');
+  if(!await evaluate('document.querySelector("[data-viewer-next]").disabled'))throw Error('Viewer boundary does not disable Next');
+  await key('ArrowLeft','ArrowLeft',37);
+  await until(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(photo.id)}&&${ready}`,'keyboard previous photo');
+  await key('=','Equal',187);
+  await until('document.querySelector(".preview-scale").textContent.includes("Zoom 150%")','keyboard bounded-preview zoom');
+  for(let i=0;i<8;i++)await key('=','Equal',187);
+  if(!await evaluate('document.querySelector(".preview-scale").textContent.includes("Zoom 800%")&&document.querySelector(\'[data-viewer-zoom="in"]\').disabled'))throw Error('Preview zoom exceeded its upper bound');
+  for(let i=0;i<12;i++)await key('-','Minus',189);
+  if(!await evaluate('document.querySelector(".preview-scale").textContent.includes("Zoom 25%")&&document.querySelector(\'[data-viewer-zoom="out"]\').disabled'))throw Error('Preview zoom exceeded its lower bound');
+  await key('0','Digit0',48);
+  await key('i','KeyI',73);
+  if(!await evaluate('document.querySelector(".viewer-inspector").hidden'))throw Error('Info keyboard shortcut did not hide inspector');
+  await key('i','KeyI',73);
+  await disclosure('.comments-panel');
+  if(role!=='viewer'){
+    const source='**'+role+' expedition** ![blocked](https://example.test/not-loaded.png)';
+    await select('.comments-panel form select:nth-of-type(1)','');
+    await select('.comments-panel form label:nth-of-type(2) select','markdown');
+    await input('.comments-panel textarea',source);
+    await key('ArrowRight','ArrowRight',39);
+    if(!await evaluate(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(photo.id)}`))throw Error('Typing in comments navigated away');
+    await click('[data-viewer-info]');await click('[data-viewer-info]');
+    if(!await evaluate(`document.querySelector(".comments-panel textarea").value===${JSON.stringify(source)}`))throw Error('Inspector toggle lost a comment draft');
+    await confirmation('[data-close-viewer]',false);
+    await click('[data-preview-comment]');
+    await until('!!document.querySelector(".comment-preview strong")','safe Markdown preview');
+    if(await evaluate('!!document.querySelector(".comment-preview img")'))throw Error('Markdown preview loaded a remote image');
+    await click('[data-save-comment]');
+    await until('document.querySelector(".comments-panel").textContent.includes("Comment saved to catalog.")','explicit comment save');
+    const list=await api('annotations/photos/'+photo.id),saved=list.comments.find(comment=>comment.source===source);
+    if(!saved)throw Error('Saved comment was not authoritative');
+    await click('[data-comment-id="'+saved.id+'"] button');
+    await input('.comments-panel textarea',role+' retained comment');
+    await api('annotations/save',{id:saved.id,photoId:photo.id,versionId:saved.versionId,source:role+' concurrent comment',format:'plain',expectedRevision:saved.revision,action:'edit'});
+    await click('[data-save-comment]');
+    await until('!!document.querySelector("[data-reapply-comment]")','comment conflict preserves draft');
+    await disclosure('.comments-panel>details');
+    await click('[data-refresh-comments]');
+    await until(`document.querySelector('[data-comment-id="${saved.id}"]').textContent.includes(${JSON.stringify(role+' concurrent comment')})`,'authoritative conflicting comment');
+    await click('[data-reapply-comment]');await click('[data-save-comment]');
+    await until('document.querySelector(".comments-panel textarea").value===""','explicit comment conflict reapplication');
+  }else if(await evaluate('!!document.querySelector(".comments-panel form")'))throw Error('Viewer received comment mutation controls');
+  await disclosure('[data-viewer-advanced]');
+  await disclosure('[data-metadata-editor]');
+  if(role!=='viewer'){
+    await click('[data-reload-metadata]');
+    await until('!document.querySelector("[data-metadata-editor] fieldset").disabled','current metadata revision');
+    await input('[data-metadata-editor] textarea',role+' metadata draft');
+    await confirmation('[data-close-viewer]',false);
+  }else if(await evaluate('!!document.querySelector("[data-metadata-editor] form")'))throw Error('Viewer received metadata mutation controls');
+  await disclosure('[data-source-details]');
+  await until('document.querySelectorAll("[data-open-source]").length===2','exact source choices');
+  const initial=await evaluate('document.querySelector(".production-viewer").dataset.viewerFile');
+  const alternate=files.find(file=>file.id!==initial);
+  const preferred=(await api('editions/photos/'+photo.id)).photo.preferredVersion;
+  await click('[data-open-source="'+alternate.id+'"]');
+  await until(`document.querySelector(".production-viewer").dataset.viewerFile===${JSON.stringify(alternate.id)}&&${ready}`,'alternate exact source');
+  await click('.filmstrip button[aria-pressed=true]');
+  if(!await evaluate(`document.querySelector(".production-viewer").dataset.viewerFile===${JSON.stringify(alternate.id)}&&document.querySelector(".filmstrip [aria-pressed=true] img").src.includes(${JSON.stringify(alternate.id)})`))throw Error('Filmstrip substituted the preferred source for the active exact source');
+  if((await api('editions/photos/'+photo.id)).photo.preferredVersion!==preferred)throw Error('Inspecting a source changed the preferred version');
+  if(role==='owner'&&!await evaluate(`document.querySelector(".production-viewer [data-metadata-sync] input").value===${JSON.stringify(alternate.id)}`))throw Error('Source-specific write controls retained a previous file');
+  const sourceState=await evaluate('({viewer:{...document.querySelector(".production-viewer").dataset},sources:[...document.querySelectorAll("[data-open-source]")].map(button=>({id:button.dataset.openSource,disabled:button.disabled})),open:document.querySelector("[data-source-details]")?.open})');
+  if(!sourceState.sources.some(source=>source.id===initial&&!source.disabled))throw Error('Original source choice disappeared: '+JSON.stringify({initial,alternate:alternate.id,...sourceState}));
+  await call('Network.setBlockedURLs',{urls:['*/api/v1/library/photos/'+photo.id+'/files*']},sessionId);
+  await click('[data-open-source="'+initial+'"]');
+  await until('document.querySelector(".viewer-visual>p[role=alert]")?.textContent.includes("current photo has not changed")','explicit requested-source failure');
+  if(!await evaluate(`document.querySelector(".production-viewer").dataset.viewerFile===${JSON.stringify(alternate.id)}&&${ready}`))throw Error('A failed source lookup substituted another image');
+  await call('Network.setBlockedURLs',{urls:[]},sessionId);
+  await click('[data-open-source="'+alternate.id+'"]');
+  await until('!document.querySelector(".viewer-visual>p[role=alert]")','explicit source lookup recovery');
+  const digest=await evaluate(`(async()=>{
+    const link=document.querySelector(".viewer-inspector>a[download]");
+    if(!link.href.includes(${JSON.stringify(alternate.id)}))throw Error('Download does not address displayed source');
+    const response=await fetch(link.href);if(!response.ok)throw Error('Exact original unavailable');
+    return [...new Uint8Array(await crypto.subtle.digest('SHA-256',await response.arrayBuffer()))].map(value=>value.toString(16).padStart(2,'0')).join('');
+  })()`);
+  if(digest!==alternate.sha256)throw Error('Downloaded source bytes differ from the displayed file identity');
+  if(role!=='viewer'){
+    if(!await evaluate(`document.querySelector("[data-metadata-editor] textarea").value===${JSON.stringify(role+' metadata draft')}`))throw Error('Source switch discarded photo-level metadata draft');
+    const metadata=await api('library/photos/'+photo.id+'/metadata');
+    const windows=await evaluate('performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/api/v1/library/browse?")).length');
+    await api('library/photos/'+photo.id+'/metadata',{expectedRevision:metadata.revision,expectedPolicyRevision:metadata.policyRevision,description:role+' concurrent metadata',date:null,tags:null,rating:null,location:null,clear:[]});
+    await until(`performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/api/v1/library/browse?")).length>${windows}&&!document.querySelector(".browse-status")`,'actual catalog invalidation refresh while an alternate source is displayed');
+    if(!await evaluate(`document.querySelector(".production-viewer").dataset.viewerFile===${JSON.stringify(alternate.id)}`))throw Error('Background browse refresh replaced the explicitly displayed source');
+    if(!await evaluate(`JSON.stringify([...document.querySelectorAll("[data-viewer-thumbnail]")].map(button=>button.dataset.viewerThumbnail))===${JSON.stringify(JSON.stringify(openingStrip))}`))throw Error('Background browse refresh reordered the opening filmstrip');
+    await click('[data-save-metadata]');
+    await until('!!document.querySelector("[data-reapply-metadata]")','metadata conflict retains draft');
+    if(!await evaluate(`document.querySelector("[data-metadata-editor] textarea").value===${JSON.stringify(role+' metadata draft')}`))throw Error('Metadata conflict overwrote draft');
+    await click('[data-reapply-metadata]');await click('[data-save-metadata]');
+    await until(`document.querySelector(".viewer-header h2").textContent===${JSON.stringify(role+' metadata draft')}`,'common title follows saved authoritative metadata');
+    await input('[data-metadata-editor] textarea','');
+    await click('[data-save-metadata]');
+    await until(`document.querySelector(".viewer-header h2").textContent===${JSON.stringify(alternate.path.split('/').pop())}`,'an explicitly cleared description immediately restores the displayed filename');
+  }
+  await disclosure('.versions-panel');
+  await click('[data-refresh-versions]');
+  const editions=await api('editions/photos/'+photo.id),version=editions.editions[0];
+  await until('document.querySelectorAll(".versions-panel>ul>li").length===2','actual photo versions');
+  if(role!=='viewer'){
+    await input('[data-version-title="'+version.id+'"]',role+' version draft');
+    await confirmation('[data-close-viewer]',false);
+    await click('[data-save-version="'+version.id+'"]');
+    await until('document.querySelector(".versions-panel").textContent.includes("Version saved;")','explicit version title save');
+  }else if(await evaluate('!!document.querySelector("[data-version-title]")'))throw Error('Viewer received version mutation controls');
+  await click('.versions-panel>ul>li:nth-child(1) input[type=checkbox]');
+  await click('.versions-panel>ul>li:nth-child(2) input[type=checkbox]');
+  await until('document.querySelectorAll(".version-comparison img").length===2&&[...document.querySelectorAll(".version-comparison img")].every(image=>image.naturalWidth>0)','read-only actual two-version comparison');
+  await escape();
+  await until('!document.querySelector(".production-viewer[open]")','saved viewer closes without an unsaved-draft prompt');
+  if(!await evaluate(`document.querySelector(${JSON.stringify(search)}).value==="jpg"&&document.querySelector(".grid-viewport").scrollTop===${before.top}&&document.querySelector("[data-selection-count]").dataset.selectionCount===${JSON.stringify(before.selection)}&&document.activeElement?.dataset.photoId===${JSON.stringify(photo.id)}`))throw Error('Closing viewer lost browse state or focus');
+  if(role==='viewer'){
+    await api('library/photos/'+photo.id+'/metadata',{expectedRevision:'1',expectedPolicyRevision:'1',description:'forbidden',date:null,tags:null,rating:null,location:null,clear:[]},403);
+    await call('Network.setBlockedURLs',{urls:['*/api/v1/library/photos/'+photo.id+'/metadata*']},sessionId);
+    await click(opener,2);
+    await until('document.querySelector("[data-photo-overview]").textContent.includes("Photo information unavailable")','honest unavailable common metadata');
+    await disclosure('[data-viewer-advanced]');await disclosure('[data-metadata-editor]');
+    await call('Network.setBlockedURLs',{urls:[]},sessionId);
+    await click('[data-metadata-editor]>button');
+    await until('document.querySelector("[data-photo-overview]").textContent.includes("Unknown capture date")','viewer retries authorized photo information');
+    await escape();
+  }
+  console.log('PASS production viewer '+role+': exact sources/download hashes, bounded keyboard navigation, draft/conflict retention, actual source failure/retry and stale image fencing');
+}

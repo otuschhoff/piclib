@@ -10,6 +10,12 @@ import {checkNativeDriveSettings} from './driveCheck';
 import {checkNativeStatistics} from './statisticsCheck';
 import {checkNativeTags} from './tagCheck';
 
+function showViewerAdvanced():void{
+  const panel=document.querySelector<HTMLDetailsElement>('[data-viewer-advanced]');
+  if(!panel)throw Error('Native advanced photo details unavailable');
+  panel.open=true;
+}
+
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
   let step='initial library load';
@@ -51,6 +57,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await until(()=>document.body.innerText.includes('Clear 2 selected'));
   click('List');await until(()=>!!document.querySelector('.grid-viewport.list'));
   click('Grid');click('Open selected');await until(()=>!!picture()?.naturalWidth);
+  showViewerAdvanced();
   const details=[...document.querySelectorAll<HTMLDetailsElement>('dialog details')].find(x=>x.querySelector('summary')?.innerText.startsWith('Expand RAW/JPEG'));
   if(!details)throw Error('Pair expansion unavailable');
   details.open=true;click('Use selected RAW and JPEG');
@@ -102,6 +109,9 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await until(()=>editor.textContent?.includes('Catalog changes saved.')===true);
   await client.command('probe');
   await client.command('probe');
+  const rawPairs=[...document.querySelectorAll<HTMLDetailsElement>('dialog details')].find(x=>x.querySelector('summary')?.innerText.startsWith('Expand RAW/JPEG'));
+  if(!rawPairs)throw Error('RAW photo pairing details unavailable');
+  rawPairs.open=true;
   await until(()=>document.body.innerText.includes('Unpair without changing either picture'));
   click('Unpair without changing either picture');
   await until(()=>document.body.innerText.includes('pairing controls (0)'));
@@ -371,6 +381,7 @@ async function checkCatalogOrganization(client:Client,photo:string,until:(test:(
   click('Open selected');
   await until(()=>document.querySelectorAll('dialog .versions-panel > ul > li').length>0);
   if(document.querySelectorAll('dialog .versions-panel > ul > li').length!==2)throw Error('First grouped viewer has wrong editions: '+document.querySelector('dialog h2')?.textContent+' '+[...document.querySelectorAll('dialog .versions-panel > ul > li > strong')].map(x=>x.textContent).join(','));
+  showViewerAdvanced();
   const comparison=document.querySelector<HTMLDetailsElement>('dialog .versions-panel')!;comparison.open=true;
   for(const checkbox of comparison.querySelectorAll<HTMLInputElement>(':scope > ul input[type=checkbox]'))checkbox.click();
   await until(()=>comparison.querySelectorAll<HTMLImageElement>('.version-comparison img').length===2&&[...comparison.querySelectorAll<HTMLImageElement>('.version-comparison img')].every(x=>x.naturalWidth>0));
@@ -389,6 +400,7 @@ async function checkCatalogOrganization(client:Client,photo:string,until:(test:(
   await until(()=>document.body.innerText.includes('2 matching photos'));
   click('Open selected');await until(()=>document.querySelectorAll('dialog .versions-panel > ul > li').length>0);
   if(document.querySelectorAll('dialog .versions-panel > ul > li').length!==2)throw Error('Second grouped viewer has wrong editions: '+document.querySelector('dialog h2')?.textContent+' '+[...document.querySelectorAll('dialog .versions-panel > ul > li > strong')].map(x=>x.textContent).join(','));
+  showViewerAdvanced();
   const versions=document.querySelector<HTMLDetailsElement>('dialog .versions-panel')!;versions.open=true;
   const rows=()=>[...versions.querySelectorAll<HTMLLIElement>(':scope > ul > li')];
   const identity=(row:HTMLLIElement)=>row.querySelector('strong')?.textContent?.split(' · ')[1]?.split(' ')[0];

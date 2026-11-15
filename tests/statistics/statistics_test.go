@@ -31,14 +31,18 @@ type browserAccount struct {
 }
 
 func TestRealBrowserSharedSettings(t *testing.T) {
-	testRealBrowser(t, false)
+	testRealBrowser(t, "settings")
 }
 
 func TestRealBrowserShellNavigation(t *testing.T) {
-	testRealBrowser(t, true)
+	testRealBrowser(t, "navigation")
 }
 
-func testRealBrowser(t *testing.T, navigationOnly bool) {
+func TestRealBrowserPhotoViewer(t *testing.T) {
+	testRealBrowser(t, "viewer")
+}
+
+func testRealBrowser(t *testing.T, scenario string) {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "photos")
 	if err := os.Mkdir(source, 0700); err != nil {
@@ -203,14 +207,14 @@ func testRealBrowser(t *testing.T, navigationOnly bool) {
 		Accounts           []browserAccount `json:"accounts"`
 		NavigationAccounts []browserAccount `json:"navigationAccounts"`
 		NavigationRoot     string           `json:"navigationRoot"`
-		NavigationOnly     bool             `json:"navigationOnly"`
+		Scenario           string           `json:"scenario"`
 		Expected           struct {
 			Files  string `json:"files"`
 			Photos string `json:"photos"`
 			Bytes  string `json:"bytes"`
 		} `json:"expected"`
 	}{URL: client.URL, Accounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"statistics-viewer", viewerPassword, "viewer"}},
-		NavigationRoot: navigationRoot, NavigationOnly: navigationOnly, NavigationAccounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"navigation-editor", editorPassword, "editor"}, {"statistics-viewer", viewerPassword, "viewer"}}}
+		NavigationRoot: navigationRoot, Scenario: scenario, NavigationAccounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"navigation-editor", editorPassword, "editor"}, {"statistics-viewer", viewerPassword, "viewer"}}}
 	fixture.Expected.Files, fixture.Expected.Photos, fixture.Expected.Bytes = "3", "3", strconv.FormatInt(expectedBytes, 10)
 	body, err = json.Marshal(fixture)
 	if err != nil {
@@ -316,7 +320,7 @@ func testRealBrowser(t *testing.T, navigationOnly bool) {
 	}
 	output, err := exec.CommandContext(ctx, node, "browser.mjs", config, profile).CombinedOutput()
 	if err != nil {
-		t.Fatalf("real browser Settings acceptance failed: %v\n%s", err, output)
+		t.Fatalf("real browser %s acceptance failed: %v\n%s", scenario, err, output)
 	}
 	t.Log(string(output))
 	select {

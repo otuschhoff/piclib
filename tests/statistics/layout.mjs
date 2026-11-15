@@ -57,6 +57,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
       if(!await evaluate('document.querySelector(".production-library").classList.contains("sidebar-open")'))throw Error('Mobile sidebar did not open');
       await click('.sidebar-toggle');
     }
+    await until('!!document.querySelector(".photo-button")&&!document.querySelector(".browse-status")','settled photo window after layout capture');
     await click('.photo-button');
     await until('document.querySelector("[data-selection-count]")?.dataset.selectionCount==="1"','contextual selection actions');
     if(await evaluate('document.querySelector(".selection-actions").hidden'))throw Error('Selected-photo actions remain hidden');
@@ -67,7 +68,8 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     await click('[data-clear-photo-selection]');
     await until('document.querySelector(".selection-actions")?.hidden','selection bar closes');
     await click('.photo-button',2);
-    await until('!!document.querySelector(".production-viewer[open] .viewer-image")?.naturalWidth','image-first viewer');
+    await until('document.querySelector(".production-viewer[open]")?.dataset.previewState==="ready"&&!!document.querySelector(".production-viewer[open] .viewer-image")?.naturalWidth','ready image-first viewer');
+    await until('document.querySelector("[data-photo-overview] dd:nth-of-type(3)").textContent==="Camera not recorded"','honest empty camera information');
     await until('(()=>{const pan=document.querySelector(".viewer-pan"),image=document.querySelector(".viewer-image");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','entire fitted preview, without cropped portrait/landscape content');
     await click('.filmstrip button[aria-pressed=true]');
     await until('(()=>{const pan=document.querySelector(".viewer-pan");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','reselecting the same cached representation retains Fit geometry');
