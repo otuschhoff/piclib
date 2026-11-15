@@ -1,8 +1,8 @@
 <script lang="ts">
-  import {onMount} from 'svelte';
+  import {onMount,untrack} from 'svelte';
   import type {Client} from './api';
   import {AccessSettings,rolesFor,exactTime} from './access';
-  let {client,onfailure}:{client:Client;onfailure:(cause:unknown)=>void}=$props();
+  let {client,onfailure,active=true}:{client:Client;onfailure:(cause:unknown)=>void;active?:boolean}=$props();
   let revision=$state(0),principalId=$state(''),role=$state(''),scope=$state('enroll'),label=$state(''),lifetime=$state('86400');
   // App keys this owner-only component by its authenticated client.
   // svelte-ignore state_referenced_locally
@@ -13,10 +13,11 @@
   let proposedAge=$state('2592000');
   onMount(()=>{void model.run(async()=>{await model.load(true);proposedAge=model.proposedAge});return ()=>model.dispose()});
   function changed(){model.clearSecret()}
+  $effect(()=>{if(!active)untrack(()=>model.clearSecret())});
 </script>
 {#if client.isOwner}
 <details aria-label="Remote access settings" ontoggle={event=>{if(!event.currentTarget.open)model.clearSecret()}}>
-  <summary>Settings — tokens, devices and session lifetime</summary>
+  <summary>Tokens, devices &amp; session lifetime</summary>
   {#if client.session.role==='browser'}<p>This browser session expires at <time datetime={exactTime(client.session.expiresAt)}>{exactTime(client.session.expiresAt)}</time>. Activity does not extend this absolute expiry.</p>{/if}
   <p>Tokens are bound to a named account and role ceiling. Session expiry is absolute, not extended by activity. Reducing the policy caps existing sessions too. Ordinary restarts preserve unexpired remote sessions; revocation, logout and listener stop end affected sessions.</p>
   {#if view.error}<p role="alert">{view.error}</p>{/if}

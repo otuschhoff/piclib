@@ -14,7 +14,6 @@
   import type { PrototypeInfo } from './grid';
   import {activityLabel,type JobActivity} from './jobActivity';
 
-  const views = ['Grid', 'Timeline', 'List', 'Map', 'People', 'Folders', 'Compare'];
   let session = $state<Session | null>(null);
   let snapshot = $state<State | null>(null);
   let prototype = $state<PrototypeInfo | null>(null);
@@ -279,18 +278,10 @@
 {#if !prototype?.enabled && !(client && capabilities?.canReadMedia)}
 <header class="application-bar">
   <h1>Piclib</h1>
-  <label>
-    <span>Global search</span>
-    <input type="search" placeholder="Search will be available in a later phase" disabled />
-  </label>
+  <p>Your photos, organized.</p>
   {#if client&&capabilities?.catalogAvailable}<button onclick={()=>{settingsOpen=true}} data-open-settings>Settings</button>{/if}
 </header>
 
-<nav aria-label="Library views">
-  {#each views as view}
-    <button type="button" disabled title="Photo views are not implemented yet">{view}</button>
-  {/each}
-</nav>
 {/if}
 
 {#if prototype?.enabled && session && snapshot}
@@ -305,12 +296,13 @@
 {#if productionBrowsing&&error}
   <div class="production-notice" role="alert"><span>{error}</span><button aria-label="Dismiss notification" onclick={()=>{error=''}}>Dismiss</button></div>
 {/if}
-<main class:production-runtime={productionBrowsing}>
+<main class:production-runtime={productionBrowsing} class:authentication={!productionBrowsing&&!prototype?.enabled}>
   {#if client&&snapshot&&capabilities?.catalogAvailable}
     {#key client}
+    {#key capabilities.accessRole}
     <LibrarySettings {client} bind:open={settingsOpen} revision={snapshot.revision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure}>
-      {#snippet statistics(storage:boolean)}
-        {#if client&&snapshot}<StatisticsOverview {client} revision={snapshot.revision} {storage} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
+      {#snippet statistics(storage:boolean,active:boolean)}
+        {#if client&&snapshot}<StatisticsOverview {client} revision={snapshot.revision} {storage} {active} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
       {/snippet}
       {#snippet server()}
         {#if client?.isOwner&&snapshot&&session}
@@ -339,9 +331,10 @@
       {/snippet}
     </LibrarySettings>
     {/key}
+    {/key}
   {/if}
   <details data-library-settings bind:open={runtimeSettingsOpen} ontoggle={event=>{const summary=event.currentTarget.querySelector('summary');if(event.currentTarget.open&&document.activeElement===summary)activityOpener=summary}}>
-  <summary data-activity-status>{productionBrowsing?'Account & activity':'Runtime and browser access'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
+  <summary data-activity-status>{productionBrowsing?'Account & activity':signedOut?'Sign in':'Library status'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
   <section aria-label="Account and activity">
     {#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}
       <header class="sheet-header"><h2>Activity</h2><button data-close-activity onclick={()=>void closeActivity()}>Close Activity</button></header>
@@ -349,15 +342,15 @@
     {/if}
     {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&runtimeTab!=='activity'}>{#key client}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}</div>{/if}
     <div hidden={productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable&&runtimeTab==='activity'}>
-    <p class="eyebrow">Library connection</p>
-    <h2 id="bootstrap-heading">Account &amp; background activity</h2>
-    <p>{prototype?.enabled ? 'Only explicitly selected licensed fixtures are shown. Your photos have not been scanned or changed.' : 'Scanning adds photos without moving originals. Importing copies, metadata writes and browser access require their separate permissions and approvals.'}</p>
-    <p role="status">{connection}{session ? ` · ${session.role} host` : ''}{session && capabilities ? ` · ${capabilities.username} (${capabilities.accessRole})` : ''}</p>
+    <p class="eyebrow">Your photo library</p>
+    <h2 id="bootstrap-heading">{productionBrowsing?'Account & connection':'Welcome to Piclib'}</h2>
+    <p>{prototype?.enabled ? 'Only explicitly selected licensed fixtures are shown. Your photos have not been scanned or changed.' : signedOut?'Sign in to browse and organize your photo library.':'Scanning adds photos without moving originals. Importing copies, metadata writes and browser access require their separate permissions and approvals.'}</p>
+    <p role="status">{signedOut?'Sign-in required':connection}{session ? ` · ${session.role} host` : ''}{session && capabilities ? ` · ${capabilities.username} (${capabilities.accessRole})` : ''}</p>
     {#if error&&!productionBrowsing}<p role="alert">{error}</p>{/if}
     {#if signedOut}
       <form onsubmit={(event) => { event.preventDefault(); void login(); }}>
         <h3>Sign in to the library</h3>
-        <p>Use your named account and password, an owner-issued enrollment token, or ask the trusted desktop owner to approve a connection. Initial local pairing requires the private browser-access.json code and is unavailable remotely. Credentials are never included in URLs, logs or browser storage.</p>
+        <p>Use your library account. The owner can help you connect.</p>
         <label>Authentication<select bind:value={loginMethod} onchange={()=>{code='';error=''}}><option value="password">Username and password</option><option value="token">Owner-issued token</option><option value="connection">Connect with trusted desktop</option><option value="pair">Private local pairing code</option></select></label>
         {#if loginMethod === 'password'}<label>Username<input bind:value={username} required minlength="3" maxlength="64" pattern="[a-z][a-z0-9._\-]*" autocomplete="username" autocapitalize="none" spellcheck="false" /></label>{/if}
         {#if loginMethod==='token'}<label>Browser/device label (unverified)<input bind:value={deviceLabel} maxlength="128" required autocomplete="off"/></label>{/if}
@@ -367,6 +360,7 @@
         {/if}
       </form>
       {#if loginMethod==='connection'}<ConnectionLogin onauthenticated={connect}/>{/if}
+      <details><summary>Other sign-in methods &amp; privacy</summary><p>Use your named account and password, an owner-issued enrollment token, or ask the trusted desktop owner to approve a connection. Initial local pairing requires the private browser-access.json code and is unavailable remotely. Credentials are never included in URLs, logs or browser storage.</p></details>
     {/if}
     {#if session && snapshot}
       {#if session.role === 'browser'}
@@ -401,10 +395,10 @@
           {#if client?.canEdit && capabilities?.canScan}<p>Source controls, scan history and inventory review are available under Add photos → Source management &amp; scan history.</p>{/if}
         </section>
       {/if}
-      {#if client?.isOwner}<h3>Shared service check</h3>
-      <p>Runtime-only checks: {snapshot.checks}. This in-memory counter proves that desktop and browser use one service; it is not photo data.</p>
+      {#if client?.isOwner}<details><summary>Connection diagnostics</summary>
+      <p>Completed connection checks: {snapshot.checks}. This diagnostic does not read or modify photos.</p>
       <button onclick={() => void act('probe')} disabled={busy}>Check shared service</button>
-      {/if}
+      </details>{/if}
     {/if}
     </div>
   </section>

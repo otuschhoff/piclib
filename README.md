@@ -289,7 +289,7 @@ P25.1-P25.3 are delivered under the user's direct-production scope amendment bel
 Phase 26 owns final release hardening; its Apple-fixture and target-platform
 gates are not waived by these results.
 
-### Photo-first interface (P25.1-P25.5)
+### Photo-first interface (P25.1-P25.6)
 
 The user explicitly asked to skip an exhaustive old-GUI inventory and isolated
 prototype approval and change the working interface instead. The production
@@ -373,8 +373,27 @@ app now opens with photos, not a stack of administrative forms.
   refresh/reapplication. Source-specific write previews reset on file changes.
   Failed previews show an error, never a substitute image; **Retry preview**
   rereads that exact source and rejects obsolete image completions.
-- **Settings** retains storage/Drive/tag/user/server controls. Sidebar **Activity**
-  and **Account & activity** open summary-first background jobs, with a separate
+- **Settings** opens with an Overview of photos, physical files, exact known
+  bytes, capture years, storage kinds and recorded Drive counts. **Storage**
+  retains every accounting category, exact per-year metric, auxiliary
+  observation and bounded contributing-file page. Unknown, stale and failed
+  observations are not converted into zero or fresh-verification claims.
+  **Show files** focuses the contributors; their **Open photo** action opens
+  that exact source with current authorization. Tables scroll independently
+  on narrow screens and support keyboard horizontal scrolling.
+  Overview and Storage share one model and retain the year/contributor
+  selection across other sections and closing/reopening. Visited account/tag
+  forms retain nonsecret drafts in the signed-in Settings session. Passwords,
+  show-once tokens and OAuth receipts clear when leaving their section or
+  closing Settings; late replies cannot restore the cleared credentials.
+  Drive connection/write approvals and accounting rebuild confirmation reset
+  separately from drafts. Private sections initialize only when visited;
+  restricted roles receive explanations, not private account/server controls.
+  Opening Settings reads cached accounting, never starts a scan, hash, rebuild
+  or provider connection. Only an explicitly confirmed owner rebuild publishes
+  new accounting. The header, section tabs and Close stay reachable while
+  content scrolls; closing restores focus without blocking background browsing.
+- Sidebar **Activity** and **Account & activity** open summary-first background jobs, with a separate
   **Account & connection** tab. Errors remain
   visible even when that panel is collapsed; moving controls grants no new role
   permissions or filesystem authority.
@@ -390,12 +409,18 @@ app now opens with photos, not a stack of administrative forms.
   Read-only integrity verification and native-only source authorization are
   deliberate advanced disclosures, not the first thing in Activity.
 
+Sign-in presents the actual account fields, with alternative-method/privacy
+detail disclosed below, rather than disabled placeholders for future photo
+features. Settings uses shared light/dark surface, primary, disabled, fieldset
+and focus styles. Connection diagnostics and technical tag-matching rules remain
+available without leading ordinary tasks.
+
 Light/dark and narrow layouts use shared surface/control/focus styles. Actual
-Chrome 157 owner/viewer checks measure grid height at **82.3%** of the remaining
+Chrome 157 owner/editor/viewer checks measure grid height at **82.3%** of the remaining
 post-view-bar height at 1440x900 and **78.7%** at 1024x768 (70% required), with no
 outer-page scrolling or horizontal page overflow at 390x844. Real macOS ARM64
 native WebKit additionally exercises the retained workflows and unchanged source
-inventories/hashes/mtimes. All 187 frontend tests and type checks pass; the same
+inventories/hashes/mtimes. All 191 frontend tests in 39 files and type checks pass; the same
 packaged executable passes restart/assets and backup/portable restore checks.
 An independent actual Chrome navigation scenario checks owner/editor/viewer
 against 243 generated files, including real records beyond the 200-record
@@ -420,6 +445,14 @@ source grants and write consent unchanged. Viewer mutations are denied.
 All five Chrome scenarios pass twice consecutively; light/dark desktop/narrow
 screenshots and actual native workflows also pass. Native WebKit explicitly
 scans without managed storage before configuring a destination and copying.
+The Settings scenario now exercises all three roles, unavailable first reads,
+retained published totals after failure, explicit retry/rebuild, retained
+account/tag drafts and capture-year/contributor state, show-once token
+issue/clearing/revocation, password clearing, obsolete close events and keyboard
+table scrolling at 390px. A configured-Drive consent presentation check uses an
+owned offline response stub and makes no provider connection; it is not live
+Google certification. Model tests fence delayed OAuth URLs/receipts and drop
+queued private revision reads when the Drive section becomes hidden.
 
 Run `make test-browsing` and `make test-statistics-browser`. To save screenshots,
 layout/engine measurements and a bounded three-generated-photo frame baseline:
@@ -429,11 +462,13 @@ PICLIB_GUI_EVIDENCE=/absolute/generated-fixture-output make test-statistics-brow
 ```
 
 Only the isolated generated-fixture browser is captured, never the personal
-desktop; populated password forms are refused. This small-fixture baseline is
+desktop; populated password forms and Settings show-once token outputs are
+refused. This small-fixture baseline is
 **not** 20k/100k production performance certification or a before/after speedup.
-**P25.6 is next**: simplify Settings and finish shared styling/copy. P25.6-P25.7 own
-the remaining Settings presentation and copy
-refinement, large-library checks and the human usability study. The existing
+**P25.7 is next**: verify remaining usability/regression gates, including the
+large-library checks and five-task study with at least three unfamiliar people.
+Automated browser checks and LLM screenshot review do not replace participants.
+The existing
 Vite 500-kB bundle advisory remains visible. Linux/Intel and real Apple adapter
 release gates are unchanged.
 

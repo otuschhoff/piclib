@@ -12,14 +12,12 @@ describe('bootstrap interface', () => {
     expect(body).not.toContain('Imports, uploads and source editing are not implemented');
   });
 
-  it('exposes top search and view navigation without fake working controls', () => {
+  it('presents connection context instead of obsolete future-feature controls before sign-in', () => {
     const { body } = render(App);
-    expect(body).toContain('Global search');
-    expect(body).toContain('aria-label="Library views"');
-    for (const view of ['Grid', 'Timeline', 'List', 'Map', 'People', 'Folders', 'Compare']) {
-      expect(body).toContain(`>${view}</button>`);
-    }
-    expect(body.match(/<button[^>]*disabled/g)).toHaveLength(7);
-    expect(body).toMatch(/<input[^>]*type="search"[^>]*disabled/);
+    expect(body).toContain('Welcome to Piclib');
+    expect(body).toContain('class="authentication"');
+    expect(body).not.toContain('available in a later phase');
+    expect(body).not.toContain('Photo views are not implemented');
+    expect(body).not.toContain('aria-label="Library views"');
   });
 });

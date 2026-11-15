@@ -2,7 +2,7 @@
   import {onMount,untrack} from 'svelte';
   import type {Client} from './api';
   import {DriveSettings} from './drive';
-  let {client,onfailure,libraryRevision=0}:{client:Client;onfailure:(cause:unknown)=>void;libraryRevision?:number}=$props();
+  let {client,onfailure,libraryRevision=0,active=true}:{client:Client;onfailure:(cause:unknown)=>void;libraryRevision?:number;active?:boolean}=$props();
   let mounted=$state(false);
   let revision=$state(0),selectionId=$state(''),rootId=$state(''),subpath=$state(''),folderId=$state('');
   let originalConsent=$state(false),comments=$state(false),albums=$state(false),relationships=$state(false),people=$state(false),tags=$state(false);
@@ -19,7 +19,16 @@
   const history=$derived(view.data?.plans.filter(plan=>(!historyState||plan.state===historyState)&&(!historySelection||plan.selectionId===historySelection))??[]);
   const decisionsComplete=$derived(view.plan?.items.every(item=>item.choices.length===0||item.choices.includes(decisions[item.key]??''))??false);
   onMount(()=>{mounted=true;return ()=>{mounted=false;model.dispose()}});
-  $effect(()=>{void libraryRevision;if(mounted)untrack(()=>model.refreshStatus())});
+  $effect(()=>{
+    void libraryRevision;const visible=active;
+    if(mounted)untrack(()=>{model.setVisible(visible);if(visible)model.refreshStatus()});
+  });
+  $effect(()=>{
+    if(!active){
+      connectConsent=false;finishConsent=false;disconnectConsent=false;folderConsent=false;originalConsent=false;
+      applyConsent=false;deleteConsent=false;renameConsent=false;stateConsent={};
+    }
+  });
   function resetReview(){decisions={};applyConsent=false;deleteConsent=false;renameConsent=false}
   async function preview(id:string){resetReview();await model.preview(id)}
   function apply(){
@@ -29,14 +38,16 @@
   }
 </script>
 {#if client.isOwner}
-<details aria-label="Google Drive synchronization settings" data-drive-settings ontoggle={event=>{if(!event.currentTarget.open)model.clearAuthorization()}}>
-  <summary>Settings — Google Drive synchronization</summary>
+<details aria-label="Google Drive synchronization settings" data-drive-settings open ontoggle={event=>{if(!event.currentTarget.open)model.clearAuthorization()}}>
+  <summary>Connection &amp; selected folders</summary>
   <p>Only explicitly selected managed subdirectories can synchronize. Unmanaged originals, the catalog database, authentication/session data, AI models and biometric vectors are never uploaded. Disconnect stops further sync work and does not delete either side.</p>
   {#if view.error}<p role="alert">{view.error}</p>{/if}
   <button disabled={view.busy} onclick={()=>void model.run(()=>model.load())}>Refresh Drive status</button>
+  {#if !view.data}<p role="status">{view.error?'Drive status is unavailable. Refresh to retry; no connection state is assumed.':'Reading the recorded Drive configuration...'}</p>{/if}
   {#if view.data}
     {#each view.data.warnings as warning}<p>{warning}</p>{/each}
-    <p>Limits: {view.data.limits.files} payloads, {view.data.limits.fileBytes} bytes per payload, {view.data.limits.runBytes} bytes per run. Plans must fit the disclosed limits; partial listing is never deletion authority.</p>
+    <p role="status" data-drive-connection-state>{view.data.connected?'Connected':view.data.configured?'Ready to connect':'Not configured'}</p>
+    <details><summary>Transfer limits &amp; safety</summary><p>Limits: {view.data.limits.files} payloads, {view.data.limits.fileBytes} bytes per payload, {view.data.limits.runBytes} bytes per run. Plans must fit the disclosed limits; partial listing is never deletion authority.</p></details>
     {#if !view.data.configured}
       <p>Drive is not configured. The trusted startup operator must supply a protected OAuth client configuration. No credentials or local configuration paths can be supplied from this browser.</p>
     {:else if !view.data.connected}

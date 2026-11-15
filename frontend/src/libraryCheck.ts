@@ -333,10 +333,12 @@ async function checkSimilarityReview(client:Client,photo:string,until:(test:()=>
     await until(()=>image.naturalWidth>0||!!review.querySelector('[data-similarity-preview-error]'));
     if(review.querySelector('[data-similarity-preview-error]'))throw Error('Native similarity preview failed: '+review.querySelector('[data-similarity-preview-error]')?.textContent);
   }
+  await until(()=>[...review.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Accept relationship suggestion')?.matches(':enabled')===true);
   click('Accept relationship suggestion');
   await until(()=>review.textContent?.includes('Review: accepted')===true);
   const candidates=await client.library.similarityCandidates({fileId:anchor.id,after:'',limit:6});
   if(!candidates.candidates.some(x=>x.reviewState==='accepted'))throw Error('Native accepted relationship was not persisted');
+  await until(()=>[...review.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Reject relationship suggestion')?.matches(':enabled')===true);
   click('Reject relationship suggestion');
   await until(()=>review.textContent?.includes('Review: rejected')===true);
 }

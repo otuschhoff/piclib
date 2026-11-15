@@ -5,6 +5,7 @@ import {checkShellNavigation} from './navigation.mjs';
 import {checkPhotoViewer} from './viewer.mjs';
 import {checkGuidedIntake} from './intake.mjs';
 import {checkTaskReview} from './review.mjs';
+import {checkSettings,checkSignIn,checkUnreadSettings} from './settings.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
 if(!['settings','navigation','viewer','intake','review'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
@@ -68,7 +69,7 @@ function completedRequest(url,sessionId){
 }
 const reports=[];
 try{
-  for(const account of fixture.scenario==='settings'?fixture.accounts:fixture.navigationAccounts){
+  for(const account of fixture.navigationAccounts){
     const {browserContextId}=await call('Target.createBrowserContext');
     try{
       const {targetId}=await call('Target.createTarget',{url:fixture.url,browserContextId});
@@ -98,6 +99,7 @@ try{
         await evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(selector)});if(!button||button.disabled)throw Error('Expected enabled browser control');button.click()})()`);
       }
       await until('!!document.querySelector(\'input[autocomplete="username"]\')','password login');
+      if(fixture.scenario==='settings')await checkSignIn({call,evaluate,sessionId,role:account.role});
       await evaluate(`(()=>{
         const username=document.querySelector('input[autocomplete="username"]');
         const password=document.querySelector('input[autocomplete="current-password"]');
@@ -124,6 +126,7 @@ try{
         continue;
       }
       await checkPhotoFirstLayout({call,evaluate,until,click,sessionId,role:account.role});
+      if(account.role==='owner')await checkUnreadSettings({call,evaluate,until,sessionId,traffic});
       const before=await evaluate('fetch("/api/v1/jobs").then(response=>response.json()).then(data=>data.jobs.map(job=>job.id).sort())');
       const requestStart=traffic.length;
       await click('[data-open-settings]');
@@ -155,9 +158,10 @@ try{
       })()`);
       await click('[data-statistics-total] [data-statistics-drill]');
       await until('document.querySelectorAll("[data-statistics-record]").length===3','exact contributing records');
+      await until('document.activeElement?.matches(".records")','exact contributor focus after Show files');
       const records=await evaluate('[...document.querySelectorAll("[data-statistics-record]")].map(row=>({photo:row.dataset.photoId,bytes:row.dataset.bytes}))');
       if(new Set(records.map(record=>record.photo)).size!==3||records.reduce((sum,record)=>sum+BigInt(record.bytes),0n).toString()!==fixture.expected.bytes)throw Error('Browser drill-down does not reconcile to exact totals');
-      if(account.role==='viewer'){
+      if(account.role!=='owner'){
         if(await evaluate('!!document.querySelector("[data-statistics-rebuild]")&&!document.querySelector("[data-statistics-rebuild]").disabled'))throw Error('Viewer received enabled rebuild administration');
         const status=await evaluate(`(async()=>{
           const {csrf}=await fetch('/api/v1/session').then(response=>response.json());
@@ -202,12 +206,13 @@ try{
         }finally{await call('Fetch.disable',{},sessionId)}
       }
       reports.push({role:account.role,files:metrics.files,photos:metrics.photos,bytes:metrics.bytes,records:records.length,engine:await evaluate('navigator.userAgent')});
-      await checkBrowserTags({evaluate,until,click,role:account.role});
+      await checkSettings({call,evaluate,until,nextEvent,sessionId,role:account.role,traffic});
+      if(account.role!=='editor')await checkBrowserTags({evaluate,until,click,role:account.role});
     }finally{await call('Target.disposeBrowserContext',{browserContextId})}
   }
   if(fixture.scenario!=='settings')console.log('PASS isolated Chrome owner/editor/viewer production '+fixture.scenario);
   else{
-    console.log('PASS real isolated Chrome Settings, exact totals/year contributors, live browsing and viewer authorization');
+    console.log('PASS real isolated Chrome Settings, exact totals/year contributors, retained drafts, credential clearing, keyboard tables, light/dark/narrow layouts and three-role authorization');
     console.log(JSON.stringify(reports));
   }
 }finally{await call('Browser.close');socket.close()}

@@ -22,7 +22,9 @@ export class DriveSettings {
   private work=0;
   private disconnecting=false;
   private refreshQueued=false;
+  private visible=true;
   private receipt='';
+  private authorizationEpoch=0;
   private client:Client;
   private changed:()=>void;
   private onfailure:(cause:unknown)=>void;
@@ -30,7 +32,8 @@ export class DriveSettings {
   get connectionReady(){return this.receipt!==''}
   private get allowed(){return this.active&&this.client.isOwner}
   dispose(){this.active=false;this.generation++;this.refreshQueued=false;this.authorizationURL='';this.receipt='';this.plan=null;this.createdFolder=null;this.changed()}
-  clearAuthorization(){this.authorizationURL='';this.receipt='';this.changed()}
+  clearAuthorization(){this.authorizationEpoch++;this.authorizationURL='';this.receipt='';this.changed()}
+  setVisible(visible:boolean){this.visible=visible;if(!visible){this.refreshQueued=false;this.clearAuthorization()}}
   async load(){
     if(!this.allowed)return;
     const generation=this.generation;
@@ -47,17 +50,18 @@ export class DriveSettings {
     finally{if(work===this.work){this.busy=this.disconnecting;this.refreshIfQueued()}if(this.active)this.changed()}
   }
   refreshStatus(){
-    if(!this.allowed)return;
+    if(!this.allowed||!this.visible)return;
     if(this.busy){this.refreshQueued=true;return}
     void this.run(()=>this.load());
   }
-  private refreshIfQueued(){if(this.refreshQueued&&!this.busy&&this.allowed){this.refreshQueued=false;this.refreshStatus()}}
+  private refreshIfQueued(){if(this.refreshQueued&&!this.busy&&this.allowed&&this.visible){this.refreshQueued=false;this.refreshStatus()}}
   async connect(){
     await this.run(async()=>{
       const generation=++this.generation;
+      const authorizationEpoch=++this.authorizationEpoch;
       this.authorizationURL='';this.receipt='';
       const result=await this.client.library.driveConnect({confirmed:true});
-      if(this.allowed&&generation===this.generation){this.authorizationURL=googleAuthorizationURL(result.url);this.changed()}
+      if(this.allowed&&generation===this.generation&&authorizationEpoch===this.authorizationEpoch){this.authorizationURL=googleAuthorizationURL(result.url);this.changed()}
     });
   }
   async disconnect(){
@@ -74,8 +78,9 @@ export class DriveSettings {
   async checkConnection(){
     await this.run(async()=>{
       const generation=this.generation;
+      const authorizationEpoch=this.authorizationEpoch;
       const result=await this.client.library.driveConnectionReceipt();
-      if(this.allowed&&generation===this.generation){this.receipt=result.ready?result.receipt:'';if(!result.ready)this.error='Google authorization has not returned yet. Complete consent in your browser and check again.';this.changed()}
+      if(this.allowed&&generation===this.generation&&authorizationEpoch===this.authorizationEpoch){this.receipt=result.ready?result.receipt:'';if(!result.ready)this.error='Google authorization has not returned yet. Complete consent in your browser and check again.';this.changed()}
     });
   }
   async finish(){

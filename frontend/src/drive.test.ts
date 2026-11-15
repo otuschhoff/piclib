@@ -70,6 +70,28 @@ describe('Drive owner Settings',()=>{
     expect(finish).toHaveBeenCalledWith({confirmed:true,receipt:'private-test-receipt'});
     expect(model.connectionReady).toBe(false);expect(model.authorizationURL).toBe('');
   });
+  it('does not restore authorization URLs or receipts after leaving their Settings section',async()=>{
+    const client=clientFor();
+    let url!:(reply:{url:string})=>void,receipt!:(reply:{ready:boolean;receipt:string})=>void;
+    vi.spyOn(client.library,'driveConnect').mockReturnValue(new Promise(resolve=>url=resolve));
+    vi.spyOn(client.library,'driveConnectionReceipt').mockReturnValue(new Promise(resolve=>receipt=resolve));
+    const model=new DriveSettings(client,()=>{},()=>{});
+    const connecting=model.connect();model.clearAuthorization();url({url:authorization});await connecting;
+    expect(model.authorizationURL).toBe('');
+    const checking=model.checkConnection();model.clearAuthorization();receipt({ready:true,receipt:'discarded-private-fixture'});await checking;
+    expect(model.connectionReady).toBe(false);expect(model.authorizationURL).toBe('');
+  });
+  it('drops queued revision reads when the visited Drive section becomes hidden',async()=>{
+    const client=clientFor();let complete!:(status:DriveStatusDTO)=>void;
+    const status=vi.spyOn(client.library,'driveStatus').mockReturnValue(new Promise(resolve=>complete=resolve));
+    vi.spyOn(client.library,'operationRoots').mockResolvedValue({roots:[]});
+    const model=new DriveSettings(client,()=>{},()=>{});
+    const loading=model.run(()=>model.load());
+    model.refreshStatus();model.setVisible(false);complete(offline);await loading;
+    model.refreshStatus();expect(status).toHaveBeenCalledOnce();
+    model.setVisible(true);model.refreshStatus();await Promise.resolve();
+    expect(status).toHaveBeenCalledTimes(2);
+  });
   it('disconnect is available during a pending preview and fences its late result',async()=>{
     const client=clientFor();let complete!:(plan:DrivePlanDTO)=>void;
     vi.spyOn(client.library,'drivePreview').mockReturnValue(new Promise(resolve=>complete=resolve));

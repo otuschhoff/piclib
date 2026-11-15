@@ -1795,7 +1795,7 @@ queries on the section-13 reference catalog; rebuilds run as bounded jobs.
 
 ### 10.7 Photo-first GUI usability redesign
 
-Status: **P25.1-P25.5 delivered; P25.6-P25.7 pending**.
+Status: **P25.1-P25.6 delivered; P25.7 pending**.
 P25.1 used user-authorized direct production changes. Recorded 2026-11-14 after the Phase 24
 delivery. The user subsequently waived an exhaustive before-state inventory and
 separate prototype/approval pause, asking to change the actual GUI instead.
@@ -2614,9 +2614,10 @@ infrastructure without claiming Apple compatibility.
 historical evidence. New **Phase 25** implements the section-10.7 photo-first
 redesign. Final hardening moves to **Phase 26**; its original three release
 packets, most recently P25.1/P25.2/P25.3, become P26.1/P26.2/P26.3.
-P25.1-P25.5 are delivered under the user's direct-production amendment.
-The next eligible packet is **P25.6**: simplify Settings and finish shared
-styling/copy without changing accounting, credentials or provider consent.
+P25.1-P25.6 are delivered under the user's direct-production amendment.
+The next eligible packet is **P25.7**: verify remaining usability/regression
+gates and the five-task study with at least three unfamiliar people.
+Automated checks cannot substitute for participants or large-library evidence.
 
 Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
@@ -4600,9 +4601,9 @@ Delivered implementation and acceptance:
 
 #### Phase 25: Photo-first GUI usability redesign
 
-Status: **P25.1-P25.5 delivered under the direct-production amendment below**.
-P25.6 is next. Remaining Settings presentation, large-library and human
-usability validation remains pending.
+Status: **P25.1-P25.6 delivered under the direct-production amendment below**.
+P25.7 is next. Remaining large-library, final regression and human usability
+validation remains pending.
 Prerequisites: delivered ordinary browsing/viewer, catalog editing and phases
 18-24; optional AI UI is included only if that feature is enabled. Reuse existing
 API/model authority and the tested macOS ARM64 execution scope. Real Apple
@@ -5010,7 +5011,7 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
     certification, 20k/100k performance gates and the three-person human
     usability study remain explicit limits, not waived or claimed complete.
 
-- **P25.6: Simplify Settings and finish shared styling/copy.**
+- **P25.6: Simplify Settings and finish shared styling/copy (delivered).**
   - Scope: LibrarySettings/StatisticsOverview, Drive/users/server/tag settings
     presentation, authentication screens and shared control variants. Do not
     alter accounting definitions, credential handling or provider consent.
@@ -5023,6 +5024,80 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
   - Validation: frontend/component/role tests, exact native/Chrome statistics
     oracles, delayed-response fences and light/dark/narrow visual checks.
     Opening Settings starts no scan, rebuild, hashing or provider call.
+
+  **P25.6 delivery and reevaluation record (2026-11-15):**
+
+  - Overview now leads with exact photo/file/known-byte cards, capture-year
+    selection, managed/unmanaged summaries, useful all-year rows and recorded
+    Drive counts. Full eleven-category accounting, every per-year metric,
+    auxiliary observation/limitation, catalog/sync revision and bounded exact
+    contributor remains in Storage. Unknown sizes and unobserved storage are
+    not asserted to be zero; stale/error/prior-snapshot states remain explicit.
+    Raw decimal counters and byte units retain the existing BigInt contracts,
+    accounting definitions and current-authority exact-source viewer route.
+  - Overview and Storage share one mounted statistics model. Year/category/
+    contributor state survives private sections and close/reopen; changed
+    published generations reread their exact contributors rather than keeping
+    obsolete rows. Show files moves focus to the contributing section, with
+    changed-request/year/visibility fences. Horizontal table regions have
+    keyboard access and focus indication without widening the outer page.
+    Maintenance remains explicitly owner-confirmed and available even when no
+    complete snapshot has been published; an unread/failed read is not
+    mislabeled as that known unpublished state.
+  - Private sections initialize only after explicit navigation. Visited
+    account/tag forms retain nonsecret drafts; client/role changes dispose the
+    Settings models. Passwords clear on leaving Users or closing Settings;
+    show-once tokens and OAuth URLs/receipts clear on leaving their section,
+    collapse or closing as applicable. Separate epochs discard delayed
+    authorization results. Hidden Drive drops queued revision refreshes;
+    already explicitly requested operations retain their outcomes. Provider/
+    write approvals and statistics rebuild confirmation reset on section
+    departure/close, without adding consent or changing backend authority.
+  - The modeless sheet keeps its header/tabs/Close outside the scrolling
+    content area, supports tab keyboard navigation and restores the actual
+    opener. Reevaluation reproduced an asynchronously queued native close
+    event closing an already reopened sheet; close handling now checks the
+    current dialog state. Restricted Drive/user/server tabs provide short
+    explanations without mounting private controls. Drive shows recorded/
+    unavailable state, with transfer limits disclosed separately. Account,
+    tag and connection copy leads with purpose rather than implementation
+    rules; tag matching and connection diagnostics remain discoverable.
+  - Authentication no longer advertises disabled future photo navigation or
+    search. Real sign-in controls lead, with other-method/privacy detail below.
+    Shared fieldset, radio, disabled, primary, selected-tab, surface and focus
+    variants use the light/dark tokens. Screenshot reevaluation moved long
+    preambles/observations below totals and sign-in fields; the narrow healthy
+    state now shows the three summary metrics or complete password sign-in
+    form without the former explanatory wall.
+  - Validation: **191 frontend tests in 39 files**, zero Svelte/TypeScript
+    errors or warnings and a rebuilt production native package. Targeted
+    runtimehost statistics, Drive/OAuth, user/enrollment/token/session and
+    owner-authority regressions pass. Real macOS ARM64 Wails/WebKit passes
+    in **19.26s**, including the external **3 photos / 3 files / 14,780,744 B**
+    initial oracle, exact contributors and retained workflows. Native tag
+    acceptance now waits for the intended retained tag identity and effective
+    enabled state; similarity acceptance waits for its decoded-preview-gated
+    command, not merely nonzero image dimensions.
+  - All **five real Chrome scenarios pass twice** in **145.888s**. Settings now
+    covers owner/editor/viewer, exact **3 photos / 3 files / 1,987 B** totals
+    and Unknown-year contributors, no eager private reads/mutations, failed
+    first read/retry, retained totals after read failure, explicit owner
+    rebuild, retained account/tag/year/contributor state, password clearing,
+    actual show-once token issue/clearing/revocation, stale close events,
+    focus restoration and independently scrolling keyboard tables. Light/
+    dark 1440x900 and 390x844 Settings/sign-in captures use generated fixtures.
+    Configured Drive consent clearing uses an owned response presentation
+    stub; no OAuth connection or live provider call is made.
+  - The same final executable passes headless authentication/revocation,
+    embedded assets, durable restart and isolated offline backup/portable
+    restore. Original inventories, SHA-256 hashes and modification times
+    remain unchanged. No new dependencies, backend/accounting definitions,
+    credential storage or provider permissions were introduced. The 500-kB
+    bundle advisory remains visible. macOS ARM64 is the verified platform;
+    Linux/Intel, real Apple adapters, live Google certification, 20k/100k
+    performance and the three-person human study remain unclaimed. P25.7
+    must record those unavailable gates rather than treating automation as
+    equivalent evidence.
 
 - **P25.7: Verify usability and regression completeness.**
   - Scope: execute all section-10.7 proposed gates, capture final screens and

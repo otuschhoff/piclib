@@ -8,13 +8,15 @@
   import {nextSettingsTab,settingsTabs,type SettingsTab} from './settingsNavigation';
   let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure}:{
     client:Client;open?:boolean;revision:number;canManageUsers:boolean;
-    statistics:Snippet<[boolean]>;server:Snippet;onfailure:(cause:unknown)=>void;
+    statistics:Snippet<[boolean,boolean]>;server:Snippet;onfailure:(cause:unknown)=>void;
   }=$props();
   let tab=$state<SettingsTab>('overview');
+  let activated=$state(false),visited=$state<SettingsTab[]>([]);
   let dialog=$state<HTMLDialogElement>();
   let opener:HTMLElement|null=null;
   $effect(()=>{
     if(open&&dialog&&!dialog.open){
+      activated=true;
       opener=document.activeElement instanceof HTMLElement?document.activeElement:null;
       dialog.show();
       void tick().then(()=>{if(dialog?.open)dialog.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus()});
@@ -24,57 +26,72 @@
       opener=null;
     }
   });
+  function choose(next:SettingsTab){tab=next;if(!visited.includes(next))visited=[...visited,next]}
+  function closed(){
+    if(dialog?.open)return;
+    open=false;tab='overview';
+    if(opener?.isConnected)opener.focus();
+    opener=null;
+  }
   function keyboard(event:KeyboardEvent){
     if(event.key==='Escape'){event.preventDefault();open=false;return}
     if(!(event.target instanceof HTMLElement)||event.target.getAttribute('role')!=='tab')return;
     const next=nextSettingsTab(tab,event.key);
-    if(next){event.preventDefault();tab=next;void tick().then(()=>dialog?.querySelector<HTMLButtonElement>(`[data-settings-tab="${next}"]`)?.focus())}
+    if(next){event.preventDefault();choose(next);void tick().then(()=>dialog?.querySelector<HTMLButtonElement>(`[data-settings-tab="${next}"]`)?.focus())}
   }
 </script>
 
-<dialog class="library-settings" data-library-preferences bind:this={dialog} aria-labelledby="library-settings-heading" aria-modal="false" onclose={()=>{open=false}} onkeydown={keyboard}>
-  {#if open}
-    <header>
-      <div><h2 id="library-settings-heading">Library Settings</h2><p>Browsing and background jobs continue while this sheet is open.</p></div>
+<dialog class="library-settings" data-library-preferences bind:this={dialog} aria-labelledby="library-settings-heading" aria-modal="false" onclose={closed} onkeydown={keyboard}>
+  {#if open||activated}
+    <header class="settings-header">
+      <div><h2 id="library-settings-heading">Settings</h2><p>Manage your library. Browsing and background jobs can continue.</p></div>
       <button onclick={()=>{open=false}} data-close-settings>Close Settings</button>
     </header>
     <div class="settings-tabs" role="tablist" aria-label="Settings sections">
       {#each settingsTabs as item}
-        <button id={'settings-tab-'+item.id} role="tab" data-settings-tab={item.id} aria-selected={tab===item.id} aria-controls="settings-panel" tabindex={tab===item.id?0:-1} onclick={()=>{tab=item.id}}>{item.label}</button>
+        <button id={'settings-tab-'+item.id} role="tab" data-settings-tab={item.id} aria-selected={tab===item.id} aria-controls="settings-panel" tabindex={tab===item.id?0:-1} onclick={()=>choose(item.id)}>{item.label}</button>
       {/each}
     </div>
     <div role="tabpanel" id="settings-panel" aria-labelledby={'settings-tab-'+tab} tabindex="0">
-      {#if tab==='overview'||tab==='storage'}
-        {@render statistics(tab==='storage')}
-      {:else if tab==='drive'}
+      <div hidden={tab!=='overview'&&tab!=='storage'}>
+        {@render statistics(tab==='storage',open&&(tab==='overview'||tab==='storage'))}
+      </div>
+      {#if visited.includes('drive')}<div hidden={tab!=='drive'}>
         <h3>Google Drive</h3>
-        <p>Library-wide selected/verified/pending counts and last-observed bytes are available in Overview and Storage. They are not Google Drive quota usage.</p>
-        {#if client.isOwner}<DriveSettings {client} libraryRevision={revision} {onfailure}/>
-        {:else}<p>Only the library owner can connect Google Drive or administer selections. Public statistics never include account identifiers, credentials or folder bindings.</p><button disabled>Connect or configure Google Drive (owner only)</button>{/if}
-      {:else if tab==='users'}
+        <p>Back up selected managed folders with a separately approved synchronization plan. Overview and Storage show recorded synchronization counts, not Google Drive quota usage.</p>
+        {#if client.isOwner}<DriveSettings {client} active={open&&tab==='drive'} libraryRevision={revision} {onfailure}/>
+        {:else}<p class="settings-restricted">Only the owner can connect Drive or change selections. You can see public synchronization counts in Overview and Storage; account details and credentials stay private.</p>{/if}
+      </div>{/if}
+      {#if visited.includes('users')}<div hidden={tab!=='users'}>
         <h3>Users &amp; sessions</h3>
+        <p>Editors organize and import; viewers browse and download. Access applies to the shared library, not private albums.</p>
         {#if client.isOwner}
-          {#if canManageUsers}<Users {client} {onfailure}/>{/if}
-          <AccessSettings {client} {onfailure}/>
-        {:else}<p>Only the library owner can administer users, tokens, devices and session lifetime. Your current role is {client.accessRole}.</p><button disabled>Manage users and sessions (owner only)</button>{/if}
-      {:else if tab==='tags'}
+          {#if canManageUsers}<Users {client} active={open&&tab==='users'} {onfailure}/>{/if}
+          <AccessSettings {client} active={open&&tab==='users'} {onfailure}/>
+        {:else}<p class="settings-restricted">Only the owner can manage users, tokens, devices and session lifetime. You are signed in as {client.accessRole}.</p>{/if}
+      </div>{/if}
+      {#if visited.includes('tags')}<div hidden={tab!=='tags'}>
         <TagManagement {client} {onfailure}/>
-      {:else}
+      </div>{/if}
+      {#if visited.includes('server')}<div hidden={tab!=='server'}>
         <h3>Server</h3>
+        <p>Browser access is separate from organizing photos. HTTPS deployment and private paths belong to the trusted desktop or startup operator.</p>
         {#if client.isOwner}{@render server()}
-        {:else}<p>Only the owner can administer server listeners and deployment settings. No private paths or connection secrets are shown here.</p><button disabled>Configure server (owner only)</button>{/if}
-      {/if}
+        {:else}<p class="settings-restricted">Only the owner can manage server access. No private paths or connection secrets are shown here.</p>{/if}
+      </div>{/if}
     </div>
   {/if}
 </dialog>
 
 <style>
-  .library-settings { position:fixed;inset:5rem 1rem 1rem auto;margin:0;width:min(72rem,calc(100vw - 2rem));max-width:calc(100vw - 2rem);max-height:calc(100vh - 6rem);overflow:auto;z-index:30;box-shadow:0 6px 32px #0005;padding:1.25rem }
-  header { display:flex;align-items:start;justify-content:space-between;gap:1rem }
+  .library-settings { position:fixed;inset:5rem 1rem 1rem auto;margin:0;width:min(64rem,calc(100vw - 2rem));max-width:calc(100vw - 2rem);height:calc(100dvh - 6rem);max-height:calc(100dvh - 6rem);overflow:hidden;z-index:30;box-shadow:0 6px 32px #0005;padding:0;border-color:var(--line) }
+  .library-settings[open] { display:flex;flex-direction:column }
+  header { display:flex;align-items:start;justify-content:space-between;gap:1rem;flex-shrink:0;padding:1.25rem;background:var(--surface);border-bottom:1px solid var(--line) }
   header h2 { margin:0 }
   header p { margin:.5rem 0 }
-  .settings-tabs { display:flex;padding:.5rem 0;gap:.25rem;flex-wrap:wrap }
-  [role="tab"][aria-selected="true"] { border-color:#347bcb;background:#e2efff;color:#12355b }
-  [role="tabpanel"] { min-width:0;outline-offset:3px }
-  @media(max-width:700px){.library-settings{inset:.5rem;width:calc(100vw - 1rem);max-width:calc(100vw - 1rem);max-height:calc(100vh - 1rem)}}
+  .settings-tabs { display:flex;padding:.75rem 1.25rem;gap:.25rem;flex-wrap:wrap;flex-shrink:0;border-bottom:1px solid var(--line) }
+  [role="tab"][aria-selected="true"] { border-color:var(--accent);background:var(--accent-soft);color:var(--accent) }
+  [role="tabpanel"] { min-width:0;min-height:0;flex:1;overflow:auto;outline-offset:-3px;padding:1.25rem }
+  .settings-restricted { border:1px solid var(--line);border-radius:var(--radius);padding:1rem }
+  @media(max-width:700px){.library-settings{inset:.5rem;width:calc(100vw - 1rem);max-width:calc(100vw - 1rem);height:calc(100dvh - 1rem);max-height:calc(100dvh - 1rem)}header{padding:1rem;gap:.5rem}header p{font-size:.85rem}.settings-tabs,[role="tabpanel"]{padding:1rem}}
 </style>

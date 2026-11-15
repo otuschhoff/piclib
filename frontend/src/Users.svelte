@@ -4,30 +4,34 @@
   import type {PrincipalDTO,PrincipalCommand} from './contracts';
   import {principalDraft,rebasePrincipalDraft} from './userDraft';
   import RecentActivity from './RecentActivity.svelte';
-  let {client,onfailure}:{client:Client;onfailure:(cause:unknown)=>void}=$props();
+  let {client,onfailure,active=true}:{client:Client;onfailure:(cause:unknown)=>void;active?:boolean}=$props();
   let users=$state<PrincipalDTO[]>([]),editing=$state<PrincipalDTO|null>(null);
   let proposed=$state<PrincipalCommand>(principalDraft());
   let busy=$state(false),error=$state(''),message=$state(''),conflict=$state(false),current=$state<PrincipalDTO|null>(null);
+  let mounted=false;
   function edit(user:PrincipalDTO|null){editing=user;proposed=principalDraft(user);conflict=false;current=null;error='';message=''}
-  async function load(){users=(await client.library.users()).users}
-  async function refresh(){try{await load();if(conflict)current=users.find(user=>user.id===editing?.id||!editing&&user.username===proposed.username)??null}catch(cause){error=String(cause);onfailure(cause)}}
+  async function load(){const result=await client.library.users();if(mounted)users=result.users}
+  async function refresh(){try{await load();if(mounted&&conflict)current=users.find(user=>user.id===editing?.id||!editing&&user.username===proposed.username)??null}catch(cause){if(mounted){error=String(cause);onfailure(cause)}}}
   async function save(){
     if(!client.isOwner||busy||conflict)return;
     busy=true;error='';message='';
-    try{const user=await client.library.saveUser({...proposed});edit(user);message='User saved. Passwords are never returned.';await load()}
+    try{const user=await client.library.saveUser({...proposed});if(!mounted)return;edit(user);message='User saved. Passwords are never returned.';await load()}
     catch(cause){
+      if(!mounted)return;
       error=cause instanceof Error?cause.message:String(cause);
       if(cause instanceof APIError&&cause.status===409){conflict=true;current=null;await refresh();message='Conflict: draft retained. Compare current and proposed values before explicitly retrying.'}
       onfailure(cause);
     }finally{busy=false}
   }
   function rebase(){if(!current||!editing)return;proposed=rebasePrincipalDraft(proposed,current);editing=current;conflict=false;message='Current revision selected; proposed draft and password retained. Save explicitly to apply.'}
-  onMount(()=>{void refresh()});
+  onMount(()=>{mounted=true;void refresh();return()=>{mounted=false;proposed.password=''}});
+  $effect(()=>{if(!active)proposed.password=''});
 </script>
 {#if client.isOwner}
-<details aria-label="User settings">
-  <summary>Settings — users and access</summary>
+<details aria-label="User settings" open>
+  <summary>People with access</summary>
   <p>One fixed owner. Editors organize and import; viewers browse and download. Albums are shared, not private. Disabling users or resetting passwords revokes their sessions.</p>
+  <p>Unsaved account edits stay while switching Settings sections. Leaving this section or closing Settings clears password fields; other drafts stay in this signed-in session only.</p>
   <button disabled={busy} onclick={()=>void refresh()}>Refresh users (keep draft)</button>
   <ul>{#each users as user(user.id)}<li>{user.username} · {user.role} · {user.disabled?'disabled':'enabled'} · revision {user.revision}
     {#if user.role!=='owner'}<button disabled={busy} onclick={()=>edit(user)}>Edit access / reset password for {user.username}</button>{:else}<span>Fixed owner — use the owner password panel</span>{/if}

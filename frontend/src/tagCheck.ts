@@ -11,7 +11,7 @@ export async function checkNativeTags(client:Client):Promise<void>{
   }
   function click(scope:Element,selector:string){
     const control=scope.querySelector<HTMLButtonElement>(selector);
-    if(!control||control.disabled)throw Error('Native tag acceptance control unavailable: '+selector);
+    if(!control||control.matches(':disabled'))throw Error('Native tag acceptance control unavailable: '+selector);
     control.click();
   }
   function input(scope:Element,selector:string,value:string){
@@ -41,7 +41,7 @@ export async function checkNativeTags(client:Client):Promise<void>{
   input(panel,'[data-tag-search]',labels[0]!);
   await until(()=>[...panel.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].some(row=>row.textContent===labels[0]&&!row.matches(':disabled')),'matching shared tag');
   [...panel.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].find(row=>row.textContent===labels[0])!.click();
-  await until(()=>!!panel.querySelector<HTMLButtonElement>('[data-tag-apply]')&&!panel.querySelector<HTMLButtonElement>('[data-tag-apply]')!.disabled,'chosen tag membership readiness');
+  await until(()=>!!panel.querySelector<HTMLButtonElement>('[data-tag-apply]')&&!panel.querySelector<HTMLButtonElement>('[data-tag-apply]')!.matches(':disabled'),'chosen tag membership readiness');
   click(panel,'[data-tag-apply]');
   await until(()=>panel.querySelector('[data-tag-membership]')?.getAttribute('data-tag-membership')==='all','all-selected shared assignment');
   const chosen=panel.querySelector<HTMLElement>('[data-tag-selected-id]')?.dataset.tagSelectedId;
@@ -61,13 +61,13 @@ export async function checkNativeTags(client:Client):Promise<void>{
       await until(()=>[...scope.querySelectorAll('[data-tag-choice]')].some(row=>row.textContent===label),'cleanup tag lookup');
       const choice=[...scope.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].find(row=>row.textContent===label)!;
       choice.click();
-      await until(()=>!!scope.querySelector<HTMLButtonElement>('[data-tag-delete-preview]')&&!scope.querySelector<HTMLButtonElement>('[data-tag-delete-preview]')!.disabled,'current cleanup tag revision');
+      await until(()=>scope.querySelector<HTMLElement>('[data-tag-selected-id]')?.dataset.tagSelectedId===choice.dataset.tagChoice&&!!scope.querySelector<HTMLButtonElement>('[data-tag-delete-preview]')&&!scope.querySelector<HTMLButtonElement>('[data-tag-delete-preview]')!.matches(':disabled'),'current cleanup tag identity and revision');
       click(scope,'[data-tag-delete-preview]');
       await until(()=>!!scope.querySelector('[data-tag-impact]'),'explicit deletion impact');
       const confirm=scope.querySelector<HTMLInputElement>('[data-tag-confirm]');
       if(!confirm)throw Error('Native tag deletion consent missing');
       confirm.checked=true;confirm.dispatchEvent(new Event('change',{bubbles:true}));
-      await until(()=>!!scope.querySelector<HTMLButtonElement>('[data-tag-delete]')&&!scope.querySelector<HTMLButtonElement>('[data-tag-delete]')!.disabled,'reviewed deletion enabled');
+      await until(()=>!!scope.querySelector<HTMLButtonElement>('[data-tag-delete]')&&!scope.querySelector<HTMLButtonElement>('[data-tag-delete]')!.matches(':disabled'),'reviewed deletion enabled');
       click(scope,'[data-tag-delete]');
       await until(()=>!!scope.querySelector('[data-tag-deleted]'),'catalog-only cleanup deletion');
     }

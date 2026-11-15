@@ -16,8 +16,9 @@
 </script>
 <section data-tag-manager aria-label="Tag management">
   {#if readable}
-  <h3>Flat photo tags</h3>
-  <p>Stable many-to-many labels. Lookup trims whitespace, uses Unicode NFC and case folding, and preserves display spelling. The normalized label must be nonempty, free of control characters and at most 256 UTF-8 bytes. Slashes do not create folders. Catalog edits never move, rewrite or delete pictures.</p>
+  <h3>Photo tags</h3>
+  <p>Create labels to find and organize pictures. Renaming a tag keeps its assignments; merging or deleting always needs an impact preview. Catalog edits never move, rewrite or delete pictures.</p>
+  <details><summary>Tag names &amp; matching</summary><p>Lookup trims whitespace, uses Unicode NFC and case folding, and preserves display spelling. The normalized label must be nonempty, free of control characters and at most 256 UTF-8 bytes. Slashes do not create folders.</p></details>
   {#if view.error}<p role="alert">{view.error} Drafts are retained; refresh current revisions before retrying.</p>{/if}
   {#if view.message}<p role="status">{view.message}</p>{/if}
   {#if client.canEdit}

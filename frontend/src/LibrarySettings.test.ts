@@ -4,7 +4,7 @@ import {render} from 'svelte/server';
 import {Client} from './api';
 import Settings from './LibrarySettings.svelte';
 
-const statistics=createRawSnippet<[boolean]>(()=>({render:()=>'<p>Public cached statistics</p>'}));
+const statistics=createRawSnippet<[boolean,boolean]>(()=>({render:()=>'<p>Public cached statistics</p>'}));
 const server=createRawSnippet(()=>({render:()=>'<p>PRIVATE SERVER SENTINEL</p>'}));
 
 describe('accessible role-safe library Settings sheet',()=>{

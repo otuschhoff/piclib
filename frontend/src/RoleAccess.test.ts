@@ -50,7 +50,7 @@ describe('named-user access surfaces',()=>{
   it('shows owner user settings only and enforces password/username form constraints',()=>{
     for(const role of ['editor','viewer'])expect(render(Users,{props:{client:clientFor(role),onfailure}}).body).not.toContain('Save user');
     const body=render(Users,{props:{client:clientFor('owner'),onfailure}}).body;
-    for(const text of ['Settings — users and access','One fixed owner','Albums are shared','Disabled (uncheck to enable)','Initial password','minlength="12"','maxlength="64"','value="editor"','value="viewer"'])expect(body).toContain(text);
+    for(const text of ['People with access','One fixed owner','Albums are shared','Disabled (uncheck to enable)','Initial password','minlength="12"','maxlength="64"','value="editor"','value="viewer"'])expect(body).toContain(text);
     expect(body).not.toContain('value="owner"');
   });
   it('also hides fixture mutation controls for explicitly read-only prototype sessions',()=>{

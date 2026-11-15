@@ -103,7 +103,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
   await escape();
   await until('document.querySelector(".browse-filters").hidden','Escape closes filter panel');
   if(!await evaluate('document.activeElement?.matches("[data-toggle-filters]")'))throw Error('Closing filters did not restore focus');
-  if(role==='owner'){
+  if(role!=='viewer'){
     await click('[data-add-photos]');
     await until('!document.querySelector(".workflow-sheet").hidden','real source workflow entry');
     if(!await evaluate('!!document.querySelector(".workflow-sheet [data-discovery]")'))throw Error('Existing discovery workflow was stranded');
