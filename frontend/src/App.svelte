@@ -13,6 +13,7 @@
   import {exchangeToken} from './enrollment';
   import {exactTime} from './access';
   import type { PrototypeInfo } from './grid';
+  import {activityLabel,type JobActivity} from './jobActivity';
 
   const views = ['Grid', 'Timeline', 'List', 'Map', 'People', 'Folders', 'Compare'];
   let session = $state<Session | null>(null);
@@ -43,6 +44,8 @@
   let readySent = false;
   let eventWork = Promise.resolve();
   let runtimeSettingsOpen = $state(true);
+  let activity=$state<JobActivity|null>(null);
+  $effect(()=>{client;activity=null});
   let settingsOpen=$state(false);
   let requestedFile=$state<{photoId:string;fileId:string;nonce:number}|null>(null);
   let recordNonce=0;
@@ -253,6 +256,7 @@
     return () => events?.close();
   });
 </script>
+<svelte:window onkeydown={event=>{if(productionBrowsing&&event.key==='Escape'&&event.target instanceof Element&&event.target.closest('[data-library-settings]')){event.preventDefault();runtimeSettingsOpen=false;document.querySelector<HTMLElement>('[data-library-settings]>summary')?.focus()}}}/>
 
 <svelte:head>
   <meta name="description" content="Piclib personal photo library" />
@@ -327,7 +331,7 @@
     {/key}
   {/if}
   <details data-library-settings bind:open={runtimeSettingsOpen}>
-  <summary>{productionBrowsing?'Account & activity':'Runtime and browser access'}</summary>
+  <summary data-activity-status>{productionBrowsing?'Account & activity':'Runtime and browser access'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
   <section aria-labelledby="bootstrap-heading">
     <p class="eyebrow">Library connection</p>
     <h2 id="bootstrap-heading">Account &amp; background activity</h2>
@@ -353,7 +357,7 @@
         <p>Browser session expires at <time datetime={exactTime(session.expiresAt)}>{exactTime(session.expiresAt)}</time> (absolute expiry; activity does not extend it).</p>
         <button onclick={() => void logout()} disabled={busy}>Sign out this browser</button>
       {/if}
-      {#if client && capabilities?.jobsAvailable && client.canEdit}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} />{/if}
+      {#if client && capabilities?.jobsAvailable && client.canEdit}{#key client}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}{/if}
       {#if client?.isOwner && capabilities?.canSetupOwner}
         <form onsubmit={(event) => { event.preventDefault(); void ownerAction(true); }}>
           <h3>Set up the single library owner</h3>

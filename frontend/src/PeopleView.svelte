@@ -5,7 +5,7 @@
   import LocalFaceAI from './LocalFaceAI.svelte';
   import FaceBoxes from './FaceBoxes.svelte';
   import {canInspectAIFace,faceMatchesContext} from './faceAI';
-  let {client,photo,selected=[],revision=0,onfilter,onchanged,onfailure}:{client:Client;photo:BrowseItem|undefined;selected?:BrowseItem[];revision?:number;onfilter:(person:string,state:string)=>void;onchanged:()=>void;onfailure:(cause:unknown)=>void}=$props();
+  let {client,photo,selected=[],revision=0,onfilter,onchanged,onfailure}:{client:Client;photo:BrowseItem|undefined;selected?:BrowseItem[];revision?:number;onfilter:(person:string,state:string,name?:string)=>void;onchanged:()=>void;onfailure:(cause:unknown)=>void}=$props();
   let inspected=$state<Pick<BrowseItem,'id'|'fileId'|'sourceRevision'>|null>(null);
   let selectedFaceID=$state('');
   let regionHeading:HTMLHeadingElement;
@@ -86,7 +86,7 @@
   {#if client.canEdit}<label>Merge target / region identity<select bind:value={target}><option value="">Choose identity</option>{#each data?.people??[] as p(p.id)}<option value={p.id}>{p.name}</option>{/each}</select></label>{/if}
   {#each data?.people??[] as p(p.id)}
     <div class="person-card">
-      <button onclick={()=>onfilter(p.id,'confirmed')}>{p.name} ({p.count} regions)</button>
+      <button onclick={()=>onfilter(p.id,'confirmed',p.name)}>{p.name} ({p.count} regions)</button>
       {#if client.canEdit}<button disabled={busy||!name.trim()} onclick={()=>void run(()=>client.library.editPerson(command('rename',p)),'Person renamed.')}>Rename to entered name</button>
       <button disabled={busy||!target||target===p.id} onclick={()=>{if(confirm(`Merge ${p.name} into the selected target? Faces move; photos and files do not.`))void run(()=>client.library.editPerson(command('merge',p)),'Identities merged; immediate undo is available.')}}>Merge into target</button>
       <button disabled={busy||!name.trim()||!split.size} onclick={()=>void run(()=>client.library.editPerson(command('split',p)),'Selected regions split into a new identity.')}>Split checked faces into entered name</button>

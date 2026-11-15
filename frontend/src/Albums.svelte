@@ -2,19 +2,28 @@
   import {onMount} from 'svelte';
   import type {Client} from './api';
   import type {AlbumDTO,AlbumCommand} from './contracts';
-  let {client,selected,active,onselect,onfailure}:{client:Client;selected:string[];active:string;onselect:(id:string,manual:boolean)=>void;onfailure:(cause:unknown)=>void}=$props();
+  let {client,selected,active,revision=0,onselect,onfailure,onname}:{client:Client;selected:string[];active:string;revision?:number;onselect:(id:string,manual:boolean,name?:string)=>void;onfailure:(cause:unknown)=>void;onname?:(name:string)=>void}=$props();
   let albums=$state<AlbumDTO[]>([]),editing=$state<AlbumDTO|null>(null);
   let name=$state(''),description=$state(''),parent=$state(''),kind=$state('manual'),position=$state(0);
   let search=$state(''),format=$state(''),year=$state(''),rating=$state('');
   let error=$state(''),message=$state(''),busy=$state(false),formOpen=$state(false);
+  let collapsed=$state(new Set<string>());
   const current=$derived(albums.find(a=>a.id===active));
   const tree=$derived.by(()=>{
     const result:AlbumDTO[]=[];
-    function visit(parent:string){for(const a of albums)if(a.parentId===parent){result.push(a);visit(a.id)}}
+    function visit(parent:string){for(const a of albums)if(a.parentId===parent){result.push(a);if(!collapsed.has(a.id))visit(a.id)}}
     visit('');return result;
   });
   function fail(cause:unknown){error=String(cause);onfailure(cause)}
-  async function load(){try{albums=(await client.library.albums()).albums;error=''}catch(cause){fail(cause)}}
+  let mounted=false,loading=false,reload=false;
+  async function load(){
+    if(!mounted)return;
+    if(loading){reload=true;return}
+    loading=true;const activeClient=client;
+    try{const result=await activeClient.library.albums();if(mounted&&client===activeClient){albums=result.albums;error=''}}
+    catch(cause){if(mounted&&client===activeClient)fail(cause)}
+    finally{loading=false;if(mounted&&reload){reload=false;void load()}}
+  }
   function command(a:AlbumDTO,action:string,photos:string[]=[]):AlbumCommand{return {id:a.id,parentId:a.parentId,kind:a.kind,name:a.name,description:a.description,rule:a.rule,position:a.position,action,photos,expectedRevision:a.revision}}
   function edit(a:AlbumDTO|null){if(a)formOpen=true;editing=a;name=a?.name??'';description=a?.description??'';parent=a?.parentId??'';kind=a?.kind??'manual';position=a?.position??0;search=a?.rule.search??'';format=a?.rule.format??'';year=a?.rule.year??'';rating=a?.rule.minRating===null||a?.rule.minRating===undefined?'':String(a.rule.minRating)}
   async function save(){
@@ -25,7 +34,7 @@
   }
   async function members(a:AlbumDTO,action:'add'|'remove',ids=selected){
     if(!ids.length)return;busy=true;
-    try{await client.library.albumAction(command(a,action,ids));message=`Album membership ${action==='add'?'added':'removed'}; files unchanged.`;await load();onselect(a.id,true)}catch(cause){fail(cause)}finally{busy=false}
+    try{await client.library.albumAction(command(a,action,ids));message=`Album membership ${action==='add'?'added':'removed'}; files unchanged.`;await load();onselect(a.id,true,a.name)}catch(cause){fail(cause)}finally{busy=false}
   }
   async function remove(a:AlbumDTO){
     if(!confirm(`Remove album "${a.name}" from navigation? This never deletes photos. Nonempty folders must be emptied first.`))return;
@@ -36,7 +45,7 @@
     try{
       const ids=(await client.library.albumMembers(current.id)).photos,i=ids.indexOf(selected[0]!),j=i+delta;
       if(i<0||j<0||j>=ids.length){message='Selected photo cannot move in that direction.';return}
-      [ids[i],ids[j]]=[ids[j]!,ids[i]!];await client.library.albumAction(command(current,'order',ids));await load();onselect(current.id,true);
+      [ids[i],ids[j]]=[ids[j]!,ids[i]!];await client.library.albumAction(command(current,'order',ids));await load();onselect(current.id,true,current.name);
     }catch(cause){fail(cause)}
   }
   function drop(event:DragEvent,a:AlbumDTO){
@@ -50,7 +59,9 @@
     }catch(cause){fail(cause)}
   }
   function depth(a:AlbumDTO){let n=0,id=a.parentId;while(id&&n<64){n++;id=albums.find(a=>a.id===id)?.parentId??''}return n}
-  onMount(()=>{void load()});
+  $effect(()=>{revision;if(mounted)void load()});
+  $effect(()=>{if(current)onname?.(current.name)});
+  onMount(()=>{mounted=true;void load();return()=>{mounted=false}});
 </script>
 <section class="albums-panel" aria-label="Album organization">
   <h2>Albums</h2>
@@ -59,7 +70,7 @@
   {#if message}<p role="status">{message}</p>{/if}
   <ul>{#each tree as a(a.id)}
     <li style:margin-left={`${depth(a)*10}px`}>
-      <button aria-pressed={a.id===active} onclick={()=>{if(a.kind==='folder')edit(a);else onselect(a.id,a.kind==='manual')}} ondragover={event=>{if(a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}} ondrop={event=>drop(event,a)}>{a.kind==='folder'?'Folder: ':a.kind==='smart'?'Smart: ':''}{a.name}</button>
+      <button data-album-id={a.id} data-album-folder={a.kind==='folder'?a.id:undefined} aria-pressed={a.kind==='folder'?undefined:a.id===active} aria-expanded={a.kind==='folder'?!collapsed.has(a.id):undefined} onclick={()=>{if(a.kind==='folder'){const next=new Set(collapsed);if(next.has(a.id))next.delete(a.id);else next.add(a.id);collapsed=next}else onselect(a.id,a.kind==='manual',a.name)}} ondragover={event=>{if(a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}} ondrop={event=>drop(event,a)}>{a.kind==='folder'?'Folder: ':a.kind==='smart'?'Smart: ':''}{a.name}</button>
       {#if client.canEdit}<details class="album-actions"><summary aria-label={'Actions for '+a.name}>Actions</summary><button aria-label={`Edit album ${a.name}`} onclick={()=>edit(a)}>Edit</button><button aria-label={`Remove album ${a.name}`} onclick={()=>void remove(a)}>Remove</button></details>{/if}
     </li>
   {/each}</ul>

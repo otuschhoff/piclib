@@ -1795,8 +1795,8 @@ queries on the section-13 reference catalog; rebuilds run as bounded jobs.
 
 ### 10.7 Photo-first GUI usability redesign
 
-Status: **P25.1 delivered with user-authorized direct production changes;
-remaining Phase 25 packets pending**. Recorded 2026-11-14 after the Phase 24
+Status: **P25.1 and P25.2 delivered; P25.3-P25.7 pending**.
+P25.1 used user-authorized direct production changes. Recorded 2026-11-14 after the Phase 24
 delivery. The user subsequently waived an exhaustive before-state inventory and
 separate prototype/approval pause, asking to change the actual GUI instead.
 Phase 25 below records that amended scope and measured implementation evidence;
@@ -2614,9 +2614,9 @@ infrastructure without claiming Apple compatibility.
 historical evidence. New **Phase 25** implements the section-10.7 photo-first
 redesign. Final hardening moves to **Phase 26**; its original three release
 packets, most recently P25.1/P25.2/P25.3, become P26.1/P26.2/P26.3.
-P25.1 is delivered under the user's direct-production amendment. The next
-eligible packet is **P25.2**: finish and verify its remaining acceptance against
-the implemented shell rather than replacing it with another prototype.
+P25.1 and P25.2 are delivered under the user's direct-production amendment.
+The next eligible packet is **P25.3**: finish and verify the image-first
+viewer/inspector acceptance against the implemented foundation.
 
 Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
@@ -4600,11 +4600,10 @@ Delivered implementation and acceptance:
 
 #### Phase 25: Photo-first GUI usability redesign
 
-Status: **P25.1 delivered under the direct-production amendment below**.
-Some shell/viewer foundations of P25.2/P25.3 are therefore already implemented;
-those packets must assess and finish their remaining acceptance, not be marked
-complete by implication. Later workflow/copy, large-library and human usability
-validation remains pending.
+Status: **P25.1 and P25.2 delivered under the direct-production amendment below**.
+P25.3 must assess and finish its remaining viewer/inspector acceptance against
+the implemented foundation, not be marked complete by implication. Later
+workflow/copy, large-library and human usability validation remains pending.
 Prerequisites: delivered ordinary browsing/viewer, catalog editing and phases
 18-24; optional AI UI is included only if that feature is enabled. Reuse existing
 API/model authority and the tested macOS ARM64 execution scope. Real Apple
@@ -4680,7 +4679,7 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
     existing 500-kB advisory; the warning threshold was not raised. The tools
     retain existing technical workflow interiors for P25.4-P25.6 to simplify.
 
-- **P25.2: Implement the browsing shell, navigation and filters.**
+- **P25.2: Implement the browsing shell, navigation and filters (delivered).**
   - Scope: primarily App, LibraryBrowser, sidebar/Albums/TagFilters and shared
     styles. Replace the permanent pre-grid workflow stack with the approved
     photo-first shell. Preserve reachable existing workflow entry points while
@@ -4693,6 +4692,67 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
     position. Meet the section-10.7 grid-height/overflow gates.
   - Validation: targeted browse/navigation/filter/role tests, frontend checks,
     real native/Chrome browse acceptance and measured layout screenshots.
+  - Delivered 2026-11-15: completed the P25.1 shell rather than replacing it.
+    All seven view destinations preserve compatible query/source/album/tag/
+    date/location/people conditions and stable selected IDs. In-memory view
+    snapshots are bounded to seven entries and keyed by canonical filter/scope
+    context: returning to a view restores its sort and logical leading-photo
+    anchor, including after column/thumbnail geometry changes; an unrelated
+    query or scope cannot inherit an old offset. Epoch and transition guards
+    prevent superseded rapid switches from saving intermediate positions.
+  - Album scopes show their names, identify where search applies, and offer
+    Leave album. Sidebar metadata refreshes on catalog revisions without
+    discarding edit drafts. Folder controls expand/collapse their children for
+    owner, editor and viewer instead of opening an unavailable edit form.
+    Date, location, people and other filter chips can be removed independently,
+    with named people and accessible value labels. Filters support focus,
+    Escape and outside-pointer dismissal. No-match recovery clears filters
+    without discarding the album or selected IDs; an empty album offers all
+    photos rather than an inappropriate intake prompt. Compare explicitly
+    compares one photo's versions, not unrelated selected photos.
+  - Compact Account & activity reuses JobCenter's existing poller and
+    authoritative job states, distinguishing running, queued and attention
+    states. Counts explicitly describe the bounded latest page, including
+    while the expanded list pages through history; they are not global totals.
+    Failed observation shows unavailable/retry rather than a false empty
+    state. Polling does not erase an action failure. Changing client discards
+    old summary state, and viewers receive neither JobCenter nor stale job
+    counts. Existing actor/role/root permissions and mutation approvals remain.
+  - Verified outcome: zero frontend type/Svelte errors or warnings; **174 tests
+    in 36 files** pass. Actual Chrome 157 runs independent Settings/layout and
+    navigation scenarios within the existing per-scenario deadlines. The
+    navigation scenario scans a separately authorized 240-file generated root
+    for 243 total files and checks owner/editor/viewer browsing, actual
+    second-page records beyond the 200-record window, all seven views,
+    logical-anchor resize, rapid switching, stable selections, named album
+    scopes, folder folding, independent chips, empty-state recovery and actual
+    failed-job/transport-failure/recovery Activity states. Both Chrome scenarios
+    passed twice consecutively against the final executable. Chrome logs use
+    an owned private file so helper-inherited log descriptors cannot hang
+    process-exit observation or failure cleanup. The 240 files reuse
+    synthetic JPEG bytes; this is a multi-page behavior fixture, not 240
+    distinct natural photographs or large-library performance evidence.
+  - Actual macOS ARM64 Wails/WebKit additionally passes the retained
+    JPEG/ORF, comments/versions/albums, independent date/location/person chips,
+    imports, preservation and recovery workflows. Both browser fixture roots
+    and native sources retain their inventories, SHA-256 hashes and mtimes.
+    The same final packaged executable passes server/headless/assets, durable
+    restart, enrollment/revocation and offline backup/portable restore gates.
+  - Final measured screenshots retain desktop grid ratios **82.3% at 1440x900**
+    and **78.7% at 1024x768**; selected-state ratios are **75.3% / 70.3%**,
+    all above the 70% desktop requirement. The 390x844 light/dark layouts have
+    no horizontal page overflow or outer-page scrolling. Reproduce with
+    `make test-browsing`, `make test-statistics-browser`, and the same-artifact
+    native/preservation gates; `PICLIB_GUI_EVIDENCE` retains generated-fixture
+    screenshots/layout reports. Final review checked the actual screenshots
+    as well as numerical thresholds and addressed accessible chip labels,
+    read-only Advanced tools guidance and narrow-screen Activity overlap.
+    The browser gate now checks the footer against the grid and selection
+    controls, not only page dimensions.
+  - Limits remain unchanged: P25.3-P25.7, human usability, 20k/100k production
+    performance, Apple adapters and additional target-platform gates are not
+    complete. No new live-Google certification or production Go/API authority
+    changes. Vite's existing 500-kB bundle advisory remains visible.
 
 - **P25.3: Implement the image-first viewer and inspector.**
   - Scope: viewer composition and SourceDetails, Comments, Versions, MetadataEditor,

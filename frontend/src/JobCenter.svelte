@@ -3,7 +3,8 @@
   import { APIError, type Client } from './api';
   import type { RootDTO, JobDTO, JobDetail } from './contracts';
   import JobActions from './JobActions.svelte';
-  let { client, revision, desktop, onfailure }: { client: Client; revision: number; desktop: boolean; onfailure: (cause: unknown) => void } = $props();
+  import {jobActivity,type JobActivity} from './jobActivity';
+  let { client, revision, desktop, onfailure, onactivity }: { client: Client; revision: number; desktop: boolean; onfailure: (cause: unknown) => void; onactivity?:(activity:JobActivity)=>void } = $props();
   let roots = $state<RootDTO[]>([]);
   let jobs = $state<JobDTO[]>([]);
   let detail = $state<JobDetail | null>(null);
@@ -16,13 +17,16 @@
   let after = $state(0);
   let busy = $state(false);
   let error = $state('');
+  let loadError = $state('');
   let mounted = false;
   let loading = false;
   let pending: { key: string; intent: string } | null = null;
 
-  function failure(cause: unknown): void {
+  function failure(cause: unknown,loadingFailure=false): void {
     if (!mounted) return;
-    error = cause instanceof Error ? cause.message : String(cause);
+    const message=cause instanceof Error ? cause.message : String(cause);
+    if(loadingFailure)loadError=message;else error=message;
+    onactivity?.(jobActivity([],false,true));
     if (cause instanceof APIError && cause.status === 401 && cause.code === 'unauthenticated') onfailure(cause);
   }
   async function load(): Promise<void> {
@@ -33,15 +37,19 @@
     const jobCursor = before;
     const itemCursor = after;
     try {
-      const [rootPage, jobPage, itemPage] = await Promise.all([
+      const [rootPage, jobPage, itemPage, latestPage] = await Promise.all([
         active.library.roots(), active.library.jobs(jobCursor), selection ? active.library.job(selection, itemCursor) : Promise.resolve(null),
+        jobCursor?active.library.jobs():Promise.resolve(null),
       ]);
       if (!mounted || client !== active) return;
       roots = rootPage.roots;
       if (before === jobCursor) { jobs = jobPage.jobs; nextBefore = jobPage.nextBefore; }
       if (selected === selection && after === itemCursor) detail = itemPage;
+      const latest=latestPage??jobPage;
+      loadError='';
+      onactivity?.(jobActivity(latest.jobs,!!latest.nextBefore,!!error));
       if (!rootID) rootID = roots.find((root) => root.active)?.id ?? '';
-    } catch (cause) { failure(cause); }
+    } catch (cause) { failure(cause,true); }
     finally { loading = false; }
   }
   async function act(work: () => Promise<unknown>): Promise<void> {
@@ -75,10 +83,11 @@
   });
 </script>
 
-<section aria-labelledby="job-center-heading">
+<section aria-labelledby="job-center-heading" data-job-center>
   <h3 id="job-center-heading">Job center</h3>
   <p>Read-only SHA-256 verification of explicitly named files. No directory scanning, source edits, imports, or deletion. Completed items are checkpoints; an interrupted file is reread from its beginning.</p>
   {#if error}<p role="alert">{error}</p>{/if}
+  {#if loadError}<p role="alert">{loadError} <button onclick={()=>void load()}>Retry activity</button></p>{/if}
   {#if client.isOwner && desktop}
     <form onsubmit={(event) => { event.preventDefault(); void act(async () => { await client.library.authorizeRoot(rootPath); rootPath = ''; }); }}>
       <label>Authorize a read-only source directory<input bind:value={rootPath} placeholder="/absolute/photo/source" required /></label>

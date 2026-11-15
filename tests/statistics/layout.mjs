@@ -1,27 +1,13 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve,isAbsolute} from 'node:path';
+import {browserControls} from './controls.mjs';
 
 export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}){
   const directory=process.env.PICLIB_GUI_EVIDENCE;
   if(directory&&!isAbsolute(directory))throw Error('GUI evidence directory must be absolute');
   if(directory)await mkdir(directory,{recursive:true});
   const report={role,engine:await evaluate('navigator.userAgent'),screens:[]};
-  async function click(selector,count=1){
-    const point=await evaluate(`(()=>{
-      const element=document.querySelector(${JSON.stringify(selector)});
-      if(!element||element.disabled)throw Error('Missing or disabled layout action');
-      element.scrollIntoView({block:'center',inline:'nearest'});
-      const rect=element.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
-      if(!rect.width||!rect.height||!element.contains(document.elementFromPoint(x,y)))throw Error('Layout action is hidden or covered: '+${JSON.stringify(selector)});
-      return {x,y};
-    })()`);
-    await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:count},sessionId);
-    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:count},sessionId);
-  }
-  async function escape(){
-    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},sessionId);
-    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},sessionId);
-  }
+  const {click,escape}=browserControls({call,evaluate,sessionId});
   async function searchShortcut(){
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'k',code:'KeyK',windowsVirtualKeyCode:75,modifiers:2},sessionId);
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'k',code:'KeyK',windowsVirtualKeyCode:75,modifiers:2},sessionId);
@@ -44,7 +30,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     await until('[...document.querySelectorAll(".thumbnail img")].length===3&&[...document.querySelectorAll(".thumbnail img")].every(image=>image.naturalWidth>0)','rendered generated-fixture photos');
     const metrics=await evaluate(`(()=>{
       const rect=selector=>{const r=document.querySelector(selector).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom}};
-      return {viewport:{width:innerWidth,height:innerHeight},grid:rect('.grid-viewport'),viewBar:rect('.library-views'),
+      return {viewport:{width:innerWidth,height:innerHeight},grid:rect('.grid-viewport'),viewBar:rect('.library-views'),activity:rect('.production-runtime'),
         pageWidth:document.documentElement.scrollWidth,pageHeight:document.documentElement.scrollHeight,
         toolsHidden:document.querySelector('.workflow-sheet').hidden,filtersHidden:document.querySelector('.browse-filters').hidden,
         viewCount:document.querySelectorAll('.library-views button').length,
@@ -53,6 +39,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     const ratio=metrics.grid.height/(height-metrics.viewBar.bottom);
     if(metrics.pageWidth>width||metrics.pageHeight>height+1||!metrics.toolsHidden||!metrics.filtersHidden||metrics.viewCount!==7||metrics.administrativeForms)throw Error('Photo-first shell layout failed: '+JSON.stringify(metrics));
     if(width>=1024&&ratio<.7)throw Error('Photo grid is less than 70% of remaining height: '+JSON.stringify(metrics));
+    if(width===390&&metrics.grid.bottom>metrics.activity.y)throw Error('Compact Activity overlaps the narrow photo grid: '+JSON.stringify(metrics));
     report.screens.push({width,height,theme,gridRatio:ratio,...metrics});
     if(width===1440){
       report.frameBaseline=await evaluate(`new Promise(resolve=>{
@@ -76,6 +63,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     const selectedRatio=await evaluate('(innerHeight-document.querySelector(".library-views").getBoundingClientRect().bottom)>0?document.querySelector(".grid-viewport").getBoundingClientRect().height/(innerHeight-document.querySelector(".library-views").getBoundingClientRect().bottom):0');
     report.screens[report.screens.length-1].selectedGridRatio=selectedRatio;
     if(width>=1024&&selectedRatio<.7)throw Error('Selected-photo actions reduce desktop grid below 70%');
+    if(width===390&&!await evaluate('(()=>{const top=document.querySelector(".production-runtime").getBoundingClientRect().top;return [...document.querySelectorAll(".selection-actions button")].every(button=>button.getBoundingClientRect().bottom<=top)})()'))throw Error('Compact Activity overlaps narrow selected-photo actions');
     await click('[data-clear-photo-selection]');
     await until('document.querySelector(".selection-actions")?.hidden','selection bar closes');
     await click('.photo-button',2);

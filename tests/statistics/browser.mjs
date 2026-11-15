@@ -1,6 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import {checkBrowserTags} from './tags.mjs';
 import {checkPhotoFirstLayout} from './layout.mjs';
+import {checkShellNavigation} from './navigation.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
 const target=new URL(fixture.url);
@@ -63,7 +64,7 @@ function completedRequest(url,sessionId){
 }
 const reports=[];
 try{
-  for(const account of fixture.accounts){
+  for(const account of fixture.navigationOnly?fixture.navigationAccounts.map(account=>({...account,navigation:true})):fixture.accounts){
     const {browserContextId}=await call('Target.createBrowserContext');
     try{
       const {targetId}=await call('Target.createTarget',{url:fixture.url,browserContextId});
@@ -101,6 +102,10 @@ try{
         username.closest('form').requestSubmit();
       })()`);
       await until('!!document.querySelector(".production-library")','production photo browsing');
+      if(account.navigation){
+        await checkShellNavigation({call,evaluate,until,sessionId,role:account.role,root:fixture.navigationRoot});
+        continue;
+      }
       await checkPhotoFirstLayout({call,evaluate,until,click,sessionId,role:account.role});
       const before=await evaluate('fetch("/api/v1/jobs").then(response=>response.json()).then(data=>data.jobs.map(job=>job.id).sort())');
       const requestStart=traffic.length;
@@ -183,6 +188,9 @@ try{
       await checkBrowserTags({evaluate,until,click,role:account.role});
     }finally{await call('Target.disposeBrowserContext',{browserContextId})}
   }
-  console.log('PASS real isolated Chrome Settings, exact totals/year contributors, live browsing and viewer authorization');
-  console.log(JSON.stringify(reports));
+  if(fixture.navigationOnly)console.log('PASS isolated Chrome owner/editor/viewer production navigation and activity');
+  else{
+    console.log('PASS real isolated Chrome Settings, exact totals/year contributors, live browsing and viewer authorization');
+    console.log(JSON.stringify(reports));
+  }
 }finally{await call('Browser.close');socket.close()}

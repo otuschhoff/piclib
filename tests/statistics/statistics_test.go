@@ -3,12 +3,12 @@
 package statistics_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -31,6 +31,15 @@ type browserAccount struct {
 }
 
 func TestRealBrowserSharedSettings(t *testing.T) {
+	testRealBrowser(t, false)
+}
+
+func TestRealBrowserShellNavigation(t *testing.T) {
+	testRealBrowser(t, true)
+}
+
+func testRealBrowser(t *testing.T, navigationOnly bool) {
+	t.Helper()
 	source := filepath.Join(t.TempDir(), "photos")
 	if err := os.Mkdir(source, 0700); err != nil {
 		t.Fatal(err)
@@ -59,12 +68,31 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		originals[name] = observed{sha256.Sum256(data), info.ModTime()}
+		originals[path] = observed{sha256.Sum256(data), info.ModTime()}
 		expectedBytes += info.Size()
 	}
-	server := testutil.StartRuntime(t, "--server", "--authorize-root="+source)
+	navigationSource := filepath.Join(t.TempDir(), "navigation-photos")
+	if err := os.Mkdir(navigationSource, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sample, err := os.ReadFile(filepath.Join(source, "one.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range 240 {
+		path := filepath.Join(navigationSource, fmt.Sprintf("nav-%03d.jpg", index))
+		if err := os.WriteFile(path, sample, 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		originals[path] = observed{sha256.Sum256(sample), info.ModTime()}
+	}
+	server := testutil.StartRuntime(t, "--server", "--authorize-root="+source, "--authorize-root="+navigationSource)
 	client := testutil.PairRuntime(t, server.Access(t))
-	ownerPassword, viewerPassword := "Owned-phase23-"+rand.Text(), "Viewer-phase23-"+rand.Text()
+	ownerPassword, viewerPassword, editorPassword := "Owned-phase23-"+rand.Text(), "Viewer-phase23-"+rand.Text(), "Editor-shell-"+rand.Text()
 	body, err := json.Marshal(runtimehost.PasswordSetup{Password: ownerPassword})
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +110,14 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 	if err := response.Body.Close(); err != nil {
 		t.Fatal(err)
 	}
+	body, err = json.Marshal(runtimehost.PrincipalCommand{Username: "navigation-editor", Role: "editor", Password: editorPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = client.Request(t, "POST", "/api/v1/users", string(body), 200)
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	response = client.Request(t, "GET", "/api/v1/roots", "", 200)
 	var roots runtimehost.RootList
 	if err := json.NewDecoder(response.Body).Decode(&roots); err != nil {
@@ -90,10 +126,22 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 	if err := response.Body.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if len(roots.Roots) != 1 {
+	if len(roots.Roots) != 2 {
 		t.Fatal("owned browser source was not registered")
 	}
-	body, err = json.Marshal(runtimehost.ScanCommand{RootID: roots.Roots[0].ID, RequestKey: "phase23-browser-owned"})
+	var initialRoot, navigationRoot string
+	for _, root := range roots.Roots {
+		switch root.Name {
+		case "photos":
+			initialRoot = root.ID
+		case "navigation-photos":
+			navigationRoot = root.ID
+		}
+	}
+	if initialRoot == "" || navigationRoot == "" {
+		t.Fatal("browser fixture root identities missing")
+	}
+	body, err = json.Marshal(runtimehost.ScanCommand{RootID: initialRoot, RequestKey: "phase23-browser-owned"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,14 +199,18 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 		t.Fatal("tracked statistics category was omitted")
 	}
 	fixture := struct {
-		URL      string           `json:"url"`
-		Accounts []browserAccount `json:"accounts"`
-		Expected struct {
+		URL                string           `json:"url"`
+		Accounts           []browserAccount `json:"accounts"`
+		NavigationAccounts []browserAccount `json:"navigationAccounts"`
+		NavigationRoot     string           `json:"navigationRoot"`
+		NavigationOnly     bool             `json:"navigationOnly"`
+		Expected           struct {
 			Files  string `json:"files"`
 			Photos string `json:"photos"`
 			Bytes  string `json:"bytes"`
 		} `json:"expected"`
-	}{URL: client.URL, Accounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"statistics-viewer", viewerPassword, "viewer"}}}
+	}{URL: client.URL, Accounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"statistics-viewer", viewerPassword, "viewer"}},
+		NavigationRoot: navigationRoot, NavigationOnly: navigationOnly, NavigationAccounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"navigation-editor", editorPassword, "editor"}, {"statistics-viewer", viewerPassword, "viewer"}}}
 	fixture.Expected.Files, fixture.Expected.Photos, fixture.Expected.Bytes = "3", "3", strconv.FormatInt(expectedBytes, 10)
 	body, err = json.Marshal(fixture)
 	if err != nil {
@@ -179,8 +231,26 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--disable-default-apps", "--disable-extensions", "--no-first-run", "--no-default-browser-check", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir="+profile, "about:blank")
-	var chromeOutput bytes.Buffer
-	command.Stdout, command.Stderr = &chromeOutput, &chromeOutput
+	chromeLogPath := filepath.Join(t.TempDir(), "chrome.log")
+	chromeOutput, err := os.OpenFile(chromeLogPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := chromeOutput.Close(); err != nil {
+			t.Errorf("close isolated Chrome log: %v", err)
+		}
+	})
+	chromeLog := func() string {
+		data, err := os.ReadFile(chromeLogPath)
+		if err != nil {
+			t.Fatalf("read isolated Chrome log: %v", err)
+		}
+		return string(data)
+	}
+	// Chrome helpers may retain inherited descriptors after Browser.close.
+	// A file lets Wait observe the browser process, not a lingering log pipe.
+	command.Stdout, command.Stderr = chromeOutput, chromeOutput
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +280,7 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 	for !debuggerReady {
 		select {
 		case <-done:
-			t.Fatalf("isolated Chrome exited before readiness: %v\n%s", chromeErr, chromeOutput.String())
+			t.Fatalf("isolated Chrome exited before readiness: %v\n%s", chromeErr, chromeLog())
 		default:
 		}
 		portFile, err := os.ReadFile(filepath.Join(profile, "DevToolsActivePort"))
@@ -234,7 +304,7 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 		if time.Now().After(deadline) {
 			cancel()
 			<-done
-			t.Fatalf("isolated Chrome did not become responsive\n%s", chromeOutput.String())
+			t.Fatalf("isolated Chrome did not become responsive\n%s", chromeLog())
 		}
 		if !debuggerReady {
 			time.Sleep(20 * time.Millisecond)
@@ -257,12 +327,13 @@ func TestRealBrowserSharedSettings(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("browser acceptance did not gracefully close the isolated Chrome process")
 	}
-	entries, err := os.ReadDir(source)
-	if err != nil || len(entries) != len(originals) {
-		t.Fatal("browser workflow changed the source inventory")
+	for path, count := range map[string]int{source: 3, navigationSource: 240} {
+		entries, err := os.ReadDir(path)
+		if err != nil || len(entries) != count {
+			t.Fatal("browser workflow changed the source inventory")
+		}
 	}
-	for name, before := range originals {
-		path := filepath.Join(source, name)
+	for path, before := range originals {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

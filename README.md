@@ -285,11 +285,11 @@ isolated Drive Service roundtrip/removal/history recovery, and same-executable
 backup/portable restoration pass. This is macOS ARM64 and isolated provider
 evidence, **not new live-Google certification or Linux/Intel release support**.
 Phase 25 is the photo-first GUI usability redesign in DESIGN section 10.7;
-P25.1 is delivered under the user's direct-production scope amendment below.
+P25.1 and P25.2 are delivered under the user's direct-production scope amendment below.
 Phase 26 owns final release hardening; its Apple-fixture and target-platform
 gates are not waived by these results.
 
-### Photo-first interface (P25.1, direct-production direction)
+### Photo-first interface (P25.1-P25.2)
 
 The user explicitly asked to skip an exhaustive old-GUI inventory and isolated
 prototype approval and change the working interface instead. The production
@@ -299,9 +299,16 @@ app now opens with photos, not a stack of administrative forms.
 - **Grid, Timeline, List, Map, People, Folders and Compare** are view modes.
   Albums are scopes in the sidebar, not another rendering mode. On narrow
   screens, **Menu** opens the sidebar and the view bar scrolls horizontally.
+  Album headings show their names and search scope; **Leave album** returns to
+  all photos. Album folders expand/collapse for every role. Switching views
+  retains compatible filters, selected photos and per-view sort/scroll anchors,
+  including after resize, without reusing offsets from unrelated searches.
 - **Filters** contains source, format, availability, place and tag conditions.
   Active conditions remain visible; selection actions appear only when photos
   are selected. Sort, thumbnail size and fit stay in the compact toolbar.
+  Date/location/people and other chips can be removed independently. **Clear
+  filters** preserves the album scope and selected photos; a no-match result
+  offers filter recovery rather than incorrectly suggesting an import.
 - **Add photos** and **Sources & imports** open the existing source/discovery
   workflows. **Organize**, **Duplicates** and **Advanced tools** keep their
   existing previews, approvals and recovery controls outside ordinary browsing.
@@ -315,14 +322,24 @@ app now opens with photos, not a stack of administrative forms.
   activity** opens connection, source/scan and job controls. Errors remain
   visible even when that panel is collapsed; moving controls grants no new role
   permissions or filesystem authority.
+  Its compact Activity summary reuses existing job polling and describes only
+  the latest bounded page, not all jobs. Observation failures show unavailable/
+  retry rather than false zero counts. Viewers do not receive job controls or
+  editor/owner summary state.
 
 Light/dark and narrow layouts use shared surface/control/focus styles. Actual
 Chrome 157 owner/viewer checks measure grid height at **82.3%** of the remaining
 post-view-bar height at 1440x900 and **78.7%** at 1024x768 (70% required), with no
 outer-page scrolling or horizontal page overflow at 390x844. Real macOS ARM64
 native WebKit additionally exercises the retained workflows and unchanged source
-inventories/hashes/mtimes. All 163 frontend tests and type checks pass; the same
+inventories/hashes/mtimes. All 174 frontend tests and type checks pass; the same
 packaged executable passes restart/assets and backup/portable restore checks.
+An independent actual Chrome navigation scenario checks owner/editor/viewer
+against 243 generated files, including real records beyond the 200-record
+window, resize/rapid-switch restoration, album folders/scopes, filter recovery
+and failed/recovered Activity observation. The additional 240 files reuse
+synthetic JPEG bytes; they are not 240 distinct natural photographs. Source
+inventories, SHA-256 hashes and modification times remain unchanged.
 
 Run `make test-browsing` and `make test-statistics-browser`. To save screenshots,
 layout/engine measurements and a bounded three-generated-photo frame baseline:
@@ -334,7 +351,7 @@ PICLIB_GUI_EVIDENCE=/absolute/generated-fixture-output make test-statistics-brow
 Only the isolated generated-fixture browser is captured, never the personal
 desktop; populated password forms are refused. This small-fixture baseline is
 **not** 20k/100k production performance certification or a before/after speedup.
-P25.2/P25.3 must finish their remaining shell/viewer acceptance rather than repeat
+**P25.3 is next**: finish the viewer/inspector acceptance rather than repeat
 these foundations. P25.4-P25.7 still own guided intake, workflow/Settings copy
 refinement, large-library checks and the human usability study. The existing
 Vite 500-kB bundle advisory remains visible. Linux/Intel and real Apple adapter

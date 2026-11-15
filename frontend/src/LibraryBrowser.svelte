@@ -24,25 +24,28 @@
   import PhotoTags from './PhotoTags.svelte';
   import TagFiltersPanel from './TagFilters.svelte';
   import type {TagFilters} from './tagSelection';
+  import {libraryViews,browseContext,restorePosition,type LibraryView,type BrowsePosition} from './browseNavigation';
 
   let {client,revision,desktop,onfailure,onsettings,requestedFile=null}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
-  let view=$state('Grid'),size=$state(180),fit=$state(true);
+  let view=$state<LibraryView>('Grid'),size=$state(180),fit=$state(true);
   let sidebarOpen=$state(false),filtersOpen=$state(false),toolsOpen=$state(false),infoOpen=$state(true);
-  let toolsPanel:HTMLElement,searchInput:HTMLInputElement;
+  let toolsPanel:HTMLElement,searchInput:HTMLInputElement,filtersPanel:HTMLDivElement;
   let toolsOpener:HTMLElement|null=null,viewerOpener:HTMLElement|null=null;
   let viewerOriginPhoto='';
   let tagFilters=$state<TagFilters>({any:[],all:[],exclude:[]});
   let bucket=$state(''),bounds=$state(''),noLocation=$state(false),person=$state(''),faceState=$state(''),place=$state(''),cell=$state('');
   let mapProvider=$state<MapProviderDTO|null>(null);
-  let album=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
+  let album=$state(''),albumName=$state(''),personName=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
+  const hasFilters=$derived(!!(query||root||format||status||bucket||bounds||cell||noLocation||person||faceState||place||Object.values(tagFilters).some(tags=>tags.length)));
   let width=$state(1000),height=$state(550),top=$state(0),total=$state(0);
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
   let selected=$state(new Map<string,BrowseItem>()),focus=$state(-1);
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
+  const scopeName=$derived(album?albumName||'Album':root?roots.find(r=>r.id===root)?.name??'Folder':'All photos');
   let viewer=$state<BrowseItem|null>(null),previewError=$state(''),zoom=$state(1);
   let canvasWidth=$state(0),canvasHeight=$state(0),previewSize=$state({width:0,height:0});
   const fittedWidth=$derived(previewSize.width&&canvasWidth&&canvasHeight?Math.min(canvasWidth/previewSize.width,canvasHeight/previewSize.height)*previewSize.width:0);
@@ -59,7 +62,8 @@
   let mounted=false,generation=0,catalogRevision='',dirty=false,seenIntent='',anchor=-1;
   let refreshingRoots=false,grantStamp='';
   let debounce:ReturnType<typeof setTimeout>;
-  const positions=new Map<string,{top:number;sort:string;direction:string}>();
+  const positions=new Map<LibraryView,BrowsePosition>();
+  let viewEpoch=0,switchingView=false;
   const geometry=$derived(layout(total,width,height,size,top,view==='List'));
   const rows=$derived(Array.from({length:Math.max(0,geometry.last-geometry.first)},(_,i)=>geometry.first+i));
   const visible=$derived.by(()=>{
@@ -101,7 +105,7 @@
   const viewFilters=$derived.by(()=>{const p=parameters(0);p.delete('revision');p.delete('at');return p.toString()});
   function chooseBucket(key:string):void{bucket=key;reset(true)}
   function chooseBounds(value:string,missing:boolean,nextCell=''):void{bounds=value;noLocation=missing;cell=nextCell;reset(true)}
-  function choosePerson(value:string,state:string):void{person=value;faceState=state;reset(true)}
+  function choosePerson(value:string,state:string,label=''):void{person=value;faceState=state;personName=label;reset(true)}
   function updatePages():void{
     if(!mounted)return;
     const needed=awaiting?[0]:Array.from(new Set([Math.floor(geometry.start/200)*200,Math.floor(Math.max(geometry.start,geometry.end-1)/200)*200]));
@@ -142,14 +146,18 @@
     updatePages();
   }
   function changeFilters():void{reset(true)}
-  async function changeView(next:string):Promise<void>{
+  async function changeView(next:LibraryView):Promise<void>{
+    if(next===view)return;
     if(next!==view&&!leaveDraft())return;
-    positions.set(view,{top,sort,direction});
-    const saved=positions.get(next);view=next;
+    const epoch=++viewEpoch,context=browseContext(parameters(0));
+    if(!switchingView)positions.set(view,{context,index:Math.floor(top/geometry.rowHeight)*geometry.columns,fraction:top%geometry.rowHeight/geometry.rowHeight,sort,direction});
+    const saved=restorePosition(positions.get(next),context);switchingView=true;view=next;
     if(saved){sort=saved.sort==='album'&&!manualAlbum?'added':saved.sort;direction=saved.direction}
     else if(next==='Timeline'){sort='date';direction='desc'}
     reset(false);
-    await tick();top=saved?.top??0;viewport.scrollTop=top;updatePages();
+    await tick();
+    if(epoch!==viewEpoch||!mounted)return;
+    top=saved&&browseContext(parameters(0))===context?anchoredTop(saved.index,saved.fraction,geometry.columns,geometry.rowHeight):0;viewport.scrollTop=top;switchingView=false;updatePages();
   }
   async function resize(nextWidth:number,nextHeight:number):Promise<void>{
     const index=Math.floor(top/geometry.rowHeight)*geometry.columns,fraction=top%geometry.rowHeight/geometry.rowHeight;
@@ -188,7 +196,15 @@
     if(!viewer||viewer.id!==photo.id||viewer.fileId!==photo.fileId||viewer.sourceRevision!==photo.sourceRevision)previewSize={width:0,height:0};
     viewerRequest++;viewer=photo;previewError='';zoom=1;
   }
-  function selectAlbum(id:string,manual:boolean){if(!leaveDraft())return;album=id;manualAlbum=manual;sort=manual?'album':'added';reset(true)}
+  function selectAlbum(id:string,manual:boolean,name=''){if(!leaveDraft())return;album=id;albumName=name;manualAlbum=manual;sort=manual?'album':'added';sidebarOpen=false;reset(true)}
+  function clearFilters():void{
+    query='';search='';root='';format='';status='';bucket='';bounds='';cell='';noLocation=false;person='';personName='';faceState='';place='';tagFilters={any:[],all:[],exclude:[]};reset(true);
+  }
+  async function toggleFilters():Promise<void>{
+    filtersOpen=!filtersOpen;
+    await tick();
+    if(filtersOpen)filtersPanel.querySelector<HTMLSelectElement>('select')?.focus();else document.querySelector<HTMLButtonElement>('[data-toggle-filters]')?.focus();
+  }
   function grouped(id:string){const retained=selected.get(id);selected=retained?new Map([[id,retained]]):new Map();reset(false)}
   function dragPicture(event:DragEvent,photo:BrowseItem){
     const ids=selected.has(photo.id)?[...selected.keys()]:[photo.id];
@@ -196,8 +212,9 @@
     if(event.dataTransfer)event.dataTransfer.effectAllowed='copy';
   }
   function settings():void{
+    sidebarOpen=false;
     const node=document.querySelector<HTMLDetailsElement>('[data-library-settings]');
-    if(node){node.open=true;node.scrollIntoView()}
+    if(node){node.open=true;node.querySelector('summary')?.focus()}
   }
   async function showTools(section='sources'):Promise<void>{
     if(!toolsOpen)toolsOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;
@@ -298,7 +315,7 @@
   });
 </script>
 
-<svelte:window onkeydown={searchShortcut} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
+<svelte:window onkeydown={searchShortcut} onpointerdown={event=>{if(filtersOpen&&event.target instanceof Element&&!event.target.closest('.browse-filters,[data-toggle-filters]'))filtersOpen=false}} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
 <div class="photo-app">
 <header class="application-bar">
   <button class="quiet sidebar-toggle" aria-label="Toggle library sidebar" aria-expanded={sidebarOpen} onclick={()=>sidebarOpen=!sidebarOpen}>Menu</button>
@@ -308,14 +325,14 @@
   <button class="quiet" onclick={onsettings} data-open-settings>Settings</button>
 </header>
 <nav class="library-views" aria-label="Library views">
-  {#each ['Grid','Timeline','List','Map','People','Folders','Compare'] as destination}
-    <button class="quiet" aria-pressed={view===destination} onclick={()=>{sidebarOpen=false;void changeView(destination)}} title={destination}>{destination}</button>
+  {#each libraryViews as destination}
+    <button class="quiet" data-library-view={destination} aria-pressed={view===destination} onclick={()=>{sidebarOpen=false;void changeView(destination)}} title={destination}>{destination}</button>
   {/each}
 </nav>
 <div class="production-library" class:sidebar-open={sidebarOpen}>
   <aside class="library-sidebar" aria-label="Library">
     <h2>Your library</h2>
-    <Albums {client} selected={[...selected.keys()]} active={album} onselect={selectAlbum} {onfailure}/>
+    <Albums {client} {revision} selected={[...selected.keys()]} active={album} onselect={selectAlbum} onname={name=>albumName=name} {onfailure}/>
     <h2>Organize</h2>
     <button class="quiet" data-open-tools onclick={()=>void showTools('sources')}>Sources &amp; imports</button>
     <button class="quiet" onclick={()=>void showTools('duplicates')}>Duplicates</button>
@@ -325,8 +342,8 @@
     <p class="sidebar-note">Your photos, in one place.<br/>Original files stay unchanged until you approve a file operation.</p>
   </aside>
   <div class="photo-workspace">
-    <div class="workspace-heading"><div><h2>{album?'Album':root?roots.find(r=>r.id===root)?.name??'Folder':'All photos'}</h2><p>{total.toLocaleString()} matching photos</p></div>
-      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} data-toggle-filters onclick={()=>filtersOpen=!filtersOpen}>Filters</button><button class="quiet" onclick={()=>reset(false)} aria-label="Refresh photos">Refresh</button></div>
+    <div class="workspace-heading"><div><h2 data-browse-scope title={scopeName}>{scopeName}</h2><p>{total.toLocaleString()} matching photos<span class="search-scope"> · Search in {album?'this album':'all photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
+      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}>Filters{hasFilters?' •':''}</button><button class="quiet" onclick={()=>reset(false)} aria-label="Refresh photos">Refresh</button></div>
     </div>
     <div class="grid-toolbar browse-options">
       <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken (UTC)</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
@@ -335,19 +352,26 @@
       <label class="checkbox-label"><input type="checkbox" bind:checked={fit}/> Fit photos</label>
       <button class="quiet" onclick={()=>void showTools('help')}>Help</button>
     </div>
-    <div class="browse-filters" hidden={!filtersOpen} aria-label="Photo filters">
+    <div id="photo-filters" class="browse-filters" bind:this={filtersPanel} hidden={!filtersOpen} role="region" aria-label="Photo filters">
+    <div class="filter-heading"><h3>Filter photos</h3><button class="quiet" onclick={()=>void toggleFilters()}>Close filters</button></div>
     <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'unmanaged'}, {r.availability})</option>{/each}</select></label>
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
     <label>File availability<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
     <label>Saved place name<input bind:value={place} maxlength="256" onchange={changeFilters}/></label>
     <TagFiltersPanel {client} filters={tagFilters} onchange={filters=>{tagFilters=filters;reset(true)}} {onfailure}/>
+    <button data-clear-browse-filters disabled={!hasFilters} onclick={clearFilters}>Clear filters (keep album)</button>
     </div>
     <div class="active-filters" aria-label="Active photo filters">
-      {#if root}<button onclick={()=>{root='';reset(true)}}>Source: {roots.find(r=>r.id===root)?.name??root} ×</button>{/if}
-      {#if format}<button onclick={()=>{format='';reset(true)}}>{format.toUpperCase()} ×</button>{/if}
-      {#if status}<button onclick={()=>{status='';reset(true)}}>{status} ×</button>{/if}
-      {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode}: {tag.label} ×</button>{/each}{/each}
-    {#if bucket||bounds||cell||noLocation||person||faceState||place}<p>View filters: {bucket} {bounds} {cell} {noLocation?'No location / review':''} {person?'Selected identity':''} {faceState} {place}</p><button onclick={()=>{bucket='';bounds='';cell='';noLocation=false;person='';faceState='';place='';reset(true)}}>Clear date/place/people filters</button>{/if}
+      {#if query}<button data-filter-chip="search" aria-label={'Remove search filter: '+query} onclick={()=>{query='';search='';reset(true)}}>Search: {query} ×</button>{/if}
+      {#if root}<button data-filter-chip="source" aria-label={'Remove source filter: '+(roots.find(r=>r.id===root)?.name??'selected source')} onclick={()=>{root='';reset(true)}}>Source: {roots.find(r=>r.id===root)?.name??root} ×</button>{/if}
+      {#if format}<button data-filter-chip="format" aria-label={'Remove format filter: '+format.toUpperCase()} onclick={()=>{format='';reset(true)}}>{format.toUpperCase()} ×</button>{/if}
+      {#if status}<button data-filter-chip="availability" aria-label={'Remove availability filter: '+status} onclick={()=>{status='';reset(true)}}>{status} ×</button>{/if}
+      {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button aria-label={'Remove '+mode+' tag filter '+tag.label} onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode}: {tag.label} ×</button>{/each}{/each}
+      {#if bucket}<button data-filter-chip="date" aria-label={'Remove date filter: '+bucket} onclick={()=>{bucket='';reset(true)}}>Date: {bucket} ×</button>{/if}
+      {#if bounds||cell||noLocation}<button data-filter-chip="location" aria-label="Remove map area filter" title={bounds||cell||'Photos without a resolved location'} onclick={()=>{bounds='';cell='';noLocation=false;reset(true)}}>{noLocation?'No location / review':'Selected map area'} ×</button>{/if}
+      {#if person||faceState}<button data-filter-chip="people" aria-label={'Remove people filter: '+(personName||faceState)} onclick={()=>{person='';personName='';faceState='';reset(true)}}>People: {person?personName||'Selected person':faceState==='not_face'?'Not a face':faceState} ×</button>{/if}
+      {#if place}<button data-filter-chip="place" aria-label={'Remove saved place filter: '+place} onclick={()=>{place='';reset(true)}}>Place: {place} ×</button>{/if}
+      {#if hasFilters}<button class="quiet clear-filters" data-clear-filters onclick={clearFilters}>Clear filters</button>{/if}
     </div>
     <div class="view-context" hidden={!['Timeline','Map','People','Folders','Compare'].includes(view)}>
     {#if view==='Timeline'||view==='Map'}{#key view}<ViewNavigator {client} {view} {revision} filters={viewFilters} provider={mapProvider} onbucket={chooseBucket} onbounds={chooseBounds} {onfailure}/>{/key}{/if}
@@ -355,7 +379,7 @@
     {#if view==='People'}<PeopleView {client} {revision} selected={[...selected.values()]} photo={selected.values().next().value} onfilter={choosePerson} onchanged={()=>reset(false)} {onfailure}/>{/if}
     {#if view==='Map'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<MetadataEditor {client} photo={photo.id} {onfailure}/>{/key}{/if}{/if}
     {#if view==='Folders'}<h3>Photo folders</h3><p>Browse a source without moving its files.</p><div class="folder-choices">{#each roots as r(r.id)}<button aria-pressed={root===r.id} onclick={()=>{root=r.id;reset(true)}}>{r.name} <small>{r.availability}</small></button>{/each}</div>{/if}
-    {#if view==='Compare'&&selected.size<2}<p>Select at least two photos to compare their versions. <button onclick={()=>void changeView('Grid')}>Choose photos in Grid</button></p>{/if}
+    {#if view==='Compare'}<p>Compare the versions of one selected photo. Separate photos must first be reviewed and grouped as versions in Organize; selecting photos alone never groups them.{#if !selected.size} <button onclick={()=>void changeView('Grid')}>Choose a photo in Grid</button>{/if}</p>{/if}
     {#if view==='Compare'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<Versions {client} photo={photo.id} {onfailure} onchanged={()=>reset(false)}/>{/key}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}{/if}
     </div>
     {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
@@ -363,7 +387,7 @@
     {#if message}<p role="status">{message}</p>{/if}
     <div id="photo-library-grid" class:list={view==='List'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>
       <div class="grid-space" style:height={`${geometry.height}px`}>
-        {#if total===0&&!awaiting}<div class="empty-grid"><h3>{search||root||format||status||album||bucket||bounds||cell||noLocation||person||faceState||place||Object.values(tagFilters).some(tags=>tags.length)?'No matching photos':'Welcome to your photo library'}</h3><p>{search||root||format||status||album||bucket||bounds||cell||noLocation||person||faceState||place||Object.values(tagFilters).some(tags=>tags.length)?'Try another search or remove a filter.':'Add a folder to find your photos. Scanning leaves files where they are.'}</p>{#if client.canEdit}<button class="primary" onclick={()=>void showTools('sources')}>Add photos</button>{/if}</div>{/if}
+        {#if total===0&&!awaiting}<div class="empty-grid"><h3>{hasFilters||album?'No matching photos':'Welcome to your photo library'}</h3><p>{hasFilters||album?'Try another search or remove a filter.':'Add a folder to find your photos. Scanning leaves files where they are.'}</p>{#if hasFilters}<button class="primary" data-empty-clear-filters onclick={clearFilters}>Clear filters</button>{:else if album}<button onclick={()=>selectAlbum('',false)}>Browse all photos</button>{:else if client.canEdit}<button class="primary" onclick={()=>void showTools('sources')}>Add photos</button>{/if}</div>{/if}
         {#each rows as row(row)}
           <div class="photo-row" role="row" style:top={`${row*geometry.rowHeight}px`} style:height={`${geometry.rowHeight}px`} style:grid-template-columns={`repeat(${geometry.columns},minmax(0,1fr))`}>
             {#each Array.from({length:Math.min(geometry.columns,total-row*geometry.columns)},(_,column)=>row*geometry.columns+column) as index(index)}
@@ -390,7 +414,7 @@
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
       <button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}>Tags</button>
       <button class="quiet" onclick={()=>void showTools('organize')}>Organize</button>
-      <button class="quiet" onclick={()=>void changeView('Compare')}>Compare selected</button>
+      <button class="quiet" onclick={()=>void changeView('Compare')}>Compare versions</button>
       <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
     </div>
   </div>
@@ -411,6 +435,7 @@
   </section>
   <section data-tool-section="duplicates" tabindex="-1"><h3>Duplicate review</h3><DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/></section>
   <section data-tool-section="advanced" tabindex="-1"><h3>Advanced tools &amp; recovery</h3>
+    {#if !client.canEdit}<p>Your viewer role can inspect photos but cannot import or change files. Ask an owner or editor for file operations; backup and migration administration require the owner.</p>{/if}
     {#if client.canEdit}<FileOperations {client} {onfailure}/>{/if}
     {#if client.isOwner}<Migrations {client} {onfailure}/><Preservation {client} photos={[...selected.keys()]} {onfailure}/>{/if}
     {#if client.isOwner && selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
