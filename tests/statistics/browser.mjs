@@ -6,9 +6,11 @@ import {checkPhotoViewer} from './viewer.mjs';
 import {checkGuidedIntake} from './intake.mjs';
 import {checkTaskReview} from './review.mjs';
 import {checkSettings,checkSignIn,checkUnreadSettings} from './settings.mjs';
+import {checkAnonymousAccess,checkRevokedAccess} from './access.mjs';
+import {checkProductionScale} from './scale.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','intake','review'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','intake','review','access','scale'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 const port=(await readFile(process.argv[3]+'/DevToolsActivePort','utf8')).split('\n')[0];
@@ -87,7 +89,7 @@ try{
           if(Date.now()>deadline){
             const detail=await evaluate(`(()=>{
               const sheet=document.querySelector('[data-library-preferences]');
-              return {open:sheet?.open,tab:document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-settings-tab'),statisticsAlerts:[...document.querySelectorAll('.statistics [role="alert"]')].map(node=>node.textContent),statisticsStatus:[...document.querySelectorAll('.statistics [role="status"]')].map(node=>node.textContent),tagAlerts:[...document.querySelectorAll('[data-tag-manager] [role="alert"]')].map(node=>node.textContent),intakeAlerts:[...document.querySelectorAll('[data-discovery] [role="alert"]')].map(node=>node.textContent),intakeStatus:[...document.querySelectorAll('[data-discovery] [role="status"]')].map(node=>node.textContent),intakeSteps:[...document.querySelectorAll('[data-intake-step]')].map(node=>node.dataset.intakeStep)};
+              return {open:sheet?.open,tab:document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-settings-tab'),browseHeading:document.querySelector('.workspace-heading p')?.textContent,browseStatus:document.querySelector('.browse-status')?.textContent,browseErrors:[...document.querySelectorAll('.production-notice,.photo-workspace [role=alert]')].map(node=>node.textContent),statisticsAlerts:[...document.querySelectorAll('.statistics [role="alert"]')].map(node=>node.textContent),statisticsStatus:[...document.querySelectorAll('.statistics [role="status"]')].map(node=>node.textContent),tagAlerts:[...document.querySelectorAll('[data-tag-manager] [role="alert"]')].map(node=>node.textContent),intakeAlerts:[...document.querySelectorAll('[data-discovery] [role="alert"]')].map(node=>node.textContent),intakeStatus:[...document.querySelectorAll('[data-discovery] [role="status"]')].map(node=>node.textContent),intakeSteps:[...document.querySelectorAll('[data-intake-step]')].map(node=>node.dataset.intakeStep)};
             })()`);
             const review=await evaluate(`({alerts:[...document.querySelectorAll('[data-duplicate-review] [role=alert],.group-versions [role=alert]')].map(x=>x.textContent),group:[...document.querySelectorAll('.group-versions [role=status]')].map(x=>x.textContent)})`);
             throw Error('Browser acceptance timed out: '+label+' '+JSON.stringify(detail)+' review '+JSON.stringify(review));
@@ -99,7 +101,9 @@ try{
         await evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(selector)});if(!button||button.disabled)throw Error('Expected enabled browser control');button.click()})()`);
       }
       await until('!!document.querySelector(\'input[autocomplete="username"]\')','password login');
+      if(fixture.scenario==='access')await checkAnonymousAccess({evaluate});
       if(fixture.scenario==='settings')await checkSignIn({call,evaluate,sessionId,role:account.role});
+      const loginStart=Date.now();
       await evaluate(`(()=>{
         const username=document.querySelector('input[autocomplete="username"]');
         const password=document.querySelector('input[autocomplete="current-password"]');
@@ -109,6 +113,14 @@ try{
         username.closest('form').requestSubmit();
       })()`);
       await until('!!document.querySelector(".production-library")','production photo browsing');
+      if(fixture.scenario==='scale'){
+        await checkProductionScale({call,evaluate,until,sessionId,fixture,loginMilliseconds:Date.now()-loginStart});
+        continue;
+      }
+      if(fixture.scenario==='access'){
+        await checkRevokedAccess({call,evaluate,until,nextEvent,sessionId,account,fixture});
+        continue;
+      }
       if(fixture.scenario==='navigation'){
         await checkShellNavigation({call,evaluate,until,sessionId,role:account.role,root:fixture.navigationRoot});
         continue;
@@ -210,7 +222,8 @@ try{
       if(account.role!=='editor')await checkBrowserTags({evaluate,until,click,role:account.role});
     }finally{await call('Target.disposeBrowserContext',{browserContextId})}
   }
-  if(fixture.scenario!=='settings')console.log('PASS isolated Chrome owner/editor/viewer production '+fixture.scenario);
+  if(fixture.scenario==='scale')console.log('PASS isolated Chrome physical production scale');
+  else if(fixture.scenario!=='settings')console.log('PASS isolated Chrome owner/editor/viewer production '+fixture.scenario);
   else{
     console.log('PASS real isolated Chrome Settings, exact totals/year contributors, retained drafts, credential clearing, keyboard tables, light/dark/narrow layouts and three-role authorization');
     console.log(JSON.stringify(reports));

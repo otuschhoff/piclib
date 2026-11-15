@@ -1795,13 +1795,13 @@ queries on the section-13 reference catalog; rebuilds run as bounded jobs.
 
 ### 10.7 Photo-first GUI usability redesign
 
-Status: **P25.1-P25.6 delivered; P25.7 pending**.
+Status: **P25.1-P25.6 delivered; P25.7 automation verified, human study blocked**.
 P25.1 used user-authorized direct production changes. Recorded 2026-11-14 after the Phase 24
 delivery. The user subsequently waived an exhaustive before-state inventory and
 separate prototype/approval pause, asking to change the actual GUI instead.
 Phase 25 below records that amended scope and measured implementation evidence;
 Phase 26 retains final release hardening. This does not establish completion of
-the later guided-workflow, large-library or human-usability gates.
+all release gates or human-usability acceptance.
 
 #### Objective
 
@@ -2615,9 +2615,11 @@ historical evidence. New **Phase 25** implements the section-10.7 photo-first
 redesign. Final hardening moves to **Phase 26**; its original three release
 packets, most recently P25.1/P25.2/P25.3, become P26.1/P26.2/P26.3.
 P25.1-P25.6 are delivered under the user's direct-production amendment.
-The next eligible packet is **P25.7**: verify remaining usability/regression
-gates and the five-task study with at least three unfamiliar people.
-Automated checks cannot substitute for participants or large-library evidence.
+P25.7 automated usability/regression and large-library gates are verified on
+the recorded macOS ARM64 host. Its remaining prerequisite is the five-task
+study with at least three unfamiliar people, explicitly blocked with user
+approval. Automated checks cannot substitute for participants; Phase 26 is
+not made eligible by this automated delivery.
 
 Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
@@ -4601,9 +4603,10 @@ Delivered implementation and acceptance:
 
 #### Phase 25: Photo-first GUI usability redesign
 
-Status: **P25.1-P25.6 delivered under the direct-production amendment below**.
-P25.7 is next. Remaining large-library, final regression and human usability
-validation remains pending.
+Status: **P25.1-P25.6 delivered under the direct-production amendment below;
+P25.7 automated delivery verified, human acceptance blocked**.
+Large-library and final regression evidence is recorded below. Phase 25
+remains unaccepted until the required human study passes.
 Prerequisites: delivered ordinary browsing/viewer, catalog editing and phases
 18-24; optional AI UI is included only if that feature is enabled. Reuse existing
 API/model authority and the tested macOS ARM64 execution scope. Real Apple
@@ -5113,6 +5116,137 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
     `make test-preservation`, plus the relevant section-13 performance gates
     and focused races if models or concurrent behavior changed. Use existing
     native/Chrome harnesses; add bounded layout/capture checks where needed.
+  - Automated delivery:
+    - The sixth isolated Chrome scenario covers owner/editor/viewer device
+      revocation with an authorized statistics response held in flight.
+      Actual server revocation ends the live interface; releasing the stale
+      response cannot recreate it. Anonymous API reads, album mutation and a
+      previously readable HTTP media URL return 401. The controller uses an
+      ephemeral owner API credential only in a private generated fixture,
+      never in screenshots, output or third-party requests.
+    - CDP checks exposed accessible names, computed rendered-text contrast,
+      trusted keyboard focus and reduced-motion behavior in sign-in and the
+      four shell viewport/theme cases. Existing keyboard navigation, tabs,
+      deliberate table scrolling and inspector/selection checks remain.
+      These are executable coverage, not a claim of exhaustive assistive-
+      technology certification on every browser.
+    - A persistent `make test-usability-performance` gate now distinguishes
+      authenticated SQL/HTTP reference catalogs, the real production
+      binary/UI with physical sources, and the older native grid prototype.
+      Production fixtures contain exactly 20k/30k or 100k/150k independent
+      photo graphs/file instances and physically written, single-link files.
+      Each includes 16 physical copies of one checksum-pinned CC0 E-M5 ORF;
+      the remaining files are
+      copies of a generated 64x48 JPEG. Observations use actual source
+      identities, signatures, sizes and SHA-256 hashes. Graphs and synthetic
+      capture dates are seeded, not obtained by timing a full ingestion.
+      Sources use bounded-fanout directories, respecting the existing
+      fail-closed collection-classification evidence budget.
+    - A fresh measurement found all-photo JPEG/date first-page p95 of
+      189.05 ms at 20k and **1,382.34 ms at 100k**, above the unchanged
+      300-ms target. Profiling/query plans showed repeated whole-catalog
+      file ranking. Browsing now counts and paginates one materialized
+      identity projection, hydrates at most the requested 200 records, and
+      uses an indexed preferred/present/authorized-file path with the
+      exhaustive ranking as fallback. Observation/metadata-only work is
+      deferred to selected rows. Root scoping, null/unbacked files,
+      preferred/fallback versions, revocation and missing/retired evidence
+      are checked against an independent exhaustive-selection oracle;
+      out-of-range empty pages retain their exact total. No revision cache,
+      altered accounting definitions or relaxed budgets hide stale results.
+    - Serial performance run: macOS 26.6.2 ARM64, Apple M1 Max (10 cores,
+      64 GiB), Go 1.27.4, Chrome 157. Production imaging recipe remains
+      go-exif v3.0.1/libraw-go v0.2.0 in-process. This is measured workload
+      evidence on the available machine, not certification of the proposed
+      8-core/16-GB reference hardware, an actual 20-ms LAN, full-resolution
+      mixed-codec throughput, Linux/Intel or live provider/Apple adapters.
+
+      | Measurement | 20k photos / 30k files | 100k photos / 150k files |
+      | --- | --- | --- |
+      | Authenticated 200-photo HTTP p50 / p95 / p99 | 43.25 / 44.42 / 46.47 ms | 208.03 / 211.26 / 271.37 ms |
+      | Exact overview/all-years HTTP p95 | 1.79 ms | 1.74 ms |
+      | Existing-catalog startup, single warm launch | 1.38 s | 1.84 s |
+      | Usable navigation after password submission | 144 ms | 131 ms |
+      | 100 warm visible thumbnails p50 / p95 / p99 | 21.80 / 34.30 / 36.10 ms | 21.90 / 34.50 / 35.00 ms |
+      | Timeline frame p50 / p95 / p99 | 16.70 / 16.70 / 16.80 ms | 16.70 / 16.70 / 16.80 ms |
+      | Maximum mounted photo cells | 187 | 187 |
+      | Background inventory progress during frames | 24 to 177 files | 17 to 68 files |
+      | Cooperative cancellation acknowledgement | 359.00 ms | 694.30 ms |
+      | Idle backend RSS, owned process only | 172.9 MiB | 175.1 MiB |
+
+      Browse uses 10 warmups and 80 samples, including authentication,
+      transport and JSON decoding; statistics uses 10 warmups/200 samples.
+      SQL-only reference observations are not decoded source evidence.
+      Production thumbnails use 20 warm samples, 2560x1600 at size 120 to
+      expose at least 100 fully visible images; timeline uses 120 frames
+      while a real authorized source inventory advances. Cancellation
+      retains revision guards and explicitly retries only 409 conflicts
+      within the original one-second budget; a terminal analysis job is
+      never presented as a successfully cancelled running job. Every
+      physical source inventory, original hash and mtime is checked after
+      clean shutdown. No cloud calls or personal-library captures occur.
+    - Preserved workflow coverage remains split by actual execution surface:
+
+      | Surface | Executable coverage |
+      | --- | --- |
+      | Global search, seven views, filters, selection, responsive layout | Native production browsing; Chrome navigation and layout |
+      | Image-first viewer, metadata, comments, versions, albums, manual people/places | Native production workflows; Chrome viewer/navigation/tags |
+      | Scan without moving, explicit managed-copy intake, resume/source policy | Native production workflows; Chrome guided intake |
+      | Duplicate evidence, grouping, keeper/recovery, Activity and advanced tools | Native production workflows; Chrome task review |
+      | Exact Settings, contributors, tags, users, credentials and consent lifecycle | Chrome Settings; frontend models and authenticated backend tests |
+      | Anonymous/revoked access and late response disposal | Chrome revocation; native/headless authenticated API tests |
+
+    - Final validation: `make check` passed the full Go suite, 191 frontend
+      tests in 39 files, production build and vet; `make typecheck` passed
+      generated bindings, Svelte and TypeScript with no errors/warnings.
+      Native production browsing passed in 21.42 seconds and passed again
+      after the final prototype fix. All six Chrome scenarios passed once
+      with 103 generated-fixture screenshots (78.17 seconds), then twice
+      consecutively against the final frontend artifact (143.43 seconds).
+      Representative desktop/light, narrow/dark Settings and narrow/light
+      viewer captures were inspected; black synthetic fixture images are
+      test inputs, not missing-preview substitutions.
+      Same-executable native/headless enrollment, revocation, embedded assets,
+      restart and server tests passed (4.38 seconds); offline backup and
+      portable restore passed (1.91 seconds). Focused Browse/Cancel/Concurrent/
+      Revok race tests passed for catalog, runtimehost, scanning and jobs.
+      The serial performance command passed both HTTP and physical-source
+      production scale gates with the measurements above.
+    - Reevaluation also exposed a native prototype-only race: fire-and-forget
+      smoke checkpoint POSTs overlapped album/tick commands, correctly
+      triggering the server's one-write-per-principal limit. Prototype POSTs
+      now serialize, preserving explicit failures and the server limit.
+      The actual native 20k/100k prototype gate passed twice afterwards;
+      the frontend suite passed again. Production and prototype evidence
+      remain separate. Initial native runs interrupted by screen locking
+      were rerun with the user's unlocked console; no deadlines were raised
+      and no failed result was treated as a pass.
+      Source inventories, hashes and mtimes remained unchanged. The existing
+      Vite 500-kB bundle advisory is not suppressed.
+
+  - Human-study status: **BLOCKED**, with explicit user approval to complete
+    automated work now and record participant unavailability. No people have
+    been tested or scores inferred from an LLM/browser walkthrough. The
+    remaining acceptance prerequisite is not waived.
+  - Study execution protocol:
+    - Recruit at least three people unfamiliar with Piclib. Use anonymous
+      participant IDs and only the generated/licensed isolated library;
+      never request a participant's personal library or credentials.
+    - Give outcome-only tasks: find a named known photo; make an existing
+      folder browsable without moving its originals; apply a specified tag;
+      create an album and include specified photos; inspect an exact duplicate
+      and explain the proposed keeper and any confirmation/recovery boundary.
+      Do not provide click sequences or procedural coaching.
+    - For each participant/task, record independent completion, elapsed time,
+      wrong turns, observed labels/controls causing difficulty, and any help.
+      A helped task is not an independent success. Ask the participant to
+      explain scan versus managed copy in their own words.
+    - Acceptance requires every participant to succeed independently on at
+      least four of five tasks and correctly distinguish those two operations.
+      Record failures, fix the responsible surface, and retest affected tasks
+      without treating familiarity gained from coaching as a fresh trial.
+    - Keep Phase 25's human gate blocked until those actual observations are
+      recorded. Do not start Phase 26 on the strength of automation alone.
 
 Exit: a verified photo-first interface, not a CSS-only reskin. Every preserved
 workflow remains reachable and safe, proposed visual/usability gates have

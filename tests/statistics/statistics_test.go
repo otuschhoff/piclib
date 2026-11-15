@@ -50,6 +50,10 @@ func TestRealBrowserTaskReview(t *testing.T) {
 	testRealBrowser(t, "review")
 }
 
+func TestRealBrowserRevokedAccess(t *testing.T) {
+	testRealBrowser(t, "access")
+}
+
 func testRealBrowser(t *testing.T, scenario string) {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "photos")
@@ -227,6 +231,7 @@ func testRealBrowser(t *testing.T, scenario string) {
 		}
 	}
 	fixture := struct {
+		ControlToken       string           `json:"controlToken,omitempty"`
 		URL                string           `json:"url"`
 		Accounts           []browserAccount `json:"accounts"`
 		NavigationAccounts []browserAccount `json:"navigationAccounts"`
@@ -243,6 +248,37 @@ func testRealBrowser(t *testing.T, scenario string) {
 	}{URL: client.URL, Accounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"statistics-viewer", viewerPassword, "viewer"}},
 		NavigationRoot: navigationRoot, Scenario: scenario, InitialRoot: initialRoot, ManagedRoot: managedRoot, SourceFile: filepath.Join(source, "one.jpg"), NavigationAccounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"navigation-editor", editorPassword, "editor"}, {"statistics-viewer", viewerPassword, "viewer"}}}
 	fixture.Expected.Files, fixture.Expected.Photos, fixture.Expected.Bytes = "3", "3", strconv.FormatInt(expectedBytes, 10)
+	if scenario == "access" {
+		response = client.Request(t, "GET", "/api/v1/users", "", 200)
+		var users runtimehost.PrincipalList
+		decodeErr := json.NewDecoder(response.Body).Decode(&users)
+		if err := errors.Join(decodeErr, response.Body.Close()); err != nil {
+			t.Fatal(err)
+		}
+		var ownerID string
+		for _, user := range users.Users {
+			if user.Username == "owner" {
+				ownerID = user.ID
+			}
+		}
+		if ownerID == "" {
+			t.Fatal("isolated revocation controller has no owner")
+		}
+		body, err = json.Marshal(runtimehost.TokenIssueCommand{
+			PrincipalID: ownerID, Role: "owner", Scope: "api",
+			Label: "Isolated regression controller", LifetimeSeconds: "3600",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response = client.Request(t, "POST", "/api/v1/access/tokens/issue", string(body), 200)
+		var issued runtimehost.TokenIssuedDTO
+		decodeErr = json.NewDecoder(response.Body).Decode(&issued)
+		if err := errors.Join(decodeErr, response.Body.Close()); err != nil {
+			t.Fatal(err)
+		}
+		fixture.ControlToken = issued.Token
+	}
 	body, err = json.Marshal(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -251,6 +287,32 @@ func testRealBrowser(t *testing.T, scenario string) {
 	if err := os.WriteFile(config, body, 0600); err != nil {
 		t.Fatal(err)
 	}
+	runBrowser(t, scenario, config)
+	for path, count := range map[string]int{source: 3, navigationSource: 240} {
+		entries, err := os.ReadDir(path)
+		if err != nil || len(entries) != count {
+			t.Fatal("browser workflow changed the source inventory")
+		}
+	}
+	for path, before := range originals {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sha256.Sum256(data) != before.hash || !info.ModTime().Equal(before.modified) {
+			t.Fatal("browser workflow changed an original photo")
+		}
+	}
+	server.Signal(t, os.Interrupt)
+	server.Wait(t)
+}
+
+func runBrowser(t *testing.T, scenario, config string) {
+	t.Helper()
 	profile := t.TempDir()
 	chrome := os.Getenv("PICLIB_TEST_BROWSER")
 	if chrome == "" {
@@ -358,25 +420,4 @@ func testRealBrowser(t *testing.T, scenario string) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("browser acceptance did not gracefully close the isolated Chrome process")
 	}
-	for path, count := range map[string]int{source: 3, navigationSource: 240} {
-		entries, err := os.ReadDir(path)
-		if err != nil || len(entries) != count {
-			t.Fatal("browser workflow changed the source inventory")
-		}
-	}
-	for path, before := range originals {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if sha256.Sum256(data) != before.hash || !info.ModTime().Equal(before.modified) {
-			t.Fatal("browser workflow changed an original photo")
-		}
-	}
-	server.Signal(t, os.Interrupt)
-	server.Wait(t)
 }

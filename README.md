@@ -185,7 +185,8 @@ Validation commands:
 make check
 make typecheck
 make test-browsing             # actual native WebKit; unlocked macOS GUI required
-make test-statistics-browser   # fresh isolated headless Chrome owner/viewer contexts
+make test-statistics-browser   # owner/editor/viewer, accessibility and real revocation
+make test-usability-performance # serial physical production and authenticated HTTP budgets
 make test-native
 make test-preservation
 PICLIB_STATISTICS_PERF=1 go test ./internal/runtimehost \
@@ -289,7 +290,7 @@ P25.1-P25.3 are delivered under the user's direct-production scope amendment bel
 Phase 26 owns final release hardening; its Apple-fixture and target-platform
 gates are not waived by these results.
 
-### Photo-first interface (P25.1-P25.6)
+### Photo-first interface (P25.1-P25.7 automation)
 
 The user explicitly asked to skip an exhaustive old-GUI inventory and isolated
 prototype approval and change the working interface instead. The production
@@ -442,7 +443,8 @@ bounded exact comparison/keeper retention, explicit similarity analysis and
 preview failure/retry, visual catalog grouping, stale approval rejection, owner
 undo, recovery/advanced routes and real failed-job retry. Catalog review leaves
 source grants and write consent unchanged. Viewer mutations are denied.
-All five Chrome scenarios pass twice consecutively; light/dark desktop/narrow
+All six Chrome scenarios, including the P25.7 access scenario below, pass twice
+consecutively; light/dark desktop/narrow
 screenshots and actual native workflows also pass. Native WebKit explicitly
 scans without managed storage before configuring a destination and copying.
 The Settings scenario now exercises all three roles, unavailable first reads,
@@ -465,9 +467,41 @@ Only the isolated generated-fixture browser is captured, never the personal
 desktop; populated password forms and Settings show-once token outputs are
 refused. This small-fixture baseline is
 **not** 20k/100k production performance certification or a before/after speedup.
-**P25.7 is next**: verify remaining usability/regression gates, including the
-large-library checks and five-task study with at least three unfamiliar people.
-Automated browser checks and LLM screenshot review do not replace participants.
+P25.7 adds a sixth Chrome scenario: real server-side owner/editor/viewer device
+revocation while an authorized statistics response is delayed. The interface
+returns to sign-in; releasing the obsolete response cannot restore private
+controls. Anonymous reads, mutations and an actual previously readable media
+URL are denied by the server, not just hidden by the interface. Sign-in and
+the four shell viewport/theme cases also check exposed accessible control
+names, rendered text contrast, keyboard focus and reduced-motion behavior.
+
+Run `make test-usability-performance` separately from builds or other tests.
+It measures authenticated 200-photo first-page responses and exact statistics
+at 20k/30k and 100k/150k indexed photo/file counts, then exercises the actual
+production binary and Chrome UI against independently written physical files:
+Sixteen physical copies of one checksum-pinned CC0 Olympus E-M5 ORF and copies
+of a generated JPEG make up each fixture.
+The catalog graphs and observations are seeded with real source signatures,
+sizes and hashes; this is not a full ingestion/RAW-decode throughput benchmark.
+The production run checks existing-catalog startup, 20 warm 100-thumbnail
+samples, 120 timeline frames while real source inventory advances, cooperative
+cancellation, bounded mounted cells, backend RSS, and every original's
+inventory/hash/mtime. It is separate from the native prototype grid test.
+The large thumbnail viewport is 2560x1600 at size 120; the ordinary responsive
+gates retain 1440x900, 1024x768 and 390x844.
+On the tested M1 Max/macOS ARM64 host, authenticated browse p95 was
+44.42/211.26 ms at 20k/100k photos, below the unchanged 300-ms budget.
+Warm 100-thumbnail p95 was 34.30/34.50 ms; timeline frame p95 was 16.70 ms
+during advancing source inventory. DESIGN records the full workload,
+measurements and hardware limitations; these are not reference-hardware or
+LAN certification.
+
+**Human usability acceptance remains blocked.** The user approved completing
+automation without recruiting participants. No participant results are claimed:
+at least three unfamiliar people must each complete four of the five tasks
+and explain scan versus managed copy without procedural coaching. See the
+P25.7 acceptance record in DESIGN. Phase 25 is not fully accepted and Phase 26
+does not become ready merely because automated checks pass.
 The existing
 Vite 500-kB bundle advisory remains visible. Linux/Intel and real Apple adapter
 release gates are unchanged.

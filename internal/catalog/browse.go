@@ -134,41 +134,47 @@ type BrowsePage struct {
 	Revision      int64
 }
 
-const browseProjectionStart = `WITH browsing AS (
-SELECT p.id,p.description,p.revision,CASE WHEN o.file_id IS NOT NULL THEN f.id END AS file_id,f.root_id,
+const browseProjectionStart = `WITH browsing AS NOT MATERIALIZED (
+SELECT p.id,p.description,p.revision,CASE WHEN EXISTS(SELECT 1 FROM file_observations o WHERE o.file_id=f.id) THEN f.id END AS file_id,f.root_id,
 coalesce(f.relative_path,'') AS path,
-CASE WHEN o.file_id IS NULL THEN 'unbacked' WHEN a.active=0 THEN 'revoked' ELSE f.status END AS status,
+CASE WHEN NOT EXISTS(SELECT 1 FROM file_observations o WHERE o.file_id=f.id) THEN 'unbacked' WHEN (SELECT active FROM authorized_roots a WHERE a.root_id=f.root_id)=0 THEN 'revoked' ELSE f.status END AS status,
 coalesce(r.format,'') AS format,coalesce(r.width,0) AS width,coalesce(r.height,0) AS height,
-coalesce(o.signature,'{}') AS signature,coalesce(o.sha256,'') AS sha256,coalesce(f.revision,0) AS file_revision,
+coalesce((SELECT signature FROM file_observations o WHERE o.file_id=f.id),'{}') AS signature,coalesce((SELECT sha256 FROM file_observations o WHERE o.file_id=f.id),'') AS sha256,coalesce(f.revision,0) AS file_revision,
 coalesce((WITH current AS (
 SELECT m.value_json,row_number() OVER(PARTITION BY m.version_id,m.representation_id,m.source_kind,m.source_ref ORDER BY m.id DESC) AS ordinal,
 CASE WHEN m.source_kind='user' AND m.source_ref='piclib:override' AND m.version_id IS NULL AND m.representation_id IS NULL THEN 0
 WHEN m.source_kind='user' THEN 1 WHEN m.source_kind='sidecar' THEN 2 WHEN m.source_kind='source_catalog' THEN 3 WHEN m.source_kind='embedded' THEN 4 WHEN m.source_kind='inferred' THEN 5 ELSE 6 END AS priority
-FROM metadata_values m WHERE m.photo_id=p.id AND m.field='capture_date' AND m.accepted=1 AND (m.version_id IS NULL OR m.version_id=v.id) AND (m.representation_id IS NULL OR m.representation_id=r.id)),
+FROM metadata_values m WHERE m.photo_id=p.id AND m.field='capture_date' AND m.accepted=1 AND (m.version_id IS NULL OR m.version_id=r.version_id) AND (m.representation_id IS NULL OR m.representation_id=r.id)),
 ranked AS (SELECT * FROM current WHERE ordinal=1),
 chosen AS (SELECT value_json FROM ranked WHERE priority=(SELECT min(priority) FROM ranked))
 SELECT CASE WHEN count(DISTINCT value_json)=1 AND (SELECT count(*) FROM ranked)<=128 THEN json_extract(min(value_json),'$.local') ELSE '' END FROM chosen),'') AS capture_date,
-coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Make"'),'')||' '||coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Model"'),'') AS camera,
+coalesce((SELECT coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Make"'),'')||' '||coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Model"'),'') FROM file_observations o WHERE o.file_id=f.id),' ') AS camera,
 coalesce(pv.date_key,'') AS date_key,coalesce(pv.date_bucket,'unknown') AS date_bucket,coalesce(pv.date_precision,'') AS date_precision,coalesce(pv.date_state,'unknown') AS date_state,
 coalesce(pv.latitude,0) AS latitude,coalesce(pv.longitude,0) AS longitude,coalesce(pv.location_state,'no_location') AS location_state,coalesce(pv.place,'') AS place
-FROM photos p LEFT JOIN file_instances f ON f.id=(
+FROM photos p
+LEFT JOIN photo_versions preferred_v ON preferred_v.id=p.preferred_version_id AND preferred_v.photo_id=p.id
+LEFT JOIN file_instances f ON f.id=coalesce((
+SELECT fi.id FROM file_instances fi
+WHERE fi.representation_id=preferred_v.preferred_representation_id
+AND fi.status='present' AND fi.root_id IN (SELECT root_id FROM authorized_roots WHERE active=1)`
+
+const browseProjectionFallback = `
+ORDER BY fi.id LIMIT 1),(
 SELECT fi.id FROM file_instances fi JOIN representations ri ON ri.id=fi.representation_id
 JOIN photo_versions vi ON vi.id=ri.version_id LEFT JOIN authorized_roots ai ON ai.root_id=fi.root_id
 WHERE vi.photo_id=p.id AND fi.status!='retired'`
 
 const browseProjectionEnd = `
-ORDER BY (vi.id=p.preferred_version_id) DESC,(ri.id=vi.preferred_representation_id) DESC,(fi.status='present' AND coalesce(ai.active,0)=1) DESC,(fi.status='present') DESC,fi.id LIMIT 1)
+ORDER BY (vi.id=p.preferred_version_id) DESC,(ri.id=vi.preferred_representation_id) DESC,(fi.status='present' AND coalesce(ai.active,0)=1) DESC,(fi.status='present') DESC,fi.id LIMIT 1))
 LEFT JOIN representations r ON r.id=f.representation_id
-LEFT JOIN photo_versions v ON v.id=r.version_id
-LEFT JOIN file_observations o ON o.file_id=f.id
-LEFT JOIN authorized_roots a ON a.root_id=f.root_id LEFT JOIN photo_views pv ON pv.photo_id=p.id WHERE p.deleted=0
+LEFT JOIN photo_views pv ON pv.photo_id=p.id WHERE p.deleted=0
 ) `
 
 func browseProjection(root ID) (string, []any) {
 	if root == "" {
-		return browseProjectionStart + browseProjectionEnd, nil
+		return browseProjectionStart + browseProjectionFallback + browseProjectionEnd, nil
 	}
-	return browseProjectionStart + " AND fi.root_id=?" + browseProjectionEnd, []any{root}
+	return browseProjectionStart + " AND fi.root_id=?" + browseProjectionFallback + " AND fi.root_id=?" + browseProjectionEnd, []any{root, root}
 }
 
 func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err error) {
@@ -195,9 +201,6 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		}
 		projection, rootArgs := browseProjection(q.Root)
 		args = append(rootArgs, args...)
-		if err := tx.QueryRowContext(ctx, projection+"SELECT count(*) FROM browsing"+where, args...).Scan(&page.Total); err != nil {
-			return err
-		}
 		order := "id"
 		if q.Sort == "album" {
 			number, err := q.Album.Int64()
@@ -216,7 +219,10 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		if q.Direction == "desc" {
 			direction = " DESC"
 		}
-		query := projection + "SELECT id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place FROM browsing" + where + " ORDER BY " + order + direction + ",id" + direction + " LIMIT ? OFFSET ?"
+		// Count and paginate one identity projection, then hydrate only the
+		// bounded window. Do not rank every photo's files twice per request.
+		window := ", matched AS MATERIALIZED (SELECT id," + order + " AS sort_key FROM browsing" + where + "), page AS MATERIALIZED (SELECT id FROM matched ORDER BY sort_key" + direction + ",id" + direction + " LIMIT ? OFFSET ?) "
+		query := projection + window + "SELECT (SELECT count(*) FROM matched),id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place FROM browsing WHERE id IN (SELECT id FROM page) ORDER BY " + order + direction + ",id" + direction
 		rows, err := tx.QueryContext(ctx, query, append(args, q.Limit, q.Offset)...)
 		if err != nil {
 			return err
@@ -226,7 +232,7 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 			var file, root sql.NullInt64
 			var signature, hash string
 			var revision int64
-			if err := rows.Scan(&item.Photo, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place); err != nil {
+			if err := rows.Scan(&page.Total, &item.Photo, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place); err != nil {
 				rows.Close()
 				return err
 			}
@@ -252,6 +258,11 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
+		}
+		if len(page.Items) == 0 {
+			if err := tx.QueryRowContext(ctx, projection+"SELECT count(*) FROM browsing"+where, args...).Scan(&page.Total); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	})

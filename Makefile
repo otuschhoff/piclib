@@ -7,7 +7,7 @@ BUILD_TAGS := purego,production
 NATIVE_DIR := $(CURDIR)/bin/native/$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)
 export CGO_ENABLED := 0
 
-.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-statistics-browser test-apple test-catalog test-operations test-preservation test-drive-live package-native target-check
+.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-statistics-browser test-usability-performance test-apple test-catalog test-operations test-preservation test-drive-live package-native target-check
 
 help:
 	@printf '%s\n' \
@@ -26,9 +26,10 @@ help:
 	  'make setup-ai-fixtures Download licensed CPU models and consented research pairs' \
 	  'make test-ai           Offline calibration and real isolated CPU face inference' \
 	  'make test-imaging      Real native imaging/metadata fixture gate (macOS)' \
-	  'make test-grid         Real WebKit 20k/100k photo-grid decision gate (macOS)' \
+	  'make test-grid         Real WebKit 20k/100k prototype-grid decision gate (macOS)' \
 	  'make test-browsing     Real native production library/viewer/pair/drop gate (macOS)' \
-	  'make test-statistics-browser Real isolated Chrome owner/viewer Settings and exact-contributor gate' \
+	  'make test-statistics-browser Real Chrome three-role workflows, accessibility and session revocation' \
+	  'make test-usability-performance Physical production 20k/100k Chrome and authenticated HTTP budgets' \
 	  'make test-apple        Read-only packaged Apple inspection/safety gate (synthetic)' \
 	  'make test-catalog      Durable catalog, migrations, IDs and date/provenance tests' \
 	  'make test-operations   Restart/undo matrix and owned APFS cross-device/full-disk tests' \
@@ -70,7 +71,11 @@ test-browsing: package-native
 	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),browsing" -count=1 -timeout=120s -v ./tests/browsing
 
 test-statistics-browser: package-native
-	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" $(GO) test -tags="$(BUILD_TAGS),statisticsbrowser" -count=1 -timeout=120s -v ./tests/statistics
+	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" $(GO) test -tags="$(BUILD_TAGS),statisticsbrowser" -count=1 -timeout=180s -v ./tests/statistics
+
+test-usability-performance: package-native
+	PICLIB_BROWSE_PERF=1 PICLIB_STATISTICS_PERF=1 $(GO) test -tags="$(BUILD_TAGS)" -run='^Test(Browse|Statistics)AuthorizedHTTPReferenceP95$$' -count=1 -timeout=360s -v ./internal/runtimehost
+	PICLIB_SCALE_BROWSER=1 PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),statisticsbrowser" -run='^TestRealBrowserProductionScale$$' -count=1 -timeout=600s -v ./tests/statistics
 
 test-apple: build
 	PICLIB_TEST_BINARY="$(BIN)" $(GO) test -tags="$(BUILD_TAGS),apple" -count=1 -timeout=120s -v ./tests/apple

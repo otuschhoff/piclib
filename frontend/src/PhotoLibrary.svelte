@@ -48,6 +48,7 @@
   let lastCheckpoint = '';
   let debounce: ReturnType<typeof setTimeout>;
   let selectionWork = Promise.resolve();
+  let commandWork: Promise<unknown> = Promise.resolve();
   let savedPosition: Record<string, number> = {};
   const pool = new ImagePool(() => { poolRevision++; });
   const geometry = $derived(layout(total, width, height, size, top, view === 'List'));
@@ -63,7 +64,12 @@
   function mediaKey(p: Photo, v = 1, edge = 320) { return `${p.id}/${v}/${edge}`; }
   function media(key: string) { void poolRevision; return pool.get(key); }
   function fail(cause: unknown) { error = cause instanceof Error ? cause.message : String(cause); }
-  async function post(path: string, body: object = {}) { return request('prototype/' + path, 'POST', body, csrf); }
+  function post(path: string, body: object = {}) {
+    const send = () => request('prototype/' + path, 'POST', body, csrf);
+    const pending = commandWork.then(send, send);
+    commandWork = pending;
+    return pending;
+  }
 
   function updatePages(): void {
     const needed: number[] = [];

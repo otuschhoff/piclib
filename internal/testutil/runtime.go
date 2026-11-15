@@ -45,12 +45,21 @@ type RuntimeProcess struct {
 
 func StartRuntime(t testing.TB, args ...string) *RuntimeProcess {
 	t.Helper()
+	return StartRuntimeAt(t, filepath.Join(t.TempDir(), "library"), args...)
+}
+
+// StartRuntimeAt runs the production executable against an isolated, preseeded catalog.
+func StartRuntimeAt(t testing.TB, library string, args ...string) *RuntimeProcess {
+	t.Helper()
+	if !filepath.IsAbs(library) {
+		t.Fatal("runtime test library must be absolute")
+	}
 	binary := os.Getenv("PICLIB_TEST_BINARY")
 	if !filepath.IsAbs(binary) {
 		t.Fatal("PICLIB_TEST_BINARY must identify the freshly built executable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	p := &RuntimeProcess{Library: filepath.Join(t.TempDir(), "library"), done: make(chan struct{})}
+	p := &RuntimeProcess{Library: library, done: make(chan struct{})}
 	p.cmd = exec.CommandContext(ctx, binary, append([]string{"--library=" + p.Library, "--listen=127.0.0.1:0"}, args...)...)
 	p.cmd.Stdout, p.cmd.Stderr = &p.output, &p.output
 	p.cmd.Env = os.Environ()
@@ -70,6 +79,9 @@ func StartRuntime(t testing.TB, args ...string) *RuntimeProcess {
 	})
 	return p
 }
+
+// PID identifies the owned child process for resource sampling.
+func (p *RuntimeProcess) PID() int { return p.cmd.Process.Pid }
 
 func (p *RuntimeProcess) Output() string { return p.output.text() }
 

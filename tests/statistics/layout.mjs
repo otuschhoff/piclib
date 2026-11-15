@@ -1,6 +1,7 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve,isAbsolute} from 'node:path';
 import {browserControls} from './controls.mjs';
+import {checkAccessibility} from './accessibility.mjs';
 
 export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}){
   const directory=process.env.PICLIB_GUI_EVIDENCE;
@@ -41,6 +42,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     if(width>=1024&&ratio<.7)throw Error('Photo grid is less than 70% of remaining height: '+JSON.stringify(metrics));
     if(width===390&&metrics.grid.bottom>metrics.activity.y)throw Error('Compact Activity overlaps the narrow photo grid: '+JSON.stringify(metrics));
     report.screens.push({width,height,theme,gridRatio:ratio,...metrics});
+    await checkAccessibility({call,evaluate,sessionId});
     if(width===1440){
       report.frameBaseline=await evaluate(`new Promise(resolve=>{
         const samples=[];let previous=performance.now();

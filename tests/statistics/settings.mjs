@@ -1,6 +1,7 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {isAbsolute,resolve} from 'node:path';
 import {browserControls} from './controls.mjs';
+import {checkAccessibility} from './accessibility.mjs';
 
 async function frame({call,evaluate,sessionId},width,height,theme){
   await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false},sessionId);
@@ -21,6 +22,7 @@ export async function checkSignIn(context){
   for(const [width,height,theme] of [[1440,900,'light'],[390,844,'dark']]){
     await frame(context,width,height,theme);
     if(await evaluate('document.documentElement.scrollWidth>innerWidth||!!document.querySelector("header input[type=search]")||!!document.querySelector("nav[aria-label=\\"Library views\\"]")'))throw Error('Sign-in contains obsolete browsing controls or page overflow');
+    await checkAccessibility(context);
     await capture(context,`signin-${width}-${theme}`);
   }
   await frame(context,1440,900,'light');
