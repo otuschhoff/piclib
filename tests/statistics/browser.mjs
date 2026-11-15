@@ -122,7 +122,7 @@ try{
         continue;
       }
       if(fixture.scenario==='navigation'){
-        await checkShellNavigation({call,evaluate,until,sessionId,role:account.role,root:fixture.navigationRoot});
+        await checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role:account.role,root:fixture.navigationRoot});
         continue;
       }
       if(fixture.scenario==='viewer'){

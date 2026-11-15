@@ -1,6 +1,6 @@
 import {browserControls} from './controls.mjs';
 
-export async function checkShellNavigation({call,evaluate,until,sessionId,role,root}){
+export async function checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role,root}){
   const {click,input,select,escape}=browserControls({call,evaluate,sessionId});
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
   const search='header.application-bar input[type=search]';
@@ -36,6 +36,49 @@ export async function checkShellNavigation({call,evaluate,until,sessionId,role,r
   await evaluate('document.querySelector(".grid-viewport").scrollTop=215*96');
   await until('[...document.querySelectorAll(".photo-caption")].some(element=>element.textContent.includes("nav-215.jpg"))','actual second browse window beyond 200 records');
   const listTop=await evaluate('document.querySelector(".grid-viewport").scrollTop');
+  if(role==='owner'){
+    await until('document.querySelectorAll(".photo-button img").length===document.querySelectorAll(".photo-button").length&&document.querySelectorAll(".photo-button img").length>0&&[...document.querySelectorAll(".photo-button img")].every(image=>image.complete&&image.naturalWidth>0)','decoded second-page photos before scan refresh');
+    await evaluate(`(()=>{
+      const grid=document.querySelector('.grid-viewport');
+      window.scanRefreshCheck={removed:0,top:grid.scrollTop,buttons:[...grid.querySelectorAll('.photo-button')],images:[...grid.querySelectorAll('img')].map(image=>image.src)};
+      window.scanRefreshObserver=new MutationObserver(records=>{
+        for(const record of records)for(const node of record.removedNodes)if(node instanceof Element&&(node.matches('.photo-button,img')||node.querySelector('.photo-button,img')))window.scanRefreshCheck.removed++;
+      });
+      window.scanRefreshObserver.observe(grid,{childList:true,subtree:true});
+    })()`);
+    await call('Fetch.enable',{patterns:[{urlPattern:'*/api/v1/library/browse?*',requestStage:'Response'}]},sessionId);
+    let interception;
+    try{
+      const paused=nextEvent('Fetch.requestPaused',sessionId);
+      const scan=await api('scans/start',{rootId:root,forceHash:true,requestKey:'scan-refresh-stability'});
+      interception=await paused;
+      await evaluate('new Promise(resolve=>setTimeout(resolve,1850))');
+      const stable=await evaluate(`(()=>{
+        const check=window.scanRefreshCheck,grid=document.querySelector('.grid-viewport');
+        return {removed:check.removed,connected:check.buttons.every(button=>button.isConnected),top:grid.scrollTop,expectedTop:check.top,images:[...grid.querySelectorAll('img')].length,expectedImages:check.images.length,sameImages:JSON.stringify([...grid.querySelectorAll('img')].map(image=>image.src))===JSON.stringify(check.images),loading:!!document.querySelector('.browse-status'),message:document.querySelector('.photo-workspace [role=status]')?.textContent};
+      })()`);
+      if(stable.removed||!stable.connected||stable.top!==stable.expectedTop||!stable.sameImages||stable.loading)throw Error('Background scan refresh blanked or replaced the displayed second-page photos: '+JSON.stringify(stable));
+      await call('Fetch.continueResponse',{requestId:interception.requestId},sessionId);interception=null;
+      await call('Fetch.disable',{},sessionId);
+      await call('Network.setBlockedURLs',{urls:['*/api/v1/library/browse?*']},sessionId);
+      await click('[aria-label="Refresh photos"]');
+      await until('!!document.querySelector(".photo-workspace [role=alert]")','explicit background refresh failure');
+      if(!await evaluate('window.scanRefreshCheck.buttons.every(button=>button.isConnected)&&document.querySelector(".grid-viewport").scrollTop===window.scanRefreshCheck.top'))throw Error('Failed refresh discarded displayed photos or scroll');
+      await call('Network.setBlockedURLs',{urls:[]},sessionId);
+      await evaluate(`[...document.querySelectorAll('.photo-workspace button')].find(button=>button.textContent==='Retry library').click()`);
+      await until('!document.querySelector(".photo-workspace [role=alert]")&&!document.querySelector(".photo-workspace").textContent.includes("Photo refresh failed")','retained-photo refresh recovery');
+      if(await evaluate('!!document.querySelector(".production-notice button")'))await click('.production-notice button');
+      await click('[data-open-activity]');
+      await until(`!!document.querySelector('[data-job-center] [data-scan-run="${scan.id}"]')`,'Activity exposes per-file scan progress');
+      if(await evaluate(`document.querySelector('[data-job-id="${scan.id}"]').closest('li').textContent.includes('1 total')`))throw Error('Activity used the single job-item count as scan file progress');
+      await click('[data-close-activity]');
+    }finally{
+      await evaluate('window.scanRefreshObserver?.disconnect()');
+      if(interception)await call('Fetch.continueResponse',{requestId:interception.requestId},sessionId);
+      await call('Fetch.disable',{},sessionId);
+      await call('Network.setBlockedURLs',{urls:[]},sessionId);
+    }
+  }
   for(const name of ['Grid','Timeline','Map','People','Folders','Compare','List']){
     await view(name);
     await expectCount(240);

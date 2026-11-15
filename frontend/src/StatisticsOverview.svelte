@@ -34,7 +34,7 @@
   {:else}
     <p>{storage?'Recorded file sizes, storage categories and contributing files.':'Your photos, files and capture years at a glance.'}</p>
     {#if view.error}<p role="alert">{view.error} {view.data?.ready?'The prior published snapshot is retained; it may be out of date.':''}</p>{/if}
-    {#if view.loading}<p role="status">Reading the cached overview; originals are not hashed and Google Drive is not contacted.</p>{/if}
+    {#if view.loading&&!view.data}<p role="status">Reading the cached overview; originals are not hashed and Google Drive is not contacted.</p>{/if}
     {#if view.data?.rebuilding||view.rebuilding}<p role="status">A bounded rebuild is running. Prior complete totals remain visible until atomic publication. Operation {view.data?.jobId??'pending'}.</p>{/if}
     {#if view.data?.error}<p role="alert">Last rebuild: {view.data.error}. Previously published totals are not replaced with partial results.</p>{/if}
     {#if !view.data}

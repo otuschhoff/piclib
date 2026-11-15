@@ -29,13 +29,15 @@ export async function checkSignIn(context){
 }
 export async function checkUnreadSettings(context){
   const {call,evaluate,until,sessionId,traffic}=context,{click}=browserControls(context);
+  await evaluate(`(()=>{const discovery=document.querySelector('[data-discovery]');if(discovery)discovery.open=false;return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})()`);
   const start=traffic.length;
   await call('Network.setBlockedURLs',{urls:['*/api/v1/statistics']},sessionId);
   try{
     await click('[data-open-settings]');
     await until('!!document.querySelector(".statistics [role=alert]")','explicit initial cached-statistics failure');
     if(!await evaluate('document.querySelector(".statistics").textContent.includes("No totals are assumed")&&!document.querySelector("[data-statistics-total]")&&!document.querySelector(".statistics").textContent.includes("No complete statistics snapshot has been published")'))throw Error('An unavailable cached read was presented as zero or unpublished accounting');
-    if(traffic.slice(start).some(request=>request.method==='POST'||/^\/api\/v1\/(drive|access|users|operations\/roots)/.test(request.path)))throw Error('Opening Settings eagerly initialized private administration or mutation');
+    const unexpected=traffic.slice(start).filter(request=>request.method==='POST'||/^\/api\/v1\/(drive|access|users|operations\/roots)/.test(request.path));
+    if(unexpected.length)throw Error('Opening Settings eagerly initialized private administration or mutation: '+JSON.stringify(unexpected));
   }finally{await call('Network.setBlockedURLs',{urls:[]},sessionId)}
   await evaluate(`[...document.querySelectorAll('.statistics button')].find(button=>button.textContent==='Refresh statistics').click()`);
   await until('!!document.querySelector("[data-statistics-total]")&&!document.querySelector(".statistics [role=alert]")','explicit cached-statistics retry');
@@ -58,6 +60,24 @@ export async function checkSettings(context){
   await click('[data-settings-tab="overview"]');
   if(!await evaluate('(()=>{const dialog=document.querySelector("[data-library-preferences]");dialog.dispatchEvent(new Event("close"));return new Promise(resolve=>requestAnimationFrame(()=>resolve(dialog.open)))})()'))throw Error('An obsolete native close event closed the current Settings sheet');
   await until('!!document.querySelector("[data-statistics-total]")','retained Overview');
+  await evaluate('document.querySelector("#settings-panel").scrollTop=0');
+  const totalTop=await evaluate('document.querySelector("[data-statistics-total]").getBoundingClientRect().top');
+  await click('[data-close-settings]');
+  await call('Fetch.enable',{patterns:[{urlPattern:'*/api/v1/statistics',requestStage:'Response'}]},sessionId);
+  let statisticsReply;
+  try{
+    const paused=nextEvent('Fetch.requestPaused',sessionId);
+    await click('[data-open-settings]');
+    statisticsReply=await paused;
+    if(!await evaluate(`(()=>{
+      const total=document.querySelector('[data-statistics-total]');
+      return total&&Math.abs(total.getBoundingClientRect().top-(${totalTop}))<1&&!document.querySelector('.statistics').textContent.includes('Reading the cached overview');
+    })()`))throw Error('Reopening Settings shifted or blanked retained totals during refresh');
+    await call('Fetch.continueResponse',{requestId:statisticsReply.requestId},sessionId);statisticsReply=null;
+  }finally{
+    if(statisticsReply)await call('Fetch.continueResponse',{requestId:statisticsReply.requestId},sessionId);
+    await call('Fetch.disable',{},sessionId);
+  }
   if(await evaluate('!!document.querySelector("[data-statistics-category]")'))throw Error('Overview still leads with full technical accounting tables');
   const year=await evaluate('document.querySelector("[data-statistics-year]").value');
   if(!await evaluate('document.querySelectorAll("[data-year-summary]").length>0'))throw Error('Overview has no useful per-year summary');

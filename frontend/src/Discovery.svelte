@@ -5,8 +5,9 @@
   import FileOperations from './FileOperations.svelte';
   import ScanCenter from './ScanCenter.svelte';
   import JobActions from './JobActions.svelte';
+  import ScanProgress from './ScanProgress.svelte';
   import {APIError,type Client} from './api';
-  import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,JobDTO} from './contracts';
+  import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,JobDTO,ScanDTO} from './contracts';
   let {client,revision,desktop,photos,flow=$bindable(null),onfailure,onchanged=()=>{}}:{client:Client;revision:number;desktop:boolean;photos:string[];flow?:'scan'|'copy'|null;onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>}=$props();
   let roots=$state<RootDTO[]>([]),files=$state<{photo:string;file:FileDTO}[]>([]);
   let approvedRoots=$state<string[]>([]);
@@ -14,6 +15,7 @@
   let busy=$state(false),error=$state(''),status=$state(''),confirmed=$state(false),roleApproved=$state(false),writeApproved=$state(false);
   let plan=$state<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),open=$state(false);
   let scanRoot=$state(''),scanID=$state(''),job=$state<JobDTO|null>(null),managerOpen=$state(false),copySubmitted=$state(false);
+  let scanRun=$state<ScanDTO|null>(null);
   let loading=$state(false),loaded=$state(false),loadError=$state('');
   const scanSource=$derived(roots.find(root=>root.id===scanRoot));
   const copyStep=$derived(plan?'review':copySubmitted?'progress':'select');
@@ -42,7 +44,10 @@
       if(!roots.some(root=>root.id===scanRoot&&root.active&&!root.forgotten))scanRoot=roots.find(root=>root.active&&!root.forgotten)?.id??'';
       if(operation&&active.isOwner){const result=await active.library.operations();if(mounted&&client===active)operation=result.operations.find(x=>x.id===operation?.id)??operation}
       const id=flow==='copy'?operation?.jobId:scanID;
-      if(id){const result=await active.library.job(id);if(mounted&&client===active&&id===(flow==='copy'?operation?.jobId:scanID))job=result.job}
+      if(id){
+        const [result,history]=await Promise.all([active.library.job(id),flow==='scan'?active.library.scans():Promise.resolve(null)]);
+        if(mounted&&client===active&&id===(flow==='copy'?operation?.jobId:scanID)){job=result.job;scanRun=history?.scans.find(run=>run.id===id)??null}
+      }
       if(mounted&&client===active&&epoch===generation)loadError='';
     }catch(cause){if(mounted&&client===active&&epoch===generation){loadError=cause instanceof Error?cause.message:String(cause);onfailure(cause)}}finally{loading=false}
   }
@@ -196,7 +201,12 @@
   </section>
   <FileOperations {client} {onfailure}/>
   </div>
-  {#if flow&&job}<section class="intake-step" aria-label="Current intake job" data-intake-job={job.id} data-state={job.state}><p role="status">Job {job.state}: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled. Completed checkpoints are retained.</p><JobActions {client} {job} {busy} oncontrol={retry=>void control(retry)}/></section>{/if}
+  {#if flow&&job}<section class="intake-step" aria-label="Current intake job" data-intake-job={job.id} data-state={job.state}>
+    {#if job.kind==='scan-reference-v1'}
+      {#if scanRun}<ScanProgress run={scanRun}/>{:else}<p role="status">Reading per-file scan progress. Open Source management &amp; scan history if this run is no longer on the recent page.</p>{/if}
+    {:else}<p role="status">Job {job.state}: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled. Completed checkpoints are retained.</p>{/if}
+    <JobActions {client} {job} {busy} oncontrol={retry=>void control(retry)}/>
+  </section>{/if}
   {#if client.isOwner}<details data-special-intake><summary>Google Takeout, archives &amp; Apple libraries</summary>
     <p>Supported Google Photos Takeout requires collection evidence and coverage review; partial batches remain partial. ZIP archives require private staging and managed copies, never permanent references to a temporary stage. Aperture, iPhoto and Photos packages are detected but unsupported; export originals separately. No adapter is guessed from descendants inside a detected collection.</p>
     <Collections {client} {onfailure}/><Archives {client} {onfailure}/>

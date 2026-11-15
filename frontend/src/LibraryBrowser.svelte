@@ -63,6 +63,8 @@
   let awaiting=$state(true),previewNonce=$state(0);
   const previewIdentity=$derived(viewer?viewerSourceKey(viewer,previewNonce):'');
   const active=new Map<number,AbortController>();
+  let refreshPages:Record<number,BrowseResult>|null=null;
+  const retainedRefreshMessage='Photo refresh failed. Previously loaded photos remain visible and may be out of date.';
   const pool=new ImagePool(()=>{poolRevision++},fetch,key=>{
     const [file,revision]=key.split('/');
     return `/api/v1/media/files/${encodeURIComponent(file!)}/thumbnail?revision=${encodeURIComponent(revision!)}`;
@@ -115,7 +117,7 @@
     const needed=awaiting?[0]:Array.from(new Set([Math.floor(geometry.start/200)*200,Math.floor(Math.max(geometry.start,geometry.end-1)/200)*200]));
     for(const [offset,c]of active)if(!needed.includes(offset))c.abort();
     for(const offset of needed){
-      if(active.size>=2||pages[offset]||failures[offset]||active.has(offset))continue;
+      if(active.size>=2||(refreshPages??pages)[offset]||failures[offset]||active.has(offset))continue;
       const controller=new AbortController(),epoch=generation;
       let timeout=false;
       const timer=setTimeout(()=>{timeout=true;controller.abort()},15000);
@@ -124,28 +126,48 @@
         .then(async response=>{
           const value:unknown=await response.json();
           if(!mounted||epoch!==generation||controller.signal.aborted)return;
-          if(response.status===409){message='Library changed; refreshing the current window without clearing selection.';reset(false);return}
+          if(response.status===409){message='Library changed; refreshing the current window without clearing selection.';reset(false,refreshPages!==null);return}
           if(!response.ok)throw new APIError(`Library HTTP ${response.status}: ${JSON.stringify(value)}`,response.status,response.headers.get('X-Piclib-Host')??'',response.status===401?'unauthenticated':'');
           const page=parseBrowseResult(value);
           if(page.offset!==offset||page.items.length>200||page.total<0)throw Error('Invalid browse window');
-          catalogRevision=page.revision;total=page.total;awaiting=false;
-          const next={...pages,[offset]:page};
+          if(refreshPages&&catalogRevision&&catalogRevision!==page.revision){reset(false,true);return}
+          catalogRevision=page.revision;
+          if(refreshPages){
+            refreshPages={...refreshPages,[offset]:page};
+            const offsets=[...new Set([Math.floor(geometry.start/200)*200,Math.floor(Math.max(geometry.start,geometry.end-1)/200)*200])];
+            if(!offsets.every(at=>refreshPages?.[at]))return;
+          }
+          const next=refreshPages??{...pages,[offset]:page};
+          refreshPages=null;total=page.total;awaiting=false;
           const offsets=Object.keys(next).map(Number).sort((a,b)=>Math.abs(a-geometry.start)-Math.abs(b-geometry.start));
           for(const stale of offsets.slice(6))delete next[stale];
           pages=next;
-          if(viewer){const refreshed=page.items.find(x=>x.id===viewer?.id);if(refreshed)viewer=refreshViewedPhoto(viewer,refreshed)}
-          for(const p of page.items)if(selected.has(p.id))selected.set(p.id,p);
+          if(message===retainedRefreshMessage)message='';
+          if(viewer){const refreshed=Object.values(next).flatMap(result=>result.items).find(x=>x.id===viewer?.id);if(refreshed)viewer=refreshViewedPhoto(viewer,refreshed)}
+          for(const p of Object.values(next).flatMap(result=>result.items))if(selected.has(p.id))selected.set(p.id,p);
           selected=new Map(selected);
           if(top>Math.max(0,geometry.height-height)){top=Math.max(0,geometry.height-height);viewport.scrollTop=top}
         })
-        .catch((cause:unknown)=>{if(mounted&&epoch===generation&&(!controller.signal.aborted||timeout)){failures={...failures,[offset]:timeout?'Library request timed out':String(cause)};fail(cause)}})
+        .catch((cause:unknown)=>{
+          if(mounted&&epoch===generation&&(!controller.signal.aborted||timeout)){
+            if(refreshPages){
+              refreshPages=null;generation++;
+              for(const pending of active.values())pending.abort();
+              message=retainedRefreshMessage;
+            }
+            failures={...failures,[offset]:timeout?'Library request timed out':String(cause)};fail(cause);
+          }
+        })
         .finally(()=>{clearTimeout(timer);if(active.get(offset)===controller)active.delete(offset);updatePages()});
     }
   }
-  function reset(toStart:boolean):void{
-    generation++;catalogRevision='';awaiting=true;
+  function reset(toStart:boolean,retain=false):void{
+    generation++;catalogRevision='';
+    const keep=retain&&!toStart&&Object.keys(pages).length>0;
+    refreshPages=keep?{}:null;awaiting=!keep;
     for(const controller of active.values())controller.abort();
-    pages={};failures={};
+    if(!keep)pages={};
+    failures={};
     if(toStart){top=0;focus=-1;anchor=-1;if(viewport)viewport.scrollTop=0}
     updatePages();
   }
@@ -319,11 +341,14 @@
       const data=await client.library.roots();
       if(!mounted)return;
       const stamp=data.roots.map(r=>`${r.id}/${r.revision}/${r.active}`).sort().join(',');
-      if(grantStamp&&stamp!==grantStamp){
+      const grantsChanged=!!grantStamp&&stamp!==grantStamp;
+      if(grantsChanged){
         pool.clear();viewer=null;selected=new Map();anchor=-1;
         message='Source authorization changed; cached pictures and selection were cleared.';
       }
-      grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';reset(false);
+      grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';
+      if(!grantsChanged&&refreshPages)dirty=true;
+      else reset(false,!grantsChanged);
     }catch(cause){fail(cause)}
     finally{refreshingRoots=false}
   }
@@ -390,7 +415,7 @@
   </aside>
   <div class="photo-workspace">
     <div class="workspace-heading"><div><h2 data-browse-scope title={scopeName}>{scopeName}</h2><p>{total.toLocaleString()} matching photos<span class="search-scope"> · Search in {album?'this album':'all photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
-      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}>Filters{hasFilters?' •':''}</button><button class="quiet" onclick={()=>reset(false)} aria-label="Refresh photos">Refresh</button></div>
+      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}>Filters{hasFilters?' •':''}</button><button class="quiet" onclick={()=>reset(false,true)} aria-label="Refresh photos">Refresh</button></div>
     </div>
     <div class="grid-toolbar browse-options">
       <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken (UTC)</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
@@ -429,7 +454,7 @@
     {#if view==='Compare'}<p>Compare the versions of one selected photo. Separate photos must first be reviewed and grouped as versions in Organize; selecting photos alone never groups them.{#if !selected.size} <button onclick={()=>void changeView('Grid')}>Choose a photo in Grid</button>{/if}</p>{/if}
     {#if view==='Compare'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<Versions {client} photo={photo.id} {onfailure} onchanged={()=>reset(false)}/>{/key}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}{/if}
     </div>
-    {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false)}}>Retry library</button></p>{/if}
+    {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true)}}>Retry library</button></p>{/if}
     {#if awaiting}<p class="browse-status" role="status">Loading photos…</p>{/if}
     {#if message}<p role="status">{message}</p>{/if}
     <div id="photo-library-grid" class:list={view==='List'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>

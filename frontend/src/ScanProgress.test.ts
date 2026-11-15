@@ -1,0 +1,28 @@
+import {render} from 'svelte/server';
+import {describe,expect,it} from 'vitest';
+import ScanProgress from './ScanProgress.svelte';
+import type {ScanDTO} from './contracts';
+
+const run:ScanDTO={id:'1',rootId:'2',state:'inventory',error:'',revision:'3',inventoryComplete:false,discovered:123,pending:120,ready:2,cataloged:1,unchanged:0,review:0,failed:0,ignored:0};
+describe('scan-specific progress',()=>{
+  it('reports file counters instead of a single job item or invented percentage',()=>{
+    const body=render(ScanProgress,{props:{run}}).body;
+    expect(body).toContain('Finding files');
+    expect(body).toContain('123 files found');
+    expect(body).toContain('120 pending');
+    expect(body).toContain('final file count is not known');
+    expect(body).not.toContain('<progress');
+    expect(body).not.toContain('1 total');
+  });
+  it('shows processing, review, excluded and failure outcomes without claiming completion',()=>{
+    const body=render(ScanProgress,{props:{run:{...run,state:'processing',inventoryComplete:true,review:3,ignored:4,failed:2,error:'Source became unavailable'}}}).body;
+    expect(body).toContain('Reading and indexing photos');
+    expect(body).toContain('3 need review');
+    expect(body).toContain('4 excluded');
+    expect(body).toContain('2 failed');
+    expect(body).toContain('role="alert"');
+    expect(body).toContain('Source became unavailable');
+    expect(body).not.toContain('final file count is not known');
+    expect(body).not.toContain('Scan complete');
+  });
+});

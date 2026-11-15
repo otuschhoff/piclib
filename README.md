@@ -304,6 +304,10 @@ app now opens with photos, not a stack of administrative forms.
   all photos. Album folders expand/collapse for every role. Switching views
   retains compatible filters, selected photos and per-view sort/scroll anchors,
   including after resize, without reusing offsets from unrelated searches.
+  Background scan refreshes retain the visible photo window until its new
+  pages are ready; slow or failed reads do not blank the grid. Failed refreshes
+  report that retained photos may be out of date and offer retry. Source
+  authorization changes still clear cached photos and selection.
 - **Filters** contains source, format, availability, place and tag conditions.
   Active conditions remain visible; selection actions appear only when photos
   are selected. Sort, thumbnail size and fit stay in the compact toolbar.
@@ -333,6 +337,11 @@ app now opens with photos, not a stack of administrative forms.
   cancellation, detailed outcomes and identity review. An offline or incomplete
   scan never treats unobserved files as missing. Unknown source-read state is
   reported as unavailable with retry, not as empty storage.
+  Activity and the current intake job show scan phases and actual per-file
+  counts (found, cataloged, unchanged, pending, ready, review, failed and
+  excluded). The single durable inventory job item is not a file-count
+  completion estimate; while inventory is incomplete, its final count remains
+  explicitly unknown.
   **Google Takeout, archives & Apple libraries** retains evidence/coverage review,
   partial batches, private multipart staging and separate managed-copy consent.
   Aperture/iPhoto/Photos packages remain detected but unsupported; export their
@@ -455,6 +464,11 @@ table scrolling at 390px. A configured-Drive consent presentation check uses an
 owned offline response stub and makes no provider connection; it is not live
 Google certification. Model tests fence delayed OAuth URLs/receipts and drop
 queued private revision reads when the Drive section becomes hidden.
+Reopening Settings retains cached totals without inserting a loading paragraph
+that shifts them. Slow-response regression checks hold an actual scan-triggered
+browse response beyond a refresh interval and a Settings response after reopening;
+photos, scroll and cached totals stay visible, and a failed photo refresh can
+be retried without discarding the current window.
 
 Run `make test-browsing` and `make test-statistics-browser`. To save screenshots,
 layout/engine measurements and a bounded three-generated-photo frame baseline:

@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { APIError, type Client } from './api';
-  import type { RootDTO, JobDTO, JobDetail } from './contracts';
+  import type { RootDTO, JobDTO, JobDetail, ScanDTO } from './contracts';
   import JobActions from './JobActions.svelte';
+  import ScanProgress from './ScanProgress.svelte';
   import {jobActivity,type JobActivity} from './jobActivity';
   let { client, revision, desktop, onfailure, onactivity }: { client: Client; revision: number; desktop: boolean; onfailure: (cause: unknown) => void; onactivity?:(activity:JobActivity)=>void } = $props();
   let roots = $state<RootDTO[]>([]);
   let jobs = $state<JobDTO[]>([]);
+  let scans = $state<ScanDTO[]>([]);
   let detail = $state<JobDetail | null>(null);
   let selected = $state('');
   let rootID = $state('');
@@ -38,12 +40,14 @@
     const jobCursor = before;
     const itemCursor = after;
     try {
-      const [rootPage, jobPage, itemPage, latestPage] = await Promise.all([
+      const [rootPage, jobPage, itemPage, latestPage, scanPage] = await Promise.all([
         active.library.roots(), active.library.jobs(jobCursor), selection ? active.library.job(selection, itemCursor) : Promise.resolve(null),
         jobCursor?active.library.jobs():Promise.resolve(null),
+        active.library.scans(),
       ]);
       if (!mounted || client !== active) return;
       roots = rootPage.roots;
+      scans = scanPage.scans;
       loaded = true;
       if (before === jobCursor) { jobs = jobPage.jobs; nextBefore = jobPage.nextBefore; }
       if (selected === selection && after === itemCursor) detail = itemPage;
@@ -100,8 +104,13 @@
       <li class:needs-attention={['failed','interrupted','completed_with_errors'].includes(job.state)} data-job-state={job.state}>
         <button aria-pressed={selected===job.id} data-job-id={job.id} onclick={() => { selected = job.id; detail = null; after = 0; void load(); }}>{job.kind.replace(/-v\d+$/,'').replaceAll('-',' ')} · Job {job.id}</button>
         <strong>{job.state.replaceAll('_',' ')}</strong>
-        <progress aria-label={`Processed items for job ${job.id}`} max={Math.max(1,job.total)} value={job.total?job.completed+job.failed+job.cancelled:undefined}></progress>
-        <span>{job.completed} completed · {job.failed} failed · {job.cancelled} cancelled · {job.running} running / {job.total} total</span>
+        {#if job.kind==='scan-reference-v1'}
+          {@const run=scans.find(run=>run.id===job.id)}
+          {#if run}<ScanProgress {run}/>{:else}<p>Per-file scan progress is not available on this history page. Open Source management &amp; scan history for the recorded run.</p>{/if}
+        {:else}
+          <progress aria-label={`Processed items for job ${job.id}`} max={Math.max(1,job.total)} value={job.total?job.completed+job.failed+job.cancelled:undefined}></progress>
+          <span>{job.completed} completed · {job.failed} failed · {job.cancelled} cancelled · {job.running} running / {job.total} total</span>
+        {/if}
         <JobActions {client} {job}/>
       </li>
     {/each}
@@ -110,8 +119,13 @@
   {#if detail}
     <section class="activity-detail" aria-label="Selected job" data-selected-job={detail.job.id} data-state={detail.job.state}>
     <h4>Job {detail.job.id}: {detail.job.state.replaceAll('_',' ')}</h4>
-    <progress aria-label="Processed items" max={Math.max(1,detail.job.total)} value={detail.job.total?detail.job.completed + detail.job.failed + detail.job.cancelled:undefined}></progress>
-    <p>Completed {detail.job.completed}; failed {detail.job.failed}; cancelled {detail.job.cancelled}; running {detail.job.running}; total {detail.job.total}.</p>
+    {#if detail.job.kind==='scan-reference-v1'}
+      {@const run=scans.find(run=>run.id===detail?.job.id)}
+      {#if run}<ScanProgress {run}/>{:else}<p>Per-file scan progress is not available on this history page.</p>{/if}
+    {:else}
+      <progress aria-label="Processed items" max={Math.max(1,detail.job.total)} value={detail.job.total?detail.job.completed + detail.job.failed + detail.job.cancelled:undefined}></progress>
+      <p>Completed {detail.job.completed}; failed {detail.job.failed}; cancelled {detail.job.cancelled}; running {detail.job.running}; total {detail.job.total}.</p>
+    {/if}
     {#if !detail.job.total}<p>Item inventory is not yet available. No completion estimate is shown.</p>{/if}
     {#if detail.job.failed||['failed','interrupted','completed_with_errors'].includes(detail.job.state)}<p role="status">Review the failed items below and check source availability, permissions and task-specific recovery before retrying. Successful checkpoints are retained; retry never grants new write access.</p>{/if}
     {#if detail.job.kind==='scan-reference-v1'}<p>This job tracks an inventory pass. Open Add photos → Source management &amp; scan history for per-file outcomes and partial failures. Start a new incremental scan rather than retrying this pass.</p>{/if}
