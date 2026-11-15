@@ -1,6 +1,7 @@
 import type {Client} from './api';
 
 export async function checkTakeoutCollections(client:Client,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void):Promise<void>{
+  const intake=document.querySelector<HTMLDetailsElement>('[data-special-intake]');if(intake)intake.open=true;
   const panel=document.querySelector<HTMLDetailsElement>('[data-collections]');
   if(!panel)throw Error('Native mixed collection inspector missing');
   panel.open=true;

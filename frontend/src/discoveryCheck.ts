@@ -7,12 +7,37 @@ function panel():HTMLDetailsElement{
   const element=document.querySelector<HTMLDetailsElement>('[data-discovery]');
   if(!element)throw Error('Native discovery panel missing');
   element.open=true;
+  const manager=element.querySelector<HTMLDetailsElement>('[data-source-manager]');if(manager)manager.open=true;
   return element;
 }
 function consent(scope:Element,prefix:string):void{
   const input=[...scope.querySelectorAll('label')].find(x=>x.textContent?.trim().startsWith(prefix))?.querySelector<HTMLInputElement>('input[type=checkbox]');
   if(!input)throw Error('Native discovery consent missing: '+prefix);
   if(!input.checked)input.click();
+}
+export async function checkUnmanagedScan(client:Client,until:Until,click:Click):Promise<void>{
+  const view=panel(),roots=(await client.library.roots()).roots;
+  if(roots.some(root=>root.kind==='managed'))throw Error('Guided native scan must start without managed storage');
+  const root=roots.find(root=>root.active&&root.kind==='reference'&&root.files>0);
+  if(!root)throw Error('Native reference scan fixture missing');
+  const previous=new Set((await client.library.scans()).scans.map(scan=>scan.id));
+  view.querySelector<HTMLButtonElement>('[data-add-flow="scan"]')!.click();
+  await until(()=>!!view.querySelector(`[data-scan-source] option[value="${root.id}"]`));
+  const source=view.querySelector<HTMLSelectElement>('[data-scan-source]')!;
+  source.value=root.id;source.dispatchEvent(new Event('change',{bubbles:true}));
+  await until(()=>!view.querySelector<HTMLButtonElement>('[data-start-guided-scan]')?.disabled);
+  click('Scan selected folder');
+  await until(()=>!!view.querySelector('[data-intake-step="scan-progress"]'));
+  let completed=false;
+  const deadline=Date.now()+15000;
+  while(Date.now()<deadline){
+    const scan=(await client.library.scans()).scans.find(item=>item.rootId===root.id&&!previous.has(item.id));
+    if(scan&&['failed','completed_with_errors','cancelled'].includes(scan.state))throw Error('Native unmanaged guided scan did not complete: '+scan.state);
+    if(scan?.state==='completed'&&(await client.library.job(scan.id)).job.state==='completed'){completed=true;break}
+    await wait();
+  }
+  if(!completed)throw Error('Native unmanaged guided scan did not settle');
+  if((await client.library.roots()).roots.some(root=>root.kind==='managed'))throw Error('Native guided scan implicitly converted storage');
 }
 export async function configureManagedDiscovery(client:Client,until:Until,click:Click):Promise<void>{
   const view=panel();
@@ -33,10 +58,16 @@ export async function configureManagedDiscovery(client:Client,until:Until,click:
 }
 export async function checkDiscovery(client:Client,until:Until,click:Click):Promise<void>{
   const view=panel();
+  view.querySelector<HTMLButtonElement>('[data-add-flow="scan"]')!.click();
   await until(()=>view.textContent?.includes('Discover / rescan native-undiscovered')===true);
-  click('Discover / rescan native-undiscovered');
   const root=(await client.library.roots()).roots.find(x=>x.name==='native-undiscovered');
   if(!root||root.kind!=='reference')throw Error('Second unmanaged discovery missing');
+  const source=view.querySelector<HTMLSelectElement>('[data-scan-source]');
+  if(!source)throw Error('Guided scan source missing');
+  source.value=root.id;source.dispatchEvent(new Event('change',{bubbles:true}));
+  await until(()=>!view.querySelector<HTMLButtonElement>('[data-start-guided-scan]')?.disabled);
+  click('Scan selected folder');
+  await until(()=>view.querySelector('[data-intake-step="scan-progress"]')!==null);
   let photo='';
   const deadline=Date.now()+15000;
   while(Date.now()<deadline){
@@ -46,6 +77,7 @@ export async function checkDiscovery(client:Client,until:Until,click:Click):Prom
     await wait();
   }
   if(!photo)throw Error('Native discovery did not settle: '+JSON.stringify({root:(await client.library.roots()).roots.find(x=>x.id===root.id),scan:(await client.library.scans()).scans.find(x=>x.rootId===root.id),page:(await client.library.browse(new URLSearchParams({root:root.id}))).total,alerts:[...view.querySelectorAll('[role=alert]')].map(x=>x.textContent)}));
+  view.querySelector<HTMLButtonElement>('[data-add-flow="copy"]')!.click();
   const query=document.querySelector<HTMLInputElement>('input[type=search]');
   if(!query)throw Error('Native global search missing');
   query.value='phase18-discovery-copy';query.dispatchEvent(new Event('input',{bubbles:true}));

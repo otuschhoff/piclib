@@ -289,7 +289,7 @@ P25.1-P25.3 are delivered under the user's direct-production scope amendment bel
 Phase 26 owns final release hardening; its Apple-fixture and target-platform
 gates are not waived by these results.
 
-### Photo-first interface (P25.1-P25.3)
+### Photo-first interface (P25.1-P25.4)
 
 The user explicitly asked to skip an exhaustive old-GUI inventory and isolated
 prototype approval and change the working interface instead. The production
@@ -309,10 +309,36 @@ app now opens with photos, not a stack of administrative forms.
   Date/location/people and other chips can be removed independently. **Clear
   filters** preserves the album scope and selected photos; a no-match result
   offers filter recovery rather than incorrectly suggesting an import.
-- **Add photos** and **Sources & imports** open the existing source/discovery
-  workflows. **Organize**, **Duplicates** and **Advanced tools** keep their
-  existing previews, approvals and recovery controls outside ordinary browsing.
-  These workflow interiors are retained, not yet the later guided wizard.
+- **Add photos** and **Sources & imports** offer two explicit choices:
+  **Scan a folder** leaves originals in place and needs no managed storage;
+  **Copy into managed storage** selects exact files, reviews a fresh plan,
+  separately approves copies and follows their job progress. Opening the panel
+  starts no scan, upload or write. A new library offers Add photos; an empty
+  search offers filter/search recovery instead.
+  Desktop owners can authorize a read-only folder explicitly. Browsers and
+  editors use already-authorized server folders; a local chooser or drop only
+  records intent, never server-path or write authority.
+  Copy at most 100 selected photos / 200 exact physical files per discovery
+  batch, preserving photo IDs and annotations. The owner must explicitly
+  configure a separate managed destination and grant writes; choosing copy
+  never converts a source or grants permission. Selection, destination or
+  authorization changes invalidate the old preview and approval.
+  **Files from your computer or an authorized folder** supports private staging,
+  upload/resume IDs, inspect-only duplicate review and separately approved
+  individual copies. Staging alone never adds a photo. Copy jobs expose current
+  progress and actor-scoped cancellation/retry; closing the panel does not
+  cancel work or discard completed checkpoints.
+  **Source management & scan history** holds source roles, offline counts,
+  cancellation, detailed outcomes and identity review. An offline or incomplete
+  scan never treats unobserved files as missing. Unknown source-read state is
+  reported as unavailable with retry, not as empty storage.
+  **Google Takeout, archives & Apple libraries** retains evidence/coverage review,
+  partial batches, private multipart staging and separate managed-copy consent.
+  Aperture/iPhoto/Photos packages remain detected but unsupported; export their
+  originals separately. Archive stages never become permanent reference sources.
+  **Organize**, **Duplicates** and **Advanced tools** retain their existing
+  previews and recovery workflows; the Advanced import/recovery entry routes
+  back to the same copy flow rather than mounting a second import form.
 - Double-click a photo or use **Open selected** for the image-first viewer.
   **Info** shows common photo information, unchanged-original download, tags
   and comments. **More details & editing** contains versions, catalog metadata
@@ -331,7 +357,7 @@ app now opens with photos, not a stack of administrative forms.
   Failed previews show an error, never a substitute image; **Retry preview**
   rereads that exact source and rejects obsolete image completions.
 - **Settings** retains storage/Drive/tag/user/server controls. **Account &
-  activity** opens connection, source/scan and job controls. Errors remain
+  activity** opens connection and job controls. Errors remain
   visible even when that panel is collapsed; moving controls grants no new role
   permissions or filesystem authority.
   Its compact Activity summary reuses existing job polling and describes only
@@ -344,7 +370,7 @@ Chrome 157 owner/viewer checks measure grid height at **82.3%** of the remaining
 post-view-bar height at 1440x900 and **78.7%** at 1024x768 (70% required), with no
 outer-page scrolling or horizontal page overflow at 390x844. Real macOS ARM64
 native WebKit additionally exercises the retained workflows and unchanged source
-inventories/hashes/mtimes. All 179 frontend tests and type checks pass; the same
+inventories/hashes/mtimes. All 185 frontend tests and type checks pass; the same
 packaged executable passes restart/assets and backup/portable restore checks.
 An independent actual Chrome navigation scenario checks owner/editor/viewer
 against 243 generated files, including real records beyond the 200-record
@@ -356,8 +382,14 @@ An independent viewer scenario additionally checks owner/editor/viewer
 annotation/conflict/navigation flows, exact source/download hashes, stable
 filmstrip/source identity across catalog refresh, blocked preview/lookup retry,
 stale image events, readonly mutation denial and metadata-read recovery.
-All three Chrome scenarios pass twice consecutively against the final package;
-light/dark desktop/narrow screenshots and actual native workflows also pass.
+A fourth scenario starts with an empty library and no managed storage, then
+checks actual owner/editor/viewer guided scans, explicit destination role/write
+consent, revocation invalidation, fresh exact copies, private staging and
+inspect/approve/copy, retained resume IDs and job progress. It also checks failed
+source-read recovery, direct viewer denials and narrow Activity clearance.
+All four Chrome scenarios pass twice consecutively; light/dark desktop/narrow
+screenshots and actual native workflows also pass. Native WebKit explicitly
+scans without managed storage before configuring a destination and copying.
 
 Run `make test-browsing` and `make test-statistics-browser`. To save screenshots,
 layout/engine measurements and a bounded three-generated-photo frame baseline:
@@ -369,8 +401,8 @@ PICLIB_GUI_EVIDENCE=/absolute/generated-fixture-output make test-statistics-brow
 Only the isolated generated-fixture browser is captured, never the personal
 desktop; populated password forms are refused. This small-fixture baseline is
 **not** 20k/100k production performance certification or a before/after speedup.
-**P25.4 is next**: guided Add photos and source management. P25.4-P25.7 still own
-guided intake, workflow/Settings copy
+**P25.5 is next**: Duplicates, Activity and Advanced tools. P25.5-P25.7 still own
+the remaining task/Settings presentation and copy
 refinement, large-library checks and the human usability study. The existing
 Vite 500-kB bundle advisory remains visible. Linux/Intel and real Apple adapter
 release gates are unchanged.

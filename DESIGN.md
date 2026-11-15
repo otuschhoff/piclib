@@ -1795,7 +1795,7 @@ queries on the section-13 reference catalog; rebuilds run as bounded jobs.
 
 ### 10.7 Photo-first GUI usability redesign
 
-Status: **P25.1-P25.3 delivered; P25.4-P25.7 pending**.
+Status: **P25.1-P25.4 delivered; P25.5-P25.7 pending**.
 P25.1 used user-authorized direct production changes. Recorded 2026-11-14 after the Phase 24
 delivery. The user subsequently waived an exhaustive before-state inventory and
 separate prototype/approval pause, asking to change the actual GUI instead.
@@ -2614,9 +2614,9 @@ infrastructure without claiming Apple compatibility.
 historical evidence. New **Phase 25** implements the section-10.7 photo-first
 redesign. Final hardening moves to **Phase 26**; its original three release
 packets, most recently P25.1/P25.2/P25.3, become P26.1/P26.2/P26.3.
-P25.1-P25.3 are delivered under the user's direct-production amendment.
-The next eligible packet is **P25.4**: consolidate Add photos and source
-management into the guided scan/copy workflow without weakening authority.
+P25.1-P25.4 are delivered under the user's direct-production amendment.
+The next eligible packet is **P25.5**: refine Duplicates, Activity and Advanced
+tools without losing approved-operation, partial-result or recovery workflows.
 
 Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
@@ -4600,8 +4600,8 @@ Delivered implementation and acceptance:
 
 #### Phase 25: Photo-first GUI usability redesign
 
-Status: **P25.1-P25.3 delivered under the direct-production amendment below**.
-P25.4 is next. Guided intake, later workflow/copy, large-library and human
+Status: **P25.1-P25.4 delivered under the direct-production amendment below**.
+P25.5 is next. Remaining workflow/Settings presentation, large-library and human
 usability validation remains pending.
 Prerequisites: delivered ordinary browsing/viewer, catalog editing and phases
 18-24; optional AI UI is included only if that feature is enabled. Reuse existing
@@ -4838,12 +4838,13 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
   - Reproduce with `make test-browsing`, `make test-statistics-browser`, optional
     `PICLIB_GUI_EVIDENCE`, and the same-executable native/preservation gates.
     No dependencies, backend API authority or source-writing defaults changed.
-    P25.4-P25.7 remain separate: guided intake, remaining task/Settings copy,
-    large-library performance and human usability are not certified here.
+    At P25.3 delivery, P25.4-P25.7 remained separate; this packet did not certify
+    guided intake, remaining task/Settings copy, large-library performance or
+    human usability. Later packet records below supersede phase status.
     Existing Apple-adapter, live-Google and Linux/Intel release limits and the
     Vite 500-kB bundle advisory remain unchanged.
 
-- **P25.4: Consolidate Add photos and source management.**
+- **P25.4: Consolidate Add photos and source management (delivered).**
   - Scope: Discovery, collection/archive intake, import intent/upload,
     organization preview and source/scan controls. Implement the two-choice
     Scan a folder / Copy into managed storage flow with explicit step state.
@@ -4857,6 +4858,73 @@ Consult sections 10.1-10.7 and the relevant current components before editing.
   - Validation: existing source/import/upload/Takeout/role and conflict tests,
     actual native/browser guided flows with and without managed storage, and
     full original-inventory/hash/mtime comparisons.
+  - Delivered Add photos and Sources & imports as one two-choice entry:
+    Scan a folder / Copy into managed storage. Opening it chooses neither
+    operation and starts no work. The empty-library action reaches this entry;
+    no-result search still offers recovery, not import. Native chooser/drop and
+    browser drop explain intent-only authority and can continue into copy setup.
+  - Scan steps select an authorized source, explicitly start discovery and
+    retain progress across panel close/reopen. Native owners may explicitly
+    authorize read-only discovery; browser paths never become server authority.
+    Scanning works without managed storage and changes no originals. Detailed
+    inventory, force rehash and identity review now live with source management,
+    not under technical runtime settings. Safe cancellation retains completed
+    observations; continuing a cancelled scan uses a new explicit rescan.
+  - Copy steps select exact physical discoveries and a managed destination,
+    inspect the current plan, separately approve it and follow checkpoints.
+    All versions/representations remain selectable within 100-photo/200-file
+    batches; oversized selections are explicit, not silently truncated.
+    Source labels lead with filenames/formats/folder names; IDs and SHA-256
+    remain in expandable evidence. Photo identities/annotations survive copies
+    and repeated verified reuse. No source-role conversion or write consent
+    follows merely from selecting copy, choosing files or dropping them.
+  - Missing storage guidance explains explicit owner role configuration in a
+    separate non-overlapping authorized folder, then separate write consent.
+    Read failures show unknown/unavailable and retry, not false empty storage.
+    Source/destination authorization changes invalidate preview and approval;
+    changed inputs and HTTP 409 require fresh inspection. Ambiguous transport
+    failures retain exact retry identities rather than inventing another copy.
+  - Individual-file intake reuses FileOperations for explicit private staging,
+    resumable upload IDs, inspect-only duplicate review, explicit separate/
+    reuse/version decisions and exact copy consent. Choosing/staging bytes
+    never imports automatically. Current jobs expose real state/counters,
+    actor-scoped cancellation/retry and persisted partial checkpoints.
+    Editor progress uses authorized job reads, not owner-only operation lists.
+    Closing a panel does not cancel jobs or discard staging. Owner manifests,
+    per-file outcomes and conditional recovery remain reachable in the same
+    intake instance; Advanced tools routes there rather than duplicating it.
+  - Takeout evidence/coverage review, selected partial batches, association
+    choices and reference/managed modes remain intact. Private multipart ZIP
+    declaration/upload/extraction/classification and discard retain separate
+    approvals. Archives require managed copies, never permanent stage
+    references. Unsupported Apple boundaries and inherited adapter scopes
+    remain explicit; no new Apple adapter is claimed.
+  - Re-evaluation fixed false empty-storage rendering during initial loading/
+    failure, stale grants retaining a preview, inherited-disabled-fieldset test
+    clicks, stale editor operation summaries and narrow Activity overlap.
+    The guided sheet reserves footer clearance on narrow screens. Actual
+    desktop and 390-pixel light/dark fixture screenshots were reviewed.
+  - Verified outcome: **185 frontend tests in 38 files**, zero Svelte/type
+    diagnostics, targeted runtimehost discovery/scan/import/upload/organization/
+    Takeout/archive/conflict tests, and the actual macOS ARM64 Wails/WebKit
+    reference-library gate. Native coverage explicitly scans in place before
+    any managed storage is configured, then retains managed copies/reuse,
+    JPEG/ORF, annotations, pairing, versions, Takeout, archives and recovery.
+    The final executable passes server/assets/auth/restart and private backup/
+    portable restore. Complete source inventories, SHA-256 and mtimes match.
+  - All **four actual Chrome scenarios pass twice**: Settings/tags/responsive
+    layout, 243-file browsing/navigation, image-first viewer, and new-library
+    guided intake for owner/editor/viewer. Intake exercises no managed storage,
+    explicit source scanning, destination role/write consent, consent revocation,
+    changed-plan invalidation, identity-preserving copies, actual private
+    staging/inspection/copy, retained resume IDs and actor job progress,
+    failed-read retry, direct viewer denials and narrow footer clearance.
+    `make test-browsing`, `make test-statistics-browser` and optional
+    `PICLIB_GUI_EVIDENCE` reproduce the native/Chrome evidence.
+  - No dependencies or production Go/API authority changed. P25.5-P25.7 remain
+    separate. This does not certify large-library performance, human usability,
+    live Google accounts, Apple schemas or new Linux/Intel release runners.
+    Vite's existing 500-kB bundle advisory remains visible.
 
 - **P25.5: Refine Duplicates, Activity and Advanced tools.**
   - Scope: DuplicateReview/SimilarityReview, grouping, JobCenter/FileOperations,

@@ -19,6 +19,7 @@ describe('native managed-discovery checkpoint',()=>{
     const view={
       open:false,
       textContent:'Use native-managed as managed destination',
+      querySelector:()=>null,
       querySelectorAll:(selector:string)=>selector==='label'
         ? [{textContent:'I approve the selected directory role change',querySelector:()=>({checked:true})}]
         : [button],

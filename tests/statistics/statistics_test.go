@@ -42,6 +42,10 @@ func TestRealBrowserPhotoViewer(t *testing.T) {
 	testRealBrowser(t, "viewer")
 }
 
+func TestRealBrowserGuidedIntake(t *testing.T) {
+	testRealBrowser(t, "intake")
+}
+
 func testRealBrowser(t *testing.T, scenario string) {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "photos")
@@ -94,7 +98,15 @@ func testRealBrowser(t *testing.T, scenario string) {
 		}
 		originals[path] = observed{sha256.Sum256(sample), info.ModTime()}
 	}
-	server := testutil.StartRuntime(t, "--server", "--authorize-root="+source, "--authorize-root="+navigationSource)
+	args := []string{"--server", "--authorize-root=" + source, "--authorize-root=" + navigationSource}
+	if scenario == "intake" {
+		destination := filepath.Join(t.TempDir(), "guided-managed")
+		if err := os.Mkdir(destination, 0700); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--authorize-root="+destination)
+	}
+	server := testutil.StartRuntime(t, args...)
 	client := testutil.PairRuntime(t, server.Access(t))
 	ownerPassword, viewerPassword, editorPassword := "Owned-phase23-"+rand.Text(), "Viewer-phase23-"+rand.Text(), "Editor-shell-"+rand.Text()
 	body, err := json.Marshal(runtimehost.PasswordSetup{Password: ownerPassword})
@@ -130,77 +142,85 @@ func testRealBrowser(t *testing.T, scenario string) {
 	if err := response.Body.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if len(roots.Roots) != 2 {
+	expectedRoots := 2
+	if scenario == "intake" {
+		expectedRoots++
+	}
+	if len(roots.Roots) != expectedRoots {
 		t.Fatal("owned browser source was not registered")
 	}
-	var initialRoot, navigationRoot string
+	var initialRoot, navigationRoot, managedRoot string
 	for _, root := range roots.Roots {
 		switch root.Name {
 		case "photos":
 			initialRoot = root.ID
 		case "navigation-photos":
 			navigationRoot = root.ID
+		case "guided-managed":
+			managedRoot = root.ID
 		}
 	}
 	if initialRoot == "" || navigationRoot == "" {
 		t.Fatal("browser fixture root identities missing")
 	}
-	body, err = json.Marshal(runtimehost.ScanCommand{RootID: initialRoot, RequestKey: "phase23-browser-owned"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	response = client.Request(t, "POST", "/api/v1/scans/start", string(body), 200)
-	var job runtimehost.JobDTO
-	if err := json.NewDecoder(response.Body).Decode(&job); err != nil {
-		t.Fatal(err)
-	}
-	if err := response.Body.Close(); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(15 * time.Second)
-	scanned := false
-	for !scanned {
-		response = client.Request(t, "GET", "/api/v1/scans", "", 200)
-		var runs runtimehost.ScanList
-		if err := json.NewDecoder(response.Body).Decode(&runs); err != nil {
+	if scenario != "intake" {
+		body, err = json.Marshal(runtimehost.ScanCommand{RootID: initialRoot, RequestKey: "phase23-browser-owned"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response = client.Request(t, "POST", "/api/v1/scans/start", string(body), 200)
+		var job runtimehost.JobDTO
+		if err := json.NewDecoder(response.Body).Decode(&job); err != nil {
 			t.Fatal(err)
 		}
 		if err := response.Body.Close(); err != nil {
 			t.Fatal(err)
 		}
-		for _, run := range runs.Scans {
-			if run.ID != job.ID {
-				continue
+		deadline := time.Now().Add(15 * time.Second)
+		scanned := false
+		for !scanned {
+			response = client.Request(t, "GET", "/api/v1/scans", "", 200)
+			var runs runtimehost.ScanList
+			if err := json.NewDecoder(response.Body).Decode(&runs); err != nil {
+				t.Fatal(err)
 			}
-			if run.State == "failed" || run.State == "completed_with_errors" {
-				t.Fatal("owned browser fixture scan failed")
+			if err := response.Body.Close(); err != nil {
+				t.Fatal(err)
 			}
-			if run.State == "completed" {
-				if run.Cataloged != 3 {
-					t.Fatal("owned browser fixture scan omitted a photo")
+			for _, run := range runs.Scans {
+				if run.ID != job.ID {
+					continue
 				}
-				scanned = true
+				if run.State == "failed" || run.State == "completed_with_errors" {
+					t.Fatal("owned browser fixture scan failed")
+				}
+				if run.State == "completed" {
+					if run.Cataloged != 3 {
+						t.Fatal("owned browser fixture scan omitted a photo")
+					}
+					scanned = true
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("owned browser fixture scan did not finish")
+			}
+			if !scanned {
+				time.Sleep(20 * time.Millisecond)
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("owned browser fixture scan did not finish")
-		}
-		if !scanned {
-			time.Sleep(20 * time.Millisecond)
-		}
-	}
-	data := testutil.RebuildStatistics(t, client)
-	verified := false
-	for _, row := range data.Categories {
-		if row.ID == "tracked" {
-			if row.Photos != "3" || row.Files != "3" || row.Bytes != strconv.FormatInt(expectedBytes, 10) {
-				t.Fatal("accounting did not match the independent physical fixture inventory")
+		data := testutil.RebuildStatistics(t, client)
+		verified := false
+		for _, row := range data.Categories {
+			if row.ID == "tracked" {
+				if row.Photos != "3" || row.Files != "3" || row.Bytes != strconv.FormatInt(expectedBytes, 10) {
+					t.Fatal("accounting did not match the independent physical fixture inventory")
+				}
+				verified = true
 			}
-			verified = true
 		}
-	}
-	if !verified {
-		t.Fatal("tracked statistics category was omitted")
+		if !verified {
+			t.Fatal("tracked statistics category was omitted")
+		}
 	}
 	fixture := struct {
 		URL                string           `json:"url"`
@@ -208,13 +228,16 @@ func testRealBrowser(t *testing.T, scenario string) {
 		NavigationAccounts []browserAccount `json:"navigationAccounts"`
 		NavigationRoot     string           `json:"navigationRoot"`
 		Scenario           string           `json:"scenario"`
+		InitialRoot        string           `json:"initialRoot"`
+		ManagedRoot        string           `json:"managedRoot"`
+		SourceFile         string           `json:"sourceFile"`
 		Expected           struct {
 			Files  string `json:"files"`
 			Photos string `json:"photos"`
 			Bytes  string `json:"bytes"`
 		} `json:"expected"`
 	}{URL: client.URL, Accounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"statistics-viewer", viewerPassword, "viewer"}},
-		NavigationRoot: navigationRoot, Scenario: scenario, NavigationAccounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"navigation-editor", editorPassword, "editor"}, {"statistics-viewer", viewerPassword, "viewer"}}}
+		NavigationRoot: navigationRoot, Scenario: scenario, InitialRoot: initialRoot, ManagedRoot: managedRoot, SourceFile: filepath.Join(source, "one.jpg"), NavigationAccounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"navigation-editor", editorPassword, "editor"}, {"statistics-viewer", viewerPassword, "viewer"}}}
 	fixture.Expected.Files, fixture.Expected.Photos, fixture.Expected.Bytes = "3", "3", strconv.FormatInt(expectedBytes, 10)
 	body, err = json.Marshal(fixture)
 	if err != nil {
@@ -279,7 +302,7 @@ func testRealBrowser(t *testing.T, scenario string) {
 		}
 		cancel()
 	})
-	deadline = time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	debuggerReady := false
 	for !debuggerReady {
 		select {

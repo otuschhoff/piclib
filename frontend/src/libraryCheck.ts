@@ -2,7 +2,7 @@ import type {Client} from './api';
 import {checkCatalogViews} from './viewCheck';
 import {checkNormalizedMigration} from './migrationCheck';
 import {checkPreservation} from './preservationCheck';
-import {checkDiscovery,configureManagedDiscovery} from './discoveryCheck';
+import {checkDiscovery,checkUnmanagedScan,configureManagedDiscovery} from './discoveryCheck';
 import {checkNativeRemoteAccess} from './accessCheck';
 import {checkTakeoutCollections} from './collectionCheck';
 import {checkNativeArchives} from './archiveCheck';
@@ -116,6 +116,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   click('Unpair without changing either picture');
   await until(()=>document.body.innerText.includes('pairing controls (0)'));
   click('Close viewer');
+  await checkUnmanagedScan(client,until,click);
   await configureManagedDiscovery(client,until,click);
   const restoredJPEG=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; jpeg;"]'),restoredRAW=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; orf;"]');
   if(!restoredJPEG||!restoredRAW)throw Error('Original discovery selection unavailable after root configuration');
@@ -148,10 +149,10 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   click('Folders');await wait(30);await client.command('probe');
   click('Grid');await wait(30);
   click('Manage sources and scans');
-  await until(()=>!!document.querySelector<HTMLDetailsElement>('[data-library-settings]')?.open);
+  await until(()=>!!document.querySelector<HTMLDetailsElement>('[data-source-manager]')?.open);
   await client.command('probe');
   await wait(1800);
-  if(!document.querySelector<HTMLDetailsElement>('[data-library-settings]')?.open||!document.body.innerText.includes('Clear 2 selected'))throw Error('Invalidation discarded native UI state');
+  if(!document.querySelector<HTMLDetailsElement>('[data-source-manager]')?.open||!document.body.innerText.includes('Clear 2 selected'))throw Error('Invalidation discarded native UI state');
   await checkCatalogOrganization(client,rawPhoto.id,until,click,field,wait);
   await client.command('probe');
   await checkVerifiedImport(client,until,click,field,wait);
@@ -168,9 +169,12 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
 }
 
 async function checkVerifiedImport(client:Client,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void,wait:(ms:number)=>Promise<unknown>):Promise<void>{
+  document.querySelector<HTMLButtonElement>('[data-add-flow="copy"]')?.click();
   const panel=document.querySelector<HTMLDetailsElement>('[data-file-operations]');
   if(!panel)throw Error('Verified import/recovery panel missing');
   panel.open=true;
+  const writeConsent=panel.querySelector<HTMLDetailsElement>('[data-write-consent]');if(writeConsent)writeConsent.open=true;
+  const recoveryDetails=panel.querySelector<HTMLDetailsElement>('[data-import-recovery]');if(recoveryDetails)recoveryDetails.open=true;
   await until(()=>[...panel.querySelectorAll('label')].some(x=>x.textContent?.includes('native-managed')));
   const roots=await client.library.operationRoots(),destination=roots.roots.find(x=>x.root.name==='native-managed');
   if(!destination)throw Error('Synthetic native managed root missing');

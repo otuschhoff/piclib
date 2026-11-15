@@ -15,6 +15,7 @@ function ownedStoredZIP(name:string,data:Uint8Array<ArrayBuffer>):Uint8Array<Arr
 }
 
 export async function checkNativeArchives(client:Client,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void):Promise<void>{
+  const intake=document.querySelector<HTMLDetailsElement>('[data-special-intake]');if(intake)intake.open=true;
   const panel=document.querySelector<HTMLDetailsElement>('[data-archives]');
   if(!panel)throw Error('Native archive staging panel missing');
   panel.open=true;

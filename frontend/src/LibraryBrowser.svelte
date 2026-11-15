@@ -8,7 +8,6 @@
   import PairPanel from './PairPanel.svelte';
   import MetadataEditor from './MetadataEditor.svelte';
   import OrganizationPreview from './OrganizationPreview.svelte';
-  import FileOperations from './FileOperations.svelte';
   import Migrations from './Migrations.svelte';
   import Preservation from './Preservation.svelte';
   import MetadataSync from './MetadataSync.svelte';
@@ -34,6 +33,7 @@
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
   let view=$state<LibraryView>('Grid'),size=$state(180),fit=$state(true);
   let sidebarOpen=$state(false),filtersOpen=$state(false),toolsOpen=$state(false),infoOpen=$state(true);
+  let toolSection=$state('sources');
   let toolsPanel:HTMLElement,searchInput:HTMLInputElement,filtersPanel:HTMLDivElement;
   let toolsOpener:HTMLElement|null=null,viewerOpener:HTMLElement|null=null;
   let viewerOriginPhoto='';
@@ -56,6 +56,7 @@
   let canvasWidth=$state(0),canvasHeight=$state(0),previewSize=$state({width:0,height:0});
   const fittedWidth=$derived(previewSize.width&&canvasWidth&&canvasHeight?Math.min(canvasWidth/previewSize.width,canvasHeight/previewSize.height)*previewSize.width:0);
   let intent=$state<ImportIntent|null>(null),browserIntent=$state(false);
+  let addFlow=$state<'scan'|'copy'|null>(null);
   let viewport:HTMLDivElement;
   let dialog=$state<HTMLDialogElement>();
   let importDialog=$state<HTMLDialogElement>();
@@ -226,10 +227,20 @@
   }
   async function showTools(section='sources'):Promise<void>{
     if(!toolsOpen)toolsOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;
-    toolsOpen=true;sidebarOpen=false;
+    toolsOpen=true;toolSection=section;sidebarOpen=false;
     await tick();
     const target=toolsPanel?.querySelector<HTMLElement>(`[data-tool-section="${section}"]`);
+    if(section==='sources'){const discovery=target?.querySelector<HTMLDetailsElement>('[data-discovery]');if(discovery)discovery.open=true}
     target?.scrollIntoView({block:'start'});target?.focus();
+  }
+  async function manageSources():Promise<void>{
+    await showTools('sources');
+    const manager=toolsPanel?.querySelector<HTMLDetailsElement>('[data-source-manager]');
+    if(manager){manager.open=true;manager.querySelector('summary')?.focus();manager.scrollIntoView({block:'start'})}
+  }
+  async function continueIntake():Promise<void>{
+    if(viewer){await closeViewer();if(viewer)return}
+    intent=null;browserIntent=false;addFlow='copy';await showTools('sources');
   }
   function closeTools():void{toolsOpen=false;if(toolsOpener?.isConnected&&toolsOpener.getClientRects().length)toolsOpener.focus();else searchInput?.focus()}
   function searchShortcut(event:KeyboardEvent):void{
@@ -450,12 +461,12 @@
 </div>
 <div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
   <div class="sheet-chrome">
-  <header class="sheet-header"><div><p class="eyebrow">Library tools</p><h2 id="workflow-title">Organize your collection</h2></div><button class="quiet" data-close-tools onclick={closeTools}>Close tools</button></header>
-  <nav aria-label="Library tools"><button onclick={()=>void showTools('sources')}>Sources</button><button onclick={()=>void showTools('tags')}>Tags</button><button onclick={()=>void showTools('organize')}>Organize</button><button onclick={()=>void showTools('duplicates')}>Duplicates</button><button onclick={()=>void showTools('advanced')}>Advanced</button></nav>
+  <header class="sheet-header"><div><p class="eyebrow">Library tools</p><h2 id="workflow-title">{toolSection==='sources'?'Add photos':'Organize your collection'}</h2></div><button class="quiet" data-close-tools onclick={closeTools}>Close tools</button></header>
+  <nav aria-label="Library tools"><button aria-pressed={toolSection==='sources'} onclick={()=>void showTools('sources')}>Add photos</button><button onclick={()=>void showTools('tags')}>Tags</button><button onclick={()=>void showTools('organize')}>Organize</button><button onclick={()=>void showTools('duplicates')}>Duplicates</button><button onclick={()=>void showTools('advanced')}>Advanced</button></nav>
   </div>
   <section data-tool-section="sources" tabindex="-1"><h3>Add photos &amp; sources</h3><p>Scan folders to see your photos without moving them. Import selected photos only when you are ready to create organized copies.</p>
-    {#if client.canEdit}{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}<Discovery {client} {revision} {desktop} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>{/if}
-    <button onclick={settings}>Manage sources and scans</button>
+    {#if client.canEdit}{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}<Discovery {client} {revision} {desktop} bind:flow={addFlow} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
+    <button data-manage-sources onclick={()=>void manageSources()}>Manage sources and scans</button>{:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
   <section data-tool-section="tags" tabindex="-1"><h3>Tags</h3>{#if selected.size}<PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision}))} {revision} bulk={true} {onfailure} onchanged={()=>reset(false)}/>{:else}<p>Select photos in the grid to add or remove tags. Manage tag names in Settings.</p>{/if}</section>
   <section data-tool-section="organize" tabindex="-1"><h3>Organize selected photos</h3><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
@@ -464,7 +475,7 @@
   <section data-tool-section="duplicates" tabindex="-1"><h3>Duplicate review</h3><DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)}/></section>
   <section data-tool-section="advanced" tabindex="-1"><h3>Advanced tools &amp; recovery</h3>
     {#if !client.canEdit}<p>Your viewer role can inspect photos but cannot import or change files. Ask an owner or editor for file operations; backup and migration administration require the owner.</p>{/if}
-    {#if client.canEdit}<FileOperations {client} {onfailure}/>{/if}
+    {#if client.canEdit}<button onclick={()=>{addFlow='copy';void showTools('sources')}}>Imports, uploads &amp; file recovery</button>{/if}
     {#if client.isOwner}<Migrations {client} {onfailure}/><Preservation {client} photos={[...selected.keys()]} {onfailure}/>{/if}
     {#if client.isOwner && selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
   </section>
@@ -529,7 +540,8 @@
 {#if intent||browserIntent}
   <dialog class="import-intent" bind:this={importDialog} onclose={()=>{intent=null;browserIntent=false}} oncancel={()=>{intent=null;browserIntent=false}} aria-label="Import intent">
     <h2>{browserIntent?'Explicit browser upload':'Native import intent'}</h2>
-    <p>{browserIntent?'Browser drops cannot read server paths and do not upload automatically. Use Private browser staging under Verified imports, then review and approve an import copy. Nothing was uploaded or imported by this drop.':'Files were named by the native chooser/drop only. No bytes were read, source grants created, scans started or files imported. Authorize the containing source root separately, then enter its relative file under Verified imports to inspect and approve a copy.'}</p>
+    <p>{browserIntent?'Browser drops cannot read server paths and do not upload automatically. Use Private browser staging in Copy into managed storage, then review and approve an import copy. Nothing was uploaded or imported by this drop.':'Files were named by the native chooser/drop only. No bytes were read, source grants created, scans started or files imported. Authorize the containing source root separately, then enter its relative file to inspect and approve a copy.'}</p>
+    <button data-continue-intake onclick={()=>void continueIntake()}>Continue to copy setup</button>
     {#if intent}<p>{intent.source}</p><ul>{#each intent.names as name}<li>{name}</li>{/each}</ul>{/if}
     <button onclick={()=>{intent=null;browserIntent=false}}>Dismiss without importing</button>
   </dialog>

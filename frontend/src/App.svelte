@@ -4,7 +4,6 @@
   import type { Session, State, Capabilities, LibraryInfo } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
   import JobCenter from './JobCenter.svelte';
-  import ScanCenter from './ScanCenter.svelte';
   import LibraryBrowser from './LibraryBrowser.svelte';
   import LibrarySettings from './LibrarySettings.svelte';
   import StatisticsOverview from './StatisticsOverview.svelte';
@@ -383,7 +382,7 @@
           {#if client?.isOwner}<label>Floating-date timezone<input bind:value={timezone} /></label>
           <button onclick={() => void updateTimezone()} disabled={busy}>Save timezone policy</button>
           {/if}
-          {#if client?.canEdit && capabilities?.canScan}<ScanCenter {client} revision={snapshot.revision} onfailure={showFailure}/>{/if}
+          {#if client?.canEdit && capabilities?.canScan}<p>Source controls, scan history and inventory review are available under Add photos → Source management &amp; scan history.</p>{/if}
         </section>
       {/if}
       {#if client?.isOwner}<h3>Shared service check</h3>

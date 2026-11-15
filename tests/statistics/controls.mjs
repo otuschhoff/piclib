@@ -2,7 +2,7 @@ export function browserControls({call,evaluate,sessionId}){
   async function click(selector,count=1,modifiers=0){
     const point=await evaluate(`(()=>{
       const element=document.querySelector(${JSON.stringify(selector)});
-      if(!element||element.disabled)throw Error('Missing or disabled browser action: '+${JSON.stringify(selector)});
+      if(!element||element.matches(':disabled'))throw Error('Missing or disabled browser action: '+${JSON.stringify(selector)});
       element.scrollIntoView({block:'center',inline:'nearest'});
       const rect=element.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
       if(!rect.width||!rect.height||!element.contains(document.elementFromPoint(x,y)))throw Error('Browser action is hidden or covered: '+${JSON.stringify(selector)});

@@ -90,6 +90,17 @@ nav button[aria-pressed="true"], aside button[aria-pressed="true"] { border-colo
 .filmstrip { display: flex; overflow: auto; gap: 6px; max-width: 100%; }
 .filmstrip button { min-width: 100px; max-width: 200px; flex-shrink: 0; overflow-wrap: anywhere; font-size: .75rem; }
 .import-intent { position: fixed; z-index: 20; inset: 10vh max(12px,15vw); max-height: 80vh; overflow: auto; padding: 24px; background: Canvas; color: CanvasText; border: 2px solid #347bcb; box-shadow: 0 0 0 100vmax #0008; }
+.intake-choices { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin-block:1rem }
+.intake-choices button { margin:0;padding:1rem;text-align:left;background:var(--surface,Canvas);color:inherit }
+.intake-choices button[aria-pressed="true"] { border-color:#347bcb;box-shadow:inset 0 0 0 1px #347bcb }
+.intake-choices strong,.intake-choices span { display:block }
+.intake-choices span { margin-top:.5rem;font-size:.85rem;line-height:1.5 }
+.intake-step { padding:1rem 0;max-width:none;overflow-wrap:anywhere }
+.intake-step h4 { margin-top:.5rem }
+[data-discovery] > details { margin-block:1rem }
+[data-discovery] fieldset { min-width:0 }
+[data-discovery] pre { white-space:pre-wrap;overflow-wrap:anywhere }
+@media(max-width:700px){.intake-choices{grid-template-columns:1fr}}
 
 @media (max-width: 700px) {
   .production-library { display: block; padding: 0 12px; }
@@ -282,7 +293,7 @@ pre { max-width:100%;overflow:auto }
   .selection-actions { padding-bottom:40px;gap:2px }
   body:has(.production-runtime summary small) .photo-app .grid-viewport { margin-bottom:60px }
   body:has(.production-runtime summary small) .selection-actions { padding-bottom:64px }
-  .workflow-sheet { inset:8px;width:calc(100vw - 16px);padding:16px }
+  .workflow-sheet { inset:8px 8px 72px;width:calc(100vw - 16px);padding:16px }
   .production-viewer { inset:0;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0 }
   .viewer-header { padding:6px 8px;gap:6px;flex-wrap:wrap }
   .viewer-header h2 { max-width:170px }
