@@ -79,6 +79,12 @@ not copied branding, icons, or proprietary assets.
     creates or reuses a verified copy in the managed directory.
 19. Each photo can have any number of user-assigned tags, independently of
     albums and physical storage, with searchable, batch-editable assignments.
+20. The trusted local application/operator can always see the entire catalog
+    and administer picture visibility. Named remote users can be denied
+    selected pictures, including their versions, representations and known
+    exact copies, without changing source files. Search, counts, downloads and
+    direct API requests must enforce the same restrictions. This is planned
+    Phase 27 work, not an existing authorization guarantee.
 
 ### Proposed defaults and boundaries
 
@@ -914,8 +920,11 @@ Phase 20 exposes additional remote enrollment mechanisms.
   administers access, roots, credentials, sync and recovery; **editor** can
   browse, annotate and submit permitted import/organization jobs; **viewer**
   can browse/search and download authorized media but cannot mutate state.
-  Do not imply private albums or per-photo ACLs exist. Root read/write grants
-  remain an additional capability boundary, not something a role bypasses.
+  Per-photo visibility is not implemented by phases 19-20; do not imply private
+  albums or picture restrictions already exist. Planned Phase 27 adds the
+  picture policy below and reserves privacy-sensitive administration to the
+  trusted local operator. Root read/write grants remain an additional
+  capability boundary, not something a role or picture policy bypasses.
 - Every API/media/upload/event/download route authorizes the principal and
   current role. Jobs retain initiating actor and required capabilities;
   revocation or role reduction fences queued and running work at safe
@@ -936,6 +945,136 @@ Phase 20 exposes additional remote enrollment mechanisms.
   existing streams immediately. Never broadcast tokens or pairing challenges.
 - Keep the single-process library lock. Multiple authenticated clients do
   not mean multiple processes may write the same SQLite file.
+
+#### Planned picture visibility security (Phase 27)
+
+**Status: design only; not implemented.** This extends the shared library,
+not separate user libraries or filesystem permissions. The user confirmed
+that implicit administration belongs to the trusted desktop/local operator,
+not arbitrary localhost browser requests, and that hiding a picture must also
+hide known exact duplicates from the named remote user.
+
+**Identity and trust**
+
+- A trusted desktop session established through the existing private bootstrap
+  has a server-established `localAdmin` capability. An explicitly authenticated
+  local operator can also administer the library through a local-only control
+  path; server-only deployments must offer exclusive-lock operator CLI
+  commands when the server is stopped. Never open a second catalog writer.
+  Local administration does not depend on a named remote account, and picture
+  denies cannot hide photos from it.
+- Do not derive `localAdmin` from `localhost`, a loopback peer address, Host,
+  Origin, forwarded headers, a client-supplied flag, or the remote `owner` role.
+  Browser-access sessions remain remote principals even on the same machine;
+  a reverse proxy forwarding remote users to loopback cannot elevate them.
+  Desktop bootstrap credentials/native bindings must not become remotely
+  usable. The bypass applies only to picture visibility, never to OS file
+  availability, root grants, source immutability or write consent.
+- Reuse existing immutable principal IDs and named remote accounts. Provide a
+  readable display name alongside the unique login name; selectors show both
+  when necessary. The local operator can choose “Hide from Alice (alice)”,
+  but the stored rule targets Alice's immutable principal ID, not editable
+  text, a cookie, token, device, IP address or username supplied by the client.
+- Renaming a user preserves all denies. Reject unknown/ambiguous name
+  references before changing policy. Keep deleted identities and deny history
+  as tombstones; do not recycle their login names or transplant rules to a
+  different principal by matching text. All credentials/devices of one
+  principal share its current visibility, including API tokens.
+
+**Policy, versions and exact copies**
+
+- Start with an explicit deny list per logical photo and remote principal.
+  Authenticated remote users otherwise see the existing shared library,
+  subject to their roles, root grants and verification requirements below.
+  A deny takes precedence; there is no remote-user override or allow rule in
+  this phase. Even a browser `owner` cannot bypass picture denies.
+- A deny covers the logical photo, all versions, RAW/JPEG representations,
+  physical locations, comments, metadata, faces, sidecars, previews and
+  downloads. Resolve aliases and child IDs to that photo before authorizing
+  them. Album placement, filenames and subsequent edits never remove a deny.
+- Extend effective denial through the transitive closure of confirmed full
+  SHA-256/size blob equality between photos: if any representation of a denied
+  photo is an exact copy in another photo, that photo and all its versions
+  are also denied to that principal. Never use perceptual similarity, names,
+  partial hashes or face matches as equality evidence. Preview the resulting
+  affected-photo set to the local operator; retain explicit rules separately
+  from this rebuildable effective closure.
+- New exact-copy evidence must update effective visibility atomically with
+  catalog publication, before the new photo/representation is remotely
+  readable. For principals with denies, unverified photos/representations
+  whose equality cannot yet be classified remain unavailable remotely.
+  Incomplete legacy or denied-source fingerprints require an explicit bounded
+  local verification/backfill workflow; while comparison evidence is
+  incomplete, quarantine uncertain candidates rather than expose possible
+  exact copies. Offline/unreadable evidence never becomes an assumed
+  non-match. This may conservatively hide additional photos until verified.
+  Opening Settings does not start hashing or silently grant source access.
+- Grouping unions restrictions from every source photo/alias. Detach/split
+  preserves restrictions on every resulting photo; undo restores provenance
+  without discarding denies added since grouping. Exact-copy relationships
+  remain effective across rename, reimport and metadata edits. Any visibility
+  widening requires a local preview and explicit approval, not an incidental
+  grouping, undo, user rename or reconstruction of the derived index.
+- The local-only photo inspector offers “Visibility / Hide from”, named-user
+  selection, explicit/effective reasons and an exact-copy impact preview.
+  Support bounded multi-photo changes, expected revisions and explicit
+  confirmation. A remote user cannot read or edit the deny list, denied-user
+  names or the local operator's hidden-photo counts.
+
+**Enforcement and non-disclosure**
+
+- Evaluate current principal, role, root grants and picture visibility in a
+  shared backend authorization/query boundary. Apply filtering before
+  pagination, totals, grouping or ranking; filtering an already generated
+  page in JavaScript is insufficient. SQL predicates must be parameterized.
+  Authorization/closure failures return explicit service errors, never an
+  unrestricted response or a success-shaped empty library.
+- Cover every read and mutation path, not just Grid: search/autocomplete,
+  albums and membership/order, Timeline, Map, People/faces, tags, versions,
+  aliases, comments, duplicate candidates and comparisons, metadata/source
+  evidence, thumbnails, previews, originals, range/conditional downloads,
+  sidecars, exports, jobs/items, reports, statistics and notifications.
+  Related-resource IDs must not disclose an inaccessible photo.
+  Aggregate counts, byte totals, facets, year buckets and duplicate groups
+  describe only the authorized view; do not reuse global cached statistics
+  as a remote response. Suppress entities linked only to hidden photos.
+- Return the same ordinary not-found response for inaccessible and nonexistent
+  photo/child IDs, without filenames, hashes, EXIF, coordinates, person names,
+  deny reasons or “N hidden items”. Bulk commands containing an inaccessible
+  ID reject the entire batch without confirming which supplied IDs exist.
+  A visible album's deliberately written free text is not automatically
+  scrubbed; explain that operators must not describe hidden content in
+  separately visible annotations.
+- Privacy/user provisioning, identity renaming/deletion, role assignment,
+  cross-user credential issuance, full catalog backups, unfiltered audit/
+  recovery reports, arbitrary-root/path inspection and provider credentials/
+  full-library sync administration require local administration. Otherwise a
+  restricted remote `owner` could remove its deny, create/impersonate a new
+  unrestricted identity or download the catalog through an admin route.
+  Keep safe self-service password/logout/device actions. Existing remote-owner
+  administrative UX/API changes are intentional and must be documented;
+  routes not yet capable of safe projection stay explicitly local-only.
+- Bind cursors, response caches, selection/preview tokens and downloads to the
+  principal and current visibility revision. Use opaque remote revision
+  tokens rather than exposing global hidden-photo activity through counters.
+  Shared image bytes may be cached internally, but every delivery reauthorizes;
+  another user's URL, ETag, cached response or bearer token cannot bypass
+  policy. Remote private responses must not enter a shared/public HTTP cache.
+- Committed policy changes invalidate affected sessions' view/cursor/preview
+  state immediately. Filter or close affected event streams and reauthorize
+  queued/running jobs and export streams at safe checkpoints. Cancel stale
+  approvals and prevent subsequent items/chunks from disclosing denied data.
+  Clients remove newly denied photos, selections and viewer contents instead
+  of retaining them under the non-blanking refresh behavior.
+  Bytes already downloaded or captured cannot be recalled; these rules govern
+  subsequent Piclib access, not copies outside Piclib or external Drive shares.
+- Keep rules, attribution and revisions in the catalog, never in photo EXIF,
+  sidecars or synced manifests. Local backups preserve authoritative denies,
+  stable principals and grouping provenance; restored remote credentials stay
+  disabled under the existing restore policy. Rebuild effective closure and
+  verify enforcement before re-enabling remote access. Legacy migrations
+  preserve existing visibility until explicit denies are configured, without
+  claiming enforcement before every required route is covered.
 
 #### Simple remote authentication and session lifetime
 
@@ -1098,6 +1237,8 @@ rebuildable.
 | `operations` / `operation_items` | Planned paths, expected hashes, checkpoints, recovery refs |
 | `audit_events` | Actor/session, action, affected IDs, outcome, timestamp |
 | `principals` / `access_tokens` / `sessions` | Roles, disabled state, hashed token verifiers, opaque session identity, expiry/revocation, device label |
+| `photo_access_denies` (planned Phase 27) | Explicit photo/principal deny, stable identities, actor, reason, policy revision and tombstone/history |
+| `photo_visibility_denies` (planned Phase 27) | Rebuildable effective photo/principal closure from explicit denies, aliases/grouping and confirmed exact-copy relationships; publication revision and verification state |
 | `pairing_requests` | Expiring browser-bound approval/answer state; transient and excluded from backup |
 | `sync_selections` / `sync_entries` | Managed subtree, account/folder IDs, portable IDs, remote IDs, common baseline, local/remote revisions, conflict/tombstone state |
 | `sync_runs` / `sync_decisions` | Frozen reconciliation plan, actor/policy, durable transfer checkpoints, approvals, itemized results |
@@ -2010,6 +2151,8 @@ Library.AddRoot(request) -> root
 Library.StartScan(rootID) -> jobID
 Library.ListPhotos(filter, cursor, limit) -> page + revision
 Library.GetPhoto(photoID) -> detail + versions + representations + file availability
+Visibility.PreviewDenies(photoIDs, principalIDs, action) -> exact-copy impact + policy revision (planned; local admin only)
+Visibility.ApplyDenies(previewID, expectedRevision, confirmed) -> audited result/conflict (planned; local admin only)
 Comments.List(photoID, versionID?, cursor) -> page + revision
 Comments.Create(target, format, source) -> comment
 Comments.Update(commentID, format, source, expectedRevision) -> comment/conflict
@@ -2276,6 +2419,13 @@ do not load the complete library's pixels or embeddings into the UI.
   modes, viewer/editor/owner route coverage, lost-update conflicts, actor
   attribution, event isolation, actor-bound approvals, revocation during jobs
   and bounded fair admission. Preserve the single-backend lock.
+- Planned picture-visibility tests (Phase 27): local-admin versus named-browser
+  trust, direct/aliased/child/media access, pre-pagination filtering and exact
+  authorized counts, known/new exact copies, unverified evidence quarantine,
+  grouping/detach/undo, username changes and all devices/tokens. Recheck policy
+  during in-flight reads/downloads, cached responses, events and jobs; exercise
+  restore and remote-owner escalation routes. A localhost/reverse-proxy browser
+  remains a restricted remote principal.
 - Remote enrollment tests: token exchange/rotation, wrong/replayed/expired
   number matching, unsolicited requests, rate limits, absent GUI, secure cookie
   attributes, exact configurable expiry using a controllable clock, restart
@@ -2620,6 +2770,14 @@ the recorded macOS ARM64 host. Its remaining prerequisite is the five-task
 study with at least three unfamiliar people, explicitly blocked with user
 approval. Automated checks cannot substitute for participants; Phase 26 is
 not made eligible by this automated delivery.
+
+**2026-11-15 picture-visibility amendment:** add **Phase 27** for named remote
+user picture denies and trusted local implicit administration. Preserve all
+existing phase/packet IDs: Phase 27 is a feature prerequisite for the existing
+Phase 26 release-hardening packets, despite its higher number. Execute by
+dependencies, not numeric order. Phase 27 can proceed from its own delivered
+prerequisites while Phase 25's human gate remains blocked; it neither completes
+that study nor waives Apple/provider/platform acceptance.
 
 Dependencies, not phase numbers,
 determine readiness: Takeout, baseline statistics and tags can proceed
@@ -5254,11 +5412,91 @@ recorded results, and directly related operator documentation is updated.
 Blocked human/native/platform checks must remain blocked. Phase 25 neither
 certifies Linux/Intel nor waives the real Apple/provider gates in Phase 26.
 
+#### Phase 27: Picture visibility security for named remote users
+
+Status: **PLANNED; no implementation or security acceptance claimed**.
+Objective: let the local application/operator hide selected pictures from
+named remote users, with automatic protection of versions/representations and
+known exact copies. The trusted local operator always retains complete catalog
+visibility; browser users, including remote owners on localhost, do not.
+Prerequisites: delivered phases 05-09, 11-14, 17 and 19-20; reuse phases 18,
+21-25 surfaces when present. Follow the section-4.3 visibility contract above.
+No filesystem deletion, encrypted per-user libraries, public sharing links,
+perceptual-match denial or new cloud provider is included.
+
+- **P27.1: Establish identities, local trust and authoritative policy.**
+  - Scope: server-established local-admin capability, immutable named-principal
+    targeting, tombstones/non-reused login names, transactional explicit denies,
+    effective exact-copy closure, verification quarantine, revisioned local-only
+    preview/apply/read commands and backup/migration records.
+    Produce a complete read/mutation/export/admin route coverage checklist in
+    the acceptance record before enabling the feature.
+  - Acceptance: local trust cannot be forged through HTTP/forwarded headers;
+    renamed users retain denies; all devices/tokens resolve to the same policy;
+    deny/group/alias/exact-copy invariants are deterministic and durable.
+    Unknown equality evidence fails closed for affected principals.
+  - Validation: catalog/session/migration tests, closure versus an independent
+    exhaustive oracle, transactional rollback and reopen tests, local CLI
+    exclusive-lock tests. Until P27.2/P27.3 pass, do not expose a partially
+    protected library remotely or advertise the feature as enforced.
+- **P27.2: Enforce the authorized view across queries and delivery.**
+  - Scope: shared access context/predicates for every route in the checklist,
+    filtered search/views/relations/counts/statistics, direct media/sidecar/
+    download handling, opaque principal/policy-bound cursors and cache keys.
+    Mark unsafe whole-library/admin routes local-only instead of leaking them.
+  - Acceptance: mixed visible/denied fixtures yield exactly the same observable
+    records, counts and related-resource structure as a library containing only
+    authorized records. Hidden and nonexistent IDs have equivalent responses;
+    no cross-user cache/ETag/range/token bypass, hidden-only entity or global
+    statistics disclosure. Local-admin catalog results remain unchanged.
+  - Validation: backend table-driven route tests for owner/editor/viewer,
+    anonymous, local-admin, another principal's token and stale visibility
+    revisions; independently computed authorized totals and pagination;
+    mixed JPEG/ORF/version/album/person/tag/duplicate fixtures.
+- **P27.3: Fence live operations and preserve policy through changes.**
+  - Scope: policy/duplicate publication, SSE/client invalidation, viewer and
+    cached-image clearing on deny, streaming/export/job checkpoints, stale
+    preview rejection, grouping/detach/undo, incremental scan/reimport,
+    identity-management escalation prevention and restore fencing.
+  - Acceptance: hiding while a remote user views/downloads/edits cannot authorize
+    subsequent protected work; denied bulk edits are atomic failures. New
+    verified exact copies become denied before delivery; uncertain candidates
+    remain unavailable. Rename, split, undo, restart and restore cannot silently
+    widen visibility. Local admin still sees and can manage every photo.
+  - Validation: controlled-clock/held-response and concurrency/race tests,
+    actual source-preserving scan/copy/group/restore tests, and direct remote
+    attempts to remove policy, provision an unrestricted identity, impersonate
+    another principal or retrieve an unfiltered backup/report.
+- **P27.4: Deliver named-user controls and verify end to end.**
+  - Scope: local-only inspector/bulk “Hide from” controls, explicit/effective
+    reason and exact-copy impact preview, user-management display names,
+    access-safe remote empty states and local-only administration messaging.
+    Update operator help and enrollment/restore instructions.
+  - Acceptance: the local operator selects Alice by name, hides a picture,
+    confirms the known exact-copy impact, and independently verifies that Alice
+    cannot discover/download it while Bob and the local operator still can.
+    Rename Alice, reconnect another device and repeat direct-ID requests:
+    restrictions persist. Restore visibility only by an approved local policy
+    change. Deny updates discard remote retained views without flicker-based
+    success assumptions or a mere hidden CSS control.
+  - Validation: actual native local-admin plus independent Chrome owner/editor/
+    viewer sessions against the same generated/licensed library, direct HTTP
+    reads/mutations, delayed responses and reconnect. Run `make check`,
+    `make typecheck`, affected native/browser/preservation gates and focused
+    races. Exercise sparse/dense denies and large exact-copy components at
+    20k/100k; retain section-13 budgets and bounded DOM/pagination. Record all
+    target-machine limitations and source inventory/hash/mtime oracles.
+
+Exit: every checklist route and escalation path has recorded enforcement
+evidence; local administration and remote visibility are distinct in all
+runtime modes. Missing coverage blocks remote privacy claims and Phase 26
+release acceptance. No existing user data or credential is used as a fixture.
+
 #### Phase 26: Final release hardening and packaging
 
 Original release-hardening Phase 18, subsequently Phase 23, now moved after
 the new features and GUI redesign; not already complete.
-Prerequisites: all required phases 00-15 and 17-25; include phase 16 acceptance
+Prerequisites: all required phases 00-15 and 17-25, plus Phase 27; include phase 16 acceptance
 if shipping AI. Preserve the real Phase 15 Apple-fixture blocker and the
 macOS ARM64 execution policy; unsupported targets cannot be advertised.
 
@@ -5266,7 +5504,8 @@ macOS ARM64 execution policy; unsupported targets cannot be advertised.
   authorization/access-boundary tests, accessibility checks, and the
   reference/stress benchmarks, including multi-user load, remote-session
   lifecycle, discovery/import source preservation, tags, Takeout, two-way
-  Drive and exact Settings accounting. Address measured regressions, not
+  Drive, exact Settings accounting and named-user picture visibility across
+  every query/media/export/admin surface. Address measured regressions, not
   speculative optimizations.
 - **P26.2:** Produce Linux desktop/server/container artifacts and macOS
   Apple Silicon/Intel packages, including native dependencies, notices,
@@ -5343,6 +5582,7 @@ the entire conversation or treating unfinished work as complete.
 | Biometric/location privacy | Offline defaults, consent, deletion controls, protected backups |
 | Network shares and removable media | Local catalog; root availability checks; conservative missing-file rules |
 | Concurrent users and stale approvals | Principal-bound authorization, CAS conflicts, audited actors, revocation fences and fair admission |
+| Picture privacy bypass or implicit localhost trust | Planned Phase 27 stable-principal denies, exact-copy closure/quarantine, local-only privacy administration, complete query/media/aggregate enforcement and live revocation tests |
 | Remote enrollment abuse | High-entropy scoped tokens; explicit owner approval plus single-use number matching; HTTPS, expiry and rate limits |
 | Takeout naming/schema ambiguity | Fixture-evidenced adapters, raw JSON preservation, conservative matching and review instead of filename guesses |
 | Drive conflicts, quotas and privacy | Managed-only selection, explicit disclosure, common baselines, verified staging, resumable jobs and reviewed deletions |
