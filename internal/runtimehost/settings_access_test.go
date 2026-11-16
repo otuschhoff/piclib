@@ -22,6 +22,9 @@ func TestSettingsStatisticsRoutesDoNotElevateReaders(t *testing.T) {
 		{"user-admin", http.MethodGet, "/api/v1/users", catalog.AdminLibrary},
 		{"scan-settings-read", http.MethodGet, "/api/v1/settings/scanning", catalog.AdminLibrary},
 		{"scan-settings-write", http.MethodPost, "/api/v1/settings/scanning", catalog.AdminLibrary},
+		{"thumbnail-policy-read", http.MethodGet, "/api/v1/settings/thumbnails", catalog.ReadLibrary},
+		{"thumbnail-settings-write", http.MethodPost, "/api/v1/settings/thumbnails", catalog.AdminLibrary},
+		{"thumbnail-unknown-action", http.MethodPost, "/api/v1/settings/thumbnails/reset", catalog.AdminLibrary},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := routeCapability(test.method, test.path); got != test.want {

@@ -1168,9 +1168,33 @@ RAW/JPEG pairing and catalog commits remain ordered to preserve graph semantics
 and SQLite writer backpressure. Metadata inspection has separate admission from
 full pixel rendering, which retains its existing shared RAW memory budget.
 Metadata admission permits the full 128-reader setting without expanding
-pixel-rendering concurrency or the shared RAW memory budget. Upgrading an
+the independently configured pixel-rendering pool or the shared RAW memory budget. Upgrading an
 existing catalog expands the settings constraint while preserving its worker
 selection and revision.
+
+Thumbnail performance has independent owner-managed, revisioned library
+settings: 64 concurrent fetch tasks per browsing window and 16 shared generation
+workers by default, both adjustable from 1 to 128. Clients load the saved policy
+before requesting thumbnails; authenticated readers may read this non-sensitive
+policy but only owners may change it. Desktop and browser listeners share the
+same generation gate. New revisions resize it live: raising wakes waiters,
+lowering drains already admitted work without aborting it, and older request
+snapshots cannot restore an obsolete limit. Cached derivatives bypass generation;
+same-key misses coalesce before acquiring a generation worker. Generate only
+demanded thumbnails/previews, not an unsolicited whole-library rebuild.
+HTTP/1 browser connection limits may reduce actual network transfer concurrency.
+
+Raster pixels, orientation and scaling use a dimension-weighted, cancellable
+1 GiB working-reservation budget in addition to the worker ceiling. The 256 MiB
+shared RAW accounting budget remains unchanged. RAW extraction/JPEG decoding
+is serialized until extraction releases its buffers, after which embedded
+preview orientation/scaling may overlap. Sensor-rendered pixels retain RAW
+admission until their owner closes. Buffer reservations are not a process RSS
+limit. Source revisions/authority are still checked before and after rendering,
+and waiting work is canceled with its request. Cache inserts and access-time
+updates have their own four-write admission, preventing a completion burst
+from overflowing the normal catalog writer queue. Backend cache size and original
+file safety policy do not change.
 After the inventory is validated, absent-file reconciliation uses keyset pages
 of at most 100 file IDs, including affected view/index refreshes in each page's
 transaction. The catalog is released and progress is notified between pages;
@@ -4379,8 +4403,9 @@ Owner recovery remains separately privileged. Private snapshot restore disables
 named users while retaining audit identities; portable archives exclude access
 credentials and the access roster.
 
-Bounds are twelve concurrent requests, one mutating request, one expensive
-preview/comparison, two active media requests (with bounded per-user queuing),
+Bounds are twelve concurrent ordinary requests, one mutating request, one expensive
+preview/comparison, two active original/preview requests (with bounded per-user queuing),
+and 256 separately admitted thumbnail requests per principal across listeners,
 one worker per pool with least-recent-actor scheduling within each kind, two streams, four
 sessions per listener, eight active jobs and four upload reservations/8 GiB per
 principal, additionally constrained by existing global admission. Existing

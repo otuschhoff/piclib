@@ -143,7 +143,6 @@ func run() (result error) {
 			})
 			return tools, toolsErr
 		}
-		gate := &imaging.PriorityGate{}
 		inspect := func(ctx context.Context, file *os.File) (catalog.Extraction, error) {
 			tools, err := getTools()
 			if err != nil {
@@ -179,11 +178,6 @@ func run() (result error) {
 		scanner := scanning.New(catalogStore, inspect)
 		render := func(edge int) scanning.Renderer {
 			return func(ctx context.Context, file *os.File) ([]byte, string, error) {
-				release, err := gate.Acquire(ctx, true)
-				if err != nil {
-					return nil, "", err
-				}
-				defer release()
 				tools, err := getTools()
 				if err != nil {
 					return nil, "", &source.Failure{Code: "imaging_unavailable"}

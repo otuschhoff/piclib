@@ -28,12 +28,13 @@ const operationTimeout = 5 * time.Second
 const projectionMaintenanceTimeout = 2 * time.Minute
 
 type Store struct {
-	mu      sync.RWMutex
-	db      *sql.DB
-	lock    *storage.LibraryLock
-	closed  bool
-	writers chan struct{}
-	queue   chan struct{}
+	mu              sync.RWMutex
+	db              *sql.DB
+	lock            *storage.LibraryLock
+	closed          bool
+	writers         chan struct{}
+	queue           chan struct{}
+	thumbnailWrites chan struct{}
 }
 
 type Info struct {
@@ -109,7 +110,7 @@ func Open(ctx context.Context, root string) (_ *Store, result error) {
 	if err := migrate(ctx, db, migrationNames); err != nil {
 		return nil, fmt.Errorf("catalog migrations: %w", err)
 	}
-	store := &Store{db: db, lock: lock, writers: make(chan struct{}, 1), queue: make(chan struct{}, 16)}
+	store := &Store{db: db, lock: lock, writers: make(chan struct{}, 1), queue: make(chan struct{}, 16), thumbnailWrites: make(chan struct{}, 4)}
 	// Schema upgrades backfill derived indexes once; normal catalog writes keep
 	// the five-second budget and refresh only the transaction's affected photos.
 	if err := store.writeTimeout(ctx, projectionMaintenanceTimeout, func(context.Context, *sql.Tx) error { return nil }); err != nil {

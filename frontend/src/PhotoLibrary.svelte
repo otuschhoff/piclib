@@ -50,7 +50,7 @@
   let selectionWork = Promise.resolve();
   let commandWork: Promise<unknown> = Promise.resolve();
   let savedPosition: Record<string, number> = {};
-  const pool = new ImagePool(() => { poolRevision++; });
+  const pool = new ImagePool(() => { poolRevision++; },fetch,undefined,10000,6);
   const geometry = $derived(layout(total, width, height, size, top, view === 'List'));
   const rows = $derived(Array.from({ length: Math.max(0, geometry.last - geometry.first) }, (_, i) => geometry.first + i));
   const visible = $derived.by(() => {

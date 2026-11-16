@@ -296,7 +296,7 @@
 {#if productionBrowsing&&error}
   <div class="production-notice" role="alert"><span>{error}</span><button aria-label="Dismiss notification" onclick={()=>{error=''}}>Dismiss</button></div>
 {/if}
-<main class:production-runtime={productionBrowsing} class:authentication={!productionBrowsing&&!prototype?.enabled}>
+<main class:production-runtime={productionBrowsing} class:preferences-open={productionBrowsing&&settingsOpen} class:authentication={!productionBrowsing&&!prototype?.enabled}>
   {#if client&&snapshot&&capabilities?.catalogAvailable}
     {#key client}
     {#key capabilities.accessRole}

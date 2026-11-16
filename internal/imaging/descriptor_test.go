@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/jpeg"
@@ -14,11 +15,58 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/image/tiff"
 
 	"piclib/internal/metadata"
 )
+
+func TestConcurrentDescriptorRendersAreNotSerialized(t *testing.T) {
+	tools := descriptorTools(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, release, err := tools.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { release() }()
+	var group sync.WaitGroup
+	for range 16 {
+		file := descriptorSource(t, encodedRaster(t, "JPEG"))
+		group.Go(func() {
+			preview, err := tools.RenderFile(ctx, file, 320, false)
+			if err != nil || len(preview.JPEG) == 0 || preview.Provenance.Width != 48 {
+				t.Errorf("parallel render failed behind an admitted renderer: %+v %v", preview.Provenance, err)
+			}
+		})
+	}
+	group.Wait()
+}
+
+func TestPixelWorkingBudgetWaitsAndRecoversAfterCancellation(t *testing.T) {
+	tools := descriptorTools(t)
+	release, err := tools.acquirePixels(t.Context(), 8000, 8000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { release() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if done, err := tools.acquirePixels(ctx, 8000, 8000); done != nil || !errors.Is(err, context.DeadlineExceeded) {
+		if done != nil {
+			done()
+		}
+		t.Fatal("oversubscribed pixel work did not wait for memory", err)
+	}
+	release()
+	release = func() {}
+	done, err := tools.acquirePixels(t.Context(), 8000, 8000)
+	if err != nil {
+		t.Fatal("canceled waiter leaked memory admission", err)
+	}
+	done()
+}
 
 func TestConcurrentDescriptorExifResultsRemainIndependent(t *testing.T) {
 	tools := descriptorTools(t)

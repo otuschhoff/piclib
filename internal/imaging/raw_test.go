@@ -56,8 +56,8 @@ func TestRAWFailuresReleaseBudget(t *testing.T) {
 
 func TestQueuedImagingCancellationAndRecovery(t *testing.T) {
 	tools := descriptorTools(t)
-	if cap(tools.metadataSlots) != 128 || cap(tools.slot) != 1 {
-		t.Fatal("metadata must admit 128 readers without expanding pixel rendering", cap(tools.metadataSlots), cap(tools.slot))
+	if cap(tools.metadataSlots) != 128 || cap(tools.slot) != MaxRenderWorkers {
+		t.Fatal("metadata and bounded pixel rendering must support their configured ceilings", cap(tools.metadataSlots), cap(tools.slot))
 	}
 	var releases []func()
 	for range cap(tools.metadataSlots) {

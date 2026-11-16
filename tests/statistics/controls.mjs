@@ -5,7 +5,7 @@ export function browserControls({call,evaluate,sessionId}){
       if(!element||element.matches(':disabled'))throw Error('Missing or disabled browser action: '+${JSON.stringify(selector)});
       element.scrollIntoView({block:'center',inline:'nearest'});
       const rect=element.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
-      if(!rect.width||!rect.height||!element.contains(document.elementFromPoint(x,y)))throw Error('Browser action is hidden or covered: '+${JSON.stringify(selector)});
+      if(!rect.width||!rect.height||!element.contains(document.elementFromPoint(x,y)))throw Error('Browser action is hidden or covered: '+${JSON.stringify(selector)}+' '+JSON.stringify({x,y,width:rect.width,height:rect.height,cover:document.elementFromPoint(x,y)?.tagName,coverClass:document.elementFromPoint(x,y)?.className}));
       return {x,y};
     })()`);
     await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:count,modifiers},sessionId);

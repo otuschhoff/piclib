@@ -72,6 +72,8 @@
   },45000);
   let mounted=false,generation=0,catalogRevision='',dirty=false,seenIntent='',anchor=-1;
   let refreshingRoots=false,grantStamp='';
+  let refreshingThumbnailSettings=false;
+  let thumbnailSettingsReady=$state(false);
   let debounce:ReturnType<typeof setTimeout>;
   const positions=new Map<LibraryView,BrowsePosition>();
   let viewEpoch=0,switchingView=false;
@@ -356,6 +358,15 @@
     }catch(cause){fail(cause)}
     finally{refreshingRoots=false}
   }
+  async function refreshThumbnailSettings():Promise<void>{
+    if(refreshingThumbnailSettings)return;
+    refreshingThumbnailSettings=true;
+    try{
+      const settings=await client.library.thumbnailSettings();
+      if(mounted){pool.setConcurrency(settings.fetchWorkers);thumbnailSettingsReady=true}
+    }catch(cause){fail(cause)}
+    finally{refreshingThumbnailSettings=false}
+  }
   function drop(event:DragEvent):void{
     if(!event.dataTransfer?.types.includes('Files'))return;
     event.preventDefault();
@@ -369,7 +380,7 @@
     else browserIntent=true;
   }
   $effect(()=>{geometry.start;geometry.end;pages;updatePages()});
-  $effect(()=>{pool.want([...visible.map(x=>x.photo),...(viewer?filmstrip:[])].filter(x=>x.fileId).map(key))});
+  $effect(()=>{pool.want(thumbnailSettingsReady?[...visible.map(x=>x.photo),...(viewer?filmstrip:[])].filter(x=>x.fileId).map(key):[])});
   $effect(()=>{revision;if(mounted){dirty=true;void loadIntent()}});
   $effect(()=>{const request=requestedFile;if(mounted&&request)void openPair(request.photoId,request.fileId)});
   $effect(()=>{const value=query;clearTimeout(debounce);debounce=setTimeout(()=>{if(search!==value){search=value;reset(true)}},180)});
@@ -380,12 +391,13 @@
     const observer=new ResizeObserver(entries=>{const box=entries[0]?.contentRect;if(box)void resize(box.width,box.height)});
     observer.observe(viewport);
     void refreshRoots();
+    void refreshThumbnailSettings();
     void loadIntent();reset(true);
     if(desktop&&client.session.smoke)void checkProductionLibrary(client).catch(cause=>{
       fail(cause);
       void client.command('desktop/library-check-failure',{error:String(cause).slice(0,600)}).catch(fail);
     });
-    const timer=setInterval(()=>{if(dirty&&!refreshingRoots){dirty=false;void refreshRoots()}},1500);
+    const timer=setInterval(()=>{if(dirty&&!refreshingRoots){dirty=false;void refreshRoots();void refreshThumbnailSettings()}},1500);
     return()=>{mounted=false;observer.disconnect();clearInterval(timer);clearTimeout(debounce);for(const c of active.values())c.abort();pool.dispose()};
   });
 </script>
@@ -463,7 +475,7 @@
     {#if awaiting}<p class="browse-status" role="status">Loading photos…</p>{/if}
     <div class="library-grid-stage">
     <div class="library-feedback" hidden={!error&&!message}>
-      {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true)}}>Retry library</button></p>{/if}
+      {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true);void refreshThumbnailSettings()}}>Retry library</button></p>{/if}
       {#if message}<p role="status">{message} <button class="quiet" aria-label="Dismiss library status" onclick={()=>{message=''}}>Dismiss</button></p>{/if}
     </div>
     <div id="photo-library-grid" class:list={view==='List'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>

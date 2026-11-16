@@ -55,7 +55,35 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
   await click('[data-open-settings]');
   await click('[data-settings-tab="performance"]');
   if(role==='owner'){
+    await until('!!document.querySelector("[data-thumbnail-fetch-workers]")&&!document.querySelector("[data-refresh-thumbnail-settings]").matches(":disabled")','persisted thumbnail settings');
+    for(const field of ['fetch','generate']){
+      for(const invalid of ['0','129']){
+        await input(`[data-thumbnail-${field}-workers]`,invalid);
+        if(!await evaluate('document.querySelector("[data-save-thumbnail-settings]").matches(":disabled")'))throw Error('Invalid thumbnail '+field+' concurrency can be submitted');
+      }
+      await input(`[data-thumbnail-${field}-workers]`,'128');
+    }
+    await click('[data-save-thumbnail-settings]');
+    await until('document.querySelector("[data-thumbnail-settings] [role=status]")?.textContent.includes("Saved 128 concurrent fetches and 128 generation workers")','maximum thumbnail concurrency saved');
+    const thumbnails=await read('settings/thumbnails');
+    if(thumbnails.fetchWorkers!==128||thumbnails.generateWorkers!==128)throw Error('Independent thumbnail limits did not persist');
+    const thumbnailChanged=await evaluate(`(async()=>{
+      const current=await fetch('/api/v1/settings/thumbnails').then(r=>r.json());
+      const session=await fetch('/api/v1/session').then(r=>r.json());
+      return (await fetch('/api/v1/settings/thumbnails',{method:'POST',headers:{'Content-Type':'application/json','X-Piclib-CSRF':session.csrf},body:JSON.stringify({fetchWorkers:32,generateWorkers:8,expectedRevision:current.revision})})).status;
+    })()`);
+    if(thumbnailChanged!==200)throw Error('Concurrent thumbnail settings update failed');
+    await input('[data-thumbnail-fetch-workers]','64');
+    await click('[data-save-thumbnail-settings]');
+    await until('!!document.querySelector("[data-thumbnail-settings] [role=alert]")','stale thumbnail settings rejection');
+    await click('[data-refresh-thumbnail-settings]');
+    await until('document.querySelector("[data-thumbnail-fetch-workers]")?.value==="32"&&document.querySelector("[data-thumbnail-generate-workers]")?.value==="8"&&!document.querySelector("[data-refresh-thumbnail-settings]").matches(":disabled")','reload latest thumbnail configuration');
+    await input('[data-thumbnail-fetch-workers]','64');
+    await input('[data-thumbnail-generate-workers]','16');
+    await click('[data-save-thumbnail-settings]');
+    await until('document.querySelector("[data-thumbnail-settings] [role=status]")?.textContent.includes("Saved 64 concurrent fetches and 16 generation workers")','restore raised thumbnail defaults');
     await until('!!document.querySelector("[data-scan-workers]")&&!document.querySelector("[data-refresh-scan-settings]").matches(":disabled")','persisted scan worker settings');
+    await capture('thumbnail-performance');
     await input('[data-scan-workers]','0');
     if(!await evaluate('document.querySelector("[data-save-scan-settings]").matches(":disabled")'))throw Error('Invalid scan concurrency can be submitted');
     await input('[data-scan-workers]','129');
@@ -89,6 +117,14 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
       return [read.status,write.status];
     })()`);
     if(statuses.some(status=>status!==403))throw Error('Non-owner changed scan configuration: '+statuses);
+    if(await evaluate('!!document.querySelector("[data-thumbnail-fetch-workers]")||!!document.querySelector("[data-thumbnail-generate-workers]")'))throw Error('Non-owner received thumbnail mutation controls');
+    const thumbnailStatuses=await evaluate(`(async()=>{
+      const session=await fetch('/api/v1/session').then(r=>r.json());
+      const policy=await fetch('/api/v1/settings/thumbnails');
+      const write=await fetch('/api/v1/settings/thumbnails',{method:'POST',headers:{'Content-Type':'application/json','X-Piclib-CSRF':session.csrf},body:JSON.stringify({fetchWorkers:1,generateWorkers:1,expectedRevision:'1'})});
+      return [policy.status,write.status];
+    })()`);
+    if(thumbnailStatuses[0]!==200||thumbnailStatuses[1]!==403)throw Error('Thumbnail fetch policy or mutation authority was incorrect: '+thumbnailStatuses);
   }
   await click('[data-close-settings]');
   const beforeJobs=(await read('jobs')).jobs.length;

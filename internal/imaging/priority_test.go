@@ -73,6 +73,7 @@ func TestPriorityGateCancellation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		ctx, cancel := context.WithCancel(context.Background())
 		result := make(chan error, 1)
 		go func() {
@@ -108,5 +109,82 @@ func TestPriorityGateCancellation(t *testing.T) {
 			t.Fatalf("slot leaked: %v", err)
 		}
 		done()
+	}
+}
+
+func TestPriorityGateResizesAndDrainsWithoutCancelingActiveWork(t *testing.T) {
+	var gate PriorityGate
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, limit := range []int{0, -1, 129} {
+		if err := gate.SetLimit(limit); err == nil {
+			t.Fatal("invalid limit accepted", limit)
+		}
+	}
+	if err := gate.SetLimit(16); err != nil {
+		t.Fatal(err)
+	}
+	var releases []func()
+	defer func() {
+		for _, release := range releases {
+			release()
+		}
+	}()
+	for range 16 {
+		release, err := gate.Acquire(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
+	}
+	entered := make(chan func(), 1)
+	go func() {
+		release, err := gate.Acquire(ctx, true)
+		if err == nil {
+			entered <- release
+		}
+	}()
+	waitGateQueue(t, &gate, 1, 0)
+	if err := gate.SetLimit(128); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case release := <-entered:
+		releases = append(releases, release)
+	case <-ctx.Done():
+		t.Fatal("raising limit did not wake queued work", ctx.Err())
+	}
+	for range 111 {
+		release, err := gate.Acquire(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
+	}
+	if err := gate.SetLimit(1); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		release, err := gate.Acquire(ctx, true)
+		if err == nil {
+			entered <- release
+		}
+	}()
+	waitGateQueue(t, &gate, 1, 0)
+	for _, release := range releases[:127] {
+		release()
+	}
+	select {
+	case release := <-entered:
+		release()
+		t.Fatal("reduction admitted new work before active workers drained")
+	default:
+	}
+	releases[127]()
+	select {
+	case release := <-entered:
+		release()
+	case <-ctx.Done():
+		t.Fatal("drained queue did not recover", ctx.Err())
 	}
 }

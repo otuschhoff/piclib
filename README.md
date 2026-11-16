@@ -776,9 +776,11 @@ create and approve a fresh request instead. Private backup restores preserve
 attribution but disable named users until the owner explicitly re-enables them.
 Portable archives never contain access credentials or the access roster.
 
-Admission is bounded per principal: twelve active requests, one mutating request
-and one expensive preview/comparison at a time, two active media requests
-(additional media requests wait within the twelve-request bound), two event
+Admission is bounded per principal: twelve ordinary active requests, one mutating request
+and one expensive preview/comparison at a time, two active original/preview requests
+(additional full-media requests wait within the twelve-request bound). Thumbnails
+have a separate 256-request allowance shared by that principal's windows/listeners,
+so loading photos does not consume ordinary browsing or full-preview slots. Other limits are two event
 streams, four sessions per listener, eight active jobs,
 and four retained staging reservations totaling at most 8 GiB. Global limits
 also apply. Requests that exceed admission return an explicit retryable error;
@@ -965,6 +967,35 @@ space or reclaimed bytes; the later Settings/year statistics phase is separate.
   increasing scan workers does not authorize more simultaneous pixel decodes.
   Settings are native library configuration (retained by full backups), not
   portable photo metadata.
+
+Owners can separately configure **Settings -> Performance -> Thumbnail performance**:
+
+- **Concurrent thumbnail fetches:** default **64**, range **1-128**, per browsing
+  window. The saved policy is loaded before the first thumbnail request, including
+  for editors and viewers. Transport/browser HTTP/1 connection limits can reduce
+  simultaneous network transfers below the number of admitted fetch tasks.
+- **Concurrent thumbnail generation workers:** default **16**, range **1-128**,
+  shared across desktop/browser users and viewer previews. Missing, currently
+  requested derivatives are generated concurrently; this does not launch a
+  catalog-wide thumbnail rebuild. Cache hits bypass the generation pool, and
+  concurrent requests for the same derivative share one render.
+- Changes are revision-checked, persist across restarts/full backups, and apply
+  live without restarting or aborting active work. A lower limit drains active
+  work before admitting more. Other windows receive the new fetch policy through
+  the normal library invalidation refresh. Only the owner can change limits.
+- Pixel decoding, orientation and scaling share a **1 GiB working-reservation
+  budget**, weighted by image dimensions. Oversubscribed work waits with
+  cancellation rather than allocating one full image per configured worker.
+  The separate **256 MiB RAW budget** is unchanged: embedded extraction/decoding
+  and sensor rendering retain a serialized RAW stage; embedded-preview
+  orientation/scaling can overlap other work after extraction. Heavy sensor
+  pixels retain their RAW admission until released. These are live buffer/work
+  reservations, not a hard Go heap or RSS limit.
+- Cache publication and LRU touches use bounded, cancellation-aware backpressure
+  instead of flooding the catalog writer when many thumbnails finish together.
+  Original/preview HTTP admission, scan worker settings, source authorization,
+  revision checks, offline-cache behavior and the 64-entry backend/240-URL
+  browser cache limits remain separate and unchanged.
 
 The **ready** count is a staged queue, not a cumulative success total. It
 decreases during reconciliation as files become cataloged, unchanged, review

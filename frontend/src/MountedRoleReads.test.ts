@@ -63,7 +63,7 @@ describe('mounted non-owner browsing reads',()=>{
     const maps=mount(MapServices,{client,photo,ontiles:()=>{},onchanged:()=>{},onfailure});
     expect(maps).not.toContain('Save map provider settings');
     const allowed=new Set([
-      'GET albums','GET roots','GET library/browse','GET annotations/photos/1',
+      'GET albums','GET roots','GET library/browse','GET settings/thumbnails','GET annotations/photos/1',
       'GET editions/photos/1','GET library/photos/1/metadata','GET library/photos/1/pairs',
       'GET people/list','GET people/photos/1','POST people/context','GET maps/provider','GET tags',
     ]);

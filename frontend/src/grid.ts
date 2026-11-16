@@ -56,6 +56,9 @@ export function percentile(values: number[], p = 0.95): number {
   return [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.ceil(values.length * p) - 1)]!;
 }
 
+export const defaultThumbnailFetchWorkers = 64;
+export const maxThumbnailWorkers = 128;
+
 export class ImagePool {
   readonly entries = new Map<string, { url: string; error: string }>();
   private active = new Map<string, AbortController>();
@@ -68,10 +71,21 @@ export class ImagePool {
   private fetcher: typeof fetch;
   private address: (key:string)=>string;
   private timeout: number;
-  constructor(changed: () => void, fetcher: typeof fetch = fetch, address?: (key:string)=>string, timeout=10000) {
+  private concurrency: number;
+  constructor(changed: () => void, fetcher: typeof fetch = fetch, address?: (key:string)=>string, timeout=10000, concurrency=defaultThumbnailFetchWorkers) {
     this.changed = changed; this.fetcher = fetcher;
     this.address=address??((key)=>{const [id,version,size]=key.split('/');return `/api/v1/prototype/thumb/${id}?version=${version}&size=${size}`});
     this.timeout=timeout;
+    this.validateConcurrency(concurrency);
+    this.concurrency=concurrency;
+  }
+  private validateConcurrency(value:number):void {
+    if(!Number.isInteger(value)||value<1||value>maxThumbnailWorkers)throw new RangeError(`Thumbnail concurrency must be between 1 and ${maxThumbnailWorkers}`);
+  }
+  setConcurrency(value:number):void {
+    this.validateConcurrency(value);
+    this.concurrency=value;
+    this.pump();
   }
   want(keys: string[]): void {
     this.wanted = new Set(keys);
@@ -84,7 +98,7 @@ export class ImagePool {
   private pump(): void {
     if (this.stopped) return;
     for (const key of this.wanted) {
-      if (this.active.size >= 6) break;
+      if (this.active.size >= this.concurrency) break;
       if (this.entries.has(key) || this.active.has(key)) continue;
       const controller = new AbortController();
       let timedOut = false;

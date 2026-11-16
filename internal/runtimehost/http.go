@@ -202,6 +202,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.URL.Path == "/api/v1/settings/thumbnails" && r.Method == http.MethodGet {
+		l.thumbnailSettingsRequest(w, r)
+		return
+	}
 	if r.URL.Path == "/api/v1/settings/scanning" {
 		if r.Method == http.MethodGet {
 			l.scanSettingsRequest(w, r)
@@ -374,6 +378,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !session.bearer && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if r.URL.Path == "/api/v1/settings/thumbnails" {
+		l.thumbnailSettingsRequest(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/settings/scanning" {

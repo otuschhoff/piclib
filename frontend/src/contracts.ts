@@ -30,6 +30,42 @@ export function parseScanSettingsCommand(value: unknown): ScanSettingsCommand {
   };
 }
 
+export interface ThumbnailSettingsDTO {
+  fetchWorkers: number;
+  generateWorkers: number;
+  defaultFetchWorkers: number;
+  defaultGenerateWorkers: number;
+  maxWorkers: number;
+  revision: string;
+}
+
+export function parseThumbnailSettingsDTO(value: unknown): ThumbnailSettingsDTO {
+  const data = objectValue(value);
+  return {
+    fetchWorkers: integerValue(data.fetchWorkers),
+    generateWorkers: integerValue(data.generateWorkers),
+    defaultFetchWorkers: integerValue(data.defaultFetchWorkers),
+    defaultGenerateWorkers: integerValue(data.defaultGenerateWorkers),
+    maxWorkers: integerValue(data.maxWorkers),
+    revision: stringValue(data.revision),
+  };
+}
+
+export interface ThumbnailSettingsCommand {
+  fetchWorkers: number;
+  generateWorkers: number;
+  expectedRevision: string;
+}
+
+export function parseThumbnailSettingsCommand(value: unknown): ThumbnailSettingsCommand {
+  const data = objectValue(value);
+  return {
+    fetchWorkers: integerValue(data.fetchWorkers),
+    generateWorkers: integerValue(data.generateWorkers),
+    expectedRevision: stringValue(data.expectedRevision),
+  };
+}
+
 export interface TagDTO {
   id: string;
   label: string;
@@ -4632,6 +4668,8 @@ export class LibraryClient {
   async accessSettings():Promise<AccessSettingsDTO>{return parseAccessSettingsDTO(await this.transport('access'));}
   async scanSettings():Promise<ScanSettingsDTO>{return parseScanSettingsDTO(await this.transport('settings/scanning'));}
   async saveScanSettings(input:ScanSettingsCommand):Promise<ScanSettingsDTO>{return parseScanSettingsDTO(await this.transport('settings/scanning','POST',input));}
+  async thumbnailSettings():Promise<ThumbnailSettingsDTO>{return parseThumbnailSettingsDTO(await this.transport('settings/thumbnails'));}
+  async saveThumbnailSettings(input:ThumbnailSettingsCommand):Promise<ThumbnailSettingsDTO>{return parseThumbnailSettingsDTO(await this.transport('settings/thumbnails','POST',input));}
   async issueToken(input:TokenIssueCommand):Promise<TokenIssuedDTO>{return parseTokenIssuedDTO(await this.transport('access/tokens/issue','POST',input));}
   async rotateToken(input:TokenRotateCommand):Promise<TokenIssuedDTO>{return parseTokenIssuedDTO(await this.transport('access/tokens/rotate','POST',input));}
   async revokeToken(input:AccessRevokeCommand):Promise<OK>{return parseOK(await this.transport('access/tokens/revoke','POST',input));}

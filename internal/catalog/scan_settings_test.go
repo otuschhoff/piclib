@@ -51,6 +51,10 @@ func TestScanSettingsMigrationPreservesSelectionAndRevision(t *testing.T) {
 			if err != nil || settings != (ScanSettings{test.workers, test.revision}) {
 				t.Fatal("migration changed existing settings", settings, err)
 			}
+			thumbnails, err := s.ThumbnailSettings(ctx)
+			if err != nil || thumbnails != (ThumbnailSettings{64, 16, 1}) {
+				t.Fatal("upgrade did not initialize independent thumbnail settings", thumbnails, err)
+			}
 			settings, err = s.SetScanSettings(ctx, test.revision, 128)
 			if err != nil || settings.Workers != 128 || settings.Revision != test.revision+1 {
 				t.Fatal("upgraded catalog rejected 128 workers", settings, err)

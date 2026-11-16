@@ -176,7 +176,7 @@ func routeCapability(method, path string) catalog.Capability {
 			return catalog.ReadLibrary
 		}
 		switch p {
-		case "session", "state", "events", "capabilities", "library", "library/photos", "library/browse", "roots", "jobs", "scans", "maps/provider", "maps/tile", "people/list", "operations/roots", "albums", "statistics", "statistics/records":
+		case "session", "state", "events", "capabilities", "library", "library/photos", "library/browse", "roots", "jobs", "scans", "maps/provider", "maps/tile", "people/list", "operations/roots", "albums", "statistics", "statistics/records", "settings/thumbnails":
 			return catalog.ReadLibrary
 		case "operations":
 			return catalog.EditLibrary
@@ -210,6 +210,7 @@ func routeCapability(method, path string) catalog.Capability {
 
 type admission struct {
 	reads, writes, events, plans int
+	thumbnails                   int
 	media                        chan struct{}
 }
 
@@ -229,13 +230,18 @@ func (l *listener) authorize(w http.ResponseWriter, r *http.Request, s ownerSess
 	write := r.Method != "GET" && capability != catalog.ReadLibrary
 	event := r.URL.Path == "/api/v1/events"
 	plan := r.Method == "POST" && (strings.HasPrefix(r.URL.Path, "/api/v1/organization/") || strings.HasPrefix(r.URL.Path, "/api/v1/imports/") || r.URL.Path == "/api/v1/duplicates/compare")
-	media := r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/media/files/") || r.Method == "POST" && r.URL.Path == "/api/v1/people/context"
-	if a.reads >= 12 || write && a.writes >= 1 || event && a.events >= 2 || plan && a.plans >= 1 {
+	thumbnail := r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/media/files/") && strings.HasSuffix(r.URL.Path, "/thumbnail")
+	media := !thumbnail && (r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/media/files/") || r.Method == "POST" && r.URL.Path == "/api/v1/people/context")
+	if thumbnail && a.thumbnails >= 2*catalog.MaxThumbnailWorkers || !thumbnail && a.reads >= 12 || write && a.writes >= 1 || event && a.events >= 2 || plan && a.plans >= 1 {
 		h.admissionMu.Unlock()
 		problemCode(w, 429, "principal_busy", "Your concurrent request limit is reached; retry after current work finishes")
 		return r, nil, false
 	}
-	a.reads++
+	if thumbnail {
+		a.thumbnails++
+	} else {
+		a.reads++
+	}
 	if a.media == nil {
 		a.media = make(chan struct{}, 2)
 	}
@@ -277,7 +283,11 @@ func (l *listener) authorize(w http.ResponseWriter, r *http.Request, s ownerSess
 		expiryCancel()
 		h.admissionMu.Lock()
 		a := h.admissions[p.ID]
-		a.reads--
+		if thumbnail {
+			a.thumbnails--
+		} else {
+			a.reads--
+		}
 		if plan {
 			a.plans--
 		}
@@ -287,7 +297,7 @@ func (l *listener) authorize(w http.ResponseWriter, r *http.Request, s ownerSess
 		if event {
 			a.events--
 		}
-		if a.reads == 0 {
+		if a.reads == 0 && a.thumbnails == 0 {
 			delete(h.admissions, p.ID)
 		} else {
 			h.admissions[p.ID] = a

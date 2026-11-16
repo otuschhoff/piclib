@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"piclib/internal/catalog"
+	"piclib/internal/imaging"
 	"piclib/internal/jobs"
 	"piclib/internal/source"
 )
@@ -22,6 +23,9 @@ type Service struct {
 	notifyMu        sync.RWMutex
 	cacheMu         sync.Mutex
 	flights         map[string]chan struct{}
+	renderMu        sync.Mutex
+	renderRevision  int64
+	renderGate      imaging.PriorityGate
 	Render          Renderer
 	RenderPreview   Renderer
 	previewVerifier source.Verifier
@@ -34,7 +38,7 @@ type Service struct {
 }
 
 func New(store *catalog.Store, extract Extractor) *Service {
-	return &Service{Store: store, Extract: extract, serial: make(chan struct{}, 1), thumbnails: make(chan struct{}, 16)}
+	return &Service{Store: store, Extract: extract, serial: make(chan struct{}, 1), thumbnails: make(chan struct{}, 4*catalog.MaxThumbnailWorkers)}
 }
 func (s *Service) Bind(engine *jobs.Engine) {
 	s.notifyMu.Lock()

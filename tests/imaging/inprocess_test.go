@@ -3,8 +3,10 @@
 package imaging_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +25,36 @@ func budgetIdle(t *testing.T, tools *imaging.Tools) {
 	if used != 0 || peak <= 0 || peak > limit {
 		t.Fatalf("invalid live-budget lifecycle: limit=%d used=%d peak=%d", limit, used, peak)
 	}
+}
+
+func TestConcurrentORFPreviewsAndSensorRendersReleaseSharedBudget(t *testing.T) {
+	source := testutil.NativeFixture(t, "olympus-em5.orf")
+	tl := tools(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	start := make(chan struct{})
+	var work sync.WaitGroup
+	for index := range 16 {
+		work.Go(func() {
+			<-start
+			preview, err := tl.Render(ctx, source, 320, index%4 == 0)
+			if err != nil {
+				t.Errorf("concurrent ORF render failed: %v", err)
+				return
+			}
+			dimensions, err := jpeg.DecodeConfig(bytes.NewReader(preview.JPEG))
+			if err != nil || max(dimensions.Width, dimensions.Height) != 320 {
+				t.Errorf("invalid concurrent ORF preview: %+v %v", dimensions, err)
+			}
+		})
+	}
+	close(start)
+	work.Wait()
+	budgetIdle(t, tl)
+	if _, err := tl.Render(ctx, source, 320, false); err != nil {
+		t.Fatal("RAW pipeline did not recover after concurrent work", err)
+	}
+	budgetIdle(t, tl)
 }
 
 func TestConcurrentORFMetadataReleasesSharedBudget(t *testing.T) {

@@ -22,6 +22,19 @@ type Thumbnail struct {
 	Offline    bool
 }
 
+func (s *Service) ConfigureThumbnails(settings catalog.ThumbnailSettings) error {
+	s.renderMu.Lock()
+	defer s.renderMu.Unlock()
+	if settings.Revision <= s.renderRevision {
+		return nil
+	}
+	if err := s.renderGate.SetLimit(settings.GenerateWorkers); err != nil {
+		return err
+	}
+	s.renderRevision = settings.Revision
+	return nil
+}
+
 func SourceRevision(file catalog.ObservedFile) string {
 	data, _ := json.Marshal(struct {
 		Signature    source.Signature
@@ -44,6 +57,13 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 		defer func() { <-s.thumbnails }()
 	default:
 		return Thumbnail{}, catalog.ErrBusy
+	}
+	settings, err := s.Store.ThumbnailSettings(ctx)
+	if err != nil {
+		return Thumbnail{}, err
+	}
+	if err := s.ConfigureThumbnails(settings); err != nil {
+		return Thumbnail{}, err
 	}
 	file, err := s.Store.ObservedFile(ctx, id)
 	if err != nil {
@@ -160,6 +180,11 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 	if render == nil {
 		return Thumbnail{}, &source.Failure{Code: "renderer_unavailable"}
 	}
+	release, err := s.renderGate.Acquire(ctx, true)
+	if err != nil {
+		return Thumbnail{}, err
+	}
+	defer release()
 	var renderErr error
 	err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(input *os.File) error {
 		data, provenance, renderErr = render(ctx, input)
@@ -175,6 +200,9 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 		return Thumbnail{}, err
 	}
 	if err := s.Store.CacheThumbnail(ctx, key, data, provenance); err != nil {
+		return Thumbnail{}, err
+	}
+	if err := stillAuthorized(); err != nil {
 		return Thumbnail{}, err
 	}
 	return Thumbnail{data, provenance, offline}, nil

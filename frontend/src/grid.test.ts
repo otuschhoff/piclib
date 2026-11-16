@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { anchoredTop, ImagePool, layout, percentile, photoPage, prototypeInfo, selectionIDs } from './grid';
+import { anchoredTop, defaultThumbnailFetchWorkers, ImagePool, layout, percentile, photoPage, prototypeInfo, selectionIDs } from './grid';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -41,6 +41,41 @@ describe('prototype transport guards', () => {
 });
 
 describe('bounded derivative requests', () => {
+  it.each([1,16,64,128])('actually admits the configured %i fetches and cancels them on disposal',concurrency=>{
+    const fetcher=vi.fn<typeof fetch>((_input,init)=>new Promise<Response>((_resolve,reject)=>{
+      init?.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});
+    }));
+    const pool=new ImagePool(()=>{},fetcher,undefined,45000,concurrency);
+    try{
+      pool.want(Array.from({length:140},(_,i)=>'file-'+i));
+      expect(fetcher).toHaveBeenCalledTimes(concurrency);
+      expect(pool.maxActive).toBe(concurrency);
+    }finally{pool.dispose()}
+  });
+  it('uses the raised default and applies live increases and reductions without aborting wanted requests',async()=>{
+    const pending:(()=>void)[]=[];
+    const fetcher=vi.fn<typeof fetch>((_input,init)=>new Promise<Response>((resolve,reject)=>{
+      init?.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});
+      pending.push(()=>resolve(new Response(new Blob(['jpeg'],{type:'image/jpeg'}))));
+    }));
+    const pool=new ImagePool(()=>{},fetcher);
+    try{
+      pool.want(Array.from({length:140},(_,i)=>'file-'+i));
+      expect(fetcher).toHaveBeenCalledTimes(defaultThumbnailFetchWorkers);
+      expect(defaultThumbnailFetchWorkers).toBe(64);
+      pool.setConcurrency(128);
+      expect(fetcher).toHaveBeenCalledTimes(128);
+      pool.setConcurrency(1);
+      for(const complete of pending.splice(0,127))complete();
+      await vi.waitFor(()=>expect(pool.entries.size).toBe(127));
+      expect(fetcher).toHaveBeenCalledTimes(128);
+      expect(pool.cancelled).toBe(0);
+      pending.shift()!();
+      await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(129));
+      expect(pool.maxActive).toBe(128);
+      for(const value of [0,-1,129,1.5,NaN])expect(()=>pool.setConcurrency(value)).toThrow(RangeError);
+    }finally{pool.dispose()}
+  });
   it.each(['source_changed','root_changed','revision_conflict'])('shows the server conflict reason %s rather than discarding it behind HTTP 409',async(code)=>{
     const fetcher:typeof fetch=vi.fn(async()=>new Response(JSON.stringify({
       error:'Source unavailable or unsafe: '+code,code,
@@ -69,7 +104,7 @@ describe('bounded derivative requests', () => {
       expect(revoke).toHaveBeenCalledTimes(1);
       expect(pool.entries.size).toBe(0);
       await vi.waitFor(()=>expect(['one','two'].every(key=>pool.get(key)?.url)).toBe(true));
-      expect(pool.maxActive).toBeLessThanOrEqual(6);
+      expect(pool.maxActive).toBeLessThanOrEqual(defaultThumbnailFetchWorkers);
       expect(fetcher).toHaveBeenCalledWith('/protected/one',expect.objectContaining({credentials:'same-origin'}));
     }finally{pool.dispose()}
   });
@@ -93,7 +128,7 @@ describe('bounded derivative requests', () => {
         });
       });
     });
-    const pool = new ImagePool(() => {}, fetcher);
+    const pool = new ImagePool(() => {}, fetcher,undefined,10000,6);
     try {
       pool.want(Array.from({ length: 20 }, (_, i) => `f${i+1}/1/320`));
       expect(fetcher).toHaveBeenCalledTimes(6);

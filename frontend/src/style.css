@@ -276,6 +276,7 @@ pre { max-width:100%;overflow:auto }
 .workflow-sheet label { min-width:0;max-width:100% }
 .workflow-sheet p { font-size:13px }
 .production-runtime { position:fixed;z-index:26;left:12px;bottom:10px;padding:0;width:180px;font-size:12px }
+.production-runtime.preferences-open { z-index:30 }
 .production-runtime>details>summary { padding:10px;border-radius:8px;color:var(--muted);background:var(--sidebar) }
 .production-runtime summary small { display:block;font-size:11px;line-height:1.4;margin-top:3px }
 .production-runtime .activity-attention { font-weight:700;color:var(--text) }

@@ -14,7 +14,7 @@ func TestPrincipalMediaQueuesWithoutMonopolizingOtherUsers(t *testing.T) {
 	l := &listener{host: h}
 	a := ownerSession{principal: catalog.Principal{ID: "2", Role: "viewer"}, revoked: make(chan struct{})}
 	b := ownerSession{principal: catalog.Principal{ID: "3", Role: "viewer"}, revoked: make(chan struct{})}
-	path := "/api/v1/media/files/1/thumbnail"
+	path := "/api/v1/media/files/1/preview"
 	admit := func(session ownerSession) func() {
 		t.Helper()
 		_, done, ok := l.authorize(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil), session)
@@ -70,6 +70,43 @@ func TestPrincipalMediaQueuesWithoutMonopolizingOtherUsers(t *testing.T) {
 		done()
 	case <-time.After(time.Second):
 		t.Fatal("queued media request did not resume")
+	}
+}
+
+func TestPrincipalThumbnailsDoNotSerializeOrStarveOrdinaryReads(t *testing.T) {
+	h := &Host{}
+	l := &listener{host: h}
+	session := ownerSession{principal: catalog.Principal{ID: "2", Role: "viewer"}, revoked: make(chan struct{})}
+	admit := func(path string) (func(), bool, int) {
+		recorder := httptest.NewRecorder()
+		_, done, ok := l.authorize(recorder, httptest.NewRequest("GET", path, nil), session)
+		return done, ok, recorder.Code
+	}
+	for range 2 * catalog.MaxThumbnailWorkers {
+		done, ok, status := admit("/api/v1/media/files/1/thumbnail")
+		if !ok {
+			t.Fatal("thumbnail policy serialized or rejected supported concurrency", status)
+		}
+		t.Cleanup(done)
+	}
+	if done, ok, status := admit("/api/v1/media/files/1/thumbnail"); ok {
+		done()
+		t.Fatal("thumbnail request cap was not enforced")
+	} else if status != 429 {
+		t.Fatal(status)
+	}
+	for range 12 {
+		done, ok, status := admit("/api/v1/library/browse")
+		if !ok {
+			t.Fatal("thumbnail requests consumed browsing admission", status)
+		}
+		t.Cleanup(done)
+	}
+	if done, ok, status := admit("/api/v1/library/browse"); ok {
+		done()
+		t.Fatal("ordinary request bound was lost")
+	} else if status != 429 {
+		t.Fatal(status)
 	}
 }
 

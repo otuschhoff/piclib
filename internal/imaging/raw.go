@@ -19,9 +19,10 @@ const (
 )
 
 type rawResult struct {
-	Info   RawInfo
-	Pixels image.Image
-	owner  io.Closer
+	Info    RawInfo
+	Pixels  image.Image
+	owner   io.Closer
+	release func()
 }
 
 func (r *rawResult) Close() error {
@@ -29,11 +30,15 @@ func (r *rawResult) Close() error {
 		return nil
 	}
 	r.Pixels = nil
-	if r.owner == nil {
-		return nil
+	var err error
+	if r.owner != nil {
+		err = r.owner.Close()
+		r.owner = nil
 	}
-	err := r.owner.Close()
-	r.owner = nil
+	if r.release != nil {
+		r.release()
+		r.release = nil
+	}
 	return err
 }
 
@@ -63,6 +68,20 @@ func (t *Tools) rawOperation(ctx context.Context, file *os.File, operation strin
 	info := RawInfo{Decoder: RawModule, DecoderVersion: RawVersion}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	var releaseNative func()
+	if operation != "identify" {
+		select {
+		case t.rawSlot <- struct{}{}:
+			releaseNative = func() { <-t.rawSlot }
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		defer func() {
+			if releaseNative != nil {
+				releaseNative()
+			}
+		}()
 	}
 	before, err := sourceStat(file)
 	if err != nil {
@@ -123,9 +142,13 @@ func (t *Tools) rawOperation(ctx context.Context, file *os.File, operation strin
 		if !validDimensions(config.Width, config.Height) || config.Width != preview.Width || config.Height != preview.Height {
 			return nil, &DecodeError{Code: "raw_limit", Message: "invalid or over-budget embedded JPEG dimensions"}
 		}
+		result.release, err = t.acquirePixels(ctx, config.Width, config.Height)
+		if err != nil {
+			return nil, err
+		}
 		result.Pixels, err = jpeg.Decode(contextInput{ctx, io.NewSectionReader(bytes.NewReader(preview.JPEG), 0, int64(len(preview.JPEG)))})
 		if err != nil {
-			return nil, fmt.Errorf("embedded JPEG: %w", err)
+			return result, fmt.Errorf("embedded JPEG: %w", err)
 		}
 	case "decode":
 		if !info.Capabilities.Raw.Available {
@@ -134,14 +157,18 @@ func (t *Tools) rawOperation(ctx context.Context, file *os.File, operation strin
 		if !info.Capabilities.Render.Available {
 			return nil, &DecodeError{Code: "raw_render_unsupported", Message: info.Capabilities.Render.Reason}
 		}
+		result.release, err = t.acquirePixels(ctx, info.RawWidth, info.RawHeight)
+		if err != nil {
+			return nil, err
+		}
 		plane, err := raw.DecodeRaw(ctx)
 		if err != nil {
-			return nil, rawFailure(fmt.Errorf("decode ORF sensor: %w", err))
+			return result, rawFailure(fmt.Errorf("decode ORF sensor: %w", err))
 		}
 		defer func() { resultErr = errors.Join(resultErr, plane.Close()) }()
 		pixels, err := libraw.Render(ctx, plane, libraw.RenderOptions{Limits: limits, Budget: t.Budget, PreserveOrientation: true})
 		if err != nil {
-			return nil, rawFailure(fmt.Errorf("render ORF sensor: %w", err))
+			return result, rawFailure(fmt.Errorf("render ORF sensor: %w", err))
 		}
 		result.Pixels, result.owner = pixels.NRGBA64, pixels
 		info.Kind, info.Width, info.Height = "nrgba64", pixels.Bounds().Dx(), pixels.Bounds().Dy()
@@ -158,5 +185,10 @@ func (t *Tools) rawOperation(ctx context.Context, file *os.File, operation strin
 		return result, err
 	}
 	result.Info = info
+	if operation == "decode" {
+		releasePixels, done := result.release, releaseNative
+		result.release = func() { releasePixels(); done() }
+		releaseNative = nil
+	}
 	return result, nil
 }

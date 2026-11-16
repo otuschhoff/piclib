@@ -16,12 +16,14 @@ import (
 	libraw "github.com/otuschhoff/libraw-go"
 	"golang.org/x/image/draw"
 	"golang.org/x/image/tiff"
+	"golang.org/x/sync/semaphore"
 
 	"piclib/internal/metadata"
 	"piclib/internal/source"
 )
 
 const MaxPixels = 64_000_000
+const RenderMemoryBytes = 1 << 30
 
 type RawInfo struct {
 	Decoder           string               `json:"decoder"`
@@ -93,6 +95,8 @@ type Tools struct {
 	Timeout       time.Duration
 	slot          chan struct{}
 	metadataSlots chan struct{}
+	rawSlot       chan struct{}
+	pixels        *semaphore.Weighted
 }
 
 func New() (*Tools, error) {
@@ -100,7 +104,19 @@ func New() (*Tools, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Tools{Budget: budget, Metadata: metadata.Reader{}, Timeout: 45 * time.Second, slot: make(chan struct{}, 1), metadataSlots: make(chan struct{}, source.MaxScanWorkers)}, nil
+	return &Tools{Budget: budget, Metadata: metadata.Reader{}, Timeout: 45 * time.Second, slot: make(chan struct{}, MaxRenderWorkers), metadataSlots: make(chan struct{}, source.MaxScanWorkers), rawSlot: make(chan struct{}, 1), pixels: semaphore.NewWeighted(RenderMemoryBytes)}, nil
+}
+
+func (t *Tools) acquirePixels(ctx context.Context, width, height int) (func(), error) {
+	if t == nil || t.pixels == nil || !validDimensions(width, height) {
+		return nil, fmt.Errorf("invalid or over-budget render dimensions")
+	}
+	// Reserve decoded pixels, orientation/scale intermediates and fixed scratch.
+	bytes := int64(width)*int64(height)*16 + 32<<20
+	if err := t.pixels.Acquire(ctx, bytes); err != nil {
+		return nil, err
+	}
+	return func() { t.pixels.Release(bytes) }, nil
 }
 
 func (t *Tools) acquire(ctx context.Context) (context.Context, func(), error) {
@@ -360,6 +376,11 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 		if err != nil || !validDimensions(config.Width, config.Height) {
 			return Preview{}, fmt.Errorf("invalid or over-budget %s dimensions: %v", format, err)
 		}
+		releasePixels, err := t.acquirePixels(ctx, config.Width, config.Height)
+		if err != nil {
+			return Preview{}, err
+		}
+		defer releasePixels()
 		input := contextInput{ctx, io.NewSectionReader(file, 0, before.Size())}
 		switch format {
 		case "JPEG":

@@ -11,7 +11,7 @@ func (s *Store) CachedThumbnail(ctx context.Context, key string) (jpeg []byte, p
 		return db.QueryRowContext(ctx, "SELECT jpeg,provenance FROM thumbnail_cache WHERE cache_key=?", key).Scan(&jpeg, &provenance)
 	})
 	if err == nil {
-		err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		err = s.thumbnailWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, "UPDATE thumbnail_cache SET accessed_ns=? WHERE cache_key=?", time.Now().UnixNano(), key)
 			return err
 		})
@@ -22,7 +22,7 @@ func (s *Store) CacheThumbnail(ctx context.Context, key string, jpeg []byte, pro
 	if !canonicalHash(key) || len(jpeg) == 0 || len(jpeg) > 2<<20 {
 		return ErrInvariant
 	}
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	return s.thumbnailWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO thumbnail_cache(cache_key,jpeg,provenance,accessed_ns) VALUES(?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET accessed_ns=excluded.accessed_ns", key, jpeg, provenance, time.Now().UnixNano()); err != nil {
 			return err
 		}
@@ -30,6 +30,18 @@ func (s *Store) CacheThumbnail(ctx context.Context, key string, jpeg []byte, pro
 		return err
 	})
 }
+
+func (s *Store) thumbnailWrite(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
+	// Parallel cache inserts and LRU touches must not flood the catalog writer.
+	select {
+	case s.thumbnailWrites <- struct{}{}:
+		defer func() { <-s.thumbnailWrites }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return s.write(ctx, fn)
+}
+
 func (s *Store) PhotoFiles(ctx context.Context, photo ID) (result []ObservedFile, err error) {
 	result = make([]ObservedFile, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
