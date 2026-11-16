@@ -13,9 +13,9 @@ describe('accessible role-safe library Settings sheet',()=>{
       const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
       client.accessRole=role;
       const body=render(Settings,{props:{client,open:true,revision:1,canManageUsers:role==='owner',statistics,server,onfailure:()=>{}}}).body;
-      for(const label of ['Overview','Storage','Google Drive','Users &amp; sessions','Tags','Server','Close Settings'])expect(body).toContain(label);
+      for(const label of ['Overview','Storage','Google Drive','Users &amp; sessions','Tags','Performance','Server','Close Settings'])expect(body).toContain(label);
       expect(body).toContain('aria-modal="false"');expect(body).toContain('role="tablist"');
-      expect(body).toContain('id="settings-panel"');expect(body.match(/aria-controls="settings-panel"/g)).toHaveLength(6);
+      expect(body).toContain('id="settings-panel"');expect(body.match(/aria-controls="settings-panel"/g)).toHaveLength(7);
       expect(body).toContain('Public cached statistics');
       expect(body).not.toContain('PRIVATE SERVER SENTINEL');
       expect(body).not.toContain('Issue an access token');expect(body).not.toContain('data-drive-settings');

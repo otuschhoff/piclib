@@ -919,6 +919,42 @@ space or reclaimed bytes; the later Settings/year statistics phase is separate.
   Reconnect only reauthorizes its previously registered path. After work settles,
   **Forget catalog references** retires those file instances, not source files;
   annotations and history remain, including photos with no remaining files.
+- **Discover / rescan** immediately shows its start request and switches to scan
+  progress. Source management also shows recent scans' phases and per-file
+  counters when reopened. Rescan is disabled while that source has an active
+  scan; closing the panel does not cancel it. A scan outside the bounded recent
+  history page can still be inspected in Activity.
+- Owners can choose **Settings → Performance → Concurrent scan workers**.
+  The persistent library setting defaults to **4**, accepts **1-16**, and is
+  shared by desktop and server modes. A scan snapshots the setting when its
+  execution starts; changing it does not restart or resize a running scan.
+  Directory branches use `github.com/otuschhoff/cwalk` with descriptor-relative
+  filesystem access. Hashing, image-header and EXIF/tag extraction, and
+  missing-file probes use the same bounded worker limit in their respective
+  stages, including for a source containing a single flat directory. Inventory
+  must finish successfully before missing-file reconciliation. Catalog writes,
+  photo/duplicate identity reconciliation and RAW/JPEG pairing remain ordered.
+  Full image rendering retains its separate memory and admission limits;
+  increasing scan workers does not authorize more simultaneous pixel decodes.
+  Settings are native library configuration (retained by full backups), not
+  portable photo metadata.
+
+If every thumbnail reports **HTTP 409 / `root_changed`**, the folder currently
+at a registered path has a different filesystem identity from the authorized
+one. A remount, restored folder or replacement directory may cause this.
+This is not a decoder error; refreshing or retrying thumbnails does not
+reauthorize a source. Verify the intended drive/folder before trusting it.
+For an unmanaged source, the owner can use **Sources & imports → Source
+management & scan history**: approve removal, choose **Remove ..., retain
+offline catalog**, then **Reconnect ...**, and rescan. Do not choose **Forget
+catalog references**. Reconnection trusts the directory now at that registered
+path; rescan revalidates the files and may require explicit identity review.
+For managed storage, the local operator must explicitly revoke and reauthorize
+the registered root before rescanning; do not change its role or approve writes
+just to restore previews. Original files are not changed by this recovery.
+Thumbnail errors include the server's actual message/code so source identity,
+availability, file changes and decoding failures are distinguishable in the
+desktop app without browser developer tools.
 
 When ready to import, authorize a **separate, non-overlapping** directory and
 explicitly make it managed. The selected managed directory becomes the default;
@@ -1549,10 +1585,11 @@ fully local. Granting access does not override macOS permissions or privacy cont
 - The production I/O pool has two workers. Static internal handlers support
   separate RAW (one), metadata (two), and inference (one) pools; no standalone
   RAW-decode jobs are exposed. Optional face AI uses the inference lane.
-  Reference scans use the metadata pool
-  and serialize actual inventory passes. Inference can be interrupted for
-  interactive work without consuming a failure attempt. Visible-thumbnail
-  requests take priority over waiting background native image inspections.
+  Reference scans use the metadata lane for a single identity-safe coordinator,
+  with configurable concurrent directory and per-file processing pools inside
+  that coordinator. Inference can be interrupted for interactive work without
+  consuming a failure attempt. Metadata reads no longer queue behind full-image
+  rendering; both retain separate bounded admission and shared RAW byte budgets.
 - Each item has a two-minute execution context and bounded streaming memory.
   Cancellation is checked between 128 KiB reads and while waiting for a per-file
   identity lock. A kernel filesystem call is not forcibly interruptible; network

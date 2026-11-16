@@ -57,6 +57,12 @@ Go heap/RSS cap, crash sandbox or interruptible-I/O guarantee. No decoder
 child processes, ExifTool or Perl are required. EXIF parsing is not
 equivalent to full IPTC/XMP or vendor MakerNote coverage.
 
+github.com/otuschhoff/cwalk v1.0.2-0.20260925221540-0fb5717e371d
+schedules concurrent directory traversal under its MIT license
+(LICENSE.cwalk). Piclib supplies the descriptor-relative filesystem adapter;
+the walker never substitutes unguarded local pathname access. This pinned
+revision includes filesystem injection not available in v1.0.1.
+
 golang.org/x/text v0.44.0 is compiled into the host for Unicode NFC and full
 case-folding policies. Its BSD-3-Clause license is in LICENSE.x-text.
 

@@ -15,7 +15,8 @@
   let busy=$state(false),error=$state(''),status=$state(''),confirmed=$state(false),roleApproved=$state(false),writeApproved=$state(false);
   let plan=$state<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),open=$state(false);
   let scanRoot=$state(''),scanID=$state(''),job=$state<JobDTO|null>(null),managerOpen=$state(false),copySubmitted=$state(false);
-  let scanRun=$state<ScanDTO|null>(null);
+  let runs=$state<ScanDTO[]>([]),startingRoot=$state('');
+  const scanRun=$derived(runs.find(run=>run.id===scanID)??null);
   let loading=$state(false),loaded=$state(false),loadError=$state('');
   const scanSource=$derived(roots.find(root=>root.id===scanRoot));
   const copyStep=$derived(plan?'review':copySubmitted?'progress':'select');
@@ -25,17 +26,29 @@
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function invalidate():void{plan=null;saved=null;confirmed=false;writeApproved=false;requestID='';copySubmitted=false}
   function intentStamp():string{return JSON.stringify([photos,chosen,destination,prefix,grantStamp])}
-  async function load():Promise<void>{
+  function scanRunning(root:RootDTO):boolean{
+    const scanStates=['queued','inventory','processing','reconciling','interrupted','cancel_requested'];
+    const observed=scanStates.includes(root.scanState)||runs.some(run=>run.rootId===root.id&&scanStates.includes(run.state));
+    const submitted=job?.kind==='scan-reference-v1'&&job.rootId===root.id&&['queued','running','interrupted','cancel_requested'].includes(job.state);
+    return observed||submitted;
+  }
+  let loadTask:Promise<void>|null=null;
+  async function load(afterCurrent=false):Promise<void>{
+    if(loadTask){await loadTask;if(afterCurrent)await load();return}
+    loadTask=refresh();
+    try{await loadTask}finally{loadTask=null}
+  }
+  async function refresh():Promise<void>{
     if(!mounted||loading||!open)return;loading=true;
     const active=client,stamp=photos.join(','),epoch=generation;
     try{
-      const current=await active.library.operationRoots();
+      const [current,history]=await Promise.all([active.library.operationRoots(),active.library.scans()]);
       const entries=await Promise.all(photos.length<=100?photos.map(async photo=>({photo,result:await active.library.files(photo)})) : []);
       if(!mounted||client!==active||!active.canEdit||epoch!==generation||stamp!==photos.join(','))return;
       const grants=JSON.stringify(current.roots.map(item=>[item.root.id,item.root.revision,item.root.active,item.root.kind,item.writeApproved]));
       if(grantStamp&&grantStamp!==grants){invalidate();status='Source or destination authorization changed. Generate a fresh preview; previous approval is no longer current.'}
       grantStamp=grants;loaded=true;
-      roots=current.roots.map(x=>x.root);approvedRoots=current.roots.filter(x=>x.writeApproved).map(x=>x.root.id);
+      roots=current.roots.map(x=>x.root);runs=history.scans;approvedRoots=current.roots.filter(x=>x.writeApproved).map(x=>x.root.id);
       const sources=new Set(roots.filter(x=>x.kind==='reference'&&!x.forgotten).map(x=>x.id));
       files=entries.flatMap(x=>x.result.files.filter(f=>sources.has(f.rootId)&&f.status==='present').map(file=>({photo:x.photo,file})));
       if(selection!==stamp){selection=stamp;chosen=files.map(x=>x.file.id);invalidate()}
@@ -45,23 +58,26 @@
       if(operation&&active.isOwner){const result=await active.library.operations();if(mounted&&client===active)operation=result.operations.find(x=>x.id===operation?.id)??operation}
       const id=flow==='copy'?operation?.jobId:scanID;
       if(id){
-        const [result,history]=await Promise.all([active.library.job(id),flow==='scan'?active.library.scans():Promise.resolve(null)]);
-        if(mounted&&client===active&&id===(flow==='copy'?operation?.jobId:scanID)){job=result.job;scanRun=history?.scans.find(run=>run.id===id)??null}
+        const result=await active.library.job(id);
+        if(mounted&&client===active&&id===(flow==='copy'?operation?.jobId:scanID))job=result.job;
       }
       if(mounted&&client===active&&epoch===generation)loadError='';
     }catch(cause){if(mounted&&client===active&&epoch===generation){loadError=cause instanceof Error?cause.message:String(cause);onfailure(cause)}}finally{loading=false}
   }
   async function act(work:()=>Promise<void>):Promise<void>{
     if(busy)return;busy=true;error='';
-    try{await work();await load()}catch(cause){if(cause instanceof APIError&&cause.status===409){const hadPlan=!!plan;invalidate();status=hadPlan?'The source, destination or approval changed. Review the current inputs and generate a fresh preview.':'State changed. Refresh the source or job before retrying.'}fail(cause)}finally{busy=false}
+    try{await work();await load(true)}catch(cause){if(cause instanceof APIError&&cause.status===409){const hadPlan=!!plan;invalidate();status=hadPlan?'The source, destination or approval changed. Review the current inputs and generate a fresh preview.':'State changed. Refresh the source or job before retrying.'}fail(cause)}finally{busy=false}
   }
   async function scan(root:RootDTO):Promise<void>{
     if(pendingScan?.root!==root.id)pendingScan={root:root.id,key:crypto.randomUUID()};
-    const job=await client.library.scan({rootId:root.id,requestKey:pendingScan.key,forceHash:false});
-    pendingScan=null;
-    scanID=job.id;
-    status=`Discovery scan ${job.id} queued. Metadata and duplicate evidence are indexed without moving files.`;
-    await onchanged();
+    flow='scan';scanRoot=root.id;startingRoot=root.id;scanID='';job=null;
+    status=`Starting scan of ${root.name}… Waiting for the server to accept the job.`;
+    try{
+      const receipt=await client.library.scan({rootId:root.id,requestKey:pendingScan.key,forceHash:false});
+      pendingScan=null;scanID=receipt.id;job=receipt;
+      status=`Scan ${receipt.id} accepted for ${root.name}. Follow its phase and file counts below; originals stay in place.`;
+      await onchanged();
+    }finally{startingRoot=''}
   }
   async function manage(root:RootDTO,action:string):Promise<void>{
     await client.library.manageRoot({rootId:root.id,expectedRevision:root.revision,action,confirmed:true});
@@ -125,7 +141,7 @@
     <p>The server owner authorizes directories with --authorize-root before they can be discovered here. Browser paths are never treated as server filesystem authority. {client.isOwner?'Use an authorized folder below, or ask the server administrator to add one.':'Only the owner can authorize a new folder; editors can scan existing authorized folders.'}</p>
   {/if}
     <label>Folder to scan<select data-scan-source bind:value={scanRoot} disabled={busy} onchange={()=>{scanID='';job=null}}><option value="">Choose an authorized folder</option>{#each roots.filter(root=>root.active&&!root.forgotten) as root}<option value={root.id}>{root.name} · {root.availability}</option>{/each}</select></label>
-    <button class="primary" data-start-guided-scan disabled={busy||!scanSource||scanSource.availability!=='available'||['queued','inventory','processing','reconciling','interrupted'].includes(scanSource.scanState)} onclick={()=>{if(scanSource)void act(()=>scan(scanSource))}}>Scan selected folder</button>
+    <button class="primary" data-start-guided-scan disabled={busy||!scanSource||scanSource.availability!=='available'||scanRunning(scanSource)} onclick={()=>{if(scanSource)void act(()=>scan(scanSource))}}>Scan selected folder</button>
     {#if loaded&&!roots.some(root=>root.active&&!root.forgotten)}<p>No authorized folders yet. {desktop&&client.isOwner?'Enter a folder above to authorize read-only discovery.':'Ask the owner to authorize a folder on the server. You can still use the copy flow to stage a local file privately.'}</p>{/if}
     {#if scanSource}<p data-scan-progress>{scanSource.name}: {scanSource.scanState||'Not scanned yet'} · {scanSource.photos} photos · {scanSource.files} files · {scanSource.missing} missing/offline. {scanSource.scanError}</p>{/if}
     <p>Offline or incomplete scans never mark absent files missing. Cancellation retains completed observations; rescan the folder to continue. Detailed outcomes and identity review are under Source management below.</p>
@@ -139,11 +155,22 @@
     <h4>{kind==='managed'?'Managed directories':'Unmanaged discoveries'}</h4>
     <ul aria-label={kind==='managed'?'Managed directories':'Unmanaged discoveries'}>
       {#each roots.filter(x=>x.kind===kind&&!x.forgotten) as root(root.id)}
+        {@const latest=runs.find(run=>run.rootId===root.id)}
         <li data-discovery-root={root.id}>
           <strong>{root.name}</strong> ({root.id}) {root.default?'Default managed destination':''} · {root.availability}
+          {#if startingRoot===root.id}<p role="status">Starting scan… Waiting for the server to accept the job.</p>
+          {:else if latest}<p>Scan {latest.id}</p><ScanProgress run={latest}/>{/if}
+          {#if root.availability==='root_changed'}
+            <p role="status">This folder's filesystem identity no longer matches its authorization. A remount, restored folder or replacement directory may cause this; Piclib cannot assume it is the same source. Thumbnail retry does not reauthorize it.</p>
+            {#if kind==='reference'}
+              <p>First verify that this is your intended folder. The owner can approve removal below, choose “Remove {root.name}, retain offline catalog”, then “Reconnect {root.name}” and rescan. Do not choose Forget catalog references. Reconnection trusts the folder currently at the registered path; rescan revalidates files and may require identity review. Originals and annotations are retained.</p>
+            {:else}
+              <p>Ask the local operator to verify and explicitly revoke and reauthorize this registered root before rescanning. Do not change directory roles or grant writes merely to restore thumbnails; existing copy approvals must remain subject to the current root revision.</p>
+            {/if}
+          {/if}
           <p>{root.photos} photos / {root.files} files / {root.bytes} last-observed bytes; {root.missing} missing/offline catalog instances. Last successful scan: {root.lastScan||'Never'}; latest scan {root.scanState||'Not started'} {root.scanError}</p>
           {#if root.active}
-            <button disabled={busy||root.availability!=='available'} onclick={()=>void act(()=>scan(root))}>Discover / rescan {root.name}</button>
+            <button disabled={busy||root.availability!=='available'||scanRunning(root)} onclick={()=>void act(()=>scan(root))}>Discover / rescan {root.name}</button>
             {#if client.isOwner}<button disabled={busy||!['queued','inventory','processing','reconciling','interrupted'].includes(root.scanState)} onclick={()=>void act(()=>manage(root,'pause'))}>Pause scan {root.name}</button>
             {#if kind==='reference'}
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'managed'))}>Use {root.name} as managed destination</button>

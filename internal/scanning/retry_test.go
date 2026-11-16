@@ -2,6 +2,7 @@ package scanning
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -30,8 +31,8 @@ func TestTransientEntryRetriesAreBoundedAndPersisted(t *testing.T) {
 }
 func TestInterruptedScanResumesDurableEntryCheckpoints(t *testing.T) {
 	s, store, engine, root, path := setup(t)
-	for _, name := range []string{"a.jpg", "b.jpg"} {
-		photo(t, filepath.Join(path, name))
+	for index := range 8 {
+		photo(t, filepath.Join(path, fmt.Sprintf("photo-%02d.jpg", index)))
 	}
 	var calls atomic.Int32
 	blocked := make(chan struct{})
@@ -53,11 +54,25 @@ func TestInterruptedScanResumesDurableEntryCheckpoints(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("second entry did not start")
 	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		ready, err := store.Discoveries(t.Context(), job.ID, "", "ready")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ready) == 7 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("completed extraction did not checkpoint while its peer remained blocked")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err := engine.Close(); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := store.Discoveries(context.Background(), job.ID, "", "ready")
-	if err != nil || len(entries) != 1 {
+	if err != nil || len(entries) != 7 {
 		t.Fatalf("verified checkpoint lost: %+v %v", entries, err)
 	}
 	var resumed atomic.Int32
@@ -73,7 +88,7 @@ func TestInterruptedScanResumesDurableEntryCheckpoints(t *testing.T) {
 	defer restarted.Close()
 	next.Bind(restarted)
 	run := complete(t, next, root.ID, "interrupted-scan-checkpoints")
-	if run.State != "completed" || run.Cataloged != 2 || resumed.Load() != 1 {
+	if run.State != "completed" || run.Cataloged != 8 || resumed.Load() != 1 {
 		t.Fatalf("recovery reread completed extraction or lost identity: %+v calls=%d", run, resumed.Load())
 	}
 }

@@ -93,7 +93,19 @@ export class ImagePool {
       this.maxActive = Math.max(this.maxActive, this.active.size);
       void this.fetcher.call(globalThis, this.address(key), { signal: controller.signal, credentials: 'same-origin' })
         .then(async (response) => {
-          if (!response.ok) throw new Error(`Thumbnail HTTP ${response.status}`);
+          if (!response.ok) {
+            let detail='';
+            if(response.headers.get('Content-Type')?.includes('application/json')){
+              const value:unknown=await response.json();
+              if(typeof value==='object'&&value!==null&&!Array.isArray(value)){
+                const problem=value as Record<string,unknown>;
+                const message=typeof problem.error==='string'?problem.error:'';
+                const code=typeof problem.code==='string'?problem.code:'';
+                detail=[message,code?`(${code})`:''].filter(Boolean).join(' ');
+              }
+            }
+            throw new Error(`Thumbnail HTTP ${response.status}${detail?': '+detail:''}`);
+          }
           const blob = await response.blob();
           if (!blob.type.startsWith('image/jpeg') || blob.size > 2 * 1024 * 1024) throw new Error('Invalid or over-budget thumbnail');
           if (controller.signal.aborted || this.stopped) return;

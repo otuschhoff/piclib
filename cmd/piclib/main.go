@@ -145,11 +145,6 @@ func run() (result error) {
 		}
 		gate := &imaging.PriorityGate{}
 		inspect := func(ctx context.Context, file *os.File) (catalog.Extraction, error) {
-			release, err := gate.Acquire(ctx, false)
-			if err != nil {
-				return catalog.Extraction{}, err
-			}
-			defer release()
 			tools, err := getTools()
 			if err != nil {
 				slog.Error("image tools unavailable", "error", err)

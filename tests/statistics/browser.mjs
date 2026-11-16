@@ -130,7 +130,7 @@ try{
         continue;
       }
       if(fixture.scenario==='intake'){
-        await checkGuidedIntake({call,evaluate,until,sessionId,role:account.role,fixture,traffic});
+        await checkGuidedIntake({call,evaluate,until,nextEvent,sessionId,role:account.role,fixture,traffic});
         continue;
       }
       if(fixture.scenario==='review'){

@@ -87,10 +87,11 @@ type Info struct {
 }
 
 type Tools struct {
-	Budget   *libraw.Budget
-	Metadata metadata.Reader
-	Timeout  time.Duration
-	slot     chan struct{}
+	Budget        *libraw.Budget
+	Metadata      metadata.Reader
+	Timeout       time.Duration
+	slot          chan struct{}
+	metadataSlots chan struct{}
 }
 
 func New() (*Tools, error) {
@@ -98,22 +99,30 @@ func New() (*Tools, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Tools{Budget: budget, Metadata: metadata.Reader{}, Timeout: 45 * time.Second, slot: make(chan struct{}, 1)}, nil
+	return &Tools{Budget: budget, Metadata: metadata.Reader{}, Timeout: 45 * time.Second, slot: make(chan struct{}, 1), metadataSlots: make(chan struct{}, 16)}, nil
 }
 
 func (t *Tools) acquire(ctx context.Context) (context.Context, func(), error) {
-	if t == nil || t.slot == nil || t.Budget == nil || t.Timeout <= 0 || t.Timeout > time.Minute {
+	return t.acquireSlot(ctx, false)
+}
+
+func (t *Tools) acquireSlot(ctx context.Context, metadata bool) (context.Context, func(), error) {
+	if t == nil || t.slot == nil || t.metadataSlots == nil || t.Budget == nil || t.Timeout <= 0 || t.Timeout > time.Minute {
 		return nil, nil, fmt.Errorf("imaging tools require initialized budgets and a timeout of at most one minute")
+	}
+	slot := t.slot
+	if metadata {
+		slot = t.metadataSlots
 	}
 	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	select {
-	case t.slot <- struct{}{}:
+	case slot <- struct{}{}:
 		if err := ctx.Err(); err != nil {
-			<-t.slot
+			<-slot
 			cancel()
 			return nil, nil, err
 		}
-		return ctx, func() { <-t.slot; cancel() }, nil
+		return ctx, func() { <-slot; cancel() }, nil
 	case <-ctx.Done():
 		cancel()
 		return nil, nil, ctx.Err()
@@ -227,7 +236,7 @@ func (r contextInput) ReadAt(data []byte, offset int64) (int, error) {
 
 // ReadFileInfo borrows the open source and preserves its current offset.
 func (t *Tools) ReadFileInfo(ctx context.Context, file *os.File) (Info, error) {
-	ctx, release, err := t.acquire(ctx)
+	ctx, release, err := t.acquireSlot(ctx, true)
 	if err != nil {
 		return Info{}, err
 	}

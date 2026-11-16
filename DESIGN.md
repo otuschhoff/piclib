@@ -1144,6 +1144,21 @@ They do not spawn decoder children or require Perl. Optional future native
 codecs/inference may use isolated workers when their adapter requires it;
 that is not a fallback for the in-process ORF/EXIF implementation.
 
+Reference scans use `github.com/otuschhoff/cwalk` to schedule directory branches
+through a descriptor-relative filesystem adapter, never unguarded pathname
+walking. Symlink, mount, offline-file, private-directory and collection-boundary
+exclusions and complete-inventory change checks apply to every branch.
+An owner-only **Settings -> Performance** library setting selects 1-16 scan
+workers (default 4), persisted with optimistic concurrency control and shared
+by desktop and server modes. Each executing scan snapshots the setting.
+Bounded pools also parallelize full-file hashes, image-header/EXIF extraction
+and missing-file probes; flat source directories still benefit from concurrent
+per-file processing. Completed processing checkpoints stay durable, cancellation
+joins active workers, and retry counts remain bounded. Identity reconciliation,
+RAW/JPEG pairing and catalog commits remain ordered to preserve graph semantics
+and SQLite writer backpressure. Metadata inspection has separate admission from
+full pixel rendering, which retains its existing shared RAW memory budget.
+
 ### 4.5 Required platform support
 
 Current execution priority: **only macOS ARM64 builds**. Apple Silicon desktop

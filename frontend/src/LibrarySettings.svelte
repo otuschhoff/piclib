@@ -5,6 +5,7 @@
   import DriveSettings from './DriveSettings.svelte';
   import Users from './Users.svelte';
   import TagManagement from './TagManagement.svelte';
+  import ScanSettings from './ScanSettings.svelte';
   import {nextSettingsTab,settingsTabs,type SettingsTab} from './settingsNavigation';
   let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure}:{
     client:Client;open?:boolean;revision:number;canManageUsers:boolean;
@@ -72,6 +73,9 @@
       </div>{/if}
       {#if visited.includes('tags')}<div hidden={tab!=='tags'}>
         <TagManagement {client} {onfailure}/>
+      </div>{/if}
+      {#if visited.includes('performance')}<div hidden={tab!=='performance'}>
+        <ScanSettings {client} active={open&&tab==='performance'} {onfailure}/>
       </div>{/if}
       {#if visited.includes('server')}<div hidden={tab!=='server'}>
         <h3>Server</h3>

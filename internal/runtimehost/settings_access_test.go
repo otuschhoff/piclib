@@ -20,6 +20,8 @@ func TestSettingsStatisticsRoutesDoNotElevateReaders(t *testing.T) {
 		{"unknown-action", http.MethodPost, "/api/v1/statistics/records", catalog.AdminLibrary},
 		{"drive-admin", http.MethodGet, "/api/v1/drive/status", catalog.AdminLibrary},
 		{"user-admin", http.MethodGet, "/api/v1/users", catalog.AdminLibrary},
+		{"scan-settings-read", http.MethodGet, "/api/v1/settings/scanning", catalog.AdminLibrary},
+		{"scan-settings-write", http.MethodPost, "/api/v1/settings/scanning", catalog.AdminLibrary},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := routeCapability(test.method, test.path); got != test.want {

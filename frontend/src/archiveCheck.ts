@@ -57,7 +57,9 @@ export async function checkNativeArchives(client:Client,until:(test:()=>boolean)
   let found=false;
   const end=Date.now()+15000;
   while(Date.now()<end){
-    if((await client.library.collections()).collections.some(scope=>scope.rootId===ready.rootId&&scope.type==='google_photos_takeout'&&scope.staged)){found=true;break}
+    const detected=(await client.library.collections()).collections.some(scope=>scope.rootId===ready.rootId&&scope.type==='google_photos_takeout'&&scope.staged);
+    const completed=(await client.library.jobs()).jobs.some(job=>job.rootId===ready.rootId&&job.kind==='scan-reference-v1'&&job.state==='completed');
+    if(detected&&completed){found=true;break}
     await new Promise(resolve=>setTimeout(resolve,30));
   }
   if(!found)throw Error('Native staged archive did not use shared inherited classification');

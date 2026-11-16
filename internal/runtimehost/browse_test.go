@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,71 @@ func productionMediaHost(t *testing.T, libraries ...string) (*Host, *catalog.Sto
 	}
 	return h, store, browserClient(t, h), engine, path, files.Files[0]
 }
+
+func TestThumbnailRootChangedRequiresExplicitReconnectAndRescan(t *testing.T) {
+	h, store, client, _, path, file := productionMediaHost(t)
+	ctx := context.Background()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := store.AuthorizedRoot(ctx, catalog.ID(file.RootID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, err := store.ObservedFile(ctx, catalog.ID(file.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDirectory := root.Source.Path + "-old"
+	if err := os.Rename(root.Source.Path, oldDirectory); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root.Source.Path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(oldDirectory, filepath.Base(path)), path); err != nil {
+		t.Fatal(err)
+	}
+	thumbnail := "/api/v1/media/files/" + file.ID + "/thumbnail?revision=" + file.SourceRevision
+	problem := decodeResponse[APIProblem](t, client.call("GET", thumbnail, "", 409))
+	if problem.Code != "root_changed" {
+		t.Fatalf("changed root should remain blocked: %+v", problem)
+	}
+	manage := func(action string) {
+		t.Helper()
+		current, err := store.AuthorizedRoot(ctx, root.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := RootManageCommand{RootID: string(root.ID), ExpectedRevision: strconv.FormatInt(current.Revision, 10), Action: action, Confirmed: true}
+		client.call("POST", "/api/v1/roots/manage", jsonCommand(t, input), 200).Body.Close()
+	}
+	manage("remove")
+	manage("reconnect")
+	waitDiscovery(t, h, root.ID)
+	page := decodeResponse[BrowseResult](t, client.call("GET", "/api/v1/library/browse", "", 200))
+	if len(page.Items) != 1 || page.Items[0].ID != string(observed.PhotoID) || page.Items[0].FileID != file.ID {
+		t.Fatalf("recovery lost catalog identities: %+v", page)
+	}
+	client.call("GET", "/api/v1/media/files/"+file.ID+"/thumbnail?revision="+page.Items[0].SourceRevision, "", 200).Body.Close()
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) || !current.ModTime().Equal(info.ModTime()) {
+		t.Fatal("recovery changed original bytes or modification time")
+	}
+}
+
 func TestProductionBrowsePreviewOriginalAndDropBoundary(t *testing.T) {
 	h, store, client, engine, path, file := productionMediaHost(t)
 	page := decodeResponse[BrowseResult](t, client.call("GET", "/api/v1/library/browse?q=photo&sort=name&direction=asc", "", 200))

@@ -41,6 +41,18 @@ describe('prototype transport guards', () => {
 });
 
 describe('bounded derivative requests', () => {
+  it.each(['source_changed','root_changed','revision_conflict'])('shows the server conflict reason %s rather than discarding it behind HTTP 409',async(code)=>{
+    const fetcher:typeof fetch=vi.fn(async()=>new Response(JSON.stringify({
+      error:'Source unavailable or unsafe: '+code,code,
+    }),{status:409,headers:{'Content-Type':'application/json'}}));
+    const pool=new ImagePool(()=>{},fetcher);
+    try{
+      pool.want(['file/revision']);
+      await vi.waitFor(()=>expect(pool.get('file/revision')?.error).toBe(`Thumbnail HTTP 409: Source unavailable or unsafe: ${code} (${code})`));
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(pool.get('file/revision')?.url).toBe('');
+    }finally{pool.dispose()}
+  });
   it('clears privileged cached URLs and replaces aborted requests without losing admission accounting', async () => {
     const revoke=vi.spyOn(URL,'revokeObjectURL');
     let calls=0;

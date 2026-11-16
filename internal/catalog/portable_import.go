@@ -334,7 +334,7 @@ func portableFresh(ctx context.Context, tx *sql.Tx) error {
 	}
 	for _, name := range tables {
 		switch name {
-		case "schema_migrations", "library_info", "catalog_clock", "owner_credentials", "principals", "map_provider", "ai_config", "root_preferences", "remote_policy", "statistics_clock", "statistics_rebuild":
+		case "schema_migrations", "library_info", "catalog_clock", "owner_credentials", "principals", "map_provider", "ai_config", "root_preferences", "remote_policy", "scan_settings", "statistics_clock", "statistics_rebuild":
 			continue
 		}
 		switch name {
@@ -356,6 +356,7 @@ EXISTS(SELECT 1 FROM sqlite_sequence WHERE seq!=0)
 OR EXISTS(SELECT 1 FROM owner_credentials WHERE password_hash!='' OR revision!=1)
 OR EXISTS(SELECT 1 FROM principals WHERE id!=1 OR password_hash!='' OR revision!=1)
 OR EXISTS(SELECT 1 FROM remote_policy WHERE max_age_seconds!=2592000 OR revision!=1)
+OR EXISTS(SELECT 1 FROM scan_settings WHERE workers!=4 OR revision!=1)
 OR EXISTS(SELECT 1 FROM library_info WHERE revision!=1 OR timezone!='UTC')
 OR EXISTS(SELECT 1 FROM ai_config WHERE enabled!=0 OR recognition!=0 OR model!='' OR revision!=1)
 OR EXISTS(SELECT 1 FROM root_preferences WHERE managed_root IS NOT NULL)

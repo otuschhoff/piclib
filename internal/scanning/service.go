@@ -16,6 +16,7 @@ import (
 	"piclib/internal/source"
 )
 
+// Extractor must support concurrent calls with independently opened files.
 type Extractor func(context.Context, *os.File) (catalog.Extraction, error)
 type Service struct {
 	notifyMu        sync.RWMutex
@@ -129,6 +130,10 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 		}
 		s.changed()
 	}()
+	settings, err := s.Store.ScanSettings(ctx)
+	if err != nil {
+		return result, err
+	}
 	if err = s.Store.BeginInventory(ctx, item.JobID); err != nil {
 		return
 	}
@@ -169,7 +174,7 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 		if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
 			return result, catalog.ErrConflict
 		}
-		err = root.WalkTakeout(ctx, run.CollectionPath, visit)
+		err = root.WalkTakeout(ctx, run.CollectionPath, visit, settings.Workers)
 		if err == nil {
 			boundary, err = root.InspectCollection(ctx, scope.Path)
 			if err == nil && (boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint) {
@@ -177,7 +182,7 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 			}
 		}
 	} else {
-		err = root.WalkCollections(ctx, visit)
+		err = root.WalkCollections(ctx, visit, settings.Workers)
 		if err == nil {
 			rootOwned := false
 			for _, boundary := range boundaries {
@@ -220,59 +225,8 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 		if len(entries) == 0 {
 			break
 		}
-		for _, entry := range entries {
-			if err = ctx.Err(); err != nil {
-				return
-			}
-			entry, err = s.Store.AttemptDiscovery(ctx, entry)
-			if err != nil {
-				return
-			}
-			var data catalog.Extraction
-			var hash string
-			var code string
-			fileCtx, stop := context.WithTimeout(ctx, 2*time.Minute)
-			old, lookup := s.Store.ObservedPath(fileCtx, run.RootID, entry.Path)
-			if lookup != nil && !errors.Is(lookup, catalog.ErrNotFound) {
-				stop()
-				err = lookup
-				return
-			}
-			if lookup == nil && !run.ForceHash && old.Pipeline == catalog.ScanPipeline && len(old.Extraction.Metadata) > 0 && string(old.Extraction.Metadata) != "null" && source.Matches(entry.Signature, old.Signature) {
-				hash, data = old.SHA256, old.Extraction
-			} else {
-				var verified source.Result
-				verified, lookup = s.Verifier.Verify(fileCtx, root, entry.Path, entry.Signature, nil)
-				if lookup == nil {
-					hash = verified.SHA256
-					if entry.Kind == "image" {
-						lookup = s.Verifier.WithFile(fileCtx, root, entry.Path, entry.Signature, func(file *os.File) error { var err error; data, err = s.Extract(fileCtx, file); return err })
-					}
-				}
-				if lookup != nil {
-					code = source.Classify(lookup).Code
-				}
-			}
-			stop()
-			if err = ctx.Err(); err != nil {
-				return
-			}
-			if lookup != nil && source.Classify(lookup).Retryable && entry.Attempts < 3 {
-				if err = s.Store.RetryDiscovery(ctx, entry, code); err != nil {
-					return
-				}
-				select {
-				case <-ctx.Done():
-					err = ctx.Err()
-					return
-				case <-time.After(time.Duration(entry.Attempts) * 100 * time.Millisecond):
-				}
-				continue
-			}
-			if err = s.Store.ProcessDiscovery(ctx, entry, hash, data, code); err != nil {
-				return
-			}
-			s.changed()
+		if err = s.processEntries(ctx, root, run, entries, settings.Workers); err != nil {
+			return
 		}
 	}
 	var after catalog.ID
@@ -285,35 +239,37 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 		if len(files) == 0 {
 			break
 		}
-		for _, file := range files {
-			after = file.ID
+		probes := make([]error, len(files))
+		if err = parallel(ctx, len(files), settings.Workers, func(ctx context.Context, index int) error {
+			file := files[index]
 			if run.CollectionID != "" && !catalog.WithinCollection(file.RelativePath, run.CollectionPath) {
-				continue
+				return nil
 			}
-			owned := false
 			for _, boundary := range boundaries {
 				if catalog.WithinCollection(file.RelativePath, boundary.Path) {
-					owned = true
-					break
+					return nil
 				}
 			}
-			if owned {
-				continue
+			if err := root.Available(); err != nil {
+				return err
 			}
-			if err = root.Available(); err != nil {
-				return
+			_, probes[index] = root.Inspect(file.RelativePath)
+			if probes[index] == nil {
+				return &source.Failure{Code: "inventory_changed", Retryable: true}
 			}
-			_, probe := root.Inspect(file.RelativePath)
-			if probe == nil {
-				err = &source.Failure{Code: "inventory_changed", Retryable: true}
-				return
+			if source.Classify(probes[index]).Code != "file_missing" {
+				return probes[index]
 			}
-			if source.Classify(probe).Code != "file_missing" {
-				err = probe
-				return
-			}
-			if err = s.Store.StageAbsent(ctx, run, file.ID); err != nil {
-				return
+			return ctx.Err()
+		}); err != nil {
+			return
+		}
+		for index, file := range files {
+			after = file.ID
+			if probes[index] != nil {
+				if err = s.Store.StageAbsent(ctx, run, file.ID); err != nil {
+					return
+				}
 			}
 		}
 	}

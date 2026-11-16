@@ -2,7 +2,7 @@ import {browserControls} from './controls.mjs';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 
-export async function checkGuidedIntake({call,evaluate,until,sessionId,role,fixture,traffic}){
+export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId,role,fixture,traffic}){
   const {click,input,select}=browserControls({call,evaluate,sessionId});
   await call('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false},sessionId);
   const read=path=>evaluate(`fetch('/api/v1/'+${JSON.stringify(path)}).then(async response=>{if(!response.ok)throw Error('Intake read HTTP '+response.status);return response.json()})`);
@@ -47,6 +47,42 @@ export async function checkGuidedIntake({call,evaluate,until,sessionId,role,fixt
     const {data}=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false},sessionId);
     await writeFile(resolve(process.env.PICLIB_GUI_EVIDENCE,role+'-intake-'+name+'.png'),Buffer.from(data,'base64'));
   };
+  await click('[data-open-settings]');
+  await click('[data-settings-tab="performance"]');
+  if(role==='owner'){
+    await until('!!document.querySelector("[data-scan-workers]")&&!document.querySelector("[data-refresh-scan-settings]").matches(":disabled")','persisted scan worker settings');
+    await input('[data-scan-workers]','0');
+    if(!await evaluate('document.querySelector("[data-save-scan-settings]").matches(":disabled")'))throw Error('Invalid scan concurrency can be submitted');
+    await input('[data-scan-workers]','2');
+    await click('[data-save-scan-settings]');
+    await until('document.querySelector("[data-scan-settings] [role=status]")?.textContent.includes("Saved 2 scan workers")','scan concurrency saved');
+    if((await read('settings/scanning')).workers!==2)throw Error('Scan settings did not persist behind the GUI');
+    const changed=await evaluate(`(async()=>{
+      const current=await fetch('/api/v1/settings/scanning').then(r=>r.json());
+      const session=await fetch('/api/v1/session').then(r=>r.json());
+      return (await fetch('/api/v1/settings/scanning',{method:'POST',headers:{'Content-Type':'application/json','X-Piclib-CSRF':session.csrf},body:JSON.stringify({workers:3,expectedRevision:current.revision})})).status;
+    })()`);
+    if(changed!==200)throw Error('Concurrent owner settings update failed');
+    await input('[data-scan-workers]','4');
+    await click('[data-save-scan-settings]');
+    await until('!!document.querySelector("[data-scan-settings] [role=alert]")','stale scan settings rejection');
+    await click('[data-refresh-scan-settings]');
+    await until('document.querySelector("[data-scan-workers]")?.value==="3"&&!document.querySelector("[data-refresh-scan-settings]").matches(":disabled")','reload latest worker configuration');
+    await input('[data-scan-workers]','2');
+    await click('[data-save-scan-settings]');
+    await until('document.querySelector("[data-scan-settings] [role=status]")?.textContent.includes("Saved 2 scan workers")','restore chosen concurrency');
+  }else{
+    await until('document.querySelector("#settings-panel")?.textContent.includes("Only the owner can change scan performance")','role-scoped scan settings');
+    if(await evaluate('!!document.querySelector("[data-scan-workers]")'))throw Error('Non-owner received worker controls');
+    const statuses=await evaluate(`(async()=>{
+      const session=await fetch('/api/v1/session').then(r=>r.json());
+      const read=await fetch('/api/v1/settings/scanning');
+      const write=await fetch('/api/v1/settings/scanning',{method:'POST',headers:{'Content-Type':'application/json','X-Piclib-CSRF':session.csrf},body:JSON.stringify({workers:1,expectedRevision:'1'})});
+      return [read.status,write.status];
+    })()`);
+    if(statuses.some(status=>status!==403))throw Error('Non-owner changed scan configuration: '+statuses);
+  }
+  await click('[data-close-settings]');
   const beforeJobs=(await read('jobs')).jobs.length;
   if(role==='viewer'){
     if(await evaluate('!!document.querySelector("[data-add-photos]")||!!document.querySelector("[data-discovery]")'))throw Error('Viewer received mutation intake');
@@ -72,6 +108,7 @@ export async function checkGuidedIntake({call,evaluate,until,sessionId,role,fixt
   if(role==='owner'){
     await until('document.querySelector("[data-discovery] [role=alert]")?.textContent.includes("Storage availability is unknown")','honest source-read failure');
     if(await evaluate('!!document.querySelector("[data-no-managed-storage]")'))throw Error('Failed source read became an empty-storage success');
+    await until('!!document.querySelector("[data-retry-intake-sources]")&&!document.querySelector("[data-retry-intake-sources]").matches(":disabled")','settled failed source refresh');
     await call('Network.setBlockedURLs',{urls:[]},sessionId);
     await click('[data-retry-intake-sources]');
     await until('!document.querySelector("[data-discovery] [role=alert]")','authorized source-read retry');
@@ -85,12 +122,26 @@ export async function checkGuidedIntake({call,evaluate,until,sessionId,role,fixt
   if(role==='owner'){
     await until('!!document.querySelector("[data-no-managed-storage]")','honest missing managed storage');
     if((await read('roots')).roots.some(root=>root.kind==='managed'))throw Error('Choosing copy converted a root');
-    await click('[data-add-flow="scan"]');
-    await until(`!!document.querySelector('[data-scan-source] option[value="${fixture.initialRoot}"]')`,'authorized source options');
-    if(await evaluate('!!document.querySelector(\'input[placeholder="/absolute/photo/folder"]\')'))throw Error('Browser exposes desktop root path authority');
-    await select('[data-scan-source]',fixture.initialRoot);
-    await click('[data-start-guided-scan]');
+    await click('[data-manage-sources]');
+    await until('document.querySelector("[data-source-manager]")?.open','source manager opened from copy flow');
+    await call('Fetch.enable',{patterns:[{urlPattern:'*/api/v1/scans/start',requestStage:'Response'}]},sessionId);
+    let response;
+    try{
+      const paused=nextEvent('Fetch.requestPaused',sessionId);
+      await button('Discover / rescan photos',`[data-discovery-root="${fixture.initialRoot}"]`);
+      response=await paused;
+      if(!await evaluate(`(()=>{
+        const row=document.querySelector('[data-discovery-root="${fixture.initialRoot}"]');
+        return row.textContent.includes('Starting scan')&&[...row.querySelectorAll('button')].find(button=>button.textContent.startsWith('Discover / rescan')).matches(':disabled');
+      })()`))throw Error('Source manager scan has no immediate pending feedback or permits duplicate submission');
+      await call('Fetch.continueResponse',{requestId:response.requestId},sessionId);response=null;
+    }finally{
+      if(response)await call('Fetch.continueResponse',{requestId:response.requestId},sessionId);
+      await call('Fetch.disable',{},sessionId);
+    }
     await until('!!document.querySelector("[data-intake-step=scan-progress]")','explicit scan progress');
+    await until(`!!document.querySelector('[data-discovery-root="${fixture.initialRoot}"] [data-scan-run]')`,'source manager per-file scan progress');
+    if(await evaluate('!!document.querySelector(\'input[placeholder="/absolute/photo/folder"]\')'))throw Error('Browser exposes desktop root path authority');
     await click('[data-close-tools]');
     await until('(document.querySelector(".production-library")?.textContent??"").includes("3 matching photos")','read-only scan results');
     if((await read('roots')).roots.some(root=>root.kind==='managed'))throw Error('Scanning required managed conversion');
@@ -98,6 +149,7 @@ export async function checkGuidedIntake({call,evaluate,until,sessionId,role,fixt
     await until('!!document.querySelector("[data-intake-step=scan-progress]")','retained scan step after close');
     await click('[data-manage-sources]');
     await until('document.querySelector("[data-source-manager]")?.open','source management');
+    await until(`!!document.querySelector('[data-discovery-root="${fixture.initialRoot}"] [data-scan-run]')`,'durable source scan progress after reopening');
     await consent('I approve the selected directory role change');
     await button('Use guided-managed as managed destination');
     await until(`document.querySelector('[data-discovery-root="${fixture.managedRoot}"]')?.textContent.includes('Default managed destination')`,'explicit managed role');
@@ -112,6 +164,7 @@ export async function checkGuidedIntake({call,evaluate,until,sessionId,role,fixt
     await click('[data-start-guided-scan]');
     await until('!!document.querySelector("[data-intake-step=scan-progress]")','editor authorized scan');
   }
+  await until('document.querySelector("[data-intake-job]")?.dataset.state==="completed"','durable scan completion before copy commands');
   await click('[data-close-tools]');
   await until('!!document.querySelector(".photo-button")&&!document.querySelector(".browse-status")','settled source photos');
   await click('.photo-button');
@@ -125,7 +178,18 @@ export async function checkGuidedIntake({call,evaluate,until,sessionId,role,fixt
   await select('[data-import-destination]',fixture.managedRoot);
   if(role==='owner'){
     await consent('I separately approve verified publications');
-    await button('Approve managed destination writes');
+    await call('Fetch.enable',{patterns:[{urlPattern:'*/api/v1/operations/roots',requestStage:'Response'}]},sessionId);
+    let response;
+    try{
+      response=await nextEvent('Fetch.requestPaused',sessionId);
+      await button('Approve managed destination writes');
+      await until('(document.querySelector("[data-discovery]")?.textContent??"").includes("Managed write consent saved.")','write approval accepted before source refresh');
+      if(!await evaluate(`[...document.querySelectorAll('[data-discovery] button')].find(button=>button.textContent==='Preview import of selected discoveries').matches(':disabled')`))throw Error('Write approval released controls before the in-flight source refresh settled');
+      await call('Fetch.continueResponse',{requestId:response.requestId},sessionId);response=null;
+    }finally{
+      if(response)await call('Fetch.continueResponse',{requestId:response.requestId},sessionId);
+      await call('Fetch.disable',{},sessionId);
+    }
   }
   await labelInput('Managed import folder','Guided-'+role);
   await button('Preview import of selected discoveries');

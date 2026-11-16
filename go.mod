@@ -8,6 +8,7 @@ require (
 	github.com/dsoprea/go-exif/v3 v3.0.1
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/sessions v1.4.0
+	github.com/otuschhoff/cwalk v1.0.2-0.20260925221540-0fb5717e371d
 	github.com/otuschhoff/libraw-go v0.2.0
 	github.com/wailsapp/wails/v3 v3.1.0
 	github.com/yuin/goldmark v1.7.17

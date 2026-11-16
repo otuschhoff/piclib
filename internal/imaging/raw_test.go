@@ -56,19 +56,46 @@ func TestRAWFailuresReleaseBudget(t *testing.T) {
 
 func TestQueuedImagingCancellationAndRecovery(t *testing.T) {
 	tools := descriptorTools(t)
-	_, release, err := tools.acquire(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	var releases []func()
+	for range cap(tools.metadataSlots) {
+		_, release, err := tools.acquireSlot(context.Background(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	file := descriptorSource(t, encodedRaster(t, "JPEG"))
-	_, err = tools.ReadFileInfo(ctx, file)
-	release()
+	_, err := tools.ReadFileInfo(ctx, file)
+	for _, release := range releases {
+		release()
+	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("queue ignored deadline: %v", err)
 	}
+
 	if _, err := tools.ReadFileInfo(context.Background(), file); err != nil {
 		t.Fatalf("queue did not recover: %v", err)
+	}
+}
+
+func TestMetadataDoesNotWaitForRenderOrAnotherMetadataReader(t *testing.T) {
+	tools := descriptorTools(t)
+	for _, metadata := range []bool{false, true} {
+		t.Run(map[bool]string{false: "render", true: "metadata"}[metadata], func(t *testing.T) {
+			_, release, err := tools.acquireSlot(t.Context(), metadata)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			file := descriptorSource(t, encodedRaster(t, "JPEG"))
+			info, err := tools.ReadFileInfo(ctx, file)
+			if err != nil || info.MetadataError != "" || info.Width != 48 {
+				t.Fatal("independent metadata reader serialized behind other imaging work", info, err)
+			}
+		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,6 +23,36 @@ func budgetIdle(t *testing.T, tools *imaging.Tools) {
 	if used != 0 || peak <= 0 || peak > limit {
 		t.Fatalf("invalid live-budget lifecycle: limit=%d used=%d peak=%d", limit, used, peak)
 	}
+}
+
+func TestConcurrentORFMetadataReleasesSharedBudget(t *testing.T) {
+	source := testutil.NativeFixture(t, "olympus-em5.orf")
+	tools, err := imaging.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	start := make(chan struct{})
+	var group sync.WaitGroup
+	for range 16 {
+		group.Go(func() {
+			<-start
+			file, err := os.Open(source)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer file.Close()
+			info, err := tools.ReadFileInfo(ctx, file)
+			if err != nil || info.Raw == nil || info.Width <= 0 || info.Height <= 0 || info.MetadataError != "" {
+				t.Errorf("concurrent ORF metadata failed: %+v %v", info, err)
+			}
+		})
+	}
+	close(start)
+	group.Wait()
+	budgetIdle(t, tools)
 }
 
 func TestSharedRAWBudgetAcrossOpenDecodeAndRender(t *testing.T) {

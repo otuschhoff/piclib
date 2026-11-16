@@ -12,12 +12,44 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/image/tiff"
 
 	"piclib/internal/metadata"
 )
+
+func TestConcurrentDescriptorExifResultsRemainIndependent(t *testing.T) {
+	tools := descriptorTools(t)
+	var group sync.WaitGroup
+	start := make(chan struct{})
+	for index := range 16 {
+		orientation := uint16(index%8 + 1)
+		data := encodedRaster(t, "JPEG")
+		exif := make([]byte, 26)
+		copy(exif, "II*\x00")
+		binary.LittleEndian.PutUint32(exif[4:], 8)
+		binary.LittleEndian.PutUint16(exif[8:], 1)
+		binary.LittleEndian.PutUint16(exif[10:], 0x0112)
+		binary.LittleEndian.PutUint16(exif[12:], 3)
+		binary.LittleEndian.PutUint32(exif[14:], 1)
+		binary.LittleEndian.PutUint16(exif[18:], orientation)
+		segment := append([]byte{0xff, 0xe1, 0, byte(8 + len(exif))}, []byte("Exif\x00\x00")...)
+		segment = append(segment, exif...)
+		data = append(append(append([]byte{}, data[:2]...), segment...), data[2:]...)
+		file := descriptorSource(t, data)
+		group.Go(func() {
+			<-start
+			info, err := tools.ReadFileInfo(t.Context(), file)
+			if err != nil || info.MetadataError != "" || info.Metadata.Orientation != int(orientation) || info.Width != 48 {
+				t.Errorf("concurrent metadata crossed files: orientation=%d info=%+v error=%v", orientation, info, err)
+			}
+		})
+	}
+	close(start)
+	group.Wait()
+}
 
 func descriptorSource(t *testing.T, data []byte) *os.File {
 	t.Helper()

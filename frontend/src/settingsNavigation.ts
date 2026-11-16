@@ -4,6 +4,7 @@ export const settingsTabs = [
   {id:'drive',label:'Google Drive'},
   {id:'users',label:'Users & sessions'},
   {id:'tags',label:'Tags'},
+  {id:'performance',label:'Performance'},
   {id:'server',label:'Server'},
 ] as const;
 

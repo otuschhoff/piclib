@@ -98,6 +98,7 @@ func run() error {
 	for from, to := range map[string]string{
 		filepath.Join(root, "native/NOTICE.txt"):            "NOTICE.txt",
 		filepath.Join(root, "native/LICENSE.go-exif"):       "LICENSE.go-exif",
+		filepath.Join(root, "native/LICENSE.cwalk"):         "LICENSE.cwalk",
 		filepath.Join(root, "native/LICENSE.x-text"):        "LICENSE.x-text",
 		filepath.Join(root, "native/LICENSE.auth"):          "LICENSE.auth",
 		filepath.Join(root, "native/LICENSE.goldmark"):      "LICENSE.goldmark",
