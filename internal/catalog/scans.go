@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -195,8 +196,8 @@ func (s *Store) BeginInventory(ctx context.Context, id ID) error {
 		return err
 	})
 }
-func (s *Store) Discover(ctx context.Context, run Scan, entry source.Entry) error {
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+func (s *Store) Discover(ctx context.Context, run Scan, entry source.Entry) (discovery Discovery, err error) {
+	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		key, err := rootPathKey(ctx, tx, run.RootID, entry.Path)
 		if err != nil {
 			return err
@@ -223,13 +224,14 @@ func (s *Store) Discover(ctx context.Context, run Scan, entry source.Entry) erro
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO scan_entries(job_id,relative_path,path_key,epoch,kind,state,signature,error_code) VALUES(?,?,?,?,?,?,?,?)
+		discovery, err = scanDiscovery(tx.QueryRowContext(ctx, `INSERT INTO scan_entries(job_id,relative_path,path_key,epoch,kind,state,signature,error_code) VALUES(?,?,?,?,?,?,?,?)
 ON CONFLICT(job_id,relative_path) DO UPDATE SET epoch=excluded.epoch,kind=excluded.kind,
 state=CASE WHEN excluded.error_code='' AND scan_entries.signature=excluded.signature AND scan_entries.state IN ('ready','cataloged','unchanged') THEN scan_entries.state WHEN scan_entries.signature=excluded.signature AND scan_entries.attempts>=3 AND excluded.state='pending' THEN 'failed' ELSE excluded.state END,
 attempts=CASE WHEN scan_entries.signature=excluded.signature THEN scan_entries.attempts ELSE 0 END,
-signature=excluded.signature,error_code=CASE WHEN scan_entries.signature=excluded.signature AND scan_entries.attempts>=3 AND excluded.state='pending' THEN 'attempts_exhausted' ELSE excluded.error_code END,revision=scan_entries.revision+1`, run.JobID, entry.Path, key, run.Epoch, entry.Kind, state, string(data), entry.Error)
+signature=excluded.signature,error_code=CASE WHEN scan_entries.signature=excluded.signature AND scan_entries.attempts>=3 AND excluded.state='pending' THEN 'attempts_exhausted' ELSE excluded.error_code END,revision=scan_entries.revision+1 RETURNING `+discoveryColumns, run.JobID, entry.Path, key, run.Epoch, entry.Kind, state, string(data), entry.Error))
 		return err
 	})
+	return
 }
 func (s *Store) ScanStage(ctx context.Context, id ID, state, code string, complete bool) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
@@ -387,29 +389,80 @@ func (s *Store) StageAbsent(ctx context.Context, run Scan, file ID) error {
 }
 func (s *Store) FinishInventory(ctx context.Context, run Scan, available func() error) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if err := available(); err != nil {
-			return err
-		}
-		var active bool
-		var revision int64
-		if err := tx.QueryRowContext(ctx, "SELECT active,revision FROM authorized_roots WHERE root_id=?", run.RootID).Scan(&active, &revision); err != nil {
-			return err
-		}
-		if !active || revision != run.RootRevision {
-			return ErrConflict
-		}
-		var running bool
-		if err := tx.QueryRowContext(ctx, "SELECT state='running' FROM jobs WHERE id=?", run.JobID).Scan(&running); err != nil {
-			return err
-		}
-		if !running {
-			return ErrConflict
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE file_instances SET status='missing',revision=revision+1 WHERE status='present' AND id IN(SELECT file_id FROM scan_absent WHERE job_id=?)`, run.JobID); err != nil {
+		if err := inventoryAuthority(ctx, tx, run, available, false); err != nil {
 			return err
 		}
 		return changed(tx.ExecContext(ctx, "UPDATE scan_runs SET state='reconciling',inventory_complete=1,revision=revision+1 WHERE job_id=?", run.JobID))
 	})
+}
+
+func inventoryAuthority(ctx context.Context, tx *sql.Tx, run Scan, available func() error, requireComplete bool) error {
+	if err := available(); err != nil {
+		return err
+	}
+	var active, complete bool
+	var revision, epoch int64
+	var jobState, scanState string
+	if err := tx.QueryRowContext(ctx, `SELECT a.active,a.revision,j.state,s.epoch,s.inventory_complete,s.state
+FROM scan_runs s JOIN authorized_roots a ON a.root_id=s.root_id JOIN jobs j ON j.id=s.job_id
+WHERE s.job_id=? AND s.root_id=?`, run.JobID, run.RootID).Scan(&active, &revision, &jobState, &epoch, &complete, &scanState); err != nil {
+		return err
+	}
+	if !active || revision != run.RootRevision || jobState != "running" || epoch != run.Epoch {
+		return ErrConflict
+	}
+	if requireComplete && (!complete || scanState != "reconciling") {
+		return ErrConflict
+	}
+	return nil
+}
+
+const scanMissingBatchSize = 100
+
+// ReconcileAbsentBatch applies one bounded page only after inventory validation.
+// Each page refreshes its affected projections before releasing the writer.
+func (s *Store) ReconcileAbsentBatch(ctx context.Context, run Scan, after ID, available func() error) (next ID, err error) {
+	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := inventoryAuthority(ctx, tx, run, available, true); err != nil {
+			return err
+		}
+		var cursor any = 0
+		if after != "" {
+			cursor = after
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT file_id FROM scan_absent WHERE job_id=? AND file_id>? ORDER BY file_id LIMIT ?", run.JobID, cursor, scanMissingBatchSize)
+		if err != nil {
+			return err
+		}
+		var last ID
+		var count int
+		for rows.Next() {
+			if err := rows.Scan(&last); err != nil {
+				rows.Close()
+				return err
+			}
+			count++
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if count == 0 {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE file_instances SET status='missing',revision=revision+1
+WHERE status='present' AND root_id=? AND id IN(
+SELECT file_id FROM scan_absent WHERE job_id=? AND file_id>? AND file_id<=?)`, run.RootID, run.JobID, cursor, last); err != nil {
+			return err
+		}
+		if count == scanMissingBatchSize {
+			next = last
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return next, nil
 }
 func identityParts(sig source.Signature) (string, string, string) {
 	return strconv.FormatUint(sig.Identity.Device, 10), strconv.FormatUint(sig.Identity.Inode, 10), strconv.FormatInt(sig.Birth, 10)

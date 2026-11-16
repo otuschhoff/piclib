@@ -8,21 +8,26 @@ import (
 	"piclib/internal/source"
 )
 
-func (s *Store) RelocateStrongIdentities(ctx context.Context, run Scan, verify func(string, source.Signature) error) error {
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE scan_moves(file_id INTEGER PRIMARY KEY,entry_id INTEGER UNIQUE);
-INSERT INTO scan_moves(file_id,entry_id)
-SELECT f.id,e.id FROM scan_entries e JOIN file_observations o
+// Keep each ready entry outside the indexed identity lookup. Reversing these
+// joins rescans the ready inventory for every cataloged file.
+const strongIdentityCandidates = `SELECT f.id,e.id FROM scan_entries e CROSS JOIN file_observations o
 ON o.device=CAST(json_extract(e.signature,'$.Identity.Device') AS TEXT)
 AND o.inode=CAST(json_extract(e.signature,'$.Identity.Inode') AS TEXT)
 AND o.birth=CAST(json_extract(e.signature,'$.Birth') AS TEXT)
-JOIN file_instances f ON f.id=o.file_id
-JOIN representations r ON r.id=f.representation_id
-JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id
+CROSS JOIN file_instances f ON f.id=o.file_id
+CROSS JOIN representations r ON r.id=f.representation_id
+CROSS JOIN photo_versions v ON v.id=r.version_id CROSS JOIN photos p ON p.id=v.photo_id
 WHERE e.job_id=? AND e.epoch=? AND e.state='ready' AND e.kind='image'
 AND p.deleted=0 AND o.birth!='0' AND f.root_id=? AND f.status!='retired' AND f.relative_path!=e.relative_path
 AND (SELECT count(*) FROM file_observations other JOIN file_instances fi ON fi.id=other.file_id WHERE other.device=o.device AND other.inode=o.inode AND other.birth=o.birth AND fi.status!='retired')=1
-AND (SELECT count(*) FROM scan_entries other WHERE other.job_id=e.job_id AND other.epoch=e.epoch AND json_extract(other.signature,'$.Identity.Device')=json_extract(e.signature,'$.Identity.Device') AND json_extract(other.signature,'$.Identity.Inode')=json_extract(e.signature,'$.Identity.Inode') AND json_extract(other.signature,'$.Birth')=json_extract(e.signature,'$.Birth'))=1`, run.JobID, run.Epoch, run.RootID); err != nil {
+AND (SELECT count(*) FROM scan_entries other WHERE other.job_id=e.job_id AND other.epoch=e.epoch AND json_extract(other.signature,'$.Identity.Device')=json_extract(e.signature,'$.Identity.Device') AND json_extract(other.signature,'$.Identity.Inode')=json_extract(e.signature,'$.Identity.Inode') AND json_extract(other.signature,'$.Birth')=json_extract(e.signature,'$.Birth'))=1`
+
+func (s *Store) RelocateStrongIdentities(ctx context.Context, run Scan, verify func(string, source.Signature) error) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE scan_moves(file_id INTEGER PRIMARY KEY,entry_id INTEGER UNIQUE)`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO scan_moves(file_id,entry_id) "+strongIdentityCandidates, run.JobID, run.Epoch, run.RootID); err != nil {
 			return err
 		}
 		for {

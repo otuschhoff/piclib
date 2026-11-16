@@ -53,7 +53,7 @@ func pairingExtraction(format string) Extraction {
 func (f pairingFixture) observe(t *testing.T, path string, x Extraction, target *ObservedFile) ObservedFile {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.store.Discover(ctx, f.run, source.Entry{Path: path, Kind: "image", Signature: source.Signature{Size: 123, Modified: 456, Birth: 789}}); err != nil {
+	if _, err := f.store.Discover(ctx, f.run, source.Entry{Path: path, Kind: "image", Signature: source.Signature{Size: 123, Modified: 456, Birth: 789}}); err != nil {
 		t.Fatal(err)
 	}
 	e, err := scanDiscovery(f.store.db.QueryRowContext(ctx,

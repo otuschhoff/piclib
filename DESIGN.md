@@ -1153,11 +1153,34 @@ workers (default 4), persisted with optimistic concurrency control and shared
 by desktop and server modes. Each executing scan snapshots the setting.
 Bounded pools also parallelize full-file hashes, image-header/EXIF extraction
 and missing-file probes; flat source directories still benefit from concurrent
-per-file processing. Completed processing checkpoints stay durable, cancellation
-joins active workers, and retry counts remain bounded. Identity reconciliation,
+per-file processing. Traversal feeds per-file processing immediately through an
+unbuffered, backpressured handoff; one coordinator owns discovery and extraction
+checkpoint writes, and retains at most one waiting discovery in addition to
+the bounded active readers. Completed hashes and metadata remain staged and
+durable even while crawling continues. Cancellation joins both traversal and
+readers; retries stay bounded and unchanged ready checkpoints survive a new
+inventory epoch. Late path-comparison collisions invalidate both discoveries
+without allowing in-flight extraction to overwrite the failure.
+Only a fully successful crawl, collection-boundary checks and directory
+validation allow missing-file reconciliation and photo publication; early
+reads never make a partial inventory authoritative. Identity reconciliation,
 RAW/JPEG pairing and catalog commits remain ordered to preserve graph semantics
 and SQLite writer backpressure. Metadata inspection has separate admission from
 full pixel rendering, which retains its existing shared RAW memory budget.
+After the inventory is validated, absent-file reconciliation uses keyset pages
+of at most 100 file IDs, including affected view/index refreshes in each page's
+transaction. The catalog is released and progress is notified between pages;
+source availability, grant revision, current epoch and running-job authority
+are rechecked before each page. Completed pages remain valid checkpoints if a
+later page is cancelled or the source becomes unavailable. No missing-file
+page is permitted before validation, and scan size does not extend the normal
+five-second catalog transaction budget.
+Strong-identity reconciliation drives indexed device/inode/birth lookups from
+ready entries, not repeated whole-inventory scans for each cataloged file.
+Candidate selection and move application remain one atomic transaction so
+path swaps and cycles cannot split across commits. Identity uniqueness,
+destination occupancy, grant revision and destination signatures remain
+mandatory checks.
 
 ### 4.5 Required platform support
 

@@ -77,13 +77,12 @@ func (s *Service) extractEntry(ctx context.Context, root source.Root, run catalo
 	return out, nil
 }
 
-func (s *Service) processEntries(ctx context.Context, root source.Root, run catalog.Scan, entries []catalog.Discovery, workers int) error {
+func (s *Service) processors(ctx context.Context, root source.Root, run catalog.Scan, workers int) (chan<- catalog.Discovery, <-chan processedEntry, func()) {
 	workCtx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
-	defer func() { cancel(); group.Wait() }()
 	tasks := make(chan catalog.Discovery)
 	results := make(chan processedEntry)
-	for range min(workers, len(entries)) {
+	for range workers {
 		group.Go(func() {
 			for {
 				select {
@@ -100,6 +99,56 @@ func (s *Service) processEntries(ctx context.Context, root source.Root, run cata
 			}
 		})
 	}
+	return tasks, results, func() { cancel(); group.Wait() }
+}
+
+func (s *Service) checkpointEntry(ctx context.Context, result processedEntry) (time.Duration, error) {
+	if result.err != nil {
+		return 0, result.err
+	}
+	entry, out := result.entry, result.out
+	var err error
+	var delay time.Duration
+	if out.retry {
+		err = s.Store.RetryDiscovery(ctx, entry, out.code)
+		delay = time.Duration(entry.Attempts) * 100 * time.Millisecond
+	} else {
+		err = s.Store.ProcessDiscovery(ctx, entry, out.hash, out.data, out.code)
+	}
+	if errors.Is(err, catalog.ErrConflict) {
+		current, lookup := s.Store.Discovery(ctx, entry.ID)
+		if lookup != nil {
+			return 0, errors.Join(err, lookup)
+		}
+		// A later crawl entry can invalidate an in-flight path-comparison peer.
+		if current.State == "failed" && current.Error == "path_comparison_collision" {
+			return 0, nil
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	s.changed()
+	return delay, nil
+}
+
+func waitRetry(ctx context.Context, delay time.Duration) error {
+	if delay == 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (s *Service) processEntries(ctx context.Context, root source.Root, run catalog.Scan, entries []catalog.Discovery, workers int) error {
+	tasks, results, stop := s.processors(ctx, root, run, min(workers, len(entries)))
+	defer stop()
 	// Only the coordinator writes checkpoints. Unbuffered handoffs bound retained
 	// payloads to the worker count and let fast files progress past a slow peer.
 	var next, inFlight int
@@ -126,28 +175,11 @@ func (s *Service) processEntries(ctx context.Context, root source.Root, run cata
 		case result = <-results:
 			inFlight--
 		}
-		if result.err != nil {
-			return result.err
-		}
-		entry, out := result.entry, result.out
-		if out.retry {
-			if err := s.Store.RetryDiscovery(ctx, entry, out.code); err != nil {
-				return err
-			}
-			delay = max(delay, time.Duration(entry.Attempts)*100*time.Millisecond)
-		} else if err := s.Store.ProcessDiscovery(ctx, entry, out.hash, out.data, out.code); err != nil {
+		backoff, err := s.checkpointEntry(ctx, result)
+		if err != nil {
 			return err
 		}
-		s.changed()
+		delay = max(delay, backoff)
 	}
-	if delay > 0 {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
-	return nil
+	return waitRetry(ctx, delay)
 }

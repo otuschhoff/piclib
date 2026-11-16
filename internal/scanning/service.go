@@ -112,9 +112,10 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 		return result, ctx.Err()
 	}
 	defer func() { <-s.serial }()
+	stage := "preparing"
 	defer func() {
 		if err != nil {
-			slog.Warn("reference scan did not finish", "job_id", item.JobID, "error", err)
+			slog.Warn("reference scan did not finish", "job_id", item.JobID, "stage", stage, "error", err)
 			state := "failed"
 			if errors.Is(err, context.Canceled) {
 				state = "interrupted"
@@ -141,23 +142,8 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 	if err != nil {
 		return
 	}
-	var boundaries []source.Collection
-	visit := func(entry source.Entry) error {
-		if entry.Collection != nil {
-			boundaries = append(boundaries, *entry.Collection)
-			return s.Store.ObserveCollection(ctx, run, *entry.Collection)
-		}
-		if run.ClassificationOnly {
-			return nil
-		}
-		if entry.Kind == "metadata" {
-			return nil
-		}
-		if err := s.Store.Discover(ctx, run, entry); err != nil {
-			return err
-		}
-		s.changed()
-		return nil
+	walk := func(ctx context.Context, visit func(source.Entry) error) error {
+		return root.WalkCollections(ctx, visit, settings.Workers)
 	}
 	if run.CollectionID != "" {
 		scope, lookup := s.Store.Collection(ctx, run.CollectionID)
@@ -174,31 +160,40 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 		if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
 			return result, catalog.ErrConflict
 		}
-		err = root.WalkTakeout(ctx, run.CollectionPath, visit, settings.Workers)
-		if err == nil {
-			boundary, err = root.InspectCollection(ctx, scope.Path)
-			if err == nil && (boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint) {
-				err = catalog.ErrConflict
+		walk = func(ctx context.Context, visit func(source.Entry) error) error {
+			if err := root.WalkTakeout(ctx, run.CollectionPath, visit, settings.Workers); err != nil {
+				return err
 			}
-		}
-	} else {
-		err = root.WalkCollections(ctx, visit, settings.Workers)
-		if err == nil {
-			rootOwned := false
-			for _, boundary := range boundaries {
-				rootOwned = rootOwned || boundary.Path == ""
+			boundary, err := root.InspectCollection(ctx, scope.Path)
+			if err != nil {
+				return err
 			}
-			if !rootOwned {
-				fingerprint := sha256.Sum256([]byte(source.CollectionClassifier + ":ordinary"))
-				err = s.Store.ObserveCollection(ctx, run, source.Collection{Path: "", Type: "ordinary", Classifier: source.CollectionClassifier, Evidence: "Unclaimed ordinary branches; nested collections are excluded", Fingerprint: hex.EncodeToString(fingerprint[:])})
+			if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
+				return catalog.ErrConflict
 			}
-		}
-		if err == nil {
-			err = s.Store.FinishCollectionInventory(ctx, run)
+			return nil
 		}
 	}
+	stage = "inventory and extraction"
+	boundaries, err := s.processInventory(ctx, root, run, settings.Workers, walk)
 	if err != nil {
-		return
+		return result, err
+	}
+	if run.CollectionID == "" {
+		rootOwned := false
+		for _, boundary := range boundaries {
+			rootOwned = rootOwned || boundary.Path == ""
+		}
+		if !rootOwned {
+			fingerprint := sha256.Sum256([]byte(source.CollectionClassifier + ":ordinary"))
+			err = s.Store.ObserveCollection(ctx, run, source.Collection{Path: "", Type: "ordinary", Classifier: source.CollectionClassifier, Evidence: "Unclaimed ordinary branches; nested collections are excluded", Fingerprint: hex.EncodeToString(fingerprint[:])})
+			if err != nil {
+				return result, err
+			}
+		}
+		if err = s.Store.FinishCollectionInventory(ctx, run); err != nil {
+			return result, err
+		}
 	}
 	if run.ClassificationOnly {
 		current, lookup := s.Store.AuthorizedRoot(ctx, run.RootID)
@@ -213,9 +208,7 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 		result.SHA256 = hex.EncodeToString(sum[:])
 		return
 	}
-	if err = s.Store.ScanStage(ctx, item.JobID, "processing", "", false); err != nil {
-		return
-	}
+	stage = "reading pending files"
 	for {
 		var entries []catalog.Discovery
 		entries, err = s.Store.Discoveries(ctx, item.JobID, "", "pending")
@@ -229,6 +222,7 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 			return
 		}
 	}
+	stage = "checking absent files"
 	var after catalog.ID
 	for {
 		var files []catalog.ObservedFile
@@ -273,9 +267,24 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 			}
 		}
 	}
+	stage = "validating inventory"
 	if err = s.Store.FinishInventory(ctx, run, root.Available); err != nil {
 		return
 	}
+	stage = "reconciling absent files"
+	s.changed()
+	after = ""
+	for {
+		after, err = s.Store.ReconcileAbsentBatch(ctx, run, after, root.Available)
+		if err != nil {
+			return
+		}
+		s.changed()
+		if after == "" {
+			break
+		}
+	}
+	stage = "relocating identities"
 	if err = s.Store.RelocateStrongIdentities(ctx, run, func(path string, expected source.Signature) error {
 		actual, err := root.Inspect(path)
 		if err != nil {
@@ -288,6 +297,7 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 	}); err != nil {
 		return
 	}
+	stage = "publishing photos"
 	after = ""
 	for {
 		var entries []catalog.Discovery
@@ -318,6 +328,7 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 			s.changed()
 		}
 	}
+	stage = "pairing RAW and JPEG"
 	var pairAfter catalog.ID
 	for {
 		if err = ctx.Err(); err != nil {
@@ -345,6 +356,7 @@ func (s *Service) run(ctx context.Context, root source.Root, item catalog.JobIte
 	if run.Failed > 0 || run.Review > 0 {
 		state = "completed_with_errors"
 	}
+	stage = "completing"
 	if err = s.Store.ScanStage(ctx, item.JobID, state, "", true); err != nil {
 		return
 	}

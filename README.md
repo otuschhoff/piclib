@@ -931,9 +931,27 @@ space or reclaimed bytes; the later Settings/year statistics phase is separate.
   Directory branches use `github.com/otuschhoff/cwalk` with descriptor-relative
   filesystem access. Hashing, image-header and EXIF/tag extraction, and
   missing-file probes use the same bounded worker limit in their respective
-  stages, including for a source containing a single flat directory. Inventory
-  must finish successfully before missing-file reconciliation. Catalog writes,
-  photo/duplicate identity reconciliation and RAW/JPEG pairing remain ordered.
+  stages, including for a source containing a single flat directory. Hashing
+  and extraction start as files are discovered, while the crawl continues.
+  An unbuffered handoff backpressures traversal when the readers are busy;
+  completed hashes and metadata become durable staged checkpoints, not
+  published photos. Interrupted crawls reuse unchanged ready checkpoints.
+  The full crawl, collection checks and directory validation must succeed
+  before missing-file reconciliation or photo publication. A failed crawl
+  never treats an incomplete inventory as authoritative. Discovery/checkpoint
+  writes, photo/duplicate identity reconciliation and RAW/JPEG pairing remain
+  coordinated and ordered.
+  Once inventory validation succeeds, missing-file updates and their derived
+  indexes are committed in pages of at most 100 files, releasing the catalog
+  between pages so progress and browsing remain responsive. Each page rechecks
+  source availability, authorization and the scan epoch. Cancellation or an
+  unavailable source stops further pages; already committed pages from the
+  validated inventory remain checkpoints. The normal five-second transaction
+  limit is not increased for a large scan.
+  File-identity reconciliation looks up each ready entry through the indexed
+  device/inode/birth identity, rather than repeatedly scanning the inventory
+  for every cataloged file. Moves, including path swaps and cycles, remain
+  atomic and retain identity-ambiguity and destination-signature checks.
   Full image rendering retains its separate memory and admission limits;
   increasing scan workers does not authorize more simultaneous pixel decodes.
   Settings are native library configuration (retained by full backups), not
