@@ -8,7 +8,7 @@ describe('discovery-first storage boundaries',()=>{
   const props={client,revision:1,desktop:false,photos:[],onfailure:()=>{}};
   it('separates virtual organization, unmanaged originals and managed import',()=>{
     const body=render(Discovery,{props:{...props,flow:'scan'}}).body;
-    for(const text of ['Unmanaged directories','Managed directories','Import selected discoveries','not your original folders']) {
+    for(const text of ['Unmanaged discoveries','Managed directories','Import selected discoveries','not your original folders']) {
       expect(body).toContain(text);
     }
     expect(body).toContain('Browser paths are never treated as server filesystem authority');
@@ -20,11 +20,11 @@ describe('discovery-first storage boundaries',()=>{
     const body=render(Discovery,{props:{...props,desktop:true,flow:'scan'}}).body;
     expect(body).toContain('Discover an unmanaged directory');
     expect(body).toContain('>Discover in place</button>');
-    expect(body).toContain('Configure managed storage only when ready to import');
+    expect(body).toContain('role never grants write permission');
   });
   it('starts with two nonexecuting choices and no selected scan step',()=>{
     const body=render(Discovery,{props}).body;
-    for(const text of ['Scan a folder','Copy into managed storage','Opening this panel never starts a scan','data-source-manager','data-special-intake'])expect(body).toContain(text);
+    for(const text of ['Scan a folder','Copy into managed storage','Opening this panel never starts a scan','data-source-manager','data-special-intake','Repair source identities'])expect(body).toContain(text);
     expect(body).not.toContain('data-start-guided-scan');
     expect(body).not.toContain('Discover an unmanaged directory');
   });
@@ -45,6 +45,17 @@ describe('discovery-first storage boundaries',()=>{
     const body=render(Discovery,{props:{...props,client:editor,desktop:true,flow:'scan'}}).body;
     expect(body).toContain('editors can scan existing authorized folders');
     expect(body).toContain('data-start-guided-scan');
-    for(const text of ['Discover an unmanaged directory','data-special-intake','Approve managed destination writes','directory role change or removal'])expect(body).not.toContain(text);
+    for(const text of ['Discover an unmanaged directory','data-special-intake','Approve managed destination writes','directory role change or removal','Repair source identities','data-open-device-repairs'])expect(body).not.toContain(text);
+  });
+  it('gives repair a focused source chooser instead of expanding every source',()=>{
+    const body=render(Discovery,{props:{...props,workspace:'repair'}}).body;
+    expect(body).toContain('data-repair-heading');
+    expect(body).toContain('data-repair-source');
+    expect(body).toContain('Opening this view does not start a scan');
+    expect(body).toMatch(/data-source-manager[^>]*hidden/);
+    expect(body).not.toContain('data-start-guided-scan');
+    expect(body).not.toContain('data-start-device-repair');
+    const editor=new Client(client.session);editor.accessRole='editor';
+    expect(render(Discovery,{props:{...props,client:editor,workspace:'repair'}}).body).not.toContain('data-repair-source');
   });
 });

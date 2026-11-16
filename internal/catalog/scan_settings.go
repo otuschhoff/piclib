@@ -3,10 +3,12 @@ package catalog
 import (
 	"context"
 	"database/sql"
+
+	"piclib/internal/source"
 )
 
 const DefaultScanWorkers = 4
-const MaxScanWorkers = 16
+const MaxScanWorkers = source.MaxScanWorkers
 
 type ScanSettings struct {
 	Workers  int

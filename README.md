@@ -925,7 +925,7 @@ space or reclaimed bytes; the later Settings/year statistics phase is separate.
   scan; closing the panel does not cancel it. A scan outside the bounded recent
   history page can still be inspected in Activity.
 - Owners can choose **Settings → Performance → Concurrent scan workers**.
-  The persistent library setting defaults to **4**, accepts **1-16**, and is
+  The persistent library setting defaults to **4**, accepts **1-128**, and is
   shared by desktop and server modes. A scan snapshots the setting when its
   execution starts; changing it does not restart or resize a running scan.
   Directory branches use `github.com/otuschhoff/cwalk` with descriptor-relative
@@ -949,21 +949,68 @@ space or reclaimed bytes; the later Settings/year statistics phase is separate.
   validated inventory remain checkpoints. The normal five-second transaction
   limit is not increased for a large scan.
   File-identity reconciliation looks up each ready entry through the indexed
-  device/inode/birth identity, rather than repeatedly scanning the inventory
+  volume/inode/birth identity, rather than repeatedly scanning the inventory
   for every cataloged file. Moves, including path swaps and cycles, remain
   atomic and retain identity-ambiguity and destination-signature checks.
+  Active scan progress shows **files/s (smoothed)** from newly completed
+  inventory entries, including exclusions and failures. A time-based
+  exponential average samples at least one second apart, uses a five-second
+  smoothing constant and decays on zero-progress polls. Discovery alone and
+  later catalog publication do not count as additional completed files. Each
+  progress view measures from its
+  first observation, not the job's lifetime total; a new view or retry
+  starts a fresh baseline rather than inventing a speed from old checkpoints.
+  Queued and finished scans do not show a live rate.
   Full image rendering retains its separate memory and admission limits;
   increasing scan workers does not authorize more simultaneous pixel decodes.
   Settings are native library configuration (retained by full backups), not
   portable photo metadata.
+
+The **ready** count is a staged queue, not a cumulative success total. It
+decreases during reconciliation as files become cataloged, unchanged, review
+or failed outcomes. A completed scan with files needing review has not
+published those files.
+
+On supported local macOS filesystems, newly recorded source signatures include
+the descriptor-probed volume UUID. At startup, a known UUID and unchanged root
+directory inode allow Piclib to refresh a mount-local device number without
+changing the authorization revision. Different volumes and root directories
+are not adopted. Legacy roots acquire a UUID only while their old device and
+inode still match. A disconnect/remount during a running session still stops
+unsafe work; fully quit and reopen Piclib before rescanning.
+
+The browsing sidebar separates **Sources**, **Duplicates** and **Activity**;
+advanced tools and account controls live under **More tools**. **+ Add photos**
+opens only the scan/copy choices, not source administration. Sources shows
+compact folder cards, with configuration and detailed/manual scan history
+behind explicit disclosures. Workflow panels show only the selected task;
+**Other tasks** switches tasks without exposing every form at once.
+
+For legacy observations that report **`replaced_path`** after a device-number
+change, an owner can open **Sources** (or **+ Add photos**) and click
+**Repair source identities**. This opens a focused **Repair a source** view
+and moves keyboard focus to its heading. Choose one source; only that source's
+verification and approval controls are shown. Repair remains available
+regardless of recent scan history or review counts; unavailable sources explain
+why repair cannot yet start. Explicitly approve and choose
+**Verify and repair changed device IDs**. This starts a new, cancellable scan
+with forced full hashing, bound to the approved source authorization revision.
+Only the same path, inode, nonzero birth time, size, timestamps, mode and stored
+SHA-256 qualify for catalog-only repair. Photo/file IDs, comments and album
+associations are retained, and originals are never written. Other differences,
+including an already-known different volume, remain in review; old scan history
+is retained. The source must first be available and have a trusted volume UUID.
+If its legacy root binding itself changed, verify and explicitly reconnect the
+intended source as described below, then rescan and approve file repair.
+Metadata parser deadline warnings are separate from device-identity repair.
 
 If every thumbnail reports **HTTP 409 / `root_changed`**, the folder currently
 at a registered path has a different filesystem identity from the authorized
 one. A remount, restored folder or replacement directory may cause this.
 This is not a decoder error; refreshing or retrying thumbnails does not
 reauthorize a source. Verify the intended drive/folder before trusting it.
-For an unmanaged source, the owner can use **Sources & imports → Source
-management & scan history**: approve removal, choose **Remove ..., retain
+For an unmanaged source, the owner can use **Sources**: approve folder
+configuration changes, open the folder's **Folder settings**, choose **Remove ..., retain
 offline catalog**, then **Reconnect ...**, and rescan. Do not choose **Forget
 catalog references**. Reconnection trusts the directory now at that registered
 path; rescan revalidates the files and may require explicit identity review.

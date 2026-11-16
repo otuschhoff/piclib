@@ -21,6 +21,7 @@ export async function checkTaskReview({call,evaluate,until,sessionId,role,fixtur
     await evaluate(`document.querySelector('[data-review-action="current"]')?.removeAttribute('data-review-action')`);
   };
   const task=async(id)=>{
+    if(!await evaluate('document.querySelector(".workflow-switcher").open'))await click('.workflow-switcher > summary');
     await click(`[data-open-task="${id}"]`);
     await until(`document.querySelector('[data-tool-section="${id}"]').hidden===false`,'focused task '+id);
     if(!await evaluate('document.querySelectorAll(".workflow-sheet > section:not([hidden])").length===1'))throw Error('Unrelated technical workflows remain visible');

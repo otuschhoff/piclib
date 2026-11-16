@@ -53,6 +53,14 @@ func (s *Service) ClassifyArchive(ctx context.Context, root catalog.AuthorizedRo
 	return s.Store.Job(ctx, id)
 }
 func (s *Service) Start(ctx context.Context, rootID catalog.ID, key string, force bool) (catalog.Job, error) {
+	return s.start(ctx, rootID, key, force, false, 0)
+}
+
+func (s *Service) StartDeviceRepair(ctx context.Context, rootID catalog.ID, key string, expectedRevision int64) (catalog.Job, error) {
+	return s.start(ctx, rootID, key, true, true, expectedRevision)
+}
+
+func (s *Service) start(ctx context.Context, rootID catalog.ID, key string, force, repair bool, expectedRevision int64) (catalog.Job, error) {
 	if s.Extract == nil {
 		return catalog.Job{}, fmt.Errorf("image processor unavailable")
 	}
@@ -61,13 +69,18 @@ func (s *Service) Start(ctx context.Context, rootID catalog.ID, key string, forc
 	if err != nil {
 		return catalog.Job{}, err
 	}
-	if !root.Active {
+	if !root.Active || repair && root.Revision != expectedRevision {
 		return catalog.Job{}, catalog.ErrConflict
 	}
 	if err := root.Source.Available(); err != nil {
 		return catalog.Job{}, err
 	}
-	id, err := s.Store.CreateScan(ctx, root, key, force)
+	var id catalog.ID
+	if repair {
+		id, err = s.Store.CreateDeviceRepairScan(ctx, root, key)
+	} else {
+		id, err = s.Store.CreateScan(ctx, root, key, force)
+	}
 	if err != nil {
 		return catalog.Job{}, err
 	}
@@ -369,7 +382,8 @@ func (s *Service) reconcile(ctx context.Context, run catalog.Scan, entry catalog
 	if err != nil && !errors.Is(err, catalog.ErrNotFound) {
 		return err
 	}
-	if err == nil && at.Signature.Identity == entry.Signature.Identity && at.Signature.Birth != 0 && at.Signature.Birth == entry.Signature.Birth {
+	repair := err == nil && run.RepairDeviceChanges && verifiedLegacyDeviceChange(at, entry)
+	if err == nil && (source.SameFileIdentity(at.Signature, entry.Signature) || repair) {
 		photo, err := s.Store.Photo(ctx, at.PhotoID)
 		if err != nil {
 			return err
@@ -378,6 +392,9 @@ func (s *Service) reconcile(ctx context.Context, run catalog.Scan, entry catalog
 			return s.Store.ReviewDiscovery(ctx, entry, "deleted_photo")
 		}
 		action := "identity"
+		if repair {
+			action = "verified_device_rebind"
+		}
 		if source.Matches(at.Signature, entry.Signature) && at.SHA256 == entry.SHA256 {
 			action = "unchanged"
 		}
@@ -440,6 +457,19 @@ func (s *Service) reconcile(ctx context.Context, run catalog.Scan, entry catalog
 	}
 	_, err = s.Store.CommitDiscovery(ctx, entry, nil, "discovered")
 	return err
+}
+
+func verifiedLegacyDeviceChange(old catalog.ObservedFile, entry catalog.Discovery) bool {
+	if old.Signature.VolumeUUID != "" || entry.Signature.VolumeUUID == "" ||
+		old.Signature.Identity.Device == entry.Signature.Identity.Device ||
+		old.Signature.Birth == 0 || old.Signature.Birth != entry.Signature.Birth ||
+		old.SHA256 != entry.SHA256 || len(entry.SHA256) != 64 {
+		return false
+	}
+	expected := old.Signature
+	expected.Identity.Device = entry.Signature.Identity.Device
+	expected.VolumeUUID = entry.Signature.VolumeUUID
+	return source.Matches(entry.Signature, expected)
 }
 
 func (s *Service) Resolve(ctx context.Context, entryID, targetID catalog.ID, expected int64, asNew bool) (catalog.ID, error) {

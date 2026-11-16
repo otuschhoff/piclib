@@ -13,9 +13,18 @@ describe('scan-specific progress',()=>{
     expect(body).toContain('final file count is not known');
     expect(body).toContain('Hashing and metadata extraction run as files are found');
     expect(body).toContain('staged hashes and metadata');
+    expect(body).toContain('data-scan-speed');
+    expect(body).toContain('Measuring scan speed');
     expect(body).not.toContain('<progress');
     expect(body).not.toContain('1 total');
   });
+  for(const state of ['queued','completed','completed_with_errors','failed','cancelled','interrupted']){
+    it(`does not show a live rate for ${state}`,()=>{
+      const body=render(ScanProgress,{props:{run:{...run,state}}}).body;
+      expect(body).not.toContain('data-scan-speed');
+      expect(body).not.toContain('files/s');
+    });
+  }
   it('shows processing, review, excluded and failure outcomes without claiming completion',()=>{
     const body=render(ScanProgress,{props:{run:{...run,state:'processing',inventoryComplete:true,review:3,ignored:4,failed:2,error:'Source became unavailable'}}}).body;
     expect(body).toContain('Finishing photo reads');

@@ -57,6 +57,7 @@
   const fittedWidth=$derived(previewSize.width&&canvasWidth&&canvasHeight?Math.min(canvasWidth/previewSize.width,canvasHeight/previewSize.height)*previewSize.width:0);
   let intent=$state<ImportIntent|null>(null),browserIntent=$state(false);
   let addFlow=$state<'scan'|'copy'|null>(null);
+  let sourceWorkspace=$state<'add'|'sources'|'repair'>('add');
   let viewport:HTMLDivElement;
   let dialog=$state<HTMLDialogElement>();
   let importDialog=$state<HTMLDialogElement>();
@@ -247,16 +248,19 @@
     const node=document.querySelector<HTMLDetailsElement>('[data-library-settings]');
     if(node){node.open=true;node.querySelector('summary')?.focus()}
   }
-  async function showTools(section='sources'):Promise<void>{
+  async function showTools(section='sources',workspace:'add'|'sources'|'repair'='add'):Promise<void>{
     if(!toolsOpen)toolsOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;
     toolsOpen=true;toolSection=section;sidebarOpen=false;
+    if(section==='sources')sourceWorkspace=workspace;
     await tick();
+    const switcher=toolsPanel?.querySelector<HTMLDetailsElement>('.workflow-switcher');
+    if(switcher)switcher.open=false;
     const target=toolsPanel?.querySelector<HTMLElement>(`[data-tool-section="${section}"]`);
     if(section==='sources'){const discovery=target?.querySelector<HTMLDetailsElement>('[data-discovery]');if(discovery)discovery.open=true}
     target?.scrollIntoView({block:'start'});target?.focus();
   }
   async function manageSources():Promise<void>{
-    await showTools('sources');
+    await showTools('sources','sources');
     const manager=toolsPanel?.querySelector<HTMLDetailsElement>('[data-source-manager]');
     if(manager){manager.open=true;manager.querySelector('summary')?.focus();manager.scrollIntoView({block:'start'})}
   }
@@ -404,13 +408,15 @@
   <aside class="library-sidebar" aria-label="Library">
     <h2>Your library</h2>
     <Albums {client} {revision} selected={[...selected.keys()]} active={album} onselect={selectAlbum} onname={name=>albumName=name} {onfailure}/>
-    <h2>Organize</h2>
-    <button class="quiet" data-open-tools onclick={()=>void showTools('sources')}>Sources &amp; imports</button>
+    <h2>Manage</h2>
+    <button class="quiet" data-open-tools onclick={()=>void showTools('sources','sources')}>Sources</button>
     <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}>Duplicates</button>
     {#if client.canEdit}<button class="quiet" data-open-activity onclick={onactivity}>Activity</button>{/if}
-    <button class="quiet" onclick={()=>void showTools('tags')} disabled={!selected.size}>Tag selected photos</button>
-    <button class="quiet" onclick={()=>void showTools('advanced')}>Advanced tools</button>
-    <button class="quiet" onclick={settings}>Account &amp; activity</button>
+    <details class="sidebar-more"><summary>More tools</summary>
+      <button class="quiet" onclick={()=>void showTools('advanced')}>Advanced tools &amp; recovery</button>
+      <button class="quiet" onclick={settings}>Account &amp; connection</button>
+      <button class="quiet" onclick={()=>void showTools('help')}>Browsing help</button>
+    </details>
     <p class="sidebar-note">Your photos, in one place.<br/>Original files stay unchanged until you approve a file operation.</p>
   </aside>
   <div class="photo-workspace">
@@ -454,9 +460,12 @@
     {#if view==='Compare'}<p>Compare the versions of one selected photo. Separate photos must first be reviewed and grouped as versions in Organize; selecting photos alone never groups them.{#if !selected.size} <button onclick={()=>void changeView('Grid')}>Choose a photo in Grid</button>{/if}</p>{/if}
     {#if view==='Compare'&&selected.size}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<Versions {client} photo={photo.id} {onfailure} onchanged={()=>reset(false)}/>{/key}<SourceDetails {client} photo={photo.id} {revision} onfailure={onfailure}/>{/if}{/if}
     </div>
-    {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true)}}>Retry library</button></p>{/if}
     {#if awaiting}<p class="browse-status" role="status">Loading photos…</p>{/if}
-    {#if message}<p role="status">{message}</p>{/if}
+    <div class="library-grid-stage">
+    <div class="library-feedback" hidden={!error&&!message}>
+      {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true)}}>Retry library</button></p>{/if}
+      {#if message}<p role="status">{message} <button class="quiet" aria-label="Dismiss library status" onclick={()=>{message=''}}>Dismiss</button></p>{/if}
+    </div>
     <div id="photo-library-grid" class:list={view==='List'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>
       <div class="grid-space" style:height={`${geometry.height}px`}>
         {#if total===0&&!awaiting}<div class="empty-grid"><h3>{hasFilters||album?'No matching photos':'Welcome to your photo library'}</h3><p>{hasFilters||album?'Try another search or remove a filter.':'Add a folder to find your photos. Scanning leaves files where they are.'}</p>{#if hasFilters}<button class="primary" data-empty-clear-filters onclick={clearFilters}>Clear filters</button>{:else if album}<button onclick={()=>selectAlbum('',false)}>Browse all photos</button>{:else if client.canEdit}<button class="primary" onclick={()=>void showTools('sources')}>Add photos</button>{/if}</div>{/if}
@@ -481,6 +490,7 @@
         {/each}
       </div>
     </div>
+    </div>
     <div class="selection-actions" hidden={!selected.size} data-selection-count={selected.size}>
       <strong>{selected.size} selected</strong>
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
@@ -494,12 +504,15 @@
 </div>
 <div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
   <div class="sheet-chrome">
-  <header class="sheet-header"><div><p class="eyebrow">Library tools</p><h2 id="workflow-title">{{sources:'Add photos',tags:'Photo tags',organize:'Organize selected photos',duplicates:'Duplicates & related photos',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet" data-close-tools onclick={closeTools}>Close tools</button></header>
-  <nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Tags'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'advanced',label:'Advanced'}] as task}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/each}</nav>
+  <header class="sheet-header"><div><p class="eyebrow">piclib · {toolSection==='sources'?'Sources & photos':'Library tools'}</p><h2 id="workflow-title">{{sources:sourceWorkspace==='repair'?'Repair a source':sourceWorkspace==='sources'?'Sources':'Add photos',tags:'Photo tags',organize:'Organize selected photos',duplicates:'Duplicates & related photos',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet" data-close-tools onclick={closeTools}>Close</button></header>
+  {#if toolSection==='sources'&&sourceWorkspace!=='add'}<button class="quiet" data-back-source-workspace onclick={()=>void showTools('sources',sourceWorkspace==='repair'?'sources':'add')}>{sourceWorkspace==='repair'?'Back to Sources':'Add photos'}</button>{/if}
+  <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Tags'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'advanced',label:'Advanced'}] as task}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/each}</nav></details>
   </div>
-  <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1"><h3>Add photos &amp; sources</h3><p>Scan folders to see your photos without moving them. Import selected photos only when you are ready to create organized copies.</p>
-    {#if client.canEdit}{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}<Discovery {client} {revision} {desktop} bind:flow={addFlow} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
-    <button data-manage-sources onclick={()=>void manageSources()}>Manage sources and scans</button>{:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
+  <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1">
+    {#if client.canEdit}<Discovery {client} {revision} {desktop} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
+    <button class="quiet" data-manage-sources hidden={sourceWorkspace!=='add'} onclick={()=>void manageSources()}>Manage sources and scans</button>
+    {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Files from your computer</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
+    {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
   <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><h3>Tags</h3>{#if selected.size}<PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision}))} {revision} bulk={true} {onfailure} onchanged={()=>reset(false)}/>{:else}<p>Select photos in the grid to add or remove tags. Manage tag names in Settings.</p>{/if}</section>
   <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>

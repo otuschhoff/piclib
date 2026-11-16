@@ -56,7 +56,7 @@ func (l *listener) scanSettingsRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if errors.Is(err, catalog.ErrInvariant) {
-			problem(w, 400, "Choose 1 through 16 scan workers and a valid settings revision")
+			problem(w, 400, "Choose 1 through "+strconv.Itoa(catalog.MaxScanWorkers)+" scan workers and a valid settings revision")
 		} else {
 			l.catalogProblem(w, err)
 		}

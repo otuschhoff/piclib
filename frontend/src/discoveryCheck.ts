@@ -3,7 +3,8 @@ import type {Client} from './api';
 type Until=(test:()=>boolean)=>Promise<void>;
 type Click=(text:string)=>void;
 const wait=()=>new Promise(resolve=>setTimeout(resolve,60));
-function panel():HTMLDetailsElement{
+function panel(workspace:'add'|'sources'='add'):HTMLDetailsElement{
+  document.querySelector<HTMLButtonElement>(workspace==='sources'?'[data-manage-sources]':'[data-open-task="sources"]')?.click();
   const element=document.querySelector<HTMLDetailsElement>('[data-discovery]');
   if(!element)throw Error('Native discovery panel missing');
   element.open=true;
@@ -40,7 +41,8 @@ export async function checkUnmanagedScan(client:Client,until:Until,click:Click):
   if((await client.library.roots()).roots.some(root=>root.kind==='managed'))throw Error('Native guided scan implicitly converted storage');
 }
 export async function configureManagedDiscovery(client:Client,until:Until,click:Click):Promise<void>{
-  const view=panel();
+  const view=panel('sources');
+  await until(()=>view.dataset.sourceWorkspace==='sources');
   await until(()=>view.textContent?.includes('Use native-managed as managed destination')===true);
   const before=await client.library.roots();
   if(before.roots.some(x=>x.kind==='managed'))throw Error('Native discovery should start without managed storage');

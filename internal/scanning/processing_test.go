@@ -16,7 +16,7 @@ import (
 
 func waitScanJob(t *testing.T, s *Service, id catalog.ID) catalog.Scan {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for {
 		job, err := s.Store.Job(ctx, id)

@@ -95,6 +95,38 @@ func TestScansAuthenticationPagingAndSourceRevision(t *testing.T) {
 	if len(files.Files) != 1 || files.Files[0].Path != "photo.jpg" || files.Files[0].Status != "present" || len(files.Files[0].SourceRevision) != 64 {
 		t.Fatalf("source contract: %+v", files)
 	}
+	repair := ScanCommand{RootID: roots.Roots[0].ID, RequestKey: "verified-device-repair-api", RepairDeviceChanges: true}
+	repairBody, _ := json.Marshal(repair)
+	client.call("POST", "/api/v1/scans/start", string(repairBody), 400).Body.Close()
+	repair.ExpectedRootRevision = "999999"
+	repairBody, _ = json.Marshal(repair)
+	client.call("POST", "/api/v1/scans/start", string(repairBody), 409).Body.Close()
+	repair.ExpectedRootRevision = roots.Roots[0].Revision
+	repairBody, _ = json.Marshal(repair)
+	for _, role := range []string{"editor", "viewer"} {
+		createNamed(t, client, "repair-"+role, role)
+		named := clientFor(t, h.browser.url)
+		namedLogin(t, named, "repair-"+role)
+		named.call("POST", "/api/v1/scans/start", string(repairBody), 403).Body.Close()
+	}
+	repaired := decodeResponse[JobDTO](t, client.call("POST", "/api/v1/scans/start", string(repairBody), 200))
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		run, err := store.Scan(context.Background(), catalog.ID(repaired.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.State == "completed" {
+			if !run.ForceHash || !run.RepairDeviceChanges || run.Unchanged != 1 {
+				t.Fatal("API did not persist forced-hash repair policy", run)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("repair did not finish", run)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	client.call("GET", "/api/v1/media/files/"+string(observed.ID)+"/thumbnail?revision=stale", "", 409).Body.Close()
 	client.call("POST", "/api/v1/scans/entries/"+page.Items[0].ID+"/resolve", `{"expectedRevision":"1","targetFileId":"","asNew":true}`, 409).Body.Close()
 	if err := os.WriteFile(filepath.Join(path, "photo.jpg"), []byte("changed"), 0600); err != nil {

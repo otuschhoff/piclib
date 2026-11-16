@@ -63,7 +63,12 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
       await call('Network.setBlockedURLs',{urls:['*/api/v1/library/browse?*']},sessionId);
       await click('[aria-label="Refresh photos"]');
       await until('!!document.querySelector(".photo-workspace [role=alert]")','explicit background refresh failure');
-      if(!await evaluate('window.scanRefreshCheck.buttons.every(button=>button.isConnected)&&document.querySelector(".grid-viewport").scrollTop===window.scanRefreshCheck.top'))throw Error('Failed refresh discarded displayed photos or scroll');
+      const retained=await evaluate(`({
+        connected:window.scanRefreshCheck.buttons.every(button=>button.isConnected),
+        top:document.querySelector(".grid-viewport").scrollTop,
+        expectedTop:window.scanRefreshCheck.top
+      })`);
+      if(!retained.connected||retained.top!==retained.expectedTop)throw Error('Failed refresh discarded displayed photos or scroll: '+JSON.stringify(retained));
       await call('Network.setBlockedURLs',{urls:[]},sessionId);
       await evaluate(`[...document.querySelectorAll('.photo-workspace button')].find(button=>button.textContent==='Retry library').click()`);
       await until('!document.querySelector(".photo-workspace [role=alert]")&&!document.querySelector(".photo-workspace").textContent.includes("Photo refresh failed")','retained-photo refresh recovery');

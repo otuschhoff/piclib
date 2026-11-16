@@ -47,7 +47,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await until(()=>!document.querySelector<HTMLElement>('.workflow-sheet')?.hidden);
   await until(()=>document.body.innerText.includes('3 matching photos'));
   await until(()=>[...document.querySelectorAll<HTMLImageElement>('.production-library .thumbnail img')].length===3&&[...document.querySelectorAll<HTMLImageElement>('.production-library .thumbnail img')].every(x=>x.naturalWidth>0));
-  if(!document.body.innerText.includes('Choose files for import intent'))throw Error('Native chooser not advertised');
+  if(document.querySelector<HTMLElement>('[data-discovery]')?.dataset.sourceWorkspace!=='sources')throw Error('Native Sources navigation mixed with Add photos');
   const transfer=new DataTransfer();
   transfer.items.add(new File([], 'named-only-drop.jpg',{type:'image/jpeg'}));
   window.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));

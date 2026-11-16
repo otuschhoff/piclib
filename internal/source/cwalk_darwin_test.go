@@ -104,7 +104,7 @@ func TestCwalkInventoryCancellationCallbackFailureAndDirectoryChanges(t *testing
 			want := errors.New("visitor failed")
 			workers := 4
 			if mode == "bad-workers" {
-				workers = 17
+				workers = MaxScanWorkers + 1
 			}
 			seen := 0
 			err := root.Walk(ctx, func(entry Entry) error {

@@ -9,10 +9,27 @@ import (
 )
 
 func Matches(actual, expected Signature) bool {
+	if actual.VolumeUUID != "" && expected.VolumeUUID != "" {
+		if actual.VolumeUUID != expected.VolumeUUID {
+			return false
+		}
+		actual.Identity.Device = expected.Identity.Device
+	}
+	actual.VolumeUUID, expected.VolumeUUID = "", ""
 	if expected.Birth == 0 {
 		actual.Birth = 0
 	}
 	return actual == expected
+}
+
+func SameFileIdentity(actual, expected Signature) bool {
+	if actual.Birth == 0 || expected.Birth == 0 || actual.Birth != expected.Birth || actual.Identity.Inode != expected.Identity.Inode {
+		return false
+	}
+	if actual.VolumeUUID != "" && expected.VolumeUUID != "" {
+		return actual.VolumeUUID == expected.VolumeUUID
+	}
+	return actual.Identity.Device == expected.Identity.Device
 }
 
 func (v *Verifier) WithFile(ctx context.Context, root Root, name string, expected Signature, read func(*os.File) error) (result error) {
@@ -34,7 +51,7 @@ func (v *Verifier) WithFile(ctx context.Context, root Root, name string, expecte
 		if err != nil {
 			return err
 		}
-		actual, err := signature(info)
+		actual, err := root.signature(info)
 		if err != nil {
 			return err
 		}

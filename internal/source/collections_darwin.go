@@ -103,6 +103,9 @@ func (root Root) collectionDirectory(prefix string) (*os.File, error) {
 	if err = unix.Fstat(int(file.Fd()), &pinned); err != nil || uint64(uint32(pinned.Dev)) != root.Identity.Device || pinned.Ino != root.Identity.Inode {
 		return nil, errors.Join(err, fail("root_changed", false), file.Close())
 	}
+	if err := root.checkVolume(file); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
 	if prefix == "" {
 		return file, nil
 	}

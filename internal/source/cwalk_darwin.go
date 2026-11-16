@@ -17,6 +17,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const MaxScanWorkers = 128
+
 // cwalk schedules directories; this adapter retains descriptor-relative access,
 // collection boundaries and whole-inventory change detection.
 type inventoryFS struct {
@@ -33,7 +35,7 @@ type inventoryFS struct {
 
 func (root Root) walk(ctx context.Context, mode, prefix string, visit func(Entry) error, configured []int) error {
 	workers := 4
-	if len(configured) > 1 || len(configured) == 1 && (configured[0] < 1 || configured[0] > 16) {
+	if len(configured) > 1 || len(configured) == 1 && (configured[0] < 1 || configured[0] > MaxScanWorkers) {
 		return fail("invalid_worker_limit", false)
 	}
 	if len(configured) == 1 {

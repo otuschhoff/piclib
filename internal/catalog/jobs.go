@@ -50,10 +50,10 @@ func authorizeRoot(ctx context.Context, tx *sql.Tx, root source.Root, result *Au
 	if caseSensitive != root.CaseSensitive || normalization != "NFC" {
 		return ErrConflict
 	}
-	var device, inode string
-	err := tx.QueryRowContext(ctx, "SELECT device,inode,revision,active FROM authorized_roots WHERE root_id=?", result.ID).Scan(&device, &inode, &result.Revision, &result.Active)
+	var device, inode, volume string
+	err := tx.QueryRowContext(ctx, "SELECT device,inode,volume_uuid,revision,active FROM authorized_roots WHERE root_id=?", result.ID).Scan(&device, &inode, &volume, &result.Revision, &result.Active)
 	if err == nil && result.Active {
-		if device != strconv.FormatUint(root.Identity.Device, 10) || inode != strconv.FormatUint(root.Identity.Inode, 10) {
+		if device != strconv.FormatUint(root.Identity.Device, 10) || inode != strconv.FormatUint(root.Identity.Inode, 10) || volume != "" && volume != root.VolumeUUID {
 			return ErrConflict
 		}
 		result.Source = root
@@ -62,8 +62,8 @@ func authorizeRoot(ctx context.Context, tx *sql.Tx, root source.Root, result *Au
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO authorized_roots(root_id,device,inode) VALUES(?,?,?)
-			ON CONFLICT(root_id) DO UPDATE SET device=excluded.device,inode=excluded.inode,active=1,revision=authorized_roots.revision+1`, result.ID, strconv.FormatUint(root.Identity.Device, 10), strconv.FormatUint(root.Identity.Inode, 10))
+	_, err = tx.ExecContext(ctx, `INSERT INTO authorized_roots(root_id,device,inode,volume_uuid) VALUES(?,?,?,?)
+			ON CONFLICT(root_id) DO UPDATE SET device=excluded.device,inode=excluded.inode,volume_uuid=excluded.volume_uuid,active=1,revision=authorized_roots.revision+1`, result.ID, strconv.FormatUint(root.Identity.Device, 10), strconv.FormatUint(root.Identity.Inode, 10), root.VolumeUUID)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func authorizeRoot(ctx context.Context, tx *sql.Tx, root source.Root, result *Au
 }
 
 func roots(ctx context.Context, db *sql.DB) ([]AuthorizedRoot, error) {
-	rows, err := db.QueryContext(ctx, "SELECT r.id,r.path,a.device,a.inode,a.revision,a.active,r.case_sensitive,r.kind,r.forgotten FROM roots r JOIN authorized_roots a ON a.root_id=r.id ORDER BY r.id")
+	rows, err := db.QueryContext(ctx, "SELECT r.id,r.path,a.device,a.inode,a.revision,a.active,r.case_sensitive,r.kind,r.forgotten,a.volume_uuid FROM roots r JOIN authorized_roots a ON a.root_id=r.id ORDER BY r.id")
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func roots(ctx context.Context, db *sql.DB) ([]AuthorizedRoot, error) {
 	for rows.Next() {
 		var root AuthorizedRoot
 		var device, inode string
-		if err := rows.Scan(&root.ID, &root.Source.Path, &device, &inode, &root.Revision, &root.Active, &root.Source.CaseSensitive, &root.Kind, &root.Forgotten); err != nil {
+		if err := rows.Scan(&root.ID, &root.Source.Path, &device, &inode, &root.Revision, &root.Active, &root.Source.CaseSensitive, &root.Kind, &root.Forgotten, &root.Source.VolumeUUID); err != nil {
 			return nil, errors.Join(err, rows.Close())
 		}
 

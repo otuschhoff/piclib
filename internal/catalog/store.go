@@ -138,6 +138,9 @@ func Open(ctx context.Context, root string) (_ *Store, result error) {
 	if hasViolation || checkErr != nil {
 		return nil, errors.Join(ErrInvariant, fmt.Errorf("catalog foreign-key check failed"), checkErr)
 	}
+	if err := store.refreshRootVolumes(ctx); err != nil {
+		return nil, fmt.Errorf("catalog source volume bindings: %w", err)
+	}
 	return store, nil
 }
 

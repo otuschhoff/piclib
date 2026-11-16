@@ -13,9 +13,11 @@ import (
 )
 
 type ScanCommand struct {
-	RootID     string `json:"rootId"`
-	RequestKey string `json:"requestKey"`
-	ForceHash  bool   `json:"forceHash"`
+	RootID               string `json:"rootId"`
+	RequestKey           string `json:"requestKey"`
+	ForceHash            bool   `json:"forceHash"`
+	RepairDeviceChanges  bool   `json:"repairDeviceChanges"`
+	ExpectedRootRevision string `json:"expectedRootRevision"`
 }
 type ScanDTO struct {
 	ID                string `json:"id"`
@@ -106,7 +108,17 @@ func (l *listener) scansRequest(w http.ResponseWriter, r *http.Request) {
 				bad()
 				return
 			}
-			job, err := s.Start(r.Context(), id, command.RequestKey, command.ForceHash)
+			var job catalog.Job
+			if command.RepairDeviceChanges {
+				revision, revisionErr := jobRevision(command.ExpectedRootRevision)
+				if revisionErr != nil {
+					bad()
+					return
+				}
+				job, err = s.StartDeviceRepair(r.Context(), id, command.RequestKey, revision)
+			} else {
+				job, err = s.Start(r.Context(), id, command.RequestKey, command.ForceHash)
+			}
 			if err != nil {
 				l.jobProblem(w, err)
 				return

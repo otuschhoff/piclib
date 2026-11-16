@@ -16,12 +16,12 @@ func TestScanSettingsAuthorityValidationAndRevision(t *testing.T) {
 	}
 	owner := browserClient(t, h)
 	settings := decodeResponse[ScanSettingsDTO](t, owner.call("GET", "/api/v1/settings/scanning", "", 200))
-	if settings.Workers != 4 || settings.DefaultWorkers != 4 || settings.MaxWorkers != 16 || settings.Revision != "1" {
+	if settings.Workers != 4 || settings.DefaultWorkers != 4 || settings.MaxWorkers != 128 || settings.Revision != "1" {
 		t.Fatal(settings)
 	}
 	for _, body := range []string{
 		`{"workers":0,"expectedRevision":"1"}`,
-		`{"workers":17,"expectedRevision":"1"}`,
+		`{"workers":129,"expectedRevision":"1"}`,
 		`{"workers":1.5,"expectedRevision":"1"}`,
 		`{"workers":2,"expectedRevision":"01"}`,
 		`{"workers":2,"expectedRevision":""}`,
@@ -32,8 +32,8 @@ func TestScanSettingsAuthorityValidationAndRevision(t *testing.T) {
 	owner.session.CSRF = "invalid"
 	owner.call("POST", "/api/v1/settings/scanning", `{"workers":2,"expectedRevision":"1"}`, 403).Body.Close()
 	owner.session.CSRF = csrf
-	settings = decodeResponse[ScanSettingsDTO](t, owner.call("POST", "/api/v1/settings/scanning", `{"workers":2,"expectedRevision":"1"}`, 200))
-	if settings.Workers != 2 || settings.Revision != "2" {
+	settings = decodeResponse[ScanSettingsDTO](t, owner.call("POST", "/api/v1/settings/scanning", `{"workers":128,"expectedRevision":"1"}`, 200))
+	if settings.Workers != 128 || settings.Revision != "2" {
 		t.Fatal(settings)
 	}
 	owner.call("POST", "/api/v1/settings/scanning", `{"workers":3,"expectedRevision":"1"}`, 409).Body.Close()

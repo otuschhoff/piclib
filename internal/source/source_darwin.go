@@ -52,17 +52,19 @@ type Identity struct {
 	Inode  uint64
 }
 type Signature struct {
-	Identity Identity
-	Birth    int64 `json:",omitempty"`
-	Size     int64
-	Modified int64
-	Changed  int64
-	Mode     uint32
+	Identity   Identity
+	VolumeUUID string `json:",omitempty"`
+	Birth      int64  `json:",omitempty"`
+	Size       int64
+	Modified   int64
+	Changed    int64
+	Mode       uint32
 }
 type Root struct {
 	Path          string
 	Identity      Identity
 	CaseSensitive bool
+	VolumeUUID    string `json:",omitempty"`
 }
 type Result struct {
 	SHA256 string
@@ -95,6 +97,15 @@ func signature(info os.FileInfo) (Signature, error) {
 		return Signature{}, fail("unsafe_file", false)
 	}
 	return Signature{Identity: Identity{uint64(uint32(stat.Dev)), stat.Ino}, Birth: stat.Birthtimespec.Nano(), Size: info.Size(), Modified: info.ModTime().UnixNano(), Changed: stat.Ctimespec.Nano(), Mode: uint32(stat.Mode)}, nil
+}
+
+func (root Root) signature(info os.FileInfo) (Signature, error) {
+	result, err := signature(info)
+	if err != nil {
+		return Signature{}, err
+	}
+	result.VolumeUUID = root.VolumeUUID
+	return result, nil
 }
 
 func directory(absolute string) (*os.File, error) {
@@ -216,7 +227,11 @@ func Authorize(absolute, library string) (Root, error) {
 			}
 		}
 	}
-	return Root{canonical, Identity{uint64(uint32(stat.Dev)), stat.Ino}, caseSensitive}, nil
+	uuid, err := volumeUUID(file)
+	if err != nil {
+		return Root{}, err
+	}
+	return Root{Path: canonical, Identity: Identity{uint64(uint32(stat.Dev)), stat.Ino}, CaseSensitive: caseSensitive, VolumeUUID: uuid}, nil
 }
 
 func (root Root) open(name string) (*os.File, error) {
@@ -237,6 +252,9 @@ func (root Root) open(name string) (*os.File, error) {
 	}
 	if caseSensitive != root.CaseSensitive {
 		return nil, fail("root_policy_changed", false)
+	}
+	if err := root.checkVolume(dir); err != nil {
+		return nil, err
 	}
 	info, err := dir.Stat()
 	if err != nil {
@@ -318,7 +336,7 @@ func (root Root) Inspect(name string) (Signature, error) {
 	if err != nil {
 		return Signature{}, err
 	}
-	sig, err := signature(info)
+	sig, err := root.signature(info)
 	if err == nil && sig.Size > MaxBytes {
 		return Signature{}, fail("file_too_large", false)
 	}
@@ -340,6 +358,9 @@ func (root Root) Available() error {
 	}
 	if caseSensitive != root.CaseSensitive {
 		return fail("root_policy_changed", false)
+	}
+	if err := root.checkVolume(file); err != nil {
+		return err
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -414,7 +435,7 @@ func (v *Verifier) Verify(ctx context.Context, root Root, name string, expected 
 	if err != nil {
 		return Result{}, err
 	}
-	actual, err := signature(info)
+	actual, err := root.signature(info)
 	if err != nil {
 		return Result{}, err
 	}
@@ -454,7 +475,7 @@ func (v *Verifier) Verify(ctx context.Context, root Root, name string, expected 
 	if err != nil {
 		return Result{}, err
 	}
-	actual, err = signature(info)
+	actual, err = root.signature(info)
 	if err != nil {
 		return Result{}, err
 	}

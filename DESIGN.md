@@ -1148,7 +1148,7 @@ Reference scans use `github.com/otuschhoff/cwalk` to schedule directory branches
 through a descriptor-relative filesystem adapter, never unguarded pathname
 walking. Symlink, mount, offline-file, private-directory and collection-boundary
 exclusions and complete-inventory change checks apply to every branch.
-An owner-only **Settings -> Performance** library setting selects 1-16 scan
+An owner-only **Settings -> Performance** library setting selects 1-128 scan
 workers (default 4), persisted with optimistic concurrency control and shared
 by desktop and server modes. Each executing scan snapshots the setting.
 Bounded pools also parallelize full-file hashes, image-header/EXIF extraction
@@ -1167,6 +1167,10 @@ reads never make a partial inventory authoritative. Identity reconciliation,
 RAW/JPEG pairing and catalog commits remain ordered to preserve graph semantics
 and SQLite writer backpressure. Metadata inspection has separate admission from
 full pixel rendering, which retains its existing shared RAW memory budget.
+Metadata admission permits the full 128-reader setting without expanding
+pixel-rendering concurrency or the shared RAW memory budget. Upgrading an
+existing catalog expands the settings constraint while preserving its worker
+selection and revision.
 After the inventory is validated, absent-file reconciliation uses keyset pages
 of at most 100 file IDs, including affected view/index refreshes in each page's
 transaction. The catalog is released and progress is notified between pages;
@@ -1175,12 +1179,49 @@ are rechecked before each page. Completed pages remain valid checkpoints if a
 later page is cancelled or the source becomes unavailable. No missing-file
 page is permitted before validation, and scan size does not extend the normal
 five-second catalog transaction budget.
-Strong-identity reconciliation drives indexed device/inode/birth lookups from
+Strong-identity reconciliation drives indexed volume/inode/birth lookups from
 ready entries, not repeated whole-inventory scans for each cataloged file.
 Candidate selection and move application remain one atomic transaction so
 path swaps and cycles cannot split across commits. Identity uniqueness,
 destination occupancy, grant revision and destination signatures remain
 mandatory checks.
+On supported local macOS filesystems, probe the volume UUID from an open
+descriptor and retain it in root bindings and file signatures. At catalog
+startup, refresh a temporary device number only when the known UUID, root
+directory inode and case policy match. Enroll a legacy root UUID only while
+its complete previous device/inode binding matches. Keep strict live mount
+checks during operations; remounts during a session require reopening and
+rescanning. Different known volumes must never inherit file identity, even
+when device/inode numbers coincide.
+
+Legacy file observations without a UUID retain strict device comparisons.
+Offer an explicit owner-only, authorization-revision-bound repair scan for
+registered sources, independently of recent-history visibility or review
+counts. Provide a direct, focused repair view with one explicit source chooser,
+keyboard focus and visible confirmation; never expand all source repair forms
+in a long intake panel. Separate Add photos, Sources and Activity in primary
+navigation, keep advanced configuration behind explicit disclosures, and show
+accepted job progress near the initiating workflow. Explain unavailable-source
+blockers without hiding recovery controls. Force full hashing and repair only device-only differences
+at the same path with equal inode, nonzero birth, size, modification/change
+timestamps, mode and full SHA-256. Preserve file/photo IDs, annotations and
+album membership through the normal atomic publication path. Never write
+originals, adopt a known different volume, resurrect deleted photos or bypass
+inventory validation, cancellation, revocation and epoch checks. Persist repair
+intent separately from normal scans, retain previous review history, and leave
+unproven replacements for explicit review.
+The ready count is a staged queue and may decrease as terminal outcomes are
+published; it is not a cumulative successful-publication count.
+
+All scan-progress surfaces show observed completed inventory entries per
+second with a time-based exponential average (five-second smoothing constant).
+Accumulate at least one second between rate samples to avoid event-burst spikes.
+Pending discoveries do not advance this measure, and ready-to-cataloged
+publication does not count entries twice. Exclusions and failures are completed
+inventory outcomes. Baseline the first visible sample, reset on counter
+regression, job change or retry, and decay on zero-progress observations.
+Suppress live rates for queued, interrupted and terminal runs; this is neither
+a lifetime average nor an estimated completion time.
 
 ### 4.5 Required platform support
 

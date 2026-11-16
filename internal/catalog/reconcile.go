@@ -11,8 +11,12 @@ import (
 func (s *Store) IdentityCandidates(ctx context.Context, e Discovery) (result []ObservedFile, err error) {
 	result = make([]ObservedFile, 0)
 	device, inode, birth := identityParts(e.Signature)
+	scope := device
+	if e.Signature.VolumeUUID != "" {
+		scope = e.Signature.VolumeUUID
+	}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE p.deleted=0 AND o.device=? AND o.inode=? AND o.birth=? AND f.status!='retired' LIMIT 3", device, inode, birth)
+		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE p.deleted=0 AND (coalesce(json_extract(o.signature,'$.VolumeUUID'),o.device)=? OR o.device=?) AND (json_extract(o.signature,'$.VolumeUUID') IS NULL OR ?='' OR json_extract(o.signature,'$.VolumeUUID')=?) AND o.inode=? AND o.birth=? AND f.status!='retired' LIMIT 3", scope, device, e.Signature.VolumeUUID, e.Signature.VolumeUUID, inode, birth)
 		if err != nil {
 			return err
 		}

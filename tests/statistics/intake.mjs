@@ -12,6 +12,10 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
       if(!field)throw Error('Intake consent unavailable');
       field.setAttribute('data-intake-consent','current');return '[data-intake-consent="current"]';
     })()`);
+    await evaluate(`(()=>{
+      const field=document.querySelector('[data-intake-consent="current"]');
+      for(let parent=field?.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
+    })()`);
     await click(selector);
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).removeAttribute('data-intake-consent')`);
   };
@@ -19,6 +23,7 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
     await until(`([...document.querySelector(${JSON.stringify(scope)}).querySelectorAll('button')].some(button=>button.textContent.trim()===${JSON.stringify(text)}&&!button.matches(':disabled')))`,'enabled '+text);
     await evaluate(`(()=>{
       const button=[...document.querySelector(${JSON.stringify(scope)}).querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(text)});
+      for(let parent=button.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
       button.setAttribute('data-intake-action','current');
     })()`);
     await click('[data-intake-action="current"]');
@@ -53,10 +58,13 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
     await until('!!document.querySelector("[data-scan-workers]")&&!document.querySelector("[data-refresh-scan-settings]").matches(":disabled")','persisted scan worker settings');
     await input('[data-scan-workers]','0');
     if(!await evaluate('document.querySelector("[data-save-scan-settings]").matches(":disabled")'))throw Error('Invalid scan concurrency can be submitted');
-    await input('[data-scan-workers]','2');
+    await input('[data-scan-workers]','129');
+    if(!await evaluate('document.querySelector("[data-save-scan-settings]").matches(":disabled")'))throw Error('Scan concurrency above 128 can be submitted');
+    if(!await evaluate('document.querySelector("[data-scan-workers]").max==="128"'))throw Error('Scan settings do not advertise the 128-worker ceiling');
+    await input('[data-scan-workers]','128');
     await click('[data-save-scan-settings]');
-    await until('document.querySelector("[data-scan-settings] [role=status]")?.textContent.includes("Saved 2 scan workers")','scan concurrency saved');
-    if((await read('settings/scanning')).workers!==2)throw Error('Scan settings did not persist behind the GUI');
+    await until('document.querySelector("[data-scan-settings] [role=status]")?.textContent.includes("Saved 128 scan workers")','maximum scan concurrency saved');
+    if((await read('settings/scanning')).workers!==128)throw Error('Maximum scan concurrency did not persist behind the GUI');
     const changed=await evaluate(`(async()=>{
       const current=await fetch('/api/v1/settings/scanning').then(r=>r.json());
       const session=await fetch('/api/v1/session').then(r=>r.json());
@@ -113,6 +121,20 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
     await click('[data-retry-intake-sources]');
     await until('!document.querySelector("[data-discovery] [role=alert]")','authorized source-read retry');
     await click('.production-notice button');
+    if((await read('scans')).scans.some(run=>run.rootId===fixture.initialRoot))throw Error('Fresh-source repair fixture unexpectedly has scan history');
+    await click('[data-open-device-repairs]');
+    await until(`document.querySelector('[data-discovery]')?.dataset.sourceWorkspace==='repair'&&document.activeElement?.matches('[data-repair-heading]')`,'focused repair workflow without prior scan history');
+    if(!await evaluate(`(()=>{
+      const heading=document.querySelector('[data-repair-heading]'),box=heading.getBoundingClientRect(),chrome=document.querySelector('.sheet-chrome').getBoundingClientRect();
+      return box.top>=chrome.bottom&&box.bottom<=innerHeight&&document.querySelector('[data-source-manager]').hidden;
+    })()`))throw Error('Repair destination is offscreen, obscured or mixed with source management');
+    await select('[data-repair-source]',fixture.initialRoot);
+    await until(`!!document.querySelector('[data-device-repair="${fixture.initialRoot}"]')`,'single-source verification controls');
+    if(await evaluate('document.querySelectorAll("[data-device-repair]").length!==1'))throw Error('Repair workflow expanded multiple sources');
+    await capture('repair');
+    if(!await evaluate(`document.querySelector('[data-device-repair="${fixture.initialRoot}"] [data-start-device-repair]').matches(':disabled')`))throw Error('Opening repair controls bypassed confirmation');
+    await click('[data-back-source-workspace]');
+    await click('[data-back-source-workspace]');
   }
   if((await read('jobs')).jobs.length!==beforeJobs)throw Error('Opening intake queued work');
   if(await evaluate('!!document.querySelector("[data-intake-step^=scan-]")'))throw Error('Opening intake chose a scan implicitly');
@@ -155,9 +177,11 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
     await until(`document.querySelector('[data-discovery-root="${fixture.managedRoot}"]')?.textContent.includes('Default managed destination')`,'explicit managed role');
     const root=(await read('operations/roots')).roots.find(item=>item.root.id===fixture.managedRoot);
     if(root.writeApproved)throw Error('Role conversion granted writes');
-    await click('[data-source-manager] > summary');
+    await capture('sources');
+    await click('[data-back-source-workspace]');
   }else{
     await click('[data-add-flow="scan"]');
+    if(await evaluate('!!document.querySelector("[data-open-device-repairs]")||!!document.querySelector("[data-device-repair]")'))throw Error('Editor received owner-only identity repair controls');
     if(await evaluate('!!document.querySelector("[data-special-intake]")||!!document.querySelector(\'input[placeholder="/absolute/photo/folder"]\')'))throw Error('Editor received source/collection ownership');
     await until(`!!document.querySelector('[data-scan-source] option[value="${fixture.initialRoot}"]')`,'editor authorized source options');
     await select('[data-scan-source]',fixture.initialRoot);
@@ -165,6 +189,46 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
     await until('!!document.querySelector("[data-intake-step=scan-progress]")','editor authorized scan');
   }
   await until('document.querySelector("[data-intake-job]")?.dataset.state==="completed"','durable scan completion before copy commands');
+  if(role==='owner'){
+    const scanId=await evaluate('document.querySelector("[data-intake-job] [data-scan-run]").dataset.scanRun');
+    const history=await read('scans');
+    if(!history.scans.some(run=>run.id===scanId))throw Error('Scan speed fixture has no recorded scan');
+    await evaluate(`(()=>{
+      const original=globalThis.fetch,started=performance.now(),history=${JSON.stringify(history)};
+      globalThis.__restoreScanSpeedFetch=()=>{globalThis.fetch=original;delete globalThis.__restoreScanSpeedFetch};
+      globalThis.fetch=(input,init)=>{
+        const url=input instanceof Request?input.url:input;
+        if(new URL(url,location.href).pathname!=='/api/v1/scans')return original.call(globalThis,input,init);
+        const completed=Math.min(900,Math.floor((performance.now()-started)/1000)*10);
+        return Promise.resolve(Response.json({...history,scans:history.scans.map(run=>run.id===${JSON.stringify(scanId)}?
+          {...run,state:'inventory',inventoryComplete:false,discovered:1000,pending:1000-completed,ready:completed,cataloged:0,unchanged:0,review:0,failed:0,ignored:0}:run)}));
+      };
+    })()`);
+    try{
+      await until(`(()=>{
+        const text=document.querySelector('[data-intake-job] [data-scan-speed]')?.textContent??'';
+        const match=text.match(/Scan speed: ([0-9]+\\.[0-9]) files\\/s \\(smoothed\\)/);
+        return !!match&&Number(match[1])>0;
+      })()`,'active positive smoothed scan speed');
+    }finally{await evaluate('globalThis.__restoreScanSpeedFetch()')}
+    await until(`document.querySelector('[data-intake-job] [data-scan-run="${scanId}"]')?.dataset.scanPhase==="completed"&&!document.querySelector('[data-intake-job] [data-scan-speed]')`,'terminal scan hides live throughput');
+    const currentHistory=await read('scans');
+    if(currentHistory.scans.find(run=>run.id===scanId)?.review!==0)throw Error('Successful-scan repair fixture unexpectedly has review outcomes');
+    await click('[data-open-device-repairs]');
+    await until('!!document.querySelector("[data-repair-source]")','repair workflow after successful scan');
+    await select('[data-repair-source]',fixture.initialRoot);
+    await until(`!!document.querySelector('[data-device-repair="${fixture.initialRoot}"]')`,'owner legacy-device repair offer after successful scan');
+    const repair=`[data-device-repair="${fixture.initialRoot}"]`;
+    if(!await evaluate(`document.querySelector('${repair} [data-start-device-repair]').matches(':disabled')`))throw Error('Device repair can start without explicit confirmation');
+    await click(repair+' [data-approve-device-repair]');
+    await until(`!document.querySelector('${repair} [data-start-device-repair]').matches(':disabled')`,'explicit owner device-repair approval');
+    await click(repair+' [data-start-device-repair]');
+    await until(`(()=>{
+      const job=document.querySelector('[data-intake-job]'),scan=job?.querySelector('[data-scan-run]');
+      return job?.dataset.state==='completed'&&!!scan&&scan.dataset.scanRun!==${JSON.stringify(scanId)};
+    })()`,'real approved forced-hash repair job completes');
+    await until(`!!document.querySelector('${repair}')&&!document.querySelector('${repair} [data-approve-device-repair]').checked&&document.querySelector('${repair} [data-start-device-repair]').matches(':disabled')`,'successful repair retains controls but clears approval');
+  }
   await click('[data-close-tools]');
   await until('!!document.querySelector(".photo-button")&&!document.querySelector(".browse-status")','settled source photos');
   await click('.photo-button');

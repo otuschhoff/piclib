@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { Client } from './api';
   import type { RootDTO, ScanDTO, DiscoveryPage, DiscoveryDTO } from './contracts';
+  import ScanProgress from './ScanProgress.svelte';
   let {client,revision,onfailure}:{client:Client;revision:number;onfailure:(cause:unknown)=>void}=$props();
   let roots=$state<RootDTO[]>([]),runs=$state<ScanDTO[]>([]);
   let rootID=$state(''),selected=$state(''),after=$state(''),target=$state('');
@@ -25,7 +26,7 @@
   async function start():Promise<void>{
     const intent=JSON.stringify([rootID,force]);if(pending?.intent!==intent)pending={intent,key:crypto.randomUUID()};
     const key=pending.key;
-    await act(async()=>{const job=await client.library.scan({rootId:rootID,forceHash:force,requestKey:key});selected=job.id;after='';page=null;pending=null});
+    await act(async()=>{const job=await client.library.scan({rootId:rootID,forceHash:force,repairDeviceChanges:false,expectedRootRevision:'',requestKey:key});selected=job.id;after='';page=null;pending=null});
   }
   function resolve(entry:DiscoveryDTO,asNew:boolean):void{
     const targetFile=target;
@@ -47,8 +48,8 @@
   <p>Only a complete available-root inventory can mark absent files missing. An offline drive or incomplete traversal never triggers missing-file cleanup. Existing annotations stay with confirmed identities; path replacements and ambiguous missing-hash matches require review.</p>
   <ul aria-label="Reference scan history">
     {#each runs as run(run.id)}
-      <li><button onclick={()=>{selected=run.id;page=null;after='';void load()}}>Scan {run.id}</button> · {run.state} · discovered {run.discovered} · cataloged {run.cataloged} · unchanged {run.unchanged} · pending {run.pending} · ready {run.ready} · review {run.review} · failed {run.failed} · excluded {run.ignored}
-        {#if run.error}<strong>{run.error}</strong>{/if}
+      <li><button onclick={()=>{selected=run.id;page=null;after='';void load()}}>Scan {run.id}</button>
+        <ScanProgress {run}/>
       </li>
     {/each}
   </ul>

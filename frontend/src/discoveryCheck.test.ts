@@ -18,6 +18,7 @@ describe('native managed-discovery checkpoint',()=>{
     let explicitlyCleared=false;
     const view={
       open:false,
+      dataset:{sourceWorkspace:'sources'},
       textContent:'Use native-managed as managed destination',
       querySelector:()=>null,
       querySelectorAll:(selector:string)=>selector==='label'

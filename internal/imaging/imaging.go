@@ -18,6 +18,7 @@ import (
 	"golang.org/x/image/tiff"
 
 	"piclib/internal/metadata"
+	"piclib/internal/source"
 )
 
 const MaxPixels = 64_000_000
@@ -99,7 +100,7 @@ func New() (*Tools, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Tools{Budget: budget, Metadata: metadata.Reader{}, Timeout: 45 * time.Second, slot: make(chan struct{}, 1), metadataSlots: make(chan struct{}, 16)}, nil
+	return &Tools{Budget: budget, Metadata: metadata.Reader{}, Timeout: 45 * time.Second, slot: make(chan struct{}, 1), metadataSlots: make(chan struct{}, source.MaxScanWorkers)}, nil
 }
 
 func (t *Tools) acquire(ctx context.Context) (context.Context, func(), error) {

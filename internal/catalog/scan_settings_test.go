@@ -4,8 +4,65 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestScanSettingsMigrationPreservesSelectionAndRevision(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		workers  int
+		revision int64
+	}{
+		{"default", 4, 1},
+		{"configured", 16, 7},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			state := filepath.Join(t.TempDir(), "state")
+			if err := os.Mkdir(state, 0700); err != nil {
+				t.Fatal(err)
+			}
+			filename := filepath.Join(state, "catalog.sqlite")
+			db, err := sql.Open("sqlite", filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			if err := migrate(ctx, db, migrationNames[:25]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, "UPDATE scan_settings SET workers=?,revision=?", test.workers, test.revision); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filename, 0600); err != nil {
+				t.Fatal(err)
+			}
+			s, err := Open(ctx, state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			settings, err := s.ScanSettings(ctx)
+			if err != nil || settings != (ScanSettings{test.workers, test.revision}) {
+				t.Fatal("migration changed existing settings", settings, err)
+			}
+			settings, err = s.SetScanSettings(ctx, test.revision, 128)
+			if err != nil || settings.Workers != 128 || settings.Revision != test.revision+1 {
+				t.Fatal("upgraded catalog rejected 128 workers", settings, err)
+			}
+			for _, invalid := range []int{0, 129} {
+				if _, err := s.db.ExecContext(ctx, "UPDATE scan_settings SET workers=?", invalid); err == nil {
+					t.Fatal("database accepted invalid worker count", invalid)
+				}
+			}
+		})
+	}
+}
 
 func TestScanSettingsBoundsRevisionAuthorityAndPersistence(t *testing.T) {
 	s, root := testStore(t)

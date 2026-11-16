@@ -4398,6 +4398,8 @@ export interface ScanCommand {
   rootId: string;
   requestKey: string;
   forceHash: boolean;
+  repairDeviceChanges: boolean;
+  expectedRootRevision: string;
 }
 
 export function parseScanCommand(value: unknown): ScanCommand {
@@ -4406,6 +4408,8 @@ export function parseScanCommand(value: unknown): ScanCommand {
     rootId: stringValue(data.rootId),
     requestKey: stringValue(data.requestKey),
     forceHash: booleanValue(data.forceHash),
+    repairDeviceChanges: booleanValue(data.repairDeviceChanges),
+    expectedRootRevision: stringValue(data.expectedRootRevision),
   };
 }
 

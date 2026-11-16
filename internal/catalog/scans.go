@@ -29,6 +29,7 @@ type Scan struct {
 	RootRevision                                                              int64
 	ForceHash                                                                 bool
 	ClassificationOnly                                                        bool
+	RepairDeviceChanges                                                       bool
 	Epoch                                                                     int64
 	State                                                                     string
 	InventoryComplete                                                         bool
@@ -56,21 +57,25 @@ type ObservedFile struct {
 }
 
 func (s *Store) CreateScan(ctx context.Context, root AuthorizedRoot, key string, force bool) (ID, error) {
-	return s.createScan(ctx, root, key, force, CollectionScope{}, false)
+	return s.createScan(ctx, root, key, force, CollectionScope{}, false, false)
+}
+
+func (s *Store) CreateDeviceRepairScan(ctx context.Context, root AuthorizedRoot, key string) (ID, error) {
+	return s.createScan(ctx, root, key, true, CollectionScope{}, false, true)
 }
 
 func (s *Store) CreateCollectionScan(ctx context.Context, root AuthorizedRoot, key string, scope CollectionScope) (ID, error) {
 	if scope.Type != "google_photos_takeout" || scope.State != "reviewed" || scope.RootID != root.ID || scope.RootRevision != root.Revision {
 		return "", ErrConflict
 	}
-	return s.createScan(ctx, root, key, false, scope, false)
+	return s.createScan(ctx, root, key, false, scope, false, false)
 }
 
 func (s *Store) CreateArchiveClassification(ctx context.Context, root AuthorizedRoot, key string) (ID, error) {
-	return s.createScan(ctx, root, key, false, CollectionScope{}, true)
+	return s.createScan(ctx, root, key, false, CollectionScope{}, true, false)
 }
 
-func (s *Store) createScan(ctx context.Context, root AuthorizedRoot, key string, force bool, scope CollectionScope, classificationOnly bool) (ID, error) {
+func (s *Store) createScan(ctx context.Context, root AuthorizedRoot, key string, force bool, scope CollectionScope, classificationOnly, repairDeviceChanges bool) (ID, error) {
 	if len(key) < 8 || len(key) > 128 {
 		return "", ErrInvariant
 	}
@@ -83,9 +88,20 @@ func (s *Store) createScan(ctx context.Context, root AuthorizedRoot, key string,
 	if scope.ID != "" || classificationOnly {
 		intentData += fmt.Sprintf(":%s:%t", scope.ID, classificationOnly)
 	}
+	if repairDeviceChanges {
+		intentData += ":verified-device-repair"
+	}
 	intent := sha256.Sum256([]byte(intentData))
 	var id ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if repairDeviceChanges {
+			if err := accessAdmin(ctx, tx); err != nil {
+				return err
+			}
+			if root.Source.VolumeUUID == "" {
+				return fmt.Errorf("%w: verified device repair requires a trusted volume UUID", ErrInvariant)
+			}
+		}
 		staged, err := archiveRoot(ctx, tx, root.ID)
 		if err != nil {
 			return err
@@ -140,13 +156,13 @@ func (s *Store) createScan(ctx context.Context, root AuthorizedRoot, key string,
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO scan_runs(job_id,root_id,root_revision,force_hash,collection_id,collection_path,classification_only) VALUES(?,?,?,?,?,?,?) ON CONFLICT(job_id) DO NOTHING", id, root.ID, root.Revision, force, scope.ID, scope.Path, classificationOnly)
+		_, err = tx.ExecContext(ctx, "INSERT INTO scan_runs(job_id,root_id,root_revision,force_hash,collection_id,collection_path,classification_only,repair_device_changes) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(job_id) DO NOTHING", id, root.ID, root.Revision, force, scope.ID, scope.Path, classificationOnly, repairDeviceChanges)
 		return err
 	})
 	return id, err
 }
 
-const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,inventory_complete,error_code,revision,collection_id,collection_path,classification_only,
+const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,inventory_complete,error_code,revision,collection_id,collection_path,classification_only,repair_device_changes,
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch),
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='pending'),
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='ready'),
@@ -157,7 +173,7 @@ const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,invento
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='ignored')`
 
 func scanRun(row scanner) (r Scan, err error) {
-	err = row.Scan(&r.JobID, &r.RootID, &r.RootRevision, &r.ForceHash, &r.Epoch, &r.State, &r.InventoryComplete, &r.Error, &r.Revision, &r.CollectionID, &r.CollectionPath, &r.ClassificationOnly, &r.Discovered, &r.Pending, &r.Ready, &r.Cataloged, &r.Unchanged, &r.Review, &r.Failed, &r.Ignored)
+	err = row.Scan(&r.JobID, &r.RootID, &r.RootRevision, &r.ForceHash, &r.Epoch, &r.State, &r.InventoryComplete, &r.Error, &r.Revision, &r.CollectionID, &r.CollectionPath, &r.ClassificationOnly, &r.RepairDeviceChanges, &r.Discovered, &r.Pending, &r.Ready, &r.Cataloged, &r.Unchanged, &r.Review, &r.Failed, &r.Ignored)
 	return
 }
 func (s *Store) Scan(ctx context.Context, id ID) (r Scan, err error) {

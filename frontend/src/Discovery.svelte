@@ -1,5 +1,5 @@
 <script lang="ts">
-  import {onMount,untrack} from 'svelte';
+  import {onMount,tick,untrack} from 'svelte';
   import Collections from './Collections.svelte';
   import Archives from './Archives.svelte';
   import FileOperations from './FileOperations.svelte';
@@ -8,7 +8,7 @@
   import ScanProgress from './ScanProgress.svelte';
   import {APIError,type Client} from './api';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,JobDTO,ScanDTO} from './contracts';
-  let {client,revision,desktop,photos,flow=$bindable(null),onfailure,onchanged=()=>{}}:{client:Client;revision:number;desktop:boolean;photos:string[];flow?:'scan'|'copy'|null;onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>}=$props();
+  let {client,revision,desktop,photos,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{}}:{client:Client;revision:number;desktop:boolean;photos:string[];flow?:'scan'|'copy'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>}=$props();
   let roots=$state<RootDTO[]>([]),files=$state<{photo:string;file:FileDTO}[]>([]);
   let approvedRoots=$state<string[]>([]);
   let chosen=$state<string[]>([]),path=$state(''),destination=$state(''),prefix=$state('Imported');
@@ -16,16 +16,24 @@
   let plan=$state<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),open=$state(false);
   let scanRoot=$state(''),scanID=$state(''),job=$state<JobDTO|null>(null),managerOpen=$state(false),copySubmitted=$state(false);
   let runs=$state<ScanDTO[]>([]),startingRoot=$state('');
+  let repairApprovedFor=$state(''),repairRootID=$state('');
+  const repairRoot=$derived(roots.find(root=>root.id===repairRootID&&!root.forgotten));
   const scanRun=$derived(runs.find(run=>run.id===scanID)??null);
   let loading=$state(false),loaded=$state(false),loadError=$state('');
   const scanSource=$derived(roots.find(root=>root.id===scanRoot));
   const copyStep=$derived(plan?'review':copySubmitted?'progress':'select');
   const managed=$derived(roots.filter(root=>root.kind==='managed'&&root.active&&!root.forgotten));
   let mounted=false,generation=0,selection='',saved:OrganizationCommand|null=null,requestID='',grantStamp='';
-  let pendingScan:{root:string;key:string}|null=null;
+  let pendingScan:{root:string;repair:boolean;key:string}|null=null;
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function invalidate():void{plan=null;saved=null;confirmed=false;writeApproved=false;requestID='';copySubmitted=false}
   function intentStamp():string{return JSON.stringify([photos,chosen,destination,prefix,grantStamp])}
+  async function showRepair(rootID=''):Promise<void>{
+    workspace='repair';repairRootID=rootID;repairApprovedFor='';
+    await tick();
+    const heading=document.querySelector<HTMLElement>('[data-repair-heading]');
+    heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start'});
+  }
   function scanRunning(root:RootDTO):boolean{
     const scanStates=['queued','inventory','processing','reconciling','interrupted','cancel_requested'];
     const observed=scanStates.includes(root.scanState)||runs.some(run=>run.rootId===root.id&&scanStates.includes(run.state));
@@ -46,7 +54,7 @@
       const entries=await Promise.all(photos.length<=100?photos.map(async photo=>({photo,result:await active.library.files(photo)})) : []);
       if(!mounted||client!==active||!active.canEdit||epoch!==generation||stamp!==photos.join(','))return;
       const grants=JSON.stringify(current.roots.map(item=>[item.root.id,item.root.revision,item.root.active,item.root.kind,item.writeApproved]));
-      if(grantStamp&&grantStamp!==grants){invalidate();status='Source or destination authorization changed. Generate a fresh preview; previous approval is no longer current.'}
+      if(grantStamp&&grantStamp!==grants){invalidate();repairApprovedFor='';pendingScan=null;status='Source or destination authorization changed. Generate a fresh preview; previous approval is no longer current.'}
       grantStamp=grants;loaded=true;
       roots=current.roots.map(x=>x.root);runs=history.scans;approvedRoots=current.roots.filter(x=>x.writeApproved).map(x=>x.root.id);
       const sources=new Set(roots.filter(x=>x.kind==='reference'&&!x.forgotten).map(x=>x.id));
@@ -68,14 +76,17 @@
     if(busy)return;busy=true;error='';
     try{await work();await load(true)}catch(cause){if(cause instanceof APIError&&cause.status===409){const hadPlan=!!plan;invalidate();status=hadPlan?'The source, destination or approval changed. Review the current inputs and generate a fresh preview.':'State changed. Refresh the source or job before retrying.'}fail(cause)}finally{busy=false}
   }
-  async function scan(root:RootDTO):Promise<void>{
-    if(pendingScan?.root!==root.id)pendingScan={root:root.id,key:crypto.randomUUID()};
+  async function scan(root:RootDTO,repair=false):Promise<void>{
+    if(pendingScan?.root!==root.id||pendingScan.repair!==repair)pendingScan={root:root.id,repair,key:crypto.randomUUID()};
     flow='scan';scanRoot=root.id;startingRoot=root.id;scanID='';job=null;
     status=`Starting scan of ${root.name}… Waiting for the server to accept the job.`;
     try{
-      const receipt=await client.library.scan({rootId:root.id,requestKey:pendingScan.key,forceHash:false});
+      const receipt=await client.library.scan({rootId:root.id,requestKey:pendingScan.key,forceHash:repair,repairDeviceChanges:repair,expectedRootRevision:repair?root.revision:''});
       pendingScan=null;scanID=receipt.id;job=receipt;
+      repairApprovedFor='';
       status=`Scan ${receipt.id} accepted for ${root.name}. Follow its phase and file counts below; originals stay in place.`;
+      await tick();
+      document.querySelector<HTMLElement>('[data-intake-job]')?.scrollIntoView({block:'start'});
       await onchanged();
     }finally{startingRoot=''}
   }
@@ -112,23 +123,31 @@
     await act(async()=>{await client.library.controlJob(current.id,retry?'retry':'cancel',current.revision);status='Job control requested. Completed file checkpoints remain; refresh progress before retrying.'});
   }
   $effect(()=>{revision;const stamp=photos.join(',');untrack(()=>{if(stamp!==selection){generation++;invalidate()}void load()})});
+  $effect(()=>{if(workspace==='sources')managerOpen=true});
   onMount(()=>{mounted=true;const timer=setInterval(()=>void load(),1500);return()=>{mounted=false;generation++;clearInterval(timer)}});
 </script>
 
 {#if client.canEdit}
-<details data-discovery bind:open ontoggle={()=>void load()}>
-  <summary>Add photos — scan or copy</summary>
-  <div class="intake-choices" aria-label="How to add photos">
+<details data-discovery data-source-workspace={workspace} bind:open ontoggle={()=>void load()}>
+  <summary class="workflow-disclosure-title">Add photos — scan or copy</summary>
+  <div class="intake-choices" class:compact={!!flow} hidden={workspace!=='add'} aria-label="How to add photos">
     <button data-add-flow="scan" aria-pressed={flow==='scan'} disabled={busy} onclick={()=>chooseFlow('scan')}><strong>Scan a folder</strong><span>Leave originals where they are. No managed storage needed.</span></button>
     <button data-add-flow="copy" aria-pressed={flow==='copy'} disabled={busy} onclick={()=>chooseFlow('copy')}><strong>Copy into managed storage</strong><span>Keep originals and create separately approved, verified copies.</span></button>
   </div>
-  {#if !flow}<p>Choose how to add photos. Opening this panel never starts a scan, uploads a file or grants write access.</p>{/if}
+  {#if workspace==='add'&&!flow}<p>Choose how to add photos. Opening this panel never starts a scan, uploads a file or grants write access.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
   {#if loadError}<p role="alert">Could not refresh authorized sources: {loadError}. {loaded?'Previously observed sources are retained; refresh before approving copies.':'Storage availability is unknown, not empty.'}</p>{/if}
   {#if !loaded}<p role="status">{loading?'Loading authorized sources and storage…':'Sources have not been loaded yet.'}</p>{/if}
   {#if !loaded||loadError}<button data-retry-intake-sources disabled={loading} onclick={()=>void load()}>Load / retry authorized sources</button>{/if}
-  {#if flow==='scan'}
+  {#if flow&&job}<section class="intake-step intake-progress" aria-label="Current intake job" data-intake-job={job.id} data-state={job.state} data-intake-step={workspace!=='add'&&job.kind==='scan-reference-v1'?'scan-progress':undefined}>
+    <h3>{roots.find(root=>root.id===job?.rootId)?.name||'Current job'}</h3>
+    {#if job.kind==='scan-reference-v1'}
+      {#if scanRun}<ScanProgress run={scanRun}/>{:else}<p role="status">Reading per-file scan progress. Activity retains older job outcomes.</p>{/if}
+    {:else}<p role="status">Job {job.state}: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled. Completed checkpoints are retained.</p>{/if}
+    <JobActions {client} {job} {busy} oncontrol={retry=>void control(retry)}/>
+  </section>{/if}
+  {#if workspace==='add'&&flow==='scan'}
   <section class="intake-step" data-intake-step={scanID?'scan-progress':'scan-source'} aria-label="Scan a folder">
     <h4>{scanID?'2. Follow scan progress':'1. Choose a folder'}</h4>
     <p>Scan in place: inventory, index and preview JPEG, PNG, TIFF and Olympus ORF without changing source bytes or names. Albums, tags and comments organize the catalog, not your original folders.</p>
@@ -147,19 +166,25 @@
     <p>Offline or incomplete scans never mark absent files missing. Cancellation retains completed observations; rescan the folder to continue. Detailed outcomes and identity review are under Source management below.</p>
   </section>
   {/if}
-  <details data-source-manager bind:open={managerOpen}>
+  {#if workspace==='add'&&client.isOwner}
+    <p class="workflow-secondary"><button class="quiet" data-open-device-repairs onclick={()=>void showRepair()}>Repair source identities</button></p>
+  {/if}
+  <details data-source-manager hidden={workspace!=='sources'} bind:open={managerOpen}>
   <summary>Source management &amp; scan history</summary>
-  <p>Unmanaged directories are read-only sources. Configure managed storage only when ready to import. Changing a directory role is an owner decision, never a consequence of choosing or dropping photos.</p>
-  {#if client.isOwner}<label><input type="checkbox" bind:checked={roleApproved}/> I approve the selected directory role change or removal. Managed files may receive separately approved writes; forgetting references retires catalog instances, not originals.</label>{/if}
+  <p>Scan folders in place. Managed destinations are separate copies; changing a folder's role never grants write permission.</p>
+  {#if client.isOwner}<p><button class="quiet" data-open-device-repairs onclick={()=>void showRepair()}>Repair source identities</button></p><details class="source-permissions"><summary>Approve folder configuration changes</summary><label><input type="checkbox" bind:checked={roleApproved}/> I approve the selected directory role change or removal. Managed files may receive separately approved writes; forgetting references retires catalog instances, not originals.</label></details>{/if}
   {#each ['managed','reference'] as kind}
     <h4>{kind==='managed'?'Managed directories':'Unmanaged discoveries'}</h4>
     <ul aria-label={kind==='managed'?'Managed directories':'Unmanaged discoveries'}>
       {#each roots.filter(x=>x.kind===kind&&!x.forgotten) as root(root.id)}
         {@const latest=runs.find(run=>run.rootId===root.id)}
-        <li data-discovery-root={root.id}>
-          <strong>{root.name}</strong> ({root.id}) {root.default?'Default managed destination':''} · {root.availability}
+        <li class="source-card" data-discovery-root={root.id}>
+          <div class="source-card-heading"><strong>{root.name}</strong><span>{root.default?'Default managed destination · ':''}{root.availability}</span></div>
           {#if startingRoot===root.id}<p role="status">Starting scan… Waiting for the server to accept the job.</p>
-          {:else if latest}<p>Scan {latest.id}</p><ScanProgress run={latest}/>{/if}
+          {:else if latest}
+            {#if scanRunning(root)}<ScanProgress run={latest}/>
+            {:else}<p>Last scan: {latest.state.replaceAll('_',' ')} · {latest.review} need review · {latest.failed} failed</p><details class="source-options"><summary>Last scan details</summary><ScanProgress run={latest}/></details>{/if}
+          {/if}
           {#if root.availability==='root_changed'}
             <p role="status">This folder's filesystem identity no longer matches its authorization. A remount, restored folder or replacement directory may cause this; Piclib cannot assume it is the same source. Thumbnail retry does not reauthorize it.</p>
             {#if kind==='reference'}
@@ -168,17 +193,17 @@
               <p>Ask the local operator to verify and explicitly revoke and reauthorize this registered root before rescanning. Do not change directory roles or grant writes merely to restore thumbnails; existing copy approvals must remain subject to the current root revision.</p>
             {/if}
           {/if}
-          <p>{root.photos} photos / {root.files} files / {root.bytes} last-observed bytes; {root.missing} missing/offline catalog instances. Last successful scan: {root.lastScan||'Never'}; latest scan {root.scanState||'Not started'} {root.scanError}</p>
+          <p>{root.photos} photos · {root.files} files · {root.missing} missing/offline{#if root.scanError} · {root.scanError}{/if}</p>
           {#if root.active}
             <button disabled={busy||root.availability!=='available'||scanRunning(root)} onclick={()=>void act(()=>scan(root))}>Discover / rescan {root.name}</button>
-            {#if client.isOwner}<button disabled={busy||!['queued','inventory','processing','reconciling','interrupted'].includes(root.scanState)} onclick={()=>void act(()=>manage(root,'pause'))}>Pause scan {root.name}</button>
+            {#if client.isOwner}<button class="quiet" onclick={()=>void showRepair(root.id)}>Repair identity</button><details class="source-options"><summary>Folder settings</summary><p>Root {root.id} · {root.bytes} last-observed bytes · last successful scan: {root.lastScan||'Never'}.</p><button disabled={busy||!['queued','inventory','processing','reconciling','interrupted'].includes(root.scanState)} onclick={()=>void act(()=>manage(root,'pause'))}>Pause scan {root.name}</button>
             {#if kind==='reference'}
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'managed'))}>Use {root.name} as managed destination</button>
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'remove'))}>Remove {root.name}, retain offline catalog</button>
             {:else}
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'default'))}>Make {root.name} default</button>
               <button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'reference'))}>Make {root.name} unmanaged / read-only</button>
-            {/if}{/if}
+            {/if}</details>{/if}
           {:else}
             {#if client.isOwner}<button disabled={busy} onclick={()=>void act(()=>manage(root,'reconnect'))}>Reconnect {root.name}</button>
             {#if kind==='reference'}<button disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'forget'))}>Forget catalog references for {root.name}</button>{/if}{/if}
@@ -188,9 +213,29 @@
     </ul>
   {/each}
   <p>Use a separate non-overlapping authorized directory as the managed destination. Changing roles clears write consent and invalidates old approvals; active jobs/operations must settle first.</p>
-  {#if managerOpen}<ScanCenter {client} {revision} {onfailure}/>{/if}
+  <details data-detailed-scan-history><summary>Detailed scan history &amp; manual relinking</summary>{#if managerOpen&&workspace==='sources'}<ScanCenter {client} {revision} {onfailure}/>{/if}</details>
   </details>
-  <div hidden={flow!=='copy'}>
+  {#if workspace==='repair'&&client.isOwner}
+    <section class="identity-repair" aria-labelledby="identity-repair-heading">
+      <h3 id="identity-repair-heading" data-repair-heading tabindex="-1">Repair a source identity</h3>
+      <p>Choose one folder, verify its unchanged files, then update catalog identities. Originals are never modified. Opening this view does not start a scan.</p>
+      <label>Source to repair<select data-repair-source bind:value={repairRootID} disabled={busy} onchange={()=>{repairApprovedFor=''}}><option value="">Choose a source</option>{#each roots.filter(root=>!root.forgotten) as root}<option value={root.id}>{root.name} · {root.availability}</option>{/each}</select></label>
+      {#if loaded&&!roots.some(root=>!root.forgotten)}<p>No registered sources. Authorize a folder before repairing its catalog identities.</p>{/if}
+      {#if repairRoot}
+        <section data-device-repair={repairRoot.id}>
+          <h4>{repairRoot.name}</h4>
+          <p>Full-hash verification preserves photo IDs, comments and albums for proven device-only changes. Unproven replacements stay in review.</p>
+          <details><summary>What verification checks</summary><p>macOS may assign a new device number after a restart or remount. Repair requires the same path, inode, nonzero birth time, size, timestamps, mode and full SHA-256. A known different volume is never adopted. The latest scan need not have review entries or appear in recent history.</p></details>
+          {#if !repairRoot.active}<p>Reconnect this source in Sources before approving repair.</p>
+          {:else if repairRoot.availability!=='available'}<p>This source is unavailable ({repairRoot.availability}). Verify and reconnect the intended folder before approving repair.</p>
+          {:else if scanRunning(repairRoot)}<p>Wait for the current scan to finish, or cancel it in Activity before approving repair.</p>{/if}
+          <label><input data-approve-device-repair type="checkbox" disabled={busy||!!loadError||!repairRoot.active||repairRoot.availability!=='available'||scanRunning(repairRoot)} checked={repairApprovedFor===repairRoot.id} onchange={event=>{repairApprovedFor=event.currentTarget.checked?repairRoot.id:''}}/> I approve full-hash verification and catalog-only repair of unchanged files in {repairRoot.name}.</label>
+          <button class="primary" data-start-device-repair disabled={busy||!!loadError||!repairRoot.active||repairApprovedFor!==repairRoot.id||repairRoot.availability!=='available'||scanRunning(repairRoot)} onclick={()=>{if(repairRoot)void act(()=>scan(repairRoot,true))}}>Verify and repair changed device IDs</button>
+        </section>
+      {/if}
+    </section>
+  {/if}
+  <div hidden={workspace!=='add'||flow!=='copy'}>
   <section class="intake-step" data-intake-step={'copy-'+copyStep} aria-label="Copy selected discoveries">
   <h4>{copyStep==='select'?'1. Select photos and destination':copyStep==='review'?'2. Review exact copies':'3. Follow copy progress'}</h4>
   <p>Import selected discoveries without losing their photo IDs or annotations. Choosing files or a destination is not permission to write.</p>
@@ -228,13 +273,7 @@
   </section>
   <FileOperations {client} {onfailure}/>
   </div>
-  {#if flow&&job}<section class="intake-step" aria-label="Current intake job" data-intake-job={job.id} data-state={job.state}>
-    {#if job.kind==='scan-reference-v1'}
-      {#if scanRun}<ScanProgress run={scanRun}/>{:else}<p role="status">Reading per-file scan progress. Open Source management &amp; scan history if this run is no longer on the recent page.</p>{/if}
-    {:else}<p role="status">Job {job.state}: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled. Completed checkpoints are retained.</p>{/if}
-    <JobActions {client} {job} {busy} oncontrol={retry=>void control(retry)}/>
-  </section>{/if}
-  {#if client.isOwner}<details data-special-intake><summary>Google Takeout, archives &amp; Apple libraries</summary>
+  {#if client.isOwner}<details data-special-intake hidden={workspace!=='add'||flow==='scan'}><summary>Other imports: Takeout, archives &amp; Apple libraries</summary>
     <p>Supported Google Photos Takeout requires collection evidence and coverage review; partial batches remain partial. ZIP archives require private staging and managed copies, never permanent references to a temporary stage. Aperture, iPhoto and Photos packages are detected but unsupported; export originals separately. No adapter is guessed from descendants inside a detected collection.</p>
     <Collections {client} {onfailure}/><Archives {client} {onfailure}/>
   </details>{:else}<p>Google Takeout evidence review, archive intake and source role changes require the library owner. Ordinary file staging and approved copies remain available to editors.</p>{/if}

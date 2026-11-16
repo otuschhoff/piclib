@@ -2,6 +2,7 @@ package scanning
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -53,38 +54,60 @@ func TestCopyMoveHashReconciliationAndAmbiguity(t *testing.T) {
 	}
 }
 func TestRenameCyclePreservesEveryIdentity(t *testing.T) {
-	s, store, _, root, path := setup(t)
-	ctx := context.Background()
-	for _, name := range []string{"a.jpg", "b.jpg", "c.jpg"} {
-		photo(t, filepath.Join(path, name))
-	}
-	complete(t, s, root.ID, "cycle-initial")
-	a, err := store.ObservedPath(ctx, root.ID, "a.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := store.ObservedPath(ctx, root.ID, "b.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := store.ObservedPath(ctx, root.ID, "c.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, pair := range [][2]string{{"a.jpg", "tmp"}, {"b.jpg", "a.jpg"}, {"c.jpg", "b.jpg"}, {"tmp", "c.jpg"}} {
-		if err := os.Rename(filepath.Join(path, pair[0]), filepath.Join(path, pair[1])); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run := complete(t, s, root.ID, "cycle-renamed")
-	if run.Review != 0 || run.Cataloged != 3 {
-		t.Fatalf("cycle did not reconcile: %+v", run)
-	}
-	for name, id := range map[string]catalog.ID{"a.jpg": b.ID, "b.jpg": c.ID, "c.jpg": a.ID} {
-		got, err := store.ObservedPath(ctx, root.ID, name)
-		if err != nil || got.ID != id {
-			t.Fatalf("%s identity: %+v %v", name, got, err)
-		}
+	for _, mode := range []string{"stable", "legacy", "mixed-legacy", "stable-renumbered"} {
+		t.Run(mode, func(t *testing.T) {
+			s, store, _, root, path := setup(t)
+			ctx := context.Background()
+			for _, name := range []string{"a.jpg", "b.jpg", "c.jpg"} {
+				photo(t, filepath.Join(path, name))
+			}
+			complete(t, s, root.ID, "cycle-initial")
+			if mode != "stable" {
+				db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(path), "state", "catalog.sqlite")+"?_pragma=busy_timeout(5000)")
+				if err != nil {
+					t.Fatal(err)
+				}
+				query := "UPDATE file_observations SET signature=json_remove(signature,'$.VolumeUUID')"
+				if mode == "mixed-legacy" {
+					query += " WHERE file_id%2=0"
+				}
+				if mode == "stable-renumbered" {
+					query = "UPDATE file_observations SET device=CAST(device AS INTEGER)+1,signature=json_set(signature,'$.Identity.Device',json_extract(signature,'$.Identity.Device')+1)"
+				}
+				_, err = db.ExecContext(ctx, query)
+				closeErr := db.Close()
+				if err != nil || closeErr != nil {
+					t.Fatal(err, closeErr)
+				}
+			}
+			a, err := store.ObservedPath(ctx, root.ID, "a.jpg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := store.ObservedPath(ctx, root.ID, "b.jpg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := store.ObservedPath(ctx, root.ID, "c.jpg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, pair := range [][2]string{{"a.jpg", "tmp"}, {"b.jpg", "a.jpg"}, {"c.jpg", "b.jpg"}, {"tmp", "c.jpg"}} {
+				if err := os.Rename(filepath.Join(path, pair[0]), filepath.Join(path, pair[1])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := complete(t, s, root.ID, "cycle-renamed")
+			if run.Review != 0 || run.Cataloged != 3 {
+				t.Fatalf("cycle did not reconcile: %+v", run)
+			}
+			for name, id := range map[string]catalog.ID{"a.jpg": b.ID, "b.jpg": c.ID, "c.jpg": a.ID} {
+				got, err := store.ObservedPath(ctx, root.ID, name)
+				if err != nil || got.ID != id {
+					t.Fatalf("%s identity: %+v %v", name, got, err)
+				}
+			}
+		})
 	}
 }
 func TestUnavailableRootNeverMarksFilesMissing(t *testing.T) {
