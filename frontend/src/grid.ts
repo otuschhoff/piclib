@@ -58,11 +58,39 @@ export function percentile(values: number[], p = 0.95): number {
 
 export const defaultThumbnailFetchWorkers = 64;
 export const maxThumbnailWorkers = 128;
+export const maxCachedThumbnails = 240;
+
+export function thumbnailWindow(total:number, geometry:ReturnType<typeof layout>, top:number, height:number, direction=0) {
+  const start=Math.min(total,geometry.start),end=Math.max(start,Math.min(total,geometry.end));
+  const first=Math.min(end,Math.max(start,Math.floor(top/geometry.rowHeight)*geometry.columns));
+  const last=Math.min(end,Math.max(first,Math.ceil((top+height)/geometry.rowHeight)*geometry.columns));
+  const foreground:number[]=[],prefetch:number[]=[];
+  for(let index=first;index<last;index++)foreground.push(index);
+  for(let index=start;index<end;index++)if(index<first||index>=last)foreground.push(index);
+  const span=Math.ceil(height/geometry.rowHeight)*geometry.columns;
+  const low=Math.max(0,start-span),high=Math.min(total,end+span);
+  const step=direction<0?-1:1;
+  let ahead=step>0?end:start-1,behind=step>0?start-1:end;
+  const budget=Math.max(0,maxCachedThumbnails-foreground.length);
+  while(prefetch.length<budget&&(ahead>=low&&ahead<high||behind>=low&&behind<high)){
+    for(let n=0;n<(direction===0?1:2)&&prefetch.length<budget;n++){
+      if(ahead>=low&&ahead<high)prefetch.push(ahead);
+      ahead+=step;
+    }
+    if(behind>=low&&behind<high&&prefetch.length<budget)prefetch.push(behind);
+    behind-=step;
+  }
+  const requiredPages=[...new Set(foreground.map(index=>Math.floor(index/200)*200))];
+  if(!requiredPages.length)requiredPages.push(Math.floor(Math.max(0,Math.min(total-1,start))/200)*200);
+  const pages=[...new Set([...requiredPages,...prefetch.map(index=>Math.floor(index/200)*200)])];
+  return {foreground,prefetch,requiredPages,pages};
+}
 
 export class ImagePool {
-  readonly entries = new Map<string, { url: string; error: string }>();
+  readonly entries = new Map<string, { url: string; error: string; prefetchFailure?: boolean }>();
   private active = new Map<string, AbortController>();
   private wanted = new Set<string>();
+  private foreground = new Set<string>();
   private stopped = false;
   maxActive = 0;
   maxCached = 0;
@@ -87,8 +115,21 @@ export class ImagePool {
     this.concurrency=value;
     this.pump();
   }
-  want(keys: string[]): void {
+  want(keys: string[], prefetch: string[] = []): void {
+    const previousForeground=this.foreground;
+    this.foreground=new Set(keys);
     this.wanted = new Set(keys);
+    for(const key of prefetch){
+      if(this.wanted.size>=Math.max(maxCachedThumbnails,this.foreground.size))break;
+      this.wanted.add(key);
+    }
+    for(const key of this.foreground){
+      if(!previousForeground.has(key)&&this.entries.get(key)?.prefetchFailure)this.entries.delete(key);
+    }
+    for(const key of [...this.wanted].reverse()){
+      const entry=this.entries.get(key);
+      if(entry){this.entries.delete(key);this.entries.set(key,entry)}
+    }
     for (const [key, controller] of this.active) {
       if (!this.wanted.has(key) && !controller.signal.aborted) { controller.abort(); this.cancelled++; }
     }
@@ -97,15 +138,25 @@ export class ImagePool {
   }
   private pump(): void {
     if (this.stopped) return;
+    const queued=[...this.foreground].filter(key=>!this.entries.has(key)&&!this.active.has(key));
+    const visibleWork=queued.length>0||[...this.active.keys()].some(key=>this.foreground.has(key));
+    for(const [key,controller]of this.active){
+      if(visibleWork&&!this.foreground.has(key)&&!controller.signal.aborted){controller.abort();this.cancelled++}
+    }
+    let speculative=[...this.active.keys()].filter(key=>!this.foreground.has(key)).length;
+    const prefetchLimit=Math.max(1,Math.floor(this.concurrency/4));
     for (const key of this.wanted) {
       if (this.active.size >= this.concurrency) break;
       if (this.entries.has(key) || this.active.has(key)) continue;
+      const prefetch=!this.foreground.has(key);
+      if(prefetch&&(visibleWork||speculative>=prefetchLimit))continue;
       const controller = new AbortController();
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; controller.abort(); }, this.timeout);
       this.active.set(key, controller);
+      if(prefetch)speculative++;
       this.maxActive = Math.max(this.maxActive, this.active.size);
-      void this.fetcher.call(globalThis, this.address(key), { signal: controller.signal, credentials: 'same-origin' })
+      void this.fetcher.call(globalThis, this.address(key), { signal: controller.signal, credentials: 'same-origin', priority: prefetch?'low':'auto' })
         .then(async (response) => {
           if (!response.ok) {
             let detail='';
@@ -127,7 +178,7 @@ export class ImagePool {
           this.entries.set(key, { url: URL.createObjectURL(blob), error: '' });
         })
         .catch((cause: unknown) => {
-          if ((!controller.signal.aborted || timedOut) && !this.stopped && this.wanted.has(key)) this.entries.set(key, { url: '', error: timedOut ? 'Thumbnail request timed out' : cause instanceof Error ? cause.message : String(cause) });
+          if ((!controller.signal.aborted || timedOut) && !this.stopped && this.wanted.has(key)) this.entries.set(key, { url: '', error: timedOut ? 'Thumbnail request timed out' : cause instanceof Error ? cause.message : String(cause), prefetchFailure: !this.foreground.has(key) });
         })
         .finally(() => {
           clearTimeout(timer);
@@ -140,7 +191,7 @@ export class ImagePool {
   }
   private trim(): void {
     for (const [key, entry] of this.entries) {
-      if (this.entries.size <= 240) break;
+      if (this.entries.size <= Math.max(maxCachedThumbnails,this.foreground.size)) break;
       if (!this.wanted.has(key)) { if (entry.url) URL.revokeObjectURL(entry.url); this.entries.delete(key); }
     }
     this.maxCached = Math.max(this.maxCached, this.entries.size);
@@ -148,6 +199,7 @@ export class ImagePool {
   get(key: string) { return this.entries.get(key); }
   forget(key: string): void {
     this.wanted.delete(key);
+    this.foreground.delete(key);
     this.active.get(key)?.abort();
     const entry = this.entries.get(key);
     if (entry?.url) URL.revokeObjectURL(entry.url);

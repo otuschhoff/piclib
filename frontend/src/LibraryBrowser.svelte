@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { APIError, type Client } from './api';
   import { parseBrowseResult, type BrowseItem, type BrowseResult, type RootDTO, type ImportIntent,type MapProviderDTO,type MetadataResult } from './contracts';
-  import { ImagePool, layout, anchoredTop } from './grid';
+  import { ImagePool, layout, anchoredTop, thumbnailWindow } from './grid';
   import SourceDetails from './SourceDetails.svelte';
   import Discovery from './Discovery.svelte';
   import PairPanel from './PairPanel.svelte';
@@ -31,7 +31,7 @@
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
-  let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
+  let query=$state(''),search=$state(''),sort=$state('date'),direction=$state('desc'),format=$state(''),status=$state(''),root=$state('');
   let view=$state<LibraryView>('Grid'),size=$state(180),fit=$state(false);
   let sidebarOpen=$state(false),filtersOpen=$state(false),toolsOpen=$state(false),infoOpen=$state(true);
   let toolSection=$state('sources');
@@ -44,6 +44,7 @@
   let album=$state(''),albumName=$state(''),personName=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
   const hasFilters=$derived(!!(query||root||format||status||bucket||bounds||cell||noLocation||person||faceState||place||Object.values(tagFilters).some(tags=>tags.length)));
   let width=$state(1000),height=$state(550),top=$state(0),total=$state(0);
+  let scrollDirection=$state(0);
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
   let selected=$state(new Map<string,BrowseItem>()),focus=$state(-1);
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
@@ -77,6 +78,7 @@
   const positions=new Map<LibraryView,BrowsePosition>();
   let viewEpoch=0,switchingView=false;
   const geometry=$derived(layout(total,width,height,size,top,view==='List'));
+  const readAhead=$derived(thumbnailWindow(total,geometry,top,height,scrollDirection));
   const rows=$derived(Array.from({length:Math.max(0,geometry.last-geometry.first)},(_,i)=>geometry.first+i));
   const visible=$derived.by(()=>{
     const result:{index:number;photo:BrowseItem}[]=[];
@@ -116,19 +118,25 @@
   function choosePerson(value:string,state:string,label=''):void{person=value;faceState=state;personName=label;reset(true)}
   function updatePages():void{
     if(!mounted)return;
-    const needed=awaiting?[0]:Array.from(new Set([Math.floor(geometry.start/200)*200,Math.floor(Math.max(geometry.start,geometry.end-1)/200)*200]));
+    const required=awaiting?[0]:readAhead.requiredPages;
+    const needed=refreshPages?required:awaiting?[0]:readAhead.pages;
     for(const [offset,c]of active)if(!needed.includes(offset))c.abort();
+    const missing=required.filter(offset=>!(refreshPages??pages)[offset]&&!failures[offset]&&!active.has(offset));
+    let reclaim=Math.max(0,Math.min(2,missing.length)-Math.max(0,2-active.size));
+    for(const [offset,controller]of active){
+      if(reclaim>0&&!required.includes(offset)&&!controller.signal.aborted){controller.abort();reclaim--}
+    }
     for(const offset of needed){
       if(active.size>=2||(refreshPages??pages)[offset]||failures[offset]||active.has(offset))continue;
       const controller=new AbortController(),epoch=generation;
       let timeout=false;
       const timer=setTimeout(()=>{timeout=true;controller.abort()},15000);
       active.set(offset,controller);
-      void fetch('/api/v1/library/browse?'+parameters(offset),{signal:controller.signal,credentials:'same-origin'})
+      void fetch('/api/v1/library/browse?'+parameters(offset),{signal:controller.signal,credentials:'same-origin',priority:required.includes(offset)?'auto':'low'})
         .then(async response=>{
           const value:unknown=await response.json();
           if(!mounted||epoch!==generation||controller.signal.aborted)return;
-          if(response.status===409){message='Library changed; refreshing the current window without clearing selection.';reset(false,refreshPages!==null);return}
+          if(response.status===409){message='Library changed; refreshing the current window without clearing selection.';reset(false,refreshPages!==null||!readAhead.requiredPages.includes(offset));return}
           if(!response.ok)throw new APIError(`Library HTTP ${response.status}: ${JSON.stringify(value)}`,response.status,response.headers.get('X-Piclib-Host')??'',response.status===401?'unauthenticated':'');
           const page=parseBrowseResult(value);
           if(page.offset!==offset||page.items.length>200||page.total<0)throw Error('Invalid browse window');
@@ -136,7 +144,7 @@
           catalogRevision=page.revision;
           if(refreshPages){
             refreshPages={...refreshPages,[offset]:page};
-            const offsets=[...new Set([Math.floor(geometry.start/200)*200,Math.floor(Math.max(geometry.start,geometry.end-1)/200)*200])];
+            const offsets=readAhead.requiredPages;
             if(!offsets.every(at=>refreshPages?.[at]))return;
           }
           const next=refreshPages??{...pages,[offset]:page};
@@ -170,7 +178,7 @@
     for(const controller of active.values())controller.abort();
     if(!keep)pages={};
     failures={};
-    if(toStart){top=0;focus=-1;anchor=-1;if(viewport)viewport.scrollTop=0}
+    if(toStart){top=0;scrollDirection=0;focus=-1;anchor=-1;if(viewport)viewport.scrollTop=0}
     updatePages();
   }
   function changeFilters():void{reset(true)}
@@ -180,7 +188,7 @@
     const epoch=++viewEpoch,context=browseContext(parameters(0));
     if(!switchingView)positions.set(view,{context,index:Math.floor(top/geometry.rowHeight)*geometry.columns,fraction:top%geometry.rowHeight/geometry.rowHeight,sort,direction});
     const saved=restorePosition(positions.get(next),context);switchingView=true;view=next;
-    if(saved){sort=saved.sort==='album'&&!manualAlbum?'added':saved.sort;direction=saved.direction}
+    if(saved){sort=saved.sort==='album'&&!manualAlbum?'date':saved.sort;direction=saved.direction}
     else if(next==='Timeline'){sort='date';direction='desc'}
     reset(false);
     await tick();
@@ -229,7 +237,7 @@
     if(!viewer||viewerSourceKey(viewer,0)!==viewerSourceKey(photo,0)){previewState='loading';previewError=''}
     viewerRequest++;viewer=photo;viewerError='';zoom=1;
   }
-  function selectAlbum(id:string,manual:boolean,name=''){if(!leaveDraft())return;album=id;albumName=name;manualAlbum=manual;sort=manual?'album':'added';sidebarOpen=false;reset(true)}
+  function selectAlbum(id:string,manual:boolean,name=''){if(!leaveDraft())return;album=id;albumName=name;manualAlbum=manual;sort=manual?'album':'date';direction=manual?'asc':'desc';sidebarOpen=false;reset(true)}
   function clearFilters():void{
     query='';search='';root='';format='';status='';bucket='';bounds='';cell='';noLocation=false;person='';personName='';faceState='';place='';tagFilters={any:[],all:[],exclude:[]};reset(true);
   }
@@ -329,6 +337,7 @@
     if(event.key==='ArrowRight')delta=1;if(event.key==='ArrowLeft')delta=-1;
     if(event.key==='ArrowDown')delta=geometry.columns;if(event.key==='ArrowUp')delta=-geometry.columns;
     if(!delta)return;event.preventDefault();
+    scrollDirection=Math.sign(delta);
     focus=Math.min(total-1,Math.max(0,(focus<0?0:focus)+delta));
     const target=Math.floor(focus/geometry.columns)*geometry.rowHeight;
     if(target<top||target+geometry.rowHeight>top+height){top=target;viewport.scrollTop=top}
@@ -378,12 +387,21 @@
     }
     else browserIntent=true;
   }
-  $effect(()=>{geometry.start;geometry.end;pages;updatePages()});
+  function scroll():void{
+    const next=viewport.scrollTop;
+    if(next!==top)scrollDirection=Math.sign(next-top);
+    top=next;
+  }
+  $effect(()=>{readAhead;pages;updatePages()});
   $effect(()=>{
     for(const photo of [...Object.values(pages).flatMap(page=>page.items),...filmstrip]){
       if(photo.status==='missing')pool.forget(key(photo));
     }
-    pool.want(thumbnailSettingsReady?[...visible.map(x=>x.photo),...(viewer?filmstrip:[])].filter(x=>x.fileId&&x.status!=='missing').map(key):[]);
+    const available=(indices:number[])=>indices.flatMap(index=>{const photo=at(index);return photo?.fileId&&photo.status!=='missing'?[key(photo)]:[]});
+    pool.want(
+      thumbnailSettingsReady?[...(viewer?filmstrip.filter(photo=>photo.fileId&&photo.status!=='missing').map(key):[]),...available(readAhead.foreground)]:[],
+      thumbnailSettingsReady?available(readAhead.prefetch):[],
+    );
   });
   $effect(()=>{revision;if(mounted){dirty=true;void loadIntent()}});
   $effect(()=>{const request=requestedFile;if(mounted&&request)void openPair(request.photoId,request.fileId)});
@@ -440,8 +458,8 @@
       <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}>Filters{hasFilters?' •':''}</button><button class="quiet" onclick={()=>reset(false,true)} aria-label="Refresh photos">Refresh</button></div>
     </div>
     <div class="grid-toolbar browse-options">
-      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken (UTC)</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
-      <label>Order<select bind:value={direction} onchange={changeFilters}><option value="asc">Oldest / A-Z first</option><option value="desc">Newest / Z-A first</option></select></label>
+      <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
+      <label>Order<select bind:value={direction} onchange={changeFilters}><option value="asc">{sort==='name'?'A-Z first':'Oldest'}</option><option value="desc">{sort==='name'?'Z-A first':'Newest'}</option></select></label>
       <label class="thumbnail-size">Size<input aria-label="Thumbnail size" type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
       <label class="checkbox-label"><input type="checkbox" bind:checked={fit}/> Fit photos</label>
       <button class="quiet" onclick={()=>void showTools('help')}>Help</button>
@@ -482,7 +500,7 @@
       {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true);void refreshThumbnailSettings()}}>Retry library</button></p>{/if}
       {#if message}<p role="status">{message} <button class="quiet" aria-label="Dismiss library status" onclick={()=>{message=''}}>Dismiss</button></p>{/if}
     </div>
-    <div id="photo-library-grid" class:list={view==='List'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={()=>{top=viewport.scrollTop}}>
+    <div id="photo-library-grid" class:list={view==='List'} class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={scroll}>
       <div class="grid-space" style:height={`${geometry.height}px`}>
         {#if total===0&&!awaiting}<div class="empty-grid"><h3>{hasFilters||album?'No matching photos':'Welcome to your photo library'}</h3><p>{hasFilters||album?'Try another search or remove a filter.':'Add a folder to find your photos. Scanning leaves files where they are.'}</p>{#if hasFilters}<button class="primary" data-empty-clear-filters onclick={clearFilters}>Clear filters</button>{:else if album}<button onclick={()=>selectAlbum('',false)}>Browse all photos</button>{:else if client.canEdit}<button class="primary" onclick={()=>void showTools('sources')}>Add photos</button>{/if}</div>{/if}
         {#each rows as row(row)}

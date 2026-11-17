@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { anchoredTop, defaultThumbnailFetchWorkers, ImagePool, layout, percentile, photoPage, prototypeInfo, selectionIDs } from './grid';
+import { anchoredTop, defaultThumbnailFetchWorkers, ImagePool, layout, maxCachedThumbnails, percentile, photoPage, prototypeInfo, selectionIDs, thumbnailWindow } from './grid';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -40,7 +40,143 @@ describe('prototype transport guards', () => {
   });
 });
 
+describe('viewport thumbnail readahead',()=>{
+  it.each([
+    {name:'stationary',direction:0,want:[54,47,55,46]},
+    {name:'scrolling down',direction:1,want:[54,55,47,46]},
+    {name:'scrolling up',direction:-1,want:[47,46,54,55]},
+  ])('prioritizes the viewport and nearby photos when $name',({direction,want})=>{
+    const geometry=layout(1000,1000,192,160,50*96,true);
+    const window=thumbnailWindow(1000,geometry,50*96,192,direction);
+    expect(window.foreground).toEqual([50,51,48,49,52,53]);
+    expect(window.prefetch).toEqual(want);
+    expect(new Set([...window.foreground,...window.prefetch]).size).toBe(10);
+  });
+  it.each([
+    {name:'next page',top:196*96,direction:1,required:[0],pages:[0,200]},
+    {name:'previous page',top:202*96,direction:-1,required:[200],pages:[200,0]},
+  ])('loads the $name before the mounted window crosses its boundary',({top,direction,required,pages})=>{
+    const window=thumbnailWindow(1000,layout(1000,1000,192,160,top,true),top,192,direction);
+    expect(window.requiredPages).toEqual(required);
+    expect(window.pages).toEqual(pages);
+  });
+  it('bounds extra work independently of catalog size and mounted overscan',()=>{
+    for(const list of [false,true])for(const size of [72,160,280]){
+      const top=10000;
+      const small=thumbnailWindow(20000,layout(20000,1100,550,size,top,list),top,550,1);
+      const large=thumbnailWindow(100000,layout(100000,1100,550,size,top,list),top,550,1);
+      expect(small).toEqual(large);
+      expect(small.prefetch.length).toBeLessThanOrEqual(Math.max(0,maxCachedThumbnails-small.foreground.length));
+    }
+    const geometry=layout(100000,2560,1600,72,10000,false);
+    const window=thumbnailWindow(100000,geometry,10000,1600,1);
+    expect(window.foreground.length).toBeGreaterThan(maxCachedThumbnails);
+    expect(window.prefetch).toEqual([]);
+  });
+  it('clamps both ends and still refreshes an empty catalog',()=>{
+    const window=thumbnailWindow(17,layout(17,1000,550,160,0,false),0,550);
+    expect(window.foreground).toEqual(Array.from({length:17},(_,index)=>index));
+    expect(window.prefetch).toEqual([]);
+    const empty=thumbnailWindow(0,layout(0,1000,550,160,10000,false),10000,550);
+    expect(empty).toEqual({foreground:[],prefetch:[],requiredPages:[0],pages:[0]});
+  });
+});
+
 describe('bounded derivative requests', () => {
+  it('uses only spare prefetch capacity and preempts it for newly visible photos',async()=>{
+    const pending=new Map<string,{finish:()=>void;signal:AbortSignal}>();
+    const fetcher=vi.fn<typeof fetch>((input,init)=>new Promise<Response>((resolve,reject)=>{
+      const signal=init?.signal;
+      if(!signal)throw Error('Missing cancellation signal');
+      const key=input.toString().slice(1);
+      signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});
+      pending.set(key,{signal,finish:()=>resolve(new Response(new Blob(['jpeg'],{type:'image/jpeg'})))});
+    }));
+    const pool=new ImagePool(()=>{},fetcher,key=>'/'+key,45000,4);
+    try{
+      pool.want(['v1','v2'],['next','far']);
+      expect(fetcher.mock.calls.map(([url])=>url)).toEqual(['/v1','/v2']);
+      pending.get('v1')!.finish();pending.get('v2')!.finish();
+      await vi.waitFor(()=>expect(pending.has('next')).toBe(true));
+      expect(fetcher.mock.calls[2]?.[1]?.priority).toBe('low');
+      pool.want(['v3','v4','v5','v6'],['next','far']);
+      expect(pending.get('next')!.signal.aborted).toBe(true);
+      await vi.waitFor(()=>expect(pending.has('v6')).toBe(true));
+      expect(fetcher.mock.calls.map(([url])=>url)).toEqual(['/v1','/v2','/next','/v3','/v4','/v5','/v6']);
+      expect(pool.maxActive).toBeLessThanOrEqual(4);
+    }finally{pool.dispose()}
+  });
+  it('promotes an in-flight adjacent thumbnail without canceling or fetching it twice',async()=>{
+    const pending=new Map<string,{finish:()=>void;signal:AbortSignal}>();
+    const fetcher=vi.fn<typeof fetch>((input,init)=>new Promise<Response>((resolve,reject)=>{
+      const signal=init?.signal;
+      if(!signal)throw Error('Missing cancellation signal');
+      signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});
+      pending.set(input.toString(),{signal,finish:()=>resolve(new Response(new Blob(['jpeg'],{type:'image/jpeg'})))});
+    }));
+    const pool=new ImagePool(()=>{},fetcher,key=>key,45000,1);
+    try{
+      pool.want(['visible'],['adjacent','far']);
+      expect([...pending.keys()]).toEqual(['visible']);
+      pending.get('visible')!.finish();
+      await vi.waitFor(()=>expect(pending.has('adjacent')).toBe(true));
+      pool.want(['adjacent'],['far']);
+      expect(pending.get('adjacent')!.signal.aborted).toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      pending.get('adjacent')!.finish();
+      await vi.waitFor(()=>expect(pool.get('adjacent')?.url).toMatch(/^blob:/));
+      pool.want(['adjacent'],['far']);
+      expect(fetcher.mock.calls.filter(([url])=>url==='adjacent')).toHaveLength(1);
+      expect(pool.cancelled).toBe(0);
+    }finally{pool.dispose()}
+  });
+  it('retries a failed speculative fetch once when it becomes visible',async()=>{
+    let adjacentCalls=0;
+    const fetcher=vi.fn<typeof fetch>(async input=>{
+      if(input.toString()==='adjacent'&&++adjacentCalls===1)return new Response('',{status:503});
+      return new Response(new Blob(['jpeg'],{type:'image/jpeg'}));
+    });
+    const pool=new ImagePool(()=>{},fetcher,key=>key);
+    try{
+      pool.want(['visible'],['adjacent']);
+      await vi.waitFor(()=>expect(pool.get('adjacent')?.error).toContain('503'));
+      pool.want(['visible'],['adjacent']);
+      expect(adjacentCalls).toBe(1);
+      pool.want(['adjacent'],['visible']);
+      await vi.waitFor(()=>expect(pool.get('adjacent')?.url).toMatch(/^blob:/));
+      expect(adjacentCalls).toBe(2);
+    }finally{pool.dispose()}
+  });
+  it('keeps foreground errors explicit rather than retrying them as speculative failures',async()=>{
+    const fetcher=vi.fn<typeof fetch>(async()=>new Response('',{status:503}));
+    const pool=new ImagePool(()=>{},fetcher,key=>key);
+    try{
+      pool.want(['visible']);
+      await vi.waitFor(()=>expect(pool.get('visible')?.error).toContain('503'));
+      pool.want([]);pool.want(['visible']);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      pool.retry('visible');
+      await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));
+    }finally{pool.dispose()}
+  });
+  it('deduplicates prefetches and shares the URL budget across scroll windows',async()=>{
+    const fetcher=vi.fn<typeof fetch>(async()=>new Response(new Blob(['jpeg'],{type:'image/jpeg'})));
+    const revoke=vi.spyOn(URL,'revokeObjectURL');
+    const pool=new ImagePool(()=>{},fetcher,key=>key);
+    try{
+      for(let offset=0;offset<1000;offset+=200){
+        const visible=Array.from({length:40},(_,i)=>String(offset+i));
+        const adjacent=Array.from({length:300},(_,i)=>String(offset+i));
+        pool.want(visible,adjacent);
+        const wanted=Array.from({length:maxCachedThumbnails},(_,i)=>String(offset+i));
+        await vi.waitFor(()=>expect(wanted.every(key=>pool.get(key)?.url)).toBe(true));
+        expect(pool.entries.size).toBeLessThanOrEqual(maxCachedThumbnails);
+        expect(new Set(fetcher.mock.calls.map(([url])=>url)).size).toBe(fetcher.mock.calls.length);
+      }
+      expect(pool.maxCached).toBe(maxCachedThumbnails);
+      expect(revoke).toHaveBeenCalled();
+    }finally{pool.dispose()}
+  });
   it('forgets missing-source URLs and prevents in-flight responses from restoring them',async()=>{
     const revoke=vi.spyOn(URL,'revokeObjectURL');
     let finish:(response:Response)=>void=()=>{};

@@ -1198,6 +1198,21 @@ failures, and cancel/join the warmer before closing the catalog. Cache publicati
 does not emit whole-library UI invalidations.
 HTTP/1 browser connection limits may reduce actual network transfer concurrency.
 
+The production browser prefetches thumbnails one viewport beyond the fixed
+two-row mounted overscan on both sides. Order visible rows before overscan,
+then nearest adjacent photos with a 2:1 bias toward the scroll direction
+(balanced while stationary). Clamp to catalog bounds and the remaining 240-URL
+cache budget; do not mount additional cells. Prefetch indexed catalog pages
+across window boundaries under the existing two-request/six-page bounds.
+Foreground page requests can cancel speculative page reads, and retained-window
+refreshes wait only for required pages, not speculative neighbors. Thumbnail
+prefetches wait for foreground image requests to settle, use low browser fetch
+priority and at most one quarter of configured
+fetch concurrency (minimum one). Visible requests can reclaim speculative slots,
+while promotion of an already active prefetch does not abort or duplicate it.
+Keep normal source/revision/grant invalidation and object-URL revocation for the
+whole shared cache. Retry a failed speculative image once on foreground promotion.
+
 Raster pixels, orientation and scaling use a dimension-weighted, cancellable
 1 GiB working-reservation budget in addition to the worker ceiling. The 256 MiB
 shared RAW accounting budget remains unchanged. RAW extraction/JPEG decoding

@@ -20,6 +20,14 @@ describe('photo-first production browsing',()=>{
     expect(body).toMatch(/class="workflow-sheet"[^>]*hidden/);
     expect(body).toMatch(/class="browse-filters"[^>]*hidden/);
   });
+  it('defaults to Date taken and Newest without a timezone suffix',()=>{
+    const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
+    const sort=body.match(/<label>Sort<select\b[\s\S]*?<\/select>/)?.[0]??'';
+    const order=body.match(/<label>Order<select\b[\s\S]*?<\/select>/)?.[0]??'';
+    expect(sort).toMatch(/<option\b(?=[^>]*value="date")(?=[^>]*\bselected\b)[^>]*>Date taken<\/option>/);
+    expect(sort).not.toContain('UTC');
+    expect(order).toMatch(/<option\b(?=[^>]*value="desc")(?=[^>]*\bselected\b)[^>]*>Newest<\/option>/);
+  });
   it('leaves Fit photos unchecked by default',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
     const checkbox=body.match(/<input\b[^>]*>\s*Fit photos/)?.[0];

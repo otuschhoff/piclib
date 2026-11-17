@@ -1,6 +1,6 @@
 import {browserControls} from './controls.mjs';
 
-export async function checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role,root}){
+export async function checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role,root,traffic}){
   const {click,input,select,escape}=browserControls({call,evaluate,sessionId});
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
   const search='header.application-bar input[type=search]';
@@ -14,6 +14,11 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   }
   async function expectCount(count){await until(`document.body.innerText.includes("${count} matching photos")&&!document.querySelector(".browse-status")`,'navigation result count '+count)}
   async function view(name){await click(`[data-library-view="${name}"]`);await until(`document.querySelector('[data-library-view="${name}"]')?.getAttribute("aria-pressed")==="true"&&!document.querySelector(".browse-status")`,'view '+name)}
+  await until(`(()=>{
+    const sort=document.querySelector('.browse-options label:first-child select');
+    const order=document.querySelector('.browse-options label:nth-of-type(2) select');
+    return sort?.value==='date'&&sort.selectedOptions[0]?.textContent==='Date taken'&&order?.value==='desc'&&order.selectedOptions[0]?.textContent==='Newest';
+  })()`,'Date taken and Newest defaults');
   if(role==='owner'){
     const scan=await api('scans/start',{rootId:root,requestKey:'p252-owned-navigation'});
     await until(`fetch('/api/v1/scans').then(response=>response.json()).then(data=>{const scan=data.scans.find(scan=>scan.id===${JSON.stringify(scan.id)});if(scan&&['failed','completed_with_errors'].includes(scan.state))throw Error('Owned navigation scan failed');return scan?.state==='completed'&&scan.cataloged===240})`,'actual authorized navigation scan');
@@ -26,6 +31,7 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await escape();
   await expectCount(240);
   await select('.browse-options label:first-child select','name');
+  await select('.browse-options label:nth-of-type(2) select','asc');
   await until('!!document.querySelector(".photo-button")&&!document.querySelector(".browse-status")','rendered sorted first window');
   await click('.photo-button');
   const modifier=await evaluate('navigator.platform.startsWith("Mac")?4:2');
@@ -33,6 +39,46 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await until('document.querySelector("[data-selection-count]").dataset.selectionCount==="2"','stable explicit selection');
   const selection=await evaluate('[...document.querySelectorAll(".photo-cell[aria-selected=true] .photo-button")].map(button=>button.dataset.photoId).sort()');
   await view('List');
+  await evaluate(`(()=>{
+    const original=window.fetch;
+    const evidence={pages:[],restore:()=>{window.fetch=original}};
+    window.thumbnailReadaheadCheck=evidence;
+    window.fetch=function(input,init){
+      const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,location.href);
+      const page=url.pathname==='/api/v1/library/browse'?{offset:Number(url.searchParams.get('at')),data:null,error:''}:null;
+      if(page)evidence.pages.push(page);
+      return original.call(globalThis,input,init).then(response=>{
+        if(page)void response.clone().json().then(data=>{page.data=data}).catch(cause=>{page.error=String(cause)});
+        return response;
+      });
+    };
+    const grid=document.querySelector('.grid-viewport');
+    grid.scrollTop=(200-Math.ceil(grid.clientHeight/96)-3)*96;
+  })()`);
+  try{
+    await until(`window.thumbnailReadaheadCheck.pages.some(page=>page.offset===200&&page.data?.items?.some(item=>item.path.endsWith('nav-200.jpg')))`,'prefetched next catalog page before viewport reaches it');
+    const adjacent=await evaluate(`window.thumbnailReadaheadCheck.pages.find(page=>page.offset===200&&page.data?.items)?.data.items.find(item=>item.path.endsWith('nav-200.jpg'))`);
+    const thumbnailRequests=()=>traffic.filter(entry=>{
+      const url=new URL(entry.url);
+      return url.pathname==='/api/v1/media/files/'+encodeURIComponent(adjacent.fileId)+'/thumbnail'&&url.searchParams.get('revision')===adjacent.sourceRevision;
+    });
+    if(await evaluate(`!!document.querySelector('[data-photo-id="${adjacent.id}"]')`))throw Error('Readahead check accidentally mounted the target photo before scrolling');
+    const deadline=Date.now()+15000;
+    while(!thumbnailRequests().some(entry=>entry.complete&&[200,304].includes(entry.status))){
+      if(Date.now()>deadline)throw Error('Adjacent thumbnail did not complete outside mounted cells: '+JSON.stringify(thumbnailRequests().map(({status,complete})=>({status,complete}))));
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    const before=thumbnailRequests().length;
+    await evaluate('document.querySelector(".grid-viewport").scrollTop=200*96');
+    await until(`(()=>{
+      const image=document.querySelector('[data-photo-id="${adjacent.id}"] img');
+      return image?.complete&&image.naturalWidth>0&&image.src.startsWith('blob:');
+    })()`,'prefetched photo decoded when entering the viewport');
+    const after=thumbnailRequests().length;
+    if(before<1||after!==before)throw Error('Moving the viewport fetched a prefetched thumbnail again: '+JSON.stringify({before,after}));
+  }finally{
+    await evaluate('window.thumbnailReadaheadCheck.restore();delete window.thumbnailReadaheadCheck');
+  }
   await evaluate('document.querySelector(".grid-viewport").scrollTop=215*96');
   await until('[...document.querySelectorAll(".photo-caption")].some(element=>element.textContent.includes("nav-215.jpg"))','actual second browse window beyond 200 records');
   const listTop=await evaluate('document.querySelector(".grid-viewport").scrollTop');

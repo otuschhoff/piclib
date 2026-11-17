@@ -311,6 +311,9 @@ app now opens with photos, not a stack of administrative forms.
 - **Filters** contains source, format, availability, place and tag conditions.
   Active conditions remain visible; selection actions appear only when photos
   are selected. Sort, thumbnail size and fit stay in the compact toolbar.
+  Browsing defaults to **Date taken**, **Newest** first; manually ordered albums
+  retain their explicit album order. The shorter date label does not change UTC
+  date resolution or timeline grouping.
   Date/location/people and other chips can be removed independently. **Clear
   filters** preserves the album scope and selected photos; a no-match result
   offers filter recovery rather than incorrectly suggesting an import.
@@ -2039,8 +2042,17 @@ records. The viewer filmstrip contains at most 24 selected/currently loaded
 pictures, not an unbounded copy of the library.
 
 Production windows contain at most 200 records. The virtualizer uses fixed
-overscan, two concurrent window requests, six cached windows, six concurrent
-thumbnail requests and 240 cached object URLs. Invalidations refresh authoritative
+overscan, two concurrent window requests, six cached windows, configurable
+thumbnail fetch concurrency (default 64) and 240 cached object URLs in tested
+viewports. Thumbnail readahead extends one viewport beyond the mounted overscan
+on either side, fetching nearest neighbors first with a bias toward the scroll
+direction. Required catalog pages and visible images precede speculative work,
+including across 200-record page boundaries. Prefetches wait for required image
+requests to settle and use at most a quarter of
+the configured fetch slots (at least one), can be canceled for visible work, and
+share the existing URL cache budget rather than enlarging the DOM or cache.
+An in-flight prefetch is reused when its photo becomes visible; failed prefetches
+retry when first needed on screen. Invalidations refresh authoritative
 data at most once per 1.5 seconds while preserving selection and scroll.
 Source-grant changes clear local picture URLs, selection and the viewer.
 Search/sort/filter changes cancel obsolete requests; stale revisions refresh

@@ -184,7 +184,30 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await click('[data-open-source="'+alternate.id+'"]');
   await until(`document.querySelector(".production-viewer").dataset.viewerFile===${JSON.stringify(alternate.id)}&&${ready}`,'alternate exact source');
   await click('.filmstrip button[aria-pressed=true]');
-  if(!await evaluate(`document.querySelector(".production-viewer").dataset.viewerFile===${JSON.stringify(alternate.id)}&&document.querySelector(".filmstrip [aria-pressed=true] img").src.includes(${JSON.stringify(alternate.id)})`))throw Error('Filmstrip substituted the preferred source for the active exact source');
+  await until(`(()=>{
+    const image=document.querySelector('.filmstrip [aria-pressed=true] img');
+    return document.querySelector('.production-viewer').dataset.viewerFile===${JSON.stringify(alternate.id)}&&image?.complete&&image.naturalWidth>0;
+  })()`,'filmstrip retains the active exact source thumbnail');
+  if(!await evaluate(`(async()=>{
+    const image=document.querySelector('.filmstrip [aria-pressed=true] img');
+    const expectedImage=new Image();
+    await new Promise((resolve,reject)=>{
+      expectedImage.onload=resolve;
+      expectedImage.onerror=()=>reject(Error('Exact source thumbnail comparison image failed to load'));
+      expectedImage.src='/api/v1/media/files/'+encodeURIComponent(${JSON.stringify(alternate.id)})+'/thumbnail?revision='+encodeURIComponent(${JSON.stringify(alternate.sourceRevision)});
+    });
+    if(image.naturalWidth!==expectedImage.naturalWidth||image.naturalHeight!==expectedImage.naturalHeight)return false;
+    const pixels=source=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=source.naturalWidth;canvas.height=source.naturalHeight;
+      const context=canvas.getContext('2d');
+      if(!context)throw Error('Exact source thumbnail comparison canvas unavailable');
+      context.drawImage(source,0,0);
+      return context.getImageData(0,0,canvas.width,canvas.height).data;
+    };
+    const actual=pixels(image),expected=pixels(expectedImage);
+    return actual.every((value,index)=>value===expected[index]);
+  })()`))throw Error('Filmstrip substituted the preferred source for the active exact source');
   if((await api('editions/photos/'+photo.id)).photo.preferredVersion!==preferred)throw Error('Inspecting a source changed the preferred version');
   if(role==='owner'&&!await evaluate(`document.querySelector(".production-viewer [data-metadata-sync] input").value===${JSON.stringify(alternate.id)}`))throw Error('Source-specific write controls retained a previous file');
   const sourceState=await evaluate('({viewer:{...document.querySelector(".production-viewer").dataset},sources:[...document.querySelectorAll("[data-open-source]")].map(button=>({id:button.dataset.openSource,disabled:button.disabled})),open:document.querySelector("[data-source-details]")?.open})');
