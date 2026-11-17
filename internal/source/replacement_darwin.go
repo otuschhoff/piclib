@@ -26,6 +26,7 @@ import (
 // Recovery is an immutable pre-edit copy, distinct from Temporary, which retains
 // the displaced original after a swap.
 type MetadataReplacement struct {
+	OrientationOnly bool
 	Destination     string
 	Temporary       string
 	Recovery        string
@@ -81,8 +82,11 @@ func (p MetadataReplacement) validate() error {
 		return fail("invalid_replacement", false)
 	}
 	ext := strings.ToLower(path.Ext(p.Destination))
-	if ext != ".jpg" && ext != ".jpeg" && ext != ".xmp" {
+	if ext != ".jpg" && ext != ".jpeg" && ext != ".xmp" && !(ext == ".orf" && p.OrientationOnly) {
 		return fail("unsupported_metadata_target", false)
+	}
+	if p.OrientationOnly && (ext == ".xmp" || p.Old == nil) {
+		return fail("invalid_replacement", false)
 	}
 	if ext == ".xmp" && p.NewBytes > 4<<20 {
 		return fail("invalid_replacement", false)

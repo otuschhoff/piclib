@@ -1723,6 +1723,7 @@ export interface MetadataSyncCommand {
   location: boolean;
   provenance: boolean;
   newFullFilename: boolean;
+  orientation: boolean;
 }
 
 export function parseMetadataSyncCommand(value: unknown): MetadataSyncCommand {
@@ -1738,6 +1739,7 @@ export function parseMetadataSyncCommand(value: unknown): MetadataSyncCommand {
     location: booleanValue(data.location),
     provenance: booleanValue(data.provenance),
     newFullFilename: booleanValue(data.newFullFilename),
+    orientation: booleanValue(data.orientation),
   };
 }
 
@@ -1757,6 +1759,7 @@ export interface MetadataSyncDTO {
   externalChanged: boolean;
   catalogChanged: boolean;
   jpeg: boolean;
+  orientation: number;
   expires: string;
   warnings: string[];
 }
@@ -1779,6 +1782,7 @@ export function parseMetadataSyncDTO(value: unknown): MetadataSyncDTO {
     externalChanged: booleanValue(data.externalChanged),
     catalogChanged: booleanValue(data.catalogChanged),
     jpeg: booleanValue(data.jpeg),
+    orientation: integerValue(data.orientation),
     expires: stringValue(data.expires),
     warnings: arrayValue(data.warnings).map((item) => stringValue(item)),
   };
@@ -1790,6 +1794,7 @@ export interface MetadataSyncApplyCommand {
   confirmed: boolean;
   conflictsConfirmed: boolean;
   jpegConsent: boolean;
+  orientationConsent: boolean;
 }
 
 export function parseMetadataSyncApplyCommand(value: unknown): MetadataSyncApplyCommand {
@@ -1800,6 +1805,45 @@ export function parseMetadataSyncApplyCommand(value: unknown): MetadataSyncApply
     confirmed: booleanValue(data.confirmed),
     conflictsConfirmed: booleanValue(data.conflictsConfirmed),
     jpegConsent: booleanValue(data.jpegConsent),
+    orientationConsent: booleanValue(data.orientationConsent),
+  };
+}
+
+export interface RotationCommand {
+  expectedRevision: string;
+  sourceRevision: string;
+  clockwise: boolean;
+}
+
+export function parseRotationCommand(value: unknown): RotationCommand {
+  const data = objectValue(value);
+  return {
+    expectedRevision: stringValue(data.expectedRevision),
+    sourceRevision: stringValue(data.sourceRevision),
+    clockwise: booleanValue(data.clockwise),
+  };
+}
+
+export interface RotationDTO {
+  fileId: string;
+  photoRevision: string;
+  fileRevision: string;
+  sourceRevision: string;
+  orientation: number;
+  canCommit: boolean;
+  commitReason: string;
+}
+
+export function parseRotationDTO(value: unknown): RotationDTO {
+  const data = objectValue(value);
+  return {
+    fileId: stringValue(data.fileId),
+    photoRevision: stringValue(data.photoRevision),
+    fileRevision: stringValue(data.fileRevision),
+    sourceRevision: stringValue(data.sourceRevision),
+    orientation: integerValue(data.orientation),
+    canCommit: booleanValue(data.canCommit),
+    commitReason: stringValue(data.commitReason),
   };
 }
 
@@ -4690,6 +4734,8 @@ export class LibraryClient {
   async deletePreservationArtifact(input:PreservationDeleteCommand):Promise<OK>{return parseOK(await this.transport('preservation/delete','POST',input));}
   async metadataSyncPreview(input:MetadataSyncCommand):Promise<MetadataSyncDTO>{return parseMetadataSyncDTO(await this.transport('sync/preview','POST',input));}
   async metadataSyncApply(input:MetadataSyncApplyCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('sync/apply','POST',input));}
+  async rotation(file:string):Promise<RotationDTO>{return parseRotationDTO(await this.transport('library/files/'+encodeURIComponent(file)+'/rotation'));}
+  async rotatePhoto(file:string,input:RotationCommand):Promise<RotationDTO>{return parseRotationDTO(await this.transport('library/files/'+encodeURIComponent(file)+'/rotation','POST',input));}
   async exportPortable(input:PortableExportCommand):Promise<PortableExportDTO>{return parsePortableExportDTO(await this.transport('preservation/exports','POST',input));}
   async portableExport(id:string):Promise<PortableExportDTO>{return parsePortableExportDTO(await this.transport('preservation/exports/'+encodeURIComponent(id)));}
   async resumePortableExport(id:string,input:PortableResumeCommand):Promise<PortableExportDTO>{return parsePortableExportDTO(await this.transport('preservation/exports/'+encodeURIComponent(id)+'/resume','POST',input));}

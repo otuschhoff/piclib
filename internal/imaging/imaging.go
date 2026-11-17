@@ -58,20 +58,21 @@ func (e *DecodeError) Error() string                   { return e.Code + ": " + 
 func (e *DecodeError) DecodeFailure() (string, string) { return e.Code, e.Message }
 
 type Provenance struct {
-	Format           string  `json:"format"`
-	Method           string  `json:"method"`
-	Recipe           string  `json:"recipe"`
-	Orientation      int     `json:"orientation"`
-	OrientationBasis string  `json:"orientationBasis"`
-	OrientationKnown bool    `json:"orientationKnown"`
-	InputWidth       int     `json:"inputWidth"`
-	InputHeight      int     `json:"inputHeight"`
-	Width            int     `json:"width"`
-	Height           int     `json:"height"`
-	CropMappingKnown bool    `json:"cropMappingKnown"`
-	DifferentAspect  bool    `json:"differentAspect"`
-	Fallback         string  `json:"fallback"`
-	Raw              RawInfo `json:"raw"`
+	CatalogOrientation int     `json:"catalogOrientation,omitempty"`
+	Format             string  `json:"format"`
+	Method             string  `json:"method"`
+	Recipe             string  `json:"recipe"`
+	Orientation        int     `json:"orientation"`
+	OrientationBasis   string  `json:"orientationBasis"`
+	OrientationKnown   bool    `json:"orientationKnown"`
+	InputWidth         int     `json:"inputWidth"`
+	InputHeight        int     `json:"inputHeight"`
+	Width              int     `json:"width"`
+	Height             int     `json:"height"`
+	CropMappingKnown   bool    `json:"cropMappingKnown"`
+	DifferentAspect    bool    `json:"differentAspect"`
+	Fallback           string  `json:"fallback"`
+	Raw                RawInfo `json:"raw"`
 }
 
 type Preview struct {
@@ -367,6 +368,10 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 	if edge < 32 || edge > 4096 {
 		return Preview{}, fmt.Errorf("preview edge must be between 32 and 4096 pixels")
 	}
+	override, _ := ctx.Value(orientationKey{}).(int)
+	if override < 0 || override > 8 {
+		return Preview{}, fmt.Errorf("invalid catalog orientation")
+	}
 	ctx, release, err := t.acquire(ctx)
 	if err != nil {
 		return Preview{}, err
@@ -423,7 +428,7 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 	} else {
 		provenance.Format = "RAW"
 		operation := "thumb"
-		if forceDecode {
+		if forceDecode || override != 0 {
 			operation = "decode"
 		}
 		rawOutput, err := t.rawOperation(ctx, file, operation)
@@ -478,6 +483,12 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 	}
 	if meta.Assumed && provenance.OrientationBasis == "EXIF IFD0" {
 		provenance.OrientationBasis = "assumed identity (no EXIF orientation)"
+	}
+	if override != 0 {
+		provenance.Orientation = override
+		provenance.OrientationBasis = "catalog orientation override"
+		provenance.OrientationKnown = true
+		provenance.CatalogOrientation = override
 	}
 	provenance.InputWidth, provenance.InputHeight = pixels.Bounds().Dx(), pixels.Bounds().Dy()
 	pixels, err = orient(ctx, pixels, provenance.Orientation)

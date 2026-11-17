@@ -50,6 +50,7 @@ type Discovery struct {
 }
 type ObservedFile struct {
 	FileInstance
+	Orientation      int
 	PhotoID          ID
 	Signature        source.Signature
 	SHA256, Pipeline string
@@ -331,11 +332,11 @@ func (s *Store) ProcessDiscovery(ctx context.Context, e Discovery, hash string, 
 	})
 }
 
-const observedColumns = `f.id,f.representation_id,f.root_id,f.relative_path,f.status,f.size_bytes,f.modified_ns,f.revision,v.photo_id,o.signature,o.sha256,o.pipeline,o.extraction`
+const observedColumns = `f.id,f.representation_id,f.root_id,f.relative_path,f.status,f.size_bytes,f.modified_ns,f.revision,v.photo_id,o.signature,o.sha256,o.pipeline,o.extraction,` + orientationExpression
 
 func scanObserved(row scanner) (f ObservedFile, err error) {
 	var sig, data string
-	err = row.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data)
+	err = row.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation)
 	if err == nil {
 		err = json.Unmarshal([]byte(sig), &f.Signature)
 	}

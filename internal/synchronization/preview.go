@@ -17,6 +17,7 @@ import (
 	"piclib/internal/catalog"
 	"piclib/internal/metadata"
 	"piclib/internal/metasync"
+	"piclib/internal/orientation"
 	"piclib/internal/source"
 )
 
@@ -26,6 +27,7 @@ type Request struct {
 	JPEG                                                  bool
 	Description, Rating, Tags, Date, Location, Provenance bool
 	NewFullFilename                                       bool
+	Orientation                                           bool
 }
 type Preview struct {
 	Prepared        catalog.ImportPreview
@@ -42,8 +44,11 @@ func PreviewSync(ctx context.Context, store *catalog.Store, request Request) (ou
 	if err != nil || parsed.String() != request.ID {
 		return out, catalog.ErrInvariant
 	}
-	if !request.Description && !request.Rating && !request.Tags && !request.Date && !request.Location && !request.Provenance {
+	if !request.Description && !request.Rating && !request.Tags && !request.Date && !request.Location && !request.Provenance && !request.Orientation {
 		return out, fmt.Errorf("%w: choose at least one metadata field", catalog.ErrInvariant)
+	}
+	if request.Orientation && (request.JPEG || request.Description || request.Rating || request.Tags || request.Date || request.Location || request.Provenance || request.NewFullFilename) {
+		return out, fmt.Errorf("%w: orientation commits cannot include other metadata changes", catalog.ErrInvariant)
 	}
 	file, err := store.ObservedFile(ctx, request.File)
 	if err != nil {
@@ -67,20 +72,52 @@ func PreviewSync(ctx context.Context, store *catalog.Store, request Request) (ou
 	if err != nil {
 		return out, err
 	}
-	if patch.Description == nil && patch.Rating == nil && patch.Tags == nil && patch.Date == nil && patch.Location == nil && patch.Provenance == nil {
+	if !request.Orientation && patch.Description == nil && patch.Rating == nil && patch.Tags == nil && patch.Date == nil && patch.Location == nil && patch.Provenance == nil {
 		return out, fmt.Errorf("%w: none of the selected fields has a resolved catalog value; edit metadata or select a populated field before synchronization", catalog.ErrInvariant)
 	}
 	out.Prepared = catalog.ImportPreview{ID: request.ID, Revision: view.CatalogRevision, Expires: time.Now().Add(10 * time.Minute).Unix()}
 	out.Prepared.Plan = catalog.OperationPlan{Destination: grant, CatalogRevision: view.CatalogRevision, Warnings: warnings}
 	rootID, fileID := file.RootID, file.ID
-	f := catalog.OperationFile{SourceRoot: &rootID, SourceRevision: grant.Revision, Source: file.RelativePath, Signature: file.Signature, SHA256: file.SHA256, SourceFile: &fileID, SourceFileRevision: file.Revision, Extraction: file.Extraction, Sidecar: !request.JPEG}
+	f := catalog.OperationFile{SourceRoot: &rootID, SourceRevision: grant.Revision, Source: file.RelativePath, Signature: file.Signature, SHA256: file.SHA256, SourceFile: &fileID, SourceFileRevision: file.Revision, Extraction: file.Extraction, Sidecar: !request.JPEG && !request.Orientation}
 	g := &catalog.MetadataSyncGuard{Photo: file.PhotoID, PhotoRevision: view.Photo.Revision, JPEG: request.JPEG}
 	fields, err := json.Marshal(patch)
 	if err != nil {
 		return out, err
 	}
 	g.Fields = fields
-	if request.JPEG {
+	if request.Orientation {
+		if file.Orientation < 1 || file.Orientation > 8 {
+			return out, fmt.Errorf("%w: save a catalog rotation before committing it to the file", catalog.ErrConflict)
+		}
+		g.Orientation = file.Orientation
+		g.JPEG = strings.EqualFold(file.Extraction.Format, "jpeg") || strings.EqualFold(file.Extraction.Format, "jpg")
+		if !g.JPEG && !strings.EqualFold(file.Extraction.Format, "orf") {
+			return out, fmt.Errorf("%w: orientation file commits support JPEG and ORF only", metasync.ErrUnsupported)
+		}
+		f.Destination = file.RelativePath
+		g.Existing, g.ExistingHash = &file.Signature, file.SHA256
+		fields, err = json.Marshal(map[string]int{"orientation": g.Orientation})
+		if err != nil {
+			return out, err
+		}
+		g.Fields = fields
+		err = (&source.Verifier{}).WithFile(ctx, grant.Source, file.RelativePath, file.Signature, func(input *os.File) error {
+			report, err := orientation.Rewrite(ctx, input, file.Signature.Size, io.Discard, file.Extraction.Format, g.Orientation)
+			if err != nil {
+				return err
+			}
+			if report.InputHash != file.SHA256 {
+				return catalog.ErrConflict
+			}
+			g.NewHash, g.NewBytes = report.OutputHash, report.OutputBytes
+			out.Legacy = map[string]json.RawMessage{"orientation": json.RawMessage(fmt.Sprint(report.Before))}
+			return nil
+		})
+		if err != nil {
+			return out, err
+		}
+		out.Prepared.Plan.Warnings = append(out.Prepared.Plan.Warnings, "Only EXIF orientation is committed. Compressed image/sensor data and MakerNotes are preserved. The complete original is retained in private same-root recovery; undo is conditional on unchanged files and catalog state. Other physical copies are not rewritten.")
+	} else if request.JPEG {
 		if !strings.EqualFold(file.Extraction.Format, "jpeg") && !strings.EqualFold(file.Extraction.Format, "jpg") {
 			return out, fmt.Errorf("%w: ORF and other containers are immutable; use an XMP sidecar", catalog.ErrInvariant)
 		}

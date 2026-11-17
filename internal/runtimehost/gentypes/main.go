@@ -56,6 +56,7 @@ func main() {
 		runtimehost.OperationItemDTO{}, runtimehost.OperationItemsDTO{},
 		runtimehost.PreservationArtifactsDTO{}, runtimehost.PreservationDeleteCommand{}, runtimehost.PortableResumeCommand{},
 		runtimehost.MetadataSyncCommand{}, runtimehost.MetadataSyncDTO{}, runtimehost.MetadataSyncApplyCommand{},
+		runtimehost.RotationCommand{}, runtimehost.RotationDTO{},
 		runtimehost.PortableExportCommand{}, runtimehost.PortableExportDTO{},
 		runtimehost.BackupCommand{}, runtimehost.PreservationDTO{}, runtimehost.BackupVerifyCommand{}, runtimehost.BackupVerificationDTO{}, runtimehost.SourceVerifyCommand{}, runtimehost.SourceVerificationDTO{}, runtimehost.SourceVerificationsDTO{},
 		runtimehost.ArchiveClassificationCommand{}, runtimehost.ArchiveStartCommand{}, runtimehost.ArchiveActionCommand{}, runtimehost.ArchivePartDTO{}, runtimehost.ArchiveEntryDTO{}, runtimehost.ArchiveDTO{}, runtimehost.ArchivesDTO{},
@@ -184,6 +185,8 @@ export class LibraryClient {
   async deletePreservationArtifact(input:PreservationDeleteCommand):Promise<OK>{return parseOK(await this.transport('preservation/delete','POST',input));}
   async metadataSyncPreview(input:MetadataSyncCommand):Promise<MetadataSyncDTO>{return parseMetadataSyncDTO(await this.transport('sync/preview','POST',input));}
   async metadataSyncApply(input:MetadataSyncApplyCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('sync/apply','POST',input));}
+  async rotation(file:string):Promise<RotationDTO>{return parseRotationDTO(await this.transport('library/files/'+encodeURIComponent(file)+'/rotation'));}
+  async rotatePhoto(file:string,input:RotationCommand):Promise<RotationDTO>{return parseRotationDTO(await this.transport('library/files/'+encodeURIComponent(file)+'/rotation','POST',input));}
   async exportPortable(input:PortableExportCommand):Promise<PortableExportDTO>{return parsePortableExportDTO(await this.transport('preservation/exports','POST',input));}
   async portableExport(id:string):Promise<PortableExportDTO>{return parsePortableExportDTO(await this.transport('preservation/exports/'+encodeURIComponent(id)));}
   async resumePortableExport(id:string,input:PortableResumeCommand):Promise<PortableExportDTO>{return parsePortableExportDTO(await this.transport('preservation/exports/'+encodeURIComponent(id)+'/resume','POST',input));}

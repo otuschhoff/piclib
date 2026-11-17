@@ -9,6 +9,7 @@ import (
 
 	"piclib/internal/catalog"
 	"piclib/internal/metasync"
+	"piclib/internal/orientation"
 	"piclib/internal/source"
 )
 
@@ -48,7 +49,7 @@ func (e *Engine) metadata(ctx context.Context, op catalog.Operation) (source.Res
 		}
 		return operationResult(), e.Store.OperationStatus(ctx, op.ID, "completed", "")
 	}
-	if !g.JPEG {
+	if !g.ContainerWrite() {
 		checked, err := (&source.Verifier{}).Verify(ctx, root, f.Source, f.Signature, nil)
 		if err != nil {
 			return source.Result{}, err
@@ -57,11 +58,25 @@ func (e *Engine) metadata(ctx context.Context, op catalog.Operation) (source.Res
 			return source.Result{}, catalog.ErrConflict
 		}
 	}
-	replacement := source.MetadataReplacement{Destination: f.Destination, Temporary: f.Temporary, Recovery: f.Recovery, Old: g.Existing, OldSHA256: g.ExistingHash, NewSHA256: g.NewHash, NewBytes: g.NewBytes}
+	replacement := source.MetadataReplacement{Destination: f.Destination, Temporary: f.Temporary, Recovery: f.Recovery, Old: g.Existing, OldSHA256: g.ExistingHash, NewSHA256: g.NewHash, NewBytes: g.NewBytes, OrientationOnly: g.Orientation != 0}
 	if g.Existing == nil {
 		replacement.Recovery = ""
 	}
 	build := func(ctx context.Context, input io.Reader, output io.Writer) error {
+		if g.Orientation != 0 {
+			reader, ok := input.(io.ReaderAt)
+			if !ok {
+				return fmt.Errorf("orientation replacement requires offset-independent source reads")
+			}
+			report, err := orientation.Rewrite(ctx, reader, g.Existing.Size, output, f.Extraction.Format, g.Orientation)
+			if err != nil {
+				return err
+			}
+			if report.InputHash != f.SHA256 || report.OutputHash != g.NewHash || report.OutputBytes != g.NewBytes {
+				return fmt.Errorf("orientation preservation proof differs from approved preview")
+			}
+			return nil
+		}
 		if !g.JPEG {
 			n, err := io.WriteString(output, g.Packet)
 			if err == nil && n != len(g.Packet) {
@@ -175,7 +190,7 @@ func (e *Engine) undoMetadata(ctx context.Context, op catalog.Operation, entry c
 		if entry.Replacement.Recovery == nil {
 			return source.Result{}, catalog.ErrInvariant
 		}
-		inverse := source.MetadataReplacement{Destination: f.Destination, Temporary: f.Temporary + ".undo", Recovery: f.UndoRecovery, Old: entry.Published, OldSHA256: g.NewHash, NewSHA256: g.ExistingHash, NewBytes: g.Existing.Size}
+		inverse := source.MetadataReplacement{Destination: f.Destination, Temporary: f.Temporary + ".undo", Recovery: f.UndoRecovery, Old: entry.Published, OldSHA256: g.NewHash, NewSHA256: g.ExistingHash, NewBytes: g.Existing.Size, OrientationOnly: g.Orientation != 0}
 		result, err := root.RestoreMetadata(ctx, inverse, entry.UndoReplacement, f.Recovery, *entry.Replacement.Recovery, permit, func(checkpoint source.ReplacementCheckpoint) error {
 			if err := e.Store.MetadataReplacementCheckpoint(ctx, op.ID, true, checkpoint); err != nil {
 				return err

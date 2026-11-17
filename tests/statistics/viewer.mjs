@@ -1,6 +1,6 @@
 import {browserControls} from './controls.mjs';
 
-export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role}){
+export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role,traffic}){
   const {click,input,key,escape,select}=browserControls({call,evaluate,sessionId});
   await call('Page.enable',{},sessionId);
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
@@ -49,6 +49,25 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await until(ready,'exact source preview');
   const openingStrip=await evaluate('[...document.querySelectorAll("[data-viewer-thumbnail]")].map(button=>button.dataset.viewerThumbnail)');
   await until('document.querySelector("[data-photo-overview]").textContent.includes("Unknown capture date")','authoritative common photo information');
+  const rotationPath='library/files/'+photo.fileId+'/rotation';
+  const rotationBefore=await api(rotationPath);
+  if(role==='viewer'){
+    if(await evaluate('!!document.querySelector("[data-viewer-rotate]")'))throw Error('Viewer role received rotation mutation controls');
+    await api(rotationPath,{expectedRevision:rotationBefore.photoRevision,sourceRevision:rotationBefore.sourceRevision,clockwise:true},403);
+  }else{
+    await until('!document.querySelector(\'[data-viewer-rotate="right"]\')?.disabled','catalog rotation controls');
+    const imageBefore=await evaluate('({src:document.querySelector(".viewer-image").src,width:document.querySelector(".viewer-image").naturalWidth,height:document.querySelector(".viewer-image").naturalHeight})');
+    await click('[data-viewer-rotate="right"]');
+    await until(`${ready}&&!document.querySelector('[data-viewer-rotate="left"]').disabled&&document.querySelector('.viewer-image').naturalHeight===${imageBefore.width}&&document.querySelector('.viewer-image').naturalWidth===${imageBefore.height}`,'saved clockwise rotation with refreshed preview geometry');
+    const rotated=await api(rotationPath);
+    if(rotated.sourceRevision===rotationBefore.sourceRevision||rotated.orientation===rotationBefore.orientation)throw Error('Rotation did not persist or invalidate derivative identity');
+    if(!await evaluate('document.querySelector(".viewer-image").src!=='+JSON.stringify(imageBefore.src)))throw Error('Rotated photo retained its old preview URL');
+    if(!await evaluate('document.querySelector("[data-viewer-commit-rotation]").disabled'))throw Error('Reference source bypassed managed-write approval');
+    await click('[data-viewer-rotate="left"]');
+    await until(`${ready}&&!document.querySelector('[data-viewer-rotate="right"]').disabled&&document.querySelector('.viewer-image').naturalWidth===${imageBefore.width}&&document.querySelector('.viewer-image').naturalHeight===${imageBefore.height}`,'counterclockwise rotation preserves original geometry');
+    const restored=await api(rotationPath);
+    if(restored.orientation!==rotationBefore.orientation)throw Error('Inverse rotation did not restore the catalog orientation');
+  }
   if(!await evaluate('!document.querySelector("[data-viewer-advanced]").open&&!document.querySelector(".viewer-inspector").innerText.includes('+JSON.stringify(photo.id)+')'))throw Error('Default inspector exposes administrative identity instead of common information');
   const nextPhoto=current.items.find(item=>item.id!==photo.id);
   await evaluate('window.__p253OldImage=document.querySelector(".viewer-image")');
@@ -83,10 +102,14 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await call('Input.dispatchMouseEvent',{type:'mousePressed',x:panBefore.x,y:panBefore.y,button:'left',buttons:1,clickCount:1},sessionId);
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:panBefore.x+80,y:panBefore.y+60,button:'left',buttons:1},sessionId);
   await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:panBefore.x+80,y:panBefore.y+60,button:'left',clickCount:1},sessionId);
+  const panAfter=await evaluate(`(()=>{
+    const pan=document.querySelector('.viewer-pan'),rect=pan.getBoundingClientRect();
+    return {left:pan.scrollLeft,top:pan.scrollTop,width:pan.clientWidth,height:pan.clientHeight,rect:{x:rect.x,y:rect.y},panning:pan.classList.contains('panning'),overview:document.querySelector('.viewer-overview-window').style.left,hit:document.elementFromPoint(${panBefore.x},${panBefore.y})?.outerHTML.slice(0,200)};
+  })()`);
   await until(`(()=>{
     const pan=document.querySelector('.viewer-pan');
     return Math.abs(pan.scrollLeft-(${panBefore.left}-80))<2&&Math.abs(pan.scrollTop-(${panBefore.top}-60))<2&&!pan.classList.contains('panning')&&document.querySelector('.viewer-overview-window').style.left!==${JSON.stringify(panBefore.overview)};
-  })()`,'drag-to-pan and live overview');
+  })()`,'drag-to-pan and live overview '+JSON.stringify({panBefore,panAfter}));
   const beforeTouch=await evaluate('({left:document.querySelector(".viewer-pan").scrollLeft,top:document.querySelector(".viewer-pan").scrollTop})');
   await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1},sessionId);
   await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:panBefore.x,y:panBefore.y,id:1}]},sessionId);
@@ -229,9 +252,21 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   if(role!=='viewer'){
     if(!await evaluate(`document.querySelector("[data-metadata-editor] textarea").value===${JSON.stringify(role+' metadata draft')}`))throw Error('Source switch discarded photo-level metadata draft');
     const metadata=await api('library/photos/'+photo.id+'/metadata');
-    const windows=await evaluate('performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/api/v1/library/browse?")).length');
-    await api('library/photos/'+photo.id+'/metadata',{expectedRevision:metadata.revision,expectedPolicyRevision:metadata.policyRevision,description:role+' concurrent metadata',date:null,tags:null,rating:null,location:null,clear:[]});
-    await until(`performance.getEntriesByType("resource").filter(entry=>entry.name.includes("/api/v1/library/browse?")).length>${windows}&&!document.querySelector(".browse-status")`,'actual catalog invalidation refresh while an alternate source is displayed');
+    const windows=traffic.length;
+    const changed=await api('library/photos/'+photo.id+'/metadata',{expectedRevision:metadata.revision,expectedPolicyRevision:metadata.policyRevision,description:role+' concurrent metadata',date:null,tags:null,rating:null,location:null,clear:[]});
+    const deadline=Date.now()+15000,inspected=new Set();
+    let refreshed=false;
+    while(!refreshed&&Date.now()<deadline){
+      for(const entry of traffic.slice(windows).filter(entry=>entry.path==='/api/v1/library/browse'&&entry.complete&&entry.status===200&&!inspected.has(entry.requestId))){
+        inspected.add(entry.requestId);
+        const response=await call('Network.getResponseBody',{requestId:entry.requestId},sessionId);
+        const page=JSON.parse(response.base64Encoded?Buffer.from(response.body,'base64').toString('utf8'):response.body);
+        if(BigInt(page.revision)>=BigInt(changed.catalogRevision)){refreshed=true;break}
+      }
+      if(!refreshed)await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    if(!refreshed)throw Error('No completed catalog invalidation refresh at revision '+changed.catalogRevision+' while an alternate source was displayed');
+    await until('!document.querySelector(".browse-status")','rendered catalog invalidation refresh while an alternate source is displayed');
     if(!await evaluate(`document.querySelector(".production-viewer").dataset.viewerFile===${JSON.stringify(alternate.id)}`))throw Error('Background browse refresh replaced the explicitly displayed source');
     if(!await evaluate(`JSON.stringify([...document.querySelectorAll("[data-viewer-thumbnail]")].map(button=>button.dataset.viewerThumbnail))===${JSON.stringify(JSON.stringify(openingStrip))}`))throw Error('Background browse refresh reordered the opening filmstrip');
     await click('[data-save-metadata]');

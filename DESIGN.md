@@ -1498,6 +1498,28 @@ future library upgrade.
    provenance in the catalog.
 6. Label the result **RAW preview**, not a faithful developed master.
 
+Viewer rotation is a representation-scoped, accepted user metadata override of
+the absolute EXIF transform (1-8), not an additional transform reapplied after
+each file write. Clockwise/counterclockwise edits preserve reflections and use
+photo/source revision guards. Physical copies share the catalog setting, while
+other versions/RAW-JPEG representations are independent. Derivative identities,
+idle discovery and publication fences include the override. Similarity becomes
+stale and AI vectors are invalidated without deleting manual face history.
+An override on RAW uses calibrated sensor rendering with stored orientation
+preserved until Piclib applies the chosen transform once.
+
+The viewer's separate **Save to file** control previews an orientation-only
+JPEG/ORF replacement through the existing signed, session-bound, owner-approved
+metadata operation engine. Managed-root write approval, source hashes/revisions,
+private same-root full-original backups, restart checkpoints and conditional undo
+remain mandatory. JPEG compressed scans/ICC/MakerNotes and ORF sensor/preview/
+MakerNote bytes remain unchanged; ORF writes patch only a valid inline primary
+IFD0 SHORT orientation. Missing/ambiguous/unsafe RAW tags and competing XMP
+orientation are refused explicitly. Ordinary JPEG XMP synchronization still
+does not rewrite EXIF; this opt-in orientation operation is the sole narrow ORF
+write exception. Catalog overrides survive file commit/undo without doubling
+rotation, and the committed observation tracks the new hash/signature/EXIF value.
+
 Embedded previews and full sensor data can have different crops, aspect
 ratios, color rendering, and dimensions. Show those differences rather than
 claiming a preview demonstrates all RAW detail.
@@ -4242,7 +4264,8 @@ Linux/Intel and release distribution remain deferred.
   import/restore so preservation is tested, not merely serialized.
 - **P17.2:** Implement conflict-aware XMP synchronization with unknown-field
   preservation and optional backed-up JPEG metadata writes through the
-  verified operation engine. ORF source bytes remain immutable.
+  verified operation engine. XMP synchronization leaves ORFs immutable; the
+  separately approved orientation-only viewer operation is the narrow exception.
 - **P17.3:** Add consistent SQLite backup, user-state/source-artifact backup,
   counter preservation, restore verification, and clear separate-original
   backup guidance.
@@ -4290,7 +4313,9 @@ backups. Restore does not recycle IDs or assume missing originals exist.
   capture date, latitude/longitude and optional Piclib IDs. Unknown namespaces,
   properties and comments survive. JPEG replacement preserves every non-XMP
   byte (compressed scans, EXIF/MakerNotes, ICC and other markers), without
-  rotation/recompression. ORF is immutable. IPTC rewriting, MWG face export,
+  rotation/recompression. ORF is immutable in XMP synchronization; only the
+  separately approved orientation-only viewer operation may patch its IFD0
+  orientation. IPTC rewriting, MWG face export,
   conventional stem-name output and general tool interoperability remain
   unsupported and are not represented as delivered.
 - Descriptor-relative replacement persists full forward/inverse inode and

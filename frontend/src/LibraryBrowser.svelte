@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { APIError, type Client } from './api';
-  import { parseBrowseResult, type BrowseItem, type BrowseResult, type RootDTO, type ImportIntent,type MapProviderDTO,type MetadataResult } from './contracts';
+  import { parseBrowseResult, type BrowseItem, type BrowseResult, type RootDTO, type ImportIntent,type MapProviderDTO,type MetadataResult,type RotationDTO } from './contracts';
   import { ImagePool, layout, anchoredTop, thumbnailWindow } from './grid';
   import SourceDetails from './SourceDetails.svelte';
   import Discovery from './Discovery.svelte';
@@ -26,6 +26,7 @@
   import {libraryViews,browseContext,restorePosition,type LibraryView,type BrowsePosition} from './browseNavigation';
   import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
   import ViewerViewport from './ViewerViewport.svelte';
+  import ViewerRotation from './ViewerRotation.svelte';
 
   let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
@@ -54,6 +55,7 @@
   let previewState=$state<'loading'|'ready'|'error'>('loading'),viewerError=$state('');
   let metadataDirty=$state(false),versionsDirty=$state(false);
   let viewerMetadata=$state<MetadataResult|null>(null),viewerMetadataError=$state(false);
+  let viewerEditsRevision=$state(0);
   const viewerDirty=$derived(commentDirty||metadataDirty||versionsDirty);
   let intent=$state<ImportIntent|null>(null),browserIntent=$state(false);
   let addFlow=$state<'scan'|'copy'|null>(null);
@@ -153,7 +155,14 @@
           for(const stale of offsets.slice(6))delete next[stale];
           pages=next;
           if(message===retainedRefreshMessage)message='';
-          if(viewer){const refreshed=Object.values(next).flatMap(result=>result.items).find(x=>x.id===viewer?.id);if(refreshed)viewer=refreshViewedPhoto(viewer,refreshed)}
+          if(viewer){
+            const refreshed=Object.values(next).flatMap(result=>result.items).find(x=>x.id===viewer?.id);
+            if(refreshed){
+              const next=refreshViewedPhoto(viewer,refreshed);
+              if(viewer.sourceRevision!==next.sourceRevision){previewState='loading';previewError=''}
+              viewer=next;
+            }
+          }
           for(const p of Object.values(next).flatMap(result=>result.items))if(selected.has(p.id))selected.set(p.id,p);
           selected=new Map(selected);
           if(top>Math.max(0,geometry.height-height)){top=Math.max(0,geometry.height-height);viewport.scrollTop=top}
@@ -328,6 +337,24 @@
   function previewLoaded(identity:string):void{
     if(previewIdentity!==identity)return;
     previewState='ready';
+    void restoreViewerControlFocus();
+  }
+  function rotated(value:RotationDTO):void{
+    if(!viewer||viewer.fileId!==value.fileId)return;
+    const updated={...viewer,revision:value.photoRevision,fileRevision:value.fileRevision,sourceRevision:value.sourceRevision};
+    if(viewer.sourceRevision!==value.sourceRevision){previewState='loading';previewError=''}
+    viewer=updated;
+    const refresh=(photo:BrowseItem)=>photo.fileId===updated.fileId?{...photo,revision:updated.revision,fileRevision:updated.fileRevision,sourceRevision:updated.sourceRevision}:photo;
+    viewerPhotos=viewerPhotos.map(refresh);
+    selected=new Map([...selected].map(([id,photo])=>[id,refresh(photo)]));
+    pages=Object.fromEntries(Object.entries(pages).map(([at,page])=>[at,{...page,items:page.items.map(refresh)}]));
+    if(!metadataDirty)viewerEditsRevision++;
+    reset(false);
+    void restoreViewerControlFocus();
+  }
+  function viewerMetadataLoaded(data:MetadataResult):void{
+    viewerMetadata=data;viewerMetadataError=false;
+    if(viewer?.id===data.photoId&&BigInt(data.revision)>BigInt(viewer.revision))viewer={...viewer,revision:data.revision};
     void restoreViewerControlFocus();
   }
   function keyboard(event:KeyboardEvent):void{
@@ -588,6 +615,7 @@
       <button data-viewer-previous title="Previous photo (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled={viewerIndex<=0} onclick={()=>moveViewer(-1)}>Previous</button><button data-viewer-next title="Next photo (Right arrow)" aria-keyshortcuts="ArrowRight" disabled={viewerIndex<0||viewerIndex===filmstrip.length-1} onclick={()=>moveViewer(1)}>Next</button>
       <button data-viewer-zoom="out" disabled={previewState!=='ready'||zoom<=.25} onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}>Zoom out</button><button data-viewer-zoom="in" disabled={previewState!=='ready'||zoom>=8} onclick={()=>{zoom=Math.min(8,zoom*1.5)}}>Zoom in</button><button data-viewer-zoom="fit" disabled={previewState!=='ready'} onclick={()=>{zoom=1}}>Fit preview</button>
     </div>
+    {#if viewer.fileId}{#key viewer.fileId}<ViewerRotation {client} file={viewer.fileId} sourceRevision={viewer.sourceRevision} photoRevision={viewer.revision} ready={previewState==='ready'} disabled={viewerDirty} onchanged={rotated} {onfailure}/>{/key}{/if}
     <p class="preview-scale">Zoom {Math.round(zoom*100)}% of the fitted bounded 1280-pixel preview. {viewer.format==='orf'?'RAW preview, not original sensor pixels.':'Oriented preview.'}<br/>Drag to pan when zoomed in; scrollbars and the overview show your viewport.<br/>{viewerIndex+1} of {filmstrip.length} · Opening selection &amp; nearby photos (up to 24).</p>
     <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')} aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}</button>{/each}</div>
     </div>
@@ -602,7 +630,7 @@
       {#if viewerMetadata?.location?.place}<dt>Place</dt><dd>{viewerMetadata.location.place}</dd>{/if}
     </dl>
     {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer">Download unchanged original</a>{/if}
-    <p class="grid-hint">Preview and edits never replace the unchanged original.{#if viewer.format==='orf'} RAW uses an embedded JPEG or supported libraw rendering, not sensor-pixel inspection.{/if}</p>
+    <p class="grid-hint">Catalog edits leave originals unchanged. Save to file separately previews a recoverable JPEG / ORF orientation write.{#if viewer.format==='orf'} Catalog-rotated RAW uses supported sensor rendering so preview orientation is not guessed.{/if}</p>
     {#key viewer.id}<PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision}]} {revision} {onfailure} onchanged={()=>reset(false)}/>{/key}
     {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/>{/key}
     <details class="inspector-advanced" data-viewer-advanced><summary>More details &amp; editing</summary>
@@ -610,7 +638,7 @@
     <p>Viewer keyboard: left/right arrows navigate, +/− zoom, 0 fits the preview, I toggles Info, and Escape closes. Focus the zoomed preview and use Shift+arrow keys to pan; click the overview to move its viewport. Typing in inspector fields never navigates photos. The filmstrip keeps the opening selection and nearby photos until you close; global search updates the library behind the viewer.</p>
     {#key viewer.id}
       <Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)} ondirty={value=>versionsDirty=value}/>
-      <MetadataEditor {client} photo={viewer.id} {onfailure} ondirty={value=>metadataDirty=value} onmetadata={data=>{viewerMetadata=data;viewerMetadataError=false;void restoreViewerControlFocus()}} onmetadataerror={()=>viewerMetadataError=true}/>
+      {#key viewerEditsRevision}<MetadataEditor {client} photo={viewer.id} {onfailure} ondirty={value=>metadataDirty=value} onmetadata={viewerMetadataLoaded} onmetadataerror={()=>viewerMetadataError=true}/>{/key}
       <SourceDetails {client} photo={viewer.id} {revision} activeFile={viewer.fileId} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
       <PairPanel {client} photo={viewer.id} {revision} candidates={[viewer,...selected.values()]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
     {/key}

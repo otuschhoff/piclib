@@ -123,7 +123,9 @@ P25.1 now applies the photo-first visual direction directly to production:
 window-filling browsing, quieter navigation/tools and an image-first viewer.
 
 There is **no permanent photo deletion or automatic recovery purge yet**.
-ORF originals are never rewritten. The explicitly labeled runtime-only counter is a small
+Scans and catalog edits never rewrite ORFs; only a separately approved,
+recoverable orientation commit may update their existing EXIF orientation.
+The explicitly labeled runtime-only counter is a small
 in-memory service probe, not a catalog. The desktop and browser use the same
 HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
@@ -384,6 +386,20 @@ app now opens with photos, not a stack of administrative forms.
   and use **Shift+arrow keys** to pan without changing photos. Zoom and Info-panel
   resizing preserve the viewed image center; Fit and opening another source
   reset the viewport.
+  **Rotate left/right** saves 90-degree turns in the catalog, including mirrored
+  EXIF orientations. The displayed representation and its physical copies share
+  the setting; other versions and separately selectable RAW/JPEG members do not.
+  Thumbnails, filmstrip images and previews use rotation-aware cache identities.
+  Originals remain unchanged until the owner uses the small **Save to file**
+  button and approves its exact-target preview. This separately backed-up JPEG /
+  ORF operation requires a managed source with existing write approval; reference
+  sources remain read-only. Only orientation is committed, not other catalog
+  metadata. ORF commits patch an existing, valid IFD0 orientation without moving
+  MakerNotes or sensor data; rotated RAW viewing uses calibrated sensor rendering
+  rather than guessing embedded JPEG orientation. Unsupported RAW rendering,
+  unsafe/missing orientation tags, competing XMP orientation and ambiguous
+  containers fail explicitly. Complete originals remain in file recovery for
+  conditional undo. Undoing the file commit retains the catalog rotation.
   The filmstrip keeps up to 24 opening selected/nearby photos and explicitly
   opened linked pictures, not the whole catalog. Background refreshes cannot
   reorder it or replace a chosen source with the preferred file.

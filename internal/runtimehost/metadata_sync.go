@@ -11,6 +11,7 @@ import (
 
 	"piclib/internal/catalog"
 	"piclib/internal/metasync"
+	"piclib/internal/orientation"
 	"piclib/internal/synchronization"
 )
 
@@ -25,6 +26,7 @@ type MetadataSyncCommand struct {
 	Location        bool   `json:"location"`
 	Provenance      bool   `json:"provenance"`
 	NewFullFilename bool   `json:"newFullFilename"`
+	Orientation     bool   `json:"orientation"`
 }
 type MetadataSyncDTO struct {
 	ID              string   `json:"id"`
@@ -42,6 +44,7 @@ type MetadataSyncDTO struct {
 	ExternalChanged bool     `json:"externalChanged"`
 	CatalogChanged  bool     `json:"catalogChanged"`
 	JPEG            bool     `json:"jpeg"`
+	Orientation     int64    `json:"orientation"`
 	Expires         string   `json:"expires"`
 	Warnings        []string `json:"warnings"`
 }
@@ -51,6 +54,7 @@ type MetadataSyncApplyCommand struct {
 	Confirmed          bool   `json:"confirmed"`
 	ConflictsConfirmed bool   `json:"conflictsConfirmed"`
 	JPEGConsent        bool   `json:"jpegConsent"`
+	OrientationConsent bool   `json:"orientationConsent"`
 }
 
 func (l *listener) metadataSyncProblem(w http.ResponseWriter, err error) {
@@ -58,7 +62,7 @@ func (l *listener) metadataSyncProblem(w http.ResponseWriter, err error) {
 		l.organizationProblem(w, err)
 		return
 	}
-	if errors.Is(err, metasync.ErrUnsupported) || errors.Is(err, metasync.ErrLimit) {
+	if errors.Is(err, metasync.ErrUnsupported) || errors.Is(err, metasync.ErrLimit) || errors.Is(err, orientation.ErrUnsupported) || errors.Is(err, orientation.ErrLimit) {
 		problemCode(w, 409, "unsupported_metadata_sync", err.Error())
 		return
 	}
@@ -93,7 +97,7 @@ func (l *listener) metadataSyncRequest(w http.ResponseWriter, r *http.Request, s
 			problem(w, 503, "Preview work is busy")
 			return
 		}
-		preview, err := synchronization.PreviewSync(ctx, l.host.store, synchronization.Request{ID: in.RequestID, File: id, JPEG: in.JPEG, Description: in.Description, Rating: in.Rating, Tags: in.Tags, Date: in.Date, Location: in.Location, Provenance: in.Provenance, NewFullFilename: in.NewFullFilename})
+		preview, err := synchronization.PreviewSync(ctx, l.host.store, synchronization.Request{ID: in.RequestID, File: id, JPEG: in.JPEG, Description: in.Description, Rating: in.Rating, Tags: in.Tags, Date: in.Date, Location: in.Location, Provenance: in.Provenance, NewFullFilename: in.NewFullFilename, Orientation: in.Orientation})
 		if err != nil {
 			l.metadataSyncProblem(w, err)
 			return
@@ -133,7 +137,7 @@ func (l *listener) metadataSyncRequest(w http.ResponseWriter, r *http.Request, s
 			return
 		}
 		g, f := preview.Prepared.Plan.Metadata, preview.Prepared.Plan.Files[0]
-		reply(w, 200, MetadataSyncDTO{ID: preview.Prepared.ID, Token: token, Target: f.Destination, Root: string(preview.Prepared.Plan.Destination.ID), OriginalHash: f.SHA256, ExistingHash: g.ExistingHash, NewHash: g.NewHash, NewBytes: strconv.FormatInt(g.NewBytes, 10), Current: string(current), Proposed: string(proposed), Legacy: string(legacy), WriteApproved: preview.WriteApproved, ExternalChanged: preview.ExternalChanged, CatalogChanged: preview.CatalogChanged, JPEG: g.JPEG, Expires: time.Unix(preview.Prepared.Expires, 0).UTC().Format(time.RFC3339), Warnings: preview.Prepared.Plan.Warnings})
+		reply(w, 200, MetadataSyncDTO{ID: preview.Prepared.ID, Token: token, Target: f.Destination, Root: string(preview.Prepared.Plan.Destination.ID), OriginalHash: f.SHA256, ExistingHash: g.ExistingHash, NewHash: g.NewHash, NewBytes: strconv.FormatInt(g.NewBytes, 10), Current: string(current), Proposed: string(proposed), Legacy: string(legacy), WriteApproved: preview.WriteApproved, ExternalChanged: preview.ExternalChanged, CatalogChanged: preview.CatalogChanged, JPEG: g.JPEG, Orientation: int64(g.Orientation), Expires: time.Unix(preview.Prepared.Expires, 0).UTC().Format(time.RFC3339), Warnings: preview.Prepared.Plan.Warnings})
 	case "apply":
 		var in MetadataSyncApplyCommand
 		if !decode(w, r, &in) {
@@ -154,6 +158,10 @@ func (l *listener) metadataSyncRequest(w http.ResponseWriter, r *http.Request, s
 		}
 		if p.Plan.Metadata.JPEG && !in.JPEGConsent {
 			problem(w, 400, "Separate backed-up JPEG container write consent is required")
+			return
+		}
+		if p.Plan.Metadata.Orientation != 0 && !in.OrientationConsent {
+			problem(w, 400, "Explicit backed-up original-file orientation consent is required")
 			return
 		}
 		token, err := l.host.parsePlan(in.Token)

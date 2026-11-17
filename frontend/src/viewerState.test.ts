@@ -34,4 +34,9 @@ describe('viewer source identity and bounded navigation',()=>{
     expect(refreshViewedPhoto(active,preferred)).toEqual({...active,description:'Updated title',revision:'2'});
     expect(refreshViewedPhoto(active,photo('another'))).toBe(active);
   });
+  it('adopts a changed rotation/source revision for the same displayed physical file',()=>{
+    const active=photo('one'),updated={...active,revision:'2',fileRevision:'2',sourceRevision:'rotated'};
+    expect(refreshViewedPhoto(active,updated)).toEqual(updated);
+    expect(viewerSourceKey(refreshViewedPhoto(active,updated),0)).not.toBe(viewerSourceKey(active,0));
+  });
 });

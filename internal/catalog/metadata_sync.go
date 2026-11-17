@@ -19,6 +19,7 @@ type MetadataSyncGuard struct {
 	Photo         ID
 	PhotoRevision int64
 	JPEG          bool
+	Orientation   int `json:",omitempty"`
 	Existing      *source.Signature
 	ExistingHash  string
 	NewHash       string
@@ -28,22 +29,27 @@ type MetadataSyncGuard struct {
 	Prior         *MetadataBaseline `json:",omitempty"`
 }
 
+func (g MetadataSyncGuard) ContainerWrite() bool { return g.JPEG || g.Orientation != 0 }
+
 func validateMetadataOperation(op Operation) error {
 	g := op.Plan.Metadata
 	if g == nil || op.Mode != "copy" || len(op.Plan.Files) != 1 || op.Plan.Cleanup != nil || op.Plan.Migration != "" || !canonicalHash(g.NewHash) || g.NewBytes < 1 || g.NewBytes > source.MaxBytes || len(g.Packet) > 4<<20 || !json.Valid(g.Fields) || g.PhotoRevision < 1 {
 		return ErrInvariant
 	}
 	f := op.Plan.Files[0]
-	if f.SourceRoot == nil || *f.SourceRoot != op.Plan.Destination.ID || f.SourceRevision != op.Plan.Destination.Revision || f.SourceFile == nil || f.Upload != "" || g.JPEG && f.Source != f.Destination || !g.JPEG && f.Source == f.Destination {
+	if f.SourceRoot == nil || *f.SourceRoot != op.Plan.Destination.ID || f.SourceRevision != op.Plan.Destination.Revision || f.SourceFile == nil || f.Upload != "" || g.ContainerWrite() && f.Source != f.Destination || !g.ContainerWrite() && f.Source == f.Destination {
 		return ErrInvariant
 	}
 	if g.JPEG && !strings.EqualFold(f.Extraction.Format, "jpeg") && !strings.EqualFold(f.Extraction.Format, "jpg") {
 		return fmt.Errorf("%w: only JPEG container metadata writes are supported", ErrInvariant)
 	}
-	if !g.JPEG && !strings.HasSuffix(strings.ToLower(f.Destination), ".xmp") {
+	if g.Orientation < 0 || g.Orientation > 8 || g.Orientation != 0 && !g.JPEG && !strings.EqualFold(f.Extraction.Format, "orf") {
 		return ErrInvariant
 	}
-	if g.Existing != nil && !canonicalHash(g.ExistingHash) || g.Existing == nil && g.ExistingHash != "" || g.JPEG && g.Existing == nil {
+	if !g.ContainerWrite() && !strings.HasSuffix(strings.ToLower(f.Destination), ".xmp") {
+		return ErrInvariant
+	}
+	if g.Existing != nil && !canonicalHash(g.ExistingHash) || g.Existing == nil && g.ExistingHash != "" || g.ContainerWrite() && g.Existing == nil {
 		return ErrInvariant
 	}
 	return nil
@@ -112,7 +118,7 @@ func (s *Store) CommitMetadataSync(ctx context.Context, op Operation, sig source
 				return err
 			}
 		}
-		if g.JPEG {
+		if g.ContainerWrite() {
 			expected := f.SourceFileRevision
 			hash := g.NewHash
 			if undo {
@@ -129,6 +135,22 @@ func (s *Store) CommitMetadataSync(ctx context.Context, op Operation, sig source
 			device, inode, birth := identityParts(sig)
 			if err := changed(tx.ExecContext(ctx, "UPDATE file_observations SET device=?,inode=?,birth=?,signature=?,sha256=? WHERE file_id=?", device, inode, birth, string(encoded), hash, *f.SourceFile)); err != nil {
 				return err
+			}
+			if g.Orientation != 0 {
+				extraction := f.Extraction
+				if !undo {
+					extraction, err = extractionOrientation(extraction, g.Orientation)
+					if err != nil {
+						return err
+					}
+				}
+				data, err := json.Marshal(extraction)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, "UPDATE file_observations SET extraction=? WHERE file_id=?", string(data), *f.SourceFile); err != nil {
+					return err
+				}
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE ai_faces SET embedding=NULL WHERE analysis_id IN (SELECT id FROM ai_analyses WHERE file_id=?)", *f.SourceFile); err != nil {
 				return err
@@ -151,7 +173,7 @@ func (s *Store) CommitMetadataSync(ctx context.Context, op Operation, sig source
 			}
 		}
 		if !undo {
-			if g.JPEG {
+			if g.ContainerWrite() {
 				op.Plan.Files[0].File = f.SourceFile
 				op.Plan.Files[0].PublishedPhoto = &g.Photo
 				if err := tx.QueryRowContext(ctx, "SELECT revision FROM file_instances WHERE id=?", *f.SourceFile).Scan(&op.Plan.Files[0].PublishedFileRevision); err != nil {

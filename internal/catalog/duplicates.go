@@ -84,7 +84,7 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			var m ExactMember
 			var sig, data string
 			f := &m.File
-			if err := rows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &m.Version, &m.Number, &m.Role, &m.Preferred, &m.RawAvailable, &m.MetadataCount, &m.Score); err != nil {
+			if err := rows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &m.Version, &m.Number, &m.Role, &m.Preferred, &m.RawAvailable, &m.MetadataCount, &m.Score); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(sig), &f.Signature); err != nil {

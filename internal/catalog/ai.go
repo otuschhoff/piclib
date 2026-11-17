@@ -192,6 +192,13 @@ func (s *Store) CommitAIAnalysis(ctx context.Context, a AIAnalysis) error {
 		if !source.Matches(observed, a.Signature) || !source.Matches(a.Signature, observed) {
 			return ErrConflict
 		}
+		current, err := scanObserved(tx.QueryRowContext(ctx, "SELECT "+observedColumns+observedJoin+" WHERE f.id=?", a.File))
+		if err != nil {
+			return err
+		}
+		if current.Orientation != 0 && ThumbnailSourceRevision(current) != a.SourceRevision {
+			return ErrConflict
+		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO ai_analyses(file_id,representation_id,source_revision,model,config_revision,root_id,root_revision,signature,source_hash,pipeline)
 			VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(file_id,source_revision,model,config_revision) DO NOTHING`,
 			a.File, rep, a.SourceRevision, a.Model, a.ConfigRevision, a.Root, a.RootRevision, signature, hash, pipeline)
@@ -305,6 +312,7 @@ const aiLive = ` FROM ai_faces af JOIN ai_analyses a ON a.id=af.analysis_id
 	AND fi.status='present' AND p.deleted=0 AND g.active=1 AND g.root_id=a.root_id AND g.revision=a.root_revision
 	AND f.file_id=a.file_id AND f.representation_id=a.representation_id AND r.id=a.representation_id
 	AND f.source_revision=a.source_revision
+	AND coalesce(json_extract(f.provenance,'$.transform.catalogOrientation'),0)=CAST(` + orientationExpression + ` AS INTEGER)
 	AND o.sha256=a.source_hash AND o.pipeline=a.pipeline
 	AND NOT EXISTS(SELECT fullkey,type,atom FROM json_tree(a.signature) WHERE atom IS NOT NULL
 		EXCEPT SELECT fullkey,type,atom FROM json_tree(o.signature) WHERE atom IS NOT NULL)

@@ -150,7 +150,8 @@ chosen AS (SELECT value_json FROM ranked WHERE priority=(SELECT min(priority) FR
 SELECT CASE WHEN count(DISTINCT value_json)=1 AND (SELECT count(*) FROM ranked)<=128 THEN json_extract(min(value_json),'$.local') ELSE '' END FROM chosen),'') AS capture_date,
 coalesce((SELECT coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Make"'),'')||' '||coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Model"'),'') FROM file_observations o WHERE o.file_id=f.id),' ') AS camera,
 coalesce(pv.date_key,'') AS date_key,coalesce(pv.date_bucket,'unknown') AS date_bucket,coalesce(pv.date_precision,'') AS date_precision,coalesce(pv.date_state,'unknown') AS date_state,
-coalesce(pv.latitude,0) AS latitude,coalesce(pv.longitude,0) AS longitude,coalesce(pv.location_state,'no_location') AS location_state,coalesce(pv.place,'') AS place
+coalesce(pv.latitude,0) AS latitude,coalesce(pv.longitude,0) AS longitude,coalesce(pv.location_state,'no_location') AS location_state,coalesce(pv.place,'') AS place,
+` + orientationExpression + ` AS catalog_orientation
 FROM photos p
 LEFT JOIN photo_versions preferred_v ON preferred_v.id=p.preferred_version_id AND preferred_v.photo_id=p.id
 LEFT JOIN file_instances f ON f.id=coalesce((
@@ -222,7 +223,7 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		// Count and paginate one identity projection, then hydrate only the
 		// bounded window. Do not rank every photo's files twice per request.
 		window := ", matched AS MATERIALIZED (SELECT id," + order + " AS sort_key FROM browsing" + where + "), page AS MATERIALIZED (SELECT id FROM matched ORDER BY sort_key" + direction + ",id" + direction + " LIMIT ? OFFSET ?) "
-		query := projection + window + "SELECT (SELECT count(*) FROM matched),id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place FROM browsing WHERE id IN (SELECT id FROM page) ORDER BY " + order + direction + ",id" + direction
+		query := projection + window + "SELECT (SELECT count(*) FROM matched),id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place,catalog_orientation FROM browsing WHERE id IN (SELECT id FROM page) ORDER BY " + order + direction + ",id" + direction
 		rows, err := tx.QueryContext(ctx, query, append(args, q.Limit, q.Offset)...)
 		if err != nil {
 			return err
@@ -232,7 +233,8 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 			var file, root sql.NullInt64
 			var signature, hash string
 			var revision int64
-			if err := rows.Scan(&page.Total, &item.Photo, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place); err != nil {
+			var orientation int
+			if err := rows.Scan(&page.Total, &item.Photo, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place, &orientation); err != nil {
 				rows.Close()
 				return err
 			}
@@ -252,7 +254,7 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 				return err
 			}
 			if item.File != nil && item.Root != nil {
-				item.Observed = ObservedFile{FileInstance: FileInstance{ID: *item.File, RootID: *item.Root, RelativePath: item.Path, Status: item.Status, Revision: revision}, PhotoID: item.Photo, Signature: sig, SHA256: hash}
+				item.Observed = ObservedFile{FileInstance: FileInstance{ID: *item.File, RootID: *item.Root, RelativePath: item.Path, Status: item.Status, Revision: revision}, PhotoID: item.Photo, Signature: sig, SHA256: hash, Orientation: orientation}
 			}
 			page.Items = append(page.Items, item)
 		}

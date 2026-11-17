@@ -211,7 +211,7 @@ func scanSimilarityRecord(row scanner) (r similarityRecord, err error) {
 	var sig, data string
 	var descriptor []byte
 	f := &r.file
-	err = row.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &r.revision, &descriptor, &r.format, &r.role, &r.version)
+	err = row.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &r.revision, &descriptor, &r.format, &r.role, &r.version)
 	if err == nil {
 		err = json.Unmarshal([]byte(sig), &f.Signature)
 	}

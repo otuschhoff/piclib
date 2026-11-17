@@ -228,7 +228,7 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 		defer release()
 		var renderErr error
 		err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(input *os.File) error {
-			data, provenance, renderErr = render(ctx, input)
+			data, provenance, renderErr = render(imaging.WithOrientation(ctx, file.Orientation), input)
 			return renderErr
 		})
 		if err != nil {

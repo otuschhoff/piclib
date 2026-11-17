@@ -31,6 +31,25 @@ func TestMetadataPlainFilesystemMetadata(t *testing.T) {
 
 func replacementDigest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
+func TestORFReplacementRequiresOrientationOnlyPermit(t *testing.T) {
+	old := Signature{Size: 64}
+	base := MetadataReplacement{
+		Destination: "sensor.orf", Temporary: "temporary", Recovery: "original", BackupTemporary: "backup",
+		Old: &old, OldSHA256: strings.Repeat("a", 64), NewSHA256: strings.Repeat("b", 64), NewBytes: 64,
+	}
+	if err := base.validate(); err == nil {
+		t.Fatal("ordinary metadata replacement gained ORF write access")
+	}
+	base.OrientationOnly = true
+	if err := base.validate(); err != nil {
+		t.Fatal("explicit orientation-only ORF replacement was refused", err)
+	}
+	base.Destination = "sensor.xmp"
+	if err := base.validate(); err == nil {
+		t.Fatal("orientation-only permission could create sidecars")
+	}
+}
+
 func replacementFixture(t *testing.T) (Root, []byte) {
 	t.Helper()
 	var nonce [12]byte

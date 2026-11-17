@@ -26,9 +26,9 @@ socket.addEventListener('message',event=>{
   if(message.method==='Network.requestWillBeSent'){
     const entries=requests.get(message.sessionId);
     if(entries)entries.push({method:message.params.request.method,path:new URL(message.params.request.url).pathname,
-      ...(fixture.scenario==='navigation'?{url:message.params.request.url,requestId:message.params.requestId,status:0,complete:false}:{})});
+      ...(['navigation','viewer'].includes(fixture.scenario)?{url:message.params.request.url,requestId:message.params.requestId,status:0,complete:false}:{})});
   }
-  if(fixture.scenario==='navigation'&&['Network.responseReceived','Network.loadingFinished'].includes(message.method)){
+  if(['navigation','viewer'].includes(fixture.scenario)&&['Network.responseReceived','Network.loadingFinished'].includes(message.method)){
     const entry=requests.get(message.sessionId)?.findLast(entry=>entry.requestId===message.params.requestId);
     if(entry){
       if(message.method==='Network.responseReceived')entry.status=message.params.response.status;
@@ -134,7 +134,7 @@ try{
         continue;
       }
       if(fixture.scenario==='viewer'){
-        await checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role:account.role});
+        await checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role:account.role,traffic});
         continue;
       }
       if(fixture.scenario==='intake'){

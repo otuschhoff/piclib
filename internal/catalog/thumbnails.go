@@ -30,7 +30,7 @@ func (s *Store) ThumbnailCandidates(ctx context.Context, after ID) (files []Thum
 		cursor = after
 	}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, `SELECT f.id,o.signature,o.sha256,coalesce(c.source_revision,'')`+observedJoin+`
+		rows, err := db.QueryContext(ctx, `SELECT f.id,o.signature,o.sha256,coalesce(c.source_revision,''),`+orientationExpression+observedJoin+`
 			JOIN photos p ON p.id=v.photo_id
 			JOIN authorized_roots a ON a.root_id=f.root_id AND a.active=1
 			LEFT JOIN thumbnail_cache_files c ON c.file_id=f.id AND c.kind='thumbnail'
@@ -43,7 +43,7 @@ func (s *Store) ThumbnailCandidates(ctx context.Context, after ID) (files []Thum
 		for rows.Next() {
 			var file ObservedFile
 			var signature, cachedRevision string
-			if err := rows.Scan(&file.ID, &signature, &file.SHA256, &cachedRevision); err != nil {
+			if err := rows.Scan(&file.ID, &signature, &file.SHA256, &cachedRevision, &file.Orientation); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(signature), &file.Signature); err != nil {
@@ -70,7 +70,8 @@ func ThumbnailSourceRevision(file ObservedFile) string {
 	data, _ := json.Marshal(struct {
 		Signature    source.Signature
 		Hash, Recipe string
-	}{file.Signature, file.SHA256, ThumbnailRecipe})
+		Orientation  int `json:",omitempty"`
+	}{file.Signature, file.SHA256, ThumbnailRecipe, file.Orientation})
 	hash := sha256.Sum256(data)
 	return hex.EncodeToString(hash[:])
 }

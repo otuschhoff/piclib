@@ -17,7 +17,7 @@
     if(busy||!file)return;busy=true;error='';status='';confirmed=false;conflictsConfirmed=false;jpegConsent=false;
     const snapshot=stamp();
     try{
-      const result=await client.library.metadataSyncPreview({requestId:crypto.randomUUID(),file,jpeg,description,rating,tags,date,location,provenance,newFullFilename});
+      const result=await client.library.metadataSyncPreview({requestId:crypto.randomUUID(),file,jpeg,description,rating,tags,date,location,provenance,newFullFilename,orientation:false});
       plan=result;stale=snapshot!==stamp();
       status=stale?'Inputs changed during inspection. Generate a fresh preview.':'Read-only conflict preview ready. No files have been created or changed.';
     }catch(cause){fail(cause)}finally{busy=false}
@@ -26,7 +26,7 @@
     if(!plan||stale||!confirmed||!conflictsConfirmed||plan.jpeg&&!jpegConsent)return;
     busy=true;error='';
     try{
-      const op=await client.library.metadataSyncApply({id:plan.id,token:plan.token,confirmed,conflictsConfirmed,jpegConsent});
+      const op=await client.library.metadataSyncApply({id:plan.id,token:plan.token,confirmed,conflictsConfirmed,jpegConsent,orientationConsent:false});
       status=`Verified metadata operation ${op.id}: ${op.state}. Inspect recovery checkpoints or request conditional undo under verified file recovery.`;
       stale=true;confirmed=false;conflictsConfirmed=false;jpegConsent=false;
     }catch(cause){fail(cause)}finally{busy=false}

@@ -314,6 +314,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.metadataRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/library/files/") && strings.HasSuffix(r.URL.Path, "/rotation") {
+		l.rotationRequest(w, r)
+		return
+	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/ai/") {
 		l.aiRequest(w, r)
 		return
@@ -425,6 +429,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/sync/") {
 		l.metadataSyncRequest(w, r, session)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/library/files/") && strings.HasSuffix(r.URL.Path, "/rotation") {
+		l.rotationRequest(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/uploads" || strings.HasPrefix(r.URL.Path, "/api/v1/uploads/") {
