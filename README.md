@@ -2085,6 +2085,10 @@ Search/sort/filter changes cancel obsolete requests; stale revisions refresh
 instead of mixing windows. Page failures and thumbnail errors are visible and
 retryable. Catalog state filters use observations; actual offline/root and
 changed-file errors remain visible through browsing and source details.
+Scroll-canceled requests stay canceled even if their rejection arrives after
+the original deadline; returning to those photos starts fresh requests instead
+of caching false timeout errors. Actual page and thumbnail deadlines still
+report explicit timeout messages and allow retrying.
 
 Session cookie names are stable per library state directory and listener role;
 signing/encryption keys and session authority remain independent per listener.

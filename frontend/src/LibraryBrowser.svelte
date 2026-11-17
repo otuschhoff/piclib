@@ -136,7 +136,7 @@
       if(active.size>=2||(refreshPages??pages)[offset]||failures[offset]||active.has(offset))continue;
       const controller=new AbortController(),epoch=generation;
       let timeout=false;
-      const timer=setTimeout(()=>{timeout=true;controller.abort()},15000);
+      const timer=setTimeout(()=>{if(!controller.signal.aborted){timeout=true;controller.abort()}},15000);
       active.set(offset,controller);
       void fetch('/api/v1/library/browse?'+parameters(offset),{signal:controller.signal,credentials:'same-origin',priority:required.includes(offset)?'auto':'low'})
         .then(async response=>{
@@ -178,7 +178,8 @@
               for(const pending of active.values())pending.abort();
               message=retainedRefreshMessage;
             }
-            failures={...failures,[offset]:timeout?'Library request timed out':String(cause)};fail(cause);
+            const failure=timeout?new Error('Library request timed out'):cause;
+            failures={...failures,[offset]:String(failure)};fail(failure);
           }
         })
         .finally(()=>{clearTimeout(timer);if(active.get(offset)===controller)active.delete(offset);updatePages()});

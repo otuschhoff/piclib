@@ -47,6 +47,15 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await until('document.querySelector("[data-selection-count]").dataset.selectionCount==="2"','stable explicit selection');
   const selection=await evaluate('[...document.querySelectorAll(".photo-cell[aria-selected=true] .photo-button")].map(button=>button.dataset.photoId).sort()');
   await view('List');
+  for(const index of [100,0,100,0]){
+    await evaluate(`document.querySelector('.grid-viewport').scrollTop=${index}*96`);
+    await until(`[...document.querySelectorAll('.photo-caption')].some(element=>element.textContent.includes(${JSON.stringify('nav-'+String(index).padStart(3,'0')+'.jpg')}))`,'rapid scroll window '+index);
+  }
+  await until(`(()=>{
+    const buttons=[...document.querySelectorAll('.photo-button')];
+    return buttons.length>0&&buttons.every(button=>{const image=button.querySelector('img');return image?.complete&&image.naturalWidth>0});
+  })()`,'decoded thumbnails after rapid scroll-away and scroll-back');
+  if(await evaluate(`!!document.querySelector('.production-notice[role=alert],.photo-workspace [role=alert]')`))throw Error('Rapid scrolling reported a browsing or thumbnail error');
   await evaluate(`(()=>{
     const original=window.fetch;
     const evidence={pages:[],restore:()=>{window.fetch=original}};

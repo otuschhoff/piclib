@@ -95,6 +95,56 @@ describe('viewport thumbnail readahead',()=>{
 });
 
 describe('bounded derivative requests', () => {
+  it('does not turn a delayed scroll cancellation into a cached timeout when the photo returns',async()=>{
+    vi.useFakeTimers();
+    let rejectCancelled:(cause:unknown)=>void=()=>{};
+    const fetcher=vi.fn<typeof fetch>((_input,init)=>{
+      if(init?.signal?.aborted)throw Error('New request started with a cancelled signal');
+      if(fetcher.mock.calls.length===1)return new Promise<Response>((_resolve,reject)=>{rejectCancelled=reject});
+      return Promise.resolve(new Response(new Blob(['jpeg'],{type:'image/jpeg'})));
+    });
+    const pool=new ImagePool(()=>{},fetcher,key=>key,1000,1);
+    try{
+      pool.want(['returning']);
+      pool.want([]);
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      pool.want(['returning']);
+      await vi.advanceTimersByTimeAsync(1001);
+      rejectCancelled(new DOMException('Fetch is aborted','AbortError'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.waitFor(()=>expect(pool.get('returning')?.url).toMatch(/^blob:/));
+      expect(pool.get('returning')?.error).toBe('');
+    }finally{pool.dispose();vi.useRealTimers()}
+  });
+  it('still reports genuine thumbnail timeouts and allows an explicit retry',async()=>{
+    vi.useFakeTimers();
+    const fetcher=vi.fn<typeof fetch>((_input,init)=>new Promise<Response>((_resolve,reject)=>{
+      init?.signal?.addEventListener('abort',()=>reject(new DOMException('Fetch is aborted','AbortError')),{once:true});
+    }));
+    const pool=new ImagePool(()=>{},fetcher,key=>key,1000,1);
+    try{
+      pool.want(['slow']);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(pool.get('slow')).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(pool.get('slow')?.error).toBe('Thumbnail request timed out');
+      fetcher.mockResolvedValueOnce(new Response(new Blob(['jpeg'],{type:'image/jpeg'})));
+      pool.retry('slow');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.waitFor(()=>expect(pool.get('slow')?.url).toMatch(/^blob:/));
+    }finally{pool.dispose();vi.useRealTimers()}
+  });
+  it('does not hide abort errors that were not caused by the pool',async()=>{
+    const fetcher=vi.fn<typeof fetch>(async()=>{throw new DOMException('Unexpected transport abort','AbortError')});
+    const pool=new ImagePool(()=>{},fetcher,key=>key);
+    try{
+      pool.want(['visible']);
+      await vi.waitFor(()=>expect(pool.get('visible')?.error).toBe('Unexpected transport abort'));
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    }finally{pool.dispose()}
+  });
   it('uses only spare prefetch capacity and preempts it for newly visible photos',async()=>{
     const pending=new Map<string,{finish:()=>void;signal:AbortSignal}>();
     const fetcher=vi.fn<typeof fetch>((input,init)=>new Promise<Response>((resolve,reject)=>{

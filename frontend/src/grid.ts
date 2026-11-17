@@ -152,7 +152,7 @@ export class ImagePool {
       if(prefetch&&(visibleWork||speculative>=prefetchLimit))continue;
       const controller = new AbortController();
       let timedOut = false;
-      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, this.timeout);
+      const timer = setTimeout(() => { if (!controller.signal.aborted) { timedOut = true; controller.abort(); } }, this.timeout);
       this.active.set(key, controller);
       if(prefetch)speculative++;
       this.maxActive = Math.max(this.maxActive, this.active.size);

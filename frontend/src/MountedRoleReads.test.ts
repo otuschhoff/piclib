@@ -49,6 +49,21 @@ afterEach(()=>{
 });
 
 describe('mounted non-owner browsing reads',()=>{
+  it('reports an actual browse timeout instead of WebKit fetch-abort wording',async()=>{
+    vi.mocked(fetch).mockImplementation((input,init)=>{
+      if(String(input).startsWith('/api/v1/library/browse?')){
+        return new Promise<Response>((_resolve,reject)=>{
+          init?.signal?.addEventListener('abort',()=>reject(new DOMException('Fetch is aborted','AbortError')),{once:true});
+        });
+      }
+      return new Promise<Response>(()=>{});
+    });
+    mount(LibraryBrowser,{client:clientFor('viewer'),revision:1,desktop:true,onfailure,onsettings:()=>{}});
+    await vi.advanceTimersByTimeAsync(15001);
+    expect(onfailure).toHaveBeenCalledOnce();
+    expect(onfailure.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    expect(onfailure.mock.calls[0]?.[0].message).toBe('Library request timed out');
+  });
   for(const role of ['viewer','editor'])it(`${role} mount callbacks start only authorized browsing reads`,()=>{
     const client=clientFor(role);
     const body=mount(LibraryBrowser,{client,revision:1,desktop:false,onfailure,onsettings:()=>{}});

@@ -81,7 +81,7 @@
       if (pages[at] || pageErrors[at] || inflight.has(at)) continue;
       const controller = new AbortController();
       let timedOut = false;
-      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
+      const timer = setTimeout(() => { if (!controller.signal.aborted) { timedOut = true; controller.abort(); } }, 10000);
       const epoch = generation;
       inflight.set(at, controller);
       maxPages = Math.max(maxPages, inflight.size);
