@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ type Store struct {
 	writers         chan struct{}
 	queue           chan struct{}
 	thumbnailWrites chan struct{}
+	thumbnailRoot   *os.Root
 }
 
 type Info struct {
@@ -45,6 +47,7 @@ type Info struct {
 }
 
 func Open(ctx context.Context, root string) (_ *Store, result error) {
+	requestContext := ctx
 	ctx, cancel := context.WithTimeout(ctx, projectionMaintenanceTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -59,8 +62,12 @@ func Open(ctx context.Context, root string) (_ *Store, result error) {
 		return nil, err
 	}
 	var db *sql.DB
+	var thumbnailRoot *os.Root
 	defer func() {
 		if result != nil {
+			if thumbnailRoot != nil {
+				result = errors.Join(result, thumbnailRoot.Close())
+			}
 			if db != nil {
 				result = errors.Join(result, db.Close())
 			}
@@ -110,9 +117,24 @@ func Open(ctx context.Context, root string) (_ *Store, result error) {
 	if err := migrate(ctx, db, migrationNames); err != nil {
 		return nil, fmt.Errorf("catalog migrations: %w", err)
 	}
-	store := &Store{db: db, lock: lock, writers: make(chan struct{}, 1), queue: make(chan struct{}, 16), thumbnailWrites: make(chan struct{}, 4)}
+	thumbnailRoot, err = openThumbnailDirectory(absolute)
+	if err != nil {
+		return nil, fmt.Errorf("open thumbnail cache directory: %w", err)
+	}
+	store := &Store{db: db, lock: lock, writers: make(chan struct{}, 1), queue: make(chan struct{}, 16), thumbnailWrites: make(chan struct{}, 4), thumbnailRoot: thumbnailRoot}
 	if err := store.migrateThumbnailCache(ctx); err != nil {
 		return nil, fmt.Errorf("catalog thumbnail cache ownership: %w", err)
+	}
+	cancel()
+	// Bulk cache migration is restart-safe and bounded per image, rather than
+	// forcing large libraries through repeated two-minute startup attempts.
+	if err := store.migrateThumbnailPayloads(requestContext); err != nil {
+		return nil, fmt.Errorf("catalog thumbnail disk migration (safe to restart): %w", err)
+	}
+	ctx, finishCancel := context.WithTimeout(requestContext, projectionMaintenanceTimeout)
+	defer finishCancel()
+	if err := store.reconcileThumbnailFiles(ctx); err != nil {
+		return nil, fmt.Errorf("catalog thumbnail disk reconciliation: %w", err)
 	}
 	// Schema upgrades backfill derived indexes once; normal catalog writes keep
 	// the five-second budget and refresh only the transaction's affected photos.
@@ -173,7 +195,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
-	return errors.Join(s.db.Close(), s.lock.Close())
+	return errors.Join(s.db.Close(), s.thumbnailRoot.Close(), s.lock.Close())
 }
 
 func (s *Store) read(ctx context.Context, fn func(context.Context, *sql.DB) error) error {
@@ -250,6 +272,9 @@ func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func
 	}
 	if err := tx.Commit(); err != nil {
 		return catalogError(errors.Join(err, ctx.Err(), rollback(tx)))
+	}
+	if err := s.drainThumbnailDeletions(ctx); err != nil {
+		slog.Warn("thumbnail file cleanup deferred; durable queue retained for retry", "error", err)
 	}
 	return nil
 }

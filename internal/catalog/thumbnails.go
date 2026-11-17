@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"piclib/internal/source"
@@ -32,12 +33,24 @@ func ThumbnailCacheKey(id ID, revision, kind string) string {
 
 func (s *Store) CachedFileThumbnail(ctx context.Context, file ObservedFile, revision, kind, key string) (jpeg []byte, provenance string, err error) {
 	var linked bool
+	var digest, storedKind string
+	var size int64
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, `SELECT jpeg,provenance,EXISTS(
+		if err := db.QueryRowContext(ctx, `SELECT bytes,sha256,kind,provenance,EXISTS(
 			SELECT 1 FROM thumbnail_cache_files f WHERE f.cache_key=c.cache_key AND f.file_id=? AND f.source_revision=? AND f.kind=?)
-			FROM thumbnail_cache c WHERE cache_key=?`, file.ID, revision, kind, key).Scan(&jpeg, &provenance, &linked)
+			FROM thumbnail_cache c WHERE cache_key=?`, file.ID, revision, kind, key).Scan(&size, &digest, &storedKind, &provenance, &linked); err != nil {
+			return err
+		}
+		var err error
+		jpeg, err = s.readThumbnailFile(key, storedKind, digest, size)
+		return err
 	})
 	if err != nil {
+		if errors.Is(err, ErrNotFound) && digest != "" {
+			if cleanupErr := s.invalidateBrokenThumbnail(ctx, key, digest); cleanupErr != nil {
+				err = cleanupErr
+			}
+		}
 		return
 	}
 	if !linked {
@@ -63,12 +76,18 @@ func (s *Store) CacheFileThumbnail(ctx context.Context, file ObservedFile, revis
 			current.RepresentationID != file.RepresentationID || ThumbnailSourceRevision(current) != revision {
 			return ErrConflict
 		}
+		digest, err := s.writeThumbnailFile(ctx, key, kind, jpeg)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM thumbnail_cache WHERE cache_key IN (
 			SELECT cache_key FROM thumbnail_cache_files WHERE file_id=? AND kind=? AND cache_key!=?)`, file.ID, kind, key); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO thumbnail_cache(cache_key,jpeg,provenance,accessed_ns) VALUES(?,?,?,?)
-			ON CONFLICT(cache_key) DO NOTHING`, key, jpeg, provenance, time.Now().UnixNano()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO thumbnail_cache(cache_key,bytes,sha256,provenance,accessed_ns,kind) VALUES(?,?,?,?,?,?)
+			ON CONFLICT(cache_key) DO UPDATE SET bytes=excluded.bytes,sha256=excluded.sha256,
+			provenance=excluded.provenance,accessed_ns=excluded.accessed_ns,kind=excluded.kind`,
+			key, len(jpeg), digest, provenance, time.Now().UnixNano(), kind); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO thumbnail_cache_files(cache_key,file_id,source_revision,kind)
@@ -94,11 +113,22 @@ func (s *Store) DeleteFileThumbnails(ctx context.Context, file ID, revision stri
 }
 
 func (s *Store) CachedThumbnail(ctx context.Context, key string) (jpeg []byte, provenance string, err error) {
+	var digest, kind string
+	var size int64
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, "SELECT jpeg,provenance FROM thumbnail_cache WHERE cache_key=?", key).Scan(&jpeg, &provenance)
+		if err := db.QueryRowContext(ctx, "SELECT bytes,sha256,kind,provenance FROM thumbnail_cache WHERE cache_key=?", key).Scan(&size, &digest, &kind, &provenance); err != nil {
+			return err
+		}
+		var err error
+		jpeg, err = s.readThumbnailFile(key, kind, digest, size)
+		return err
 	})
 	if err == nil {
 		err = s.touchThumbnail(ctx, key)
+	} else if errors.Is(err, ErrNotFound) && digest != "" {
+		if cleanupErr := s.invalidateBrokenThumbnail(ctx, key, digest); cleanupErr != nil {
+			err = cleanupErr
+		}
 	}
 	return
 }
@@ -107,10 +137,42 @@ func (s *Store) CacheThumbnail(ctx context.Context, key string, jpeg []byte, pro
 		return ErrInvariant
 	}
 	return s.thumbnailWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO thumbnail_cache(cache_key,jpeg,provenance,accessed_ns) VALUES(?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET accessed_ns=excluded.accessed_ns", key, jpeg, provenance, time.Now().UnixNano()); err != nil {
+		digest, err := s.writeThumbnailFile(ctx, key, ThumbnailDerivative, jpeg)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO thumbnail_cache(cache_key,bytes,sha256,provenance,accessed_ns,kind) VALUES(?,?,?,?,?,?)
+			ON CONFLICT(cache_key) DO UPDATE SET bytes=excluded.bytes,sha256=excluded.sha256,
+			provenance=excluded.provenance,accessed_ns=excluded.accessed_ns,kind=excluded.kind`,
+			key, len(jpeg), digest, provenance, time.Now().UnixNano(), ThumbnailDerivative); err != nil {
 			return err
 		}
 		return pruneThumbnailPreviews(ctx, tx)
+	})
+}
+
+func (s *Store) invalidateBrokenThumbnail(ctx context.Context, key, digest string) error {
+	return s.thumbnailWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var current, kind string
+		var size int64
+		err := tx.QueryRowContext(ctx, "SELECT sha256,kind,bytes FROM thumbnail_cache WHERE cache_key=?", key).Scan(&current, &kind, &size)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if current != digest {
+			return nil
+		}
+		if _, err := s.readThumbnailFile(key, kind, current, size); err == nil {
+			return nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		slog.Warn("missing or damaged thumbnail cache payload invalidated", "cache_key", key)
+		_, err = tx.ExecContext(ctx, "DELETE FROM thumbnail_cache WHERE cache_key=? AND sha256=?", key, digest)
+		return err
 	})
 }
 
@@ -183,6 +245,23 @@ func (s *Store) migrateThumbnailCache(ctx context.Context) error {
 			return err
 		}
 		for _, b := range bindings {
+			var kind, digest string
+			var size int64
+			if err := tx.QueryRowContext(ctx, "SELECT kind,sha256,bytes FROM thumbnail_cache WHERE cache_key=?", b.key).Scan(&kind, &digest, &size); err != nil {
+				return err
+			}
+			if kind != b.kind && digest != "" {
+				jpeg, err := s.readThumbnailFile(b.key, kind, digest, size)
+				if err != nil {
+					return err
+				}
+				if _, err := s.writeThumbnailFile(ctx, b.key, b.kind, jpeg); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE thumbnail_cache SET kind=? WHERE cache_key=?", b.kind, b.key); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, "INSERT INTO thumbnail_cache_files VALUES(?,?,?,?)", b.key, b.file, b.revision, b.kind); err != nil {
 				return err
 			}

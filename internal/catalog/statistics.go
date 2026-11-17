@@ -377,8 +377,8 @@ func buildStatistics(ctx context.Context, tx *sql.Tx, configured bool, auxiliary
 	}
 	out.Auxiliary = append(out.Auxiliary, auxiliary...)
 	var cache StatisticsAuxiliary
-	cache.ID, cache.Label, cache.State, cache.UpdatedAt = "thumbnail_cache", "Catalog thumbnail cache", "observed", out.UpdatedAt
-	if err = tx.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(length(jpeg)),0) FROM thumbnail_cache").Scan(&cache.Files, &cache.Bytes); err != nil {
+	cache.ID, cache.Label, cache.State, cache.UpdatedAt = "thumbnail_cache", "Disk thumbnail and preview cache", "observed", out.UpdatedAt
+	if err = tx.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(bytes),0) FROM thumbnail_cache").Scan(&cache.Files, &cache.Bytes); err != nil {
 		return
 	}
 	out.Auxiliary = append(out.Auxiliary, cache)

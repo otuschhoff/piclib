@@ -1300,8 +1300,8 @@ owns the library writer lock; multiple UIs connect to that backend.
 library-state/
   catalog.sqlite
   config/
-  cache/thumbnails/
-  cache/previews/
+  cache/thumbnails/<key-prefix>/<cache-key>.jpg
+  cache/previews/<key-prefix>/<cache-key>.jpg
   staging/
   recovery/
   models/
@@ -1311,6 +1311,25 @@ Managed photos live in a separately configured root. Keep models and caches
 out of scans. The database, configuration, face data, operation history, and
 non-exportable user annotations require backup; thumbnails and previews are
 rebuildable.
+
+Derivative JPEGs live in the private filesystem cache, not catalog BLOBs.
+The catalog indexes their source ownership/revision, kind, size, SHA-256,
+provenance and preview access times. Publish a synced private temporary file by
+atomic rename before committing its index row. Source invalidation transactionally
+removes the index and queues disk deletion; the serialized writer drains that
+durable queue after commit, retaining and logging failed unlinks for retry.
+Never unlink a replacement still present in the index. On startup, reconcile
+missing files and orphaned/partial derivative files within those two cache trees;
+do not sweep other application cache directories. Check size and checksum on read,
+regenerating missing/corrupt derivatives on demand while preserving source and
+authorization fences.
+
+Migration 030 retains legacy BLOBs until each corresponding file is published,
+synced and verified, then commits that image's index/checksum and BLOB deletion
+together. This bounded-memory process resumes after interruption without opening
+originals, including offline sources. Exclude both cache files and their disposable
+index from catalog backups. Freed SQLite pages remain reusable; live catalog
+compaction is not automatic and requires a separate stopped-app maintenance step.
 
 ### 5.2 Principal records
 
@@ -3468,13 +3487,16 @@ Phase 08 implementation handoff (macOS ARM64 only):
 
 - Migration 005 adds atomic scan-controller creation, durable inventory entries,
   bounded attempts, verified observations, staged absence, association-decision
-  history, and a private SQLite thumbnail cache. Generated grid thumbnails for
+  history, and the original private SQLite thumbnail cache. Migration 030 moves
+  its JPEG payloads to private sharded disk files with catalog-only indexing.
+  Generated grid thumbnails for
   managed and reference-only files are durable across browsing/restarts, one
   current source/recipe derivative per file, with a 2 MiB JPEG limit and no
   global thumbnail count eviction. Viewer previews retain a separate 64-entry
-  LRU. Indexed source associations delete both derivative kinds atomically when
+  LRU. Indexed source associations invalidate both derivative kinds atomically when
   files become confirmed missing/retired, observations change, or photos are
-  deleted. Request-time confirmed absence also purges that revision; unavailable
+  deleted, with durable post-commit disk deletion. Request-time confirmed absence
+  also purges that revision; unavailable
   roots retain offline thumbnails. Shared in-flight results include failures,
   while every caller retains its cancellation and authorization/source fences.
   Existing Phase 07 jobs remain

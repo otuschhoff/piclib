@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -111,6 +113,14 @@ func TestFileThumbnailsPersistBeyondPreviewLimitAndReopen(t *testing.T) {
 			if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM thumbnail_cache_files WHERE kind=?", tc.name).Scan(&count); err != nil || count != tc.want {
 				t.Fatal("wrong derivative retention", count, err)
 			}
+			dir := "thumbnails"
+			if tc.name == PreviewDerivative {
+				dir = "previews"
+			}
+			payloads, err := filepath.Glob(filepath.Join(library, "cache", dir, "*", "*.jpg"))
+			if err != nil || len(payloads) != tc.want {
+				t.Fatal("disk payload retention differs from catalog index", len(payloads), err)
+			}
 		})
 	}
 	if err := s.Close(); err != nil {
@@ -139,7 +149,7 @@ func TestFileThumbnailCleanupAndPublicationFences(t *testing.T) {
 		{"photo deleted", "UPDATE photos SET deleted=1 WHERE id=?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, _ := testStore(t)
+			s, library := testStore(t)
 			ctx := t.Context()
 			p, _, _, _, file := testGraph(t, s)
 			observed := thumbnailObservation(t, s, file)
@@ -163,6 +173,12 @@ func TestFileThumbnailCleanupAndPublicationFences(t *testing.T) {
 				var count int
 				if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 0 {
 					t.Fatal("orphaned derivative retained", table, count, err)
+				}
+			}
+			for _, kind := range []string{ThumbnailDerivative, PreviewDerivative} {
+				key := ThumbnailCacheKey(file.ID, revision, kind)
+				if _, err := os.Lstat(thumbnailFilename(t, library, key, kind)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("invalidated payload still exists on disk", kind, err)
 				}
 			}
 			if err := s.CacheFileThumbnail(ctx, observed, revision, ThumbnailDerivative, ThumbnailCacheKey(file.ID, revision, ThumbnailDerivative), []byte("late render"), `{}`); err == nil {

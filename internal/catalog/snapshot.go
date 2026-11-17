@@ -61,6 +61,7 @@ func (s *Store) Snapshot(ctx context.Context, destination string, companions fun
 	}
 	inventory := SnapshotInventory{Uploads: []SnapshotUpload{}, Warnings: []string{
 		"Originals and external recovery files are not included. Back them up separately.",
+		"Rebuildable thumbnail and preview cache files are excluded; they regenerate from available originals.",
 		"Root read/write permissions and automatic jobs are disabled on restore until fresh approval.",
 		"Older backups cannot reveal IDs published later; supply any newer retained high-water manifest before allocating new IDs.",
 	}}
@@ -134,6 +135,9 @@ func PrepareSnapshotDatabase(ctx context.Context, path string, biometrics bool) 
 	if err := scrubRemoteCredentials(ctx, db); err != nil {
 		return err
 	}
+	if err := scrubThumbnailSnapshot(ctx, db); err != nil {
+		return err
+	}
 	if !biometrics {
 		if _, err := db.ExecContext(ctx, "PRAGMA secure_delete=ON"); err != nil {
 			return err
@@ -200,6 +204,9 @@ func scrubRemoteSnapshot(ctx context.Context, path string) (result error) {
 	if err := scrubRemoteCredentials(ctx, db); err != nil {
 		return err
 	}
+	if err := scrubThumbnailSnapshot(ctx, db); err != nil {
+		return err
+	}
 	if _, err := db.ExecContext(ctx, "VACUUM"); err != nil {
 		return err
 	}
@@ -211,6 +218,13 @@ func scrubRemoteSnapshot(ctx context.Context, path string) (result error) {
 		return fmt.Errorf("credential scrub WAL checkpoint incomplete")
 	}
 	return nil
+}
+
+func scrubThumbnailSnapshot(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM thumbnail_cache;
+		DELETE FROM thumbnail_cache_legacy;
+		DELETE FROM thumbnail_cache_deletions;`)
+	return err
 }
 
 func scrubRemoteCredentials(ctx context.Context, db *sql.DB) error {

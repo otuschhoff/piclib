@@ -37,7 +37,7 @@ INSERT INTO metadata_values(photo_id,field,value_json,source_kind,source_ref,sou
 (2,'capture_date','{"original":"2021","local":"2021","precision":"year"}','embedded','fixture','1',1),
 (4,'capture_date','{"original":"2020","local":"2020","precision":"year"}','embedded','fixture','1',1);
 UPDATE photos SET deleted=1 WHERE id=5;
-INSERT INTO thumbnail_cache VALUES(printf('%064d',1),x'010203','{}',1);`)
+INSERT INTO thumbnail_cache VALUES(printf('%064d',1),3,printf('%064d',1),'{}',1,'thumbnail');`)
 		return err
 	})
 	if err != nil {

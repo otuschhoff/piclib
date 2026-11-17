@@ -37,7 +37,7 @@ func LibraryAuxiliary(library string, stores ...*catalog.Store) func(context.Con
 			{ID: "recovery", Label: "Known recovery storage", State: "observed", UpdatedAt: now, Note: "Application-owned recovery and recorded recovery paths on current managed grants; not a scan of external or unjournaled recovery."},
 			{ID: "backups", Label: "Retained private backups", State: "observed", UpdatedAt: now, Note: "Complete compressed backup artifacts retained in library/preservation. External downloaded copies are not inventoried."},
 			{ID: "exports", Label: "Retained portable archives", State: "observed", UpdatedAt: now, Note: "Complete compressed portable archives, containing both metadata and payload; their internals are not attributed to photo or manifest bytes."},
-			{ID: "cache", Label: "Application cache", State: "observed", UpdatedAt: now, Note: "Application-owned filesystem cache, separate from catalog thumbnails."},
+			{ID: "cache", Label: "Other application cache", State: "observed", UpdatedAt: now, Note: "Application-owned filesystem cache excluding thumbnails/previews, which are counted separately from their catalog index."},
 			{ID: "staging", Label: "Application staging", State: "observed", UpdatedAt: now, Note: "Pending uploads, archive expansion, export copies and snapshot staging; separate from tracked photo bytes."},
 			{ID: "external", Label: "External auxiliary copies", State: "not_observed", Note: "Unbound backup/export copies, unmanaged sidecars, remote revision storage and disconnected sources are not traversed or assumed empty."},
 		}
@@ -101,6 +101,9 @@ func LibraryAuxiliary(library string, stores ...*catalog.Store) func(context.Con
 			visit = func(name string, depth int) error {
 				if err := ctx.Err(); err != nil {
 					return err
+				}
+				if name == "cache/thumbnails" || name == "cache/previews" {
+					return nil
 				}
 				if remaining <= 0 || depth > 32 {
 					incomplete(name)

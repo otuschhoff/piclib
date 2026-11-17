@@ -1901,7 +1901,7 @@ production viewer and Details view.
 Visible on-demand thumbnails precede queued background native inspections;
 an already-running native operation is not preempted. Concurrent requests for
 the same file/source/recipe revision coalesce, sharing failures as well as successes
-rather than starting a render for each waiting request. The private SQLite cache
+rather than starting a render for each waiting request. The private disk cache
 retains every generated 320-pixel thumbnail for both managed and reference-only
 photos across browsing and app restarts, with one thumbnail per file/source/recipe
 revision and at most 2 MiB per JPEG. Larger viewer previews have a separate
@@ -1910,13 +1910,52 @@ therefore grows with the number of pictures; it is not globally limited to 64.
 Migration 029 associates existing valid cached derivatives with their catalog
 files without opening originals, including offline sources, and discards orphaned
 or superseded legacy cache entries.
-The ownership pass is transactional: after a failed startup, update and restart
-normally rather than deleting the catalog or cached thumbnails.
+Migration 030 moves JPEG payloads out of SQLite into private, hash-sharded files:
+
+```text
+<library-state>/cache/thumbnails/<first-two-key-characters>/<cache-key>.jpg
+<library-state>/cache/previews/<first-two-key-characters>/<cache-key>.jpg
+```
+
+The catalog retains only keys, source ownership/revision, derivative kind,
+payload size/checksum, provenance and preview access times. Directories use mode
+0700 and payloads 0600; symlink storage is rejected. Payload publication uses a
+synced temporary file and atomic rename before committing its metadata. Each
+legacy JPEG is written and verified before its database BLOB is deleted, with
+bounded memory and a separate commit per image. A failed/interrupted upgrade
+resumes on restart, including offline sources; do not delete the catalog or cache
+to recover. Startup waits for this one-time upgrade, logs progress, and honors
+cancellation; each image uses a separate bounded catalog transaction rather than
+imposing the normal two-minute startup budget on the entire cache. Temporarily
+allow room for both the old BLOBs and new files.
+
+Private catalog backups exclude both derivative files and disposable cache index
+rows. Restored libraries regenerate them when originals are available. Startup
+reconciles missing payloads and removes orphaned/partial derivative files without
+touching other application caches. Reads verify payload size and SHA-256; missing
+or corrupt payloads become cache misses and regenerate on demand.
+
+Migrating payloads makes freed SQLite pages reusable, but does **not** automatically
+shrink an existing catalog file. Compaction is deliberately separate from startup:
+after a successful upgrade, create a private backup, quit Piclib completely, and,
+if the SQLite CLI is available, run:
+
+```sh
+sqlite3 "/absolute/library-state/catalog.sqlite" 'VACUUM;'
+```
+
+Allow additional temporary disk space up to roughly the catalog's size.
+Do not run compaction while Piclib is running. New JPEG payloads no longer grow
+the database.
 Previously cached previews work while a root is unavailable; an unavailable
 original or changed signature never silently generates a fresh derivative.
 Revoked grants and deleted photos cannot serve cached bytes.
 Confirmed missing files, retired files, catalog-deleted photos and changed
-catalog source revisions remove their thumbnail/preview bytes transactionally.
+catalog source revisions invalidate the cache index transactionally and enqueue
+disk deletion in that same transaction. The serialized writer drains this durable
+queue after commit; unlink failures are logged and retained for retry on subsequent
+writes or restart. A stale queued deletion cannot remove a currently indexed
+replacement.
 A request that confirms a missing/changed file under an available root also
 purges that source revision's cached derivatives. A disconnected root, network
 error or permission failure does not count as deletion. External deletions are

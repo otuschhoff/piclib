@@ -24,6 +24,8 @@ func TestLibraryAuxiliaryBoundedOwnedStorageAndNoSymlinkTraversal(t *testing.T) 
 	}
 	for name, size := range map[string]int{
 		"cache/model.bin":                             5,
+		"cache/thumbnails/aa/fixture.jpg":             23,
+		"cache/previews/bb/fixture.jpg":               29,
 		"preservation/backup.tar.gz":                  11,
 		"preservation/export-fixture/run.json":        3,
 		"preservation/export-fixture/portable.tar.gz": 13,
