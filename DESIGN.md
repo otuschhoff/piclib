@@ -1945,6 +1945,17 @@ backups expire; keep face data out of logs and crash reports.
 | Viewer | Large photo, filmstrip, zoom/pan, metadata, version picker, RAW/JPEG switch, comments |
 | Folder tree | Physical locations, disconnected roots, scan state |
 
+The single-photo viewer uses a bounded preview with drag-to-pan on mouse/touch
+when zoomed beyond the visible area. Persistent scrollbars show position on
+both axes, and a small overview outlines the visible image rectangle and
+supports click-to-reposition. Keyboard users can focus the preview and pan with
+Shift+arrow keys without interfering with left/right photo navigation or
+inspector text editing. Preserve the normalized image center through zoom and
+viewport resizing; Fit and source changes reset positioning. Capture the
+dragging pointer and release on completion/cancellation; never start native
+image dragging or pan from scrollbar interactions. The overview reuses the same
+bounded derivative, not an original-image request.
+
 Keep filter and selection semantics consistent across views. Selection is by
 stable photo ID, not visible row index. When a stack is collapsed, batch
 actions explain whether they affect the photo, all representations, or

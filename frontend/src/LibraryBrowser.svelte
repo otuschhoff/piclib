@@ -25,6 +25,7 @@
   import type {TagFilters} from './tagSelection';
   import {libraryViews,browseContext,restorePosition,type LibraryView,type BrowsePosition} from './browseNavigation';
   import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
+  import ViewerViewport from './ViewerViewport.svelte';
 
   let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
@@ -53,8 +54,6 @@
   let metadataDirty=$state(false),versionsDirty=$state(false);
   let viewerMetadata=$state<MetadataResult|null>(null),viewerMetadataError=$state(false);
   const viewerDirty=$derived(commentDirty||metadataDirty||versionsDirty);
-  let canvasWidth=$state(0),canvasHeight=$state(0),previewSize=$state({width:0,height:0});
-  const fittedWidth=$derived(previewSize.width&&canvasWidth&&canvasHeight?Math.min(canvasWidth/previewSize.width,canvasHeight/previewSize.height)*previewSize.width:0);
   let intent=$state<ImportIntent|null>(null),browserIntent=$state(false);
   let addFlow=$state<'scan'|'copy'|null>(null);
   let sourceWorkspace=$state<'add'|'sources'|'repair'>('add');
@@ -227,7 +226,7 @@
     if(!viewer){viewerOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;viewerOriginPhoto=viewerOpener?.dataset.photoId??''}
     viewerPhotos=viewer?viewerFilmstrip(viewerPhotos,[],photo):viewerFilmstrip(selected.values(),visible.map(x=>x.photo),photo);
     if(viewer?.id!==photo.id){viewerMetadata=null;viewerMetadataError=false}
-    if(!viewer||viewerSourceKey(viewer,0)!==viewerSourceKey(photo,0)){previewSize={width:0,height:0};previewState='loading';previewError=''}
+    if(!viewer||viewerSourceKey(viewer,0)!==viewerSourceKey(photo,0)){previewState='loading';previewError=''}
     viewerRequest++;viewer=photo;viewerError='';zoom=1;
   }
   function selectAlbum(id:string,manual:boolean,name=''){if(!leaveDraft())return;album=id;albumName=name;manualAlbum=manual;sort=manual?'album':'added';sidebarOpen=false;reset(true)}
@@ -298,7 +297,7 @@
       if(!mounted||request!==viewerRequest||client!==active)return;
       const file=files.files.find(x=>x.id===fileID&&x.status!=='retired');if(!file)throw Error('Requested photo has no active source instance');
       open({id:p.id,description:p.description,revision:p.revision,fileId:file.id,fileRevision:file.revision,rootId:file.rootId,path:file.path,status:file.status,format:file.format,width:file.width,height:file.height,date:'',camera:'',sourceRevision:file.sourceRevision,dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:''});
-      if(retry&&viewer?.id===p.id&&viewer.fileId===file.id){previewError='';previewState='loading';previewSize={width:0,height:0};previewNonce++}
+      if(retry&&viewer?.id===p.id&&viewer.fileId===file.id){previewError='';previewState='loading';previewNonce++}
     }catch(cause){if(mounted&&request===viewerRequest&&client===active){viewerError='Could not open the requested photo/source. The current photo has not changed. '+(cause instanceof Error?cause.message:String(cause));fail(cause)}}
   }
   function viewerKeyboard(event:KeyboardEvent):void{
@@ -318,9 +317,9 @@
     await tick();
     if(dialog?.open&&document.activeElement===document.body)dialog.querySelector<HTMLButtonElement>('[data-close-viewer]')?.focus();
   }
-  function previewLoaded(image:HTMLImageElement,identity:string):void{
+  function previewLoaded(identity:string):void{
     if(previewIdentity!==identity)return;
-    previewSize={width:image.naturalWidth,height:image.naturalHeight};previewState='ready';
+    previewState='ready';
     void restoreViewerControlFocus();
   }
   function keyboard(event:KeyboardEvent):void{
@@ -560,17 +559,18 @@
     {#if viewer.fileId}
       {#key previewIdentity}
         {@const identity=previewIdentity}
-        <div class="viewer-pan" bind:offsetWidth={canvasWidth} bind:offsetHeight={canvasHeight} role="region" aria-label="Photo preview">
+        <ViewerViewport src={media(viewer,'preview')} alt={`Oriented preview of ${viewer.path}`} {zoom} ready={previewState==='ready'}
+          onready={()=>previewLoaded(identity)}
+          onerror={()=>{if(previewIdentity===identity){previewState='error';previewError='Preview unavailable: source may be missing, changed, revoked or unreadable. Refresh or rescan; no substitute original is served.'}}}>
           {#if previewState!=='ready'}<div class="viewer-placeholder">{#if previewState==='loading'}<p role="status">Loading this source preview…</p>{:else}<p role="alert">{previewError}</p><button data-retry-preview onclick={()=>{if(viewer)void openPair(viewer.id,viewer.fileId,true)}}>Retry preview</button>{/if}</div>{/if}
-          <img class="viewer-image" src={media(viewer,'preview')} alt={`Oriented preview of ${viewer.path}`} style:visibility={previewState==='ready'?'visible':'hidden'} style:width={fittedWidth?`${fittedWidth*zoom}px`:'100%'} onload={event=>{if(event.currentTarget instanceof HTMLImageElement)previewLoaded(event.currentTarget,identity)}} onerror={()=>{if(previewIdentity===identity){previewState='error';previewError='Preview unavailable: source may be missing, changed, revoked or unreadable. Refresh or rescan; no substitute original is served.'}}}/>
-        </div>
+        </ViewerViewport>
       {/key}
     {:else}<div class="viewer-pan"><p>No cataloged source is available for this photo.</p></div>{/if}
     <div class="viewer-controls">
       <button data-viewer-previous title="Previous photo (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled={viewerIndex<=0} onclick={()=>moveViewer(-1)}>Previous</button><button data-viewer-next title="Next photo (Right arrow)" aria-keyshortcuts="ArrowRight" disabled={viewerIndex<0||viewerIndex===filmstrip.length-1} onclick={()=>moveViewer(1)}>Next</button>
       <button data-viewer-zoom="out" disabled={previewState!=='ready'||zoom<=.25} onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}>Zoom out</button><button data-viewer-zoom="in" disabled={previewState!=='ready'||zoom>=8} onclick={()=>{zoom=Math.min(8,zoom*1.5)}}>Zoom in</button><button data-viewer-zoom="fit" disabled={previewState!=='ready'} onclick={()=>{zoom=1}}>Fit preview</button>
     </div>
-    <p class="preview-scale">Zoom {Math.round(zoom*100)}% of the fitted bounded 1280-pixel preview. {viewer.format==='orf'?'RAW preview, not original sensor pixels.':'Oriented preview.'}<br/>{viewerIndex+1} of {filmstrip.length} · Opening selection &amp; nearby photos (up to 24).</p>
+    <p class="preview-scale">Zoom {Math.round(zoom*100)}% of the fitted bounded 1280-pixel preview. {viewer.format==='orf'?'RAW preview, not original sensor pixels.':'Oriented preview.'}<br/>Drag to pan when zoomed in; scrollbars and the overview show your viewport.<br/>{viewerIndex+1} of {filmstrip.length} · Opening selection &amp; nearby photos (up to 24).</p>
     <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')} aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}</button>{/each}</div>
     </div>
     <aside class="viewer-inspector" id="photo-inspector" aria-label="Photo inspector" hidden={!infoOpen}>
@@ -589,7 +589,7 @@
     {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/>{/key}
     <details class="inspector-advanced" data-viewer-advanced><summary>More details &amp; editing</summary>
     <p>Versions, catalog corrections, source evidence and format links. Catalog edits do not write originals; file synchronization requires its own preview and approval.</p>
-    <p>Viewer keyboard: left/right arrows navigate, +/− zoom, 0 fits the preview, I toggles Info, and Escape closes. Typing in inspector fields never navigates photos. The filmstrip keeps the opening selection and nearby photos until you close; global search updates the library behind the viewer.</p>
+    <p>Viewer keyboard: left/right arrows navigate, +/− zoom, 0 fits the preview, I toggles Info, and Escape closes. Focus the zoomed preview and use Shift+arrow keys to pan; click the overview to move its viewport. Typing in inspector fields never navigates photos. The filmstrip keeps the opening selection and nearby photos until you close; global search updates the library behind the viewer.</p>
     {#key viewer.id}
       <Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)} ondirty={value=>versionsDirty=value}/>
       <MetadataEditor {client} photo={viewer.id} {onfailure} ondirty={value=>metadataDirty=value} onmetadata={data=>{viewerMetadata=data;viewerMetadataError=false;void restoreViewerControlFocus()}} onmetadataerror={()=>viewerMetadataError=true}/>

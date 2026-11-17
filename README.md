@@ -375,6 +375,12 @@ app now opens with photos, not a stack of administrative forms.
   Fit shows the entire bounded preview; 25%-800% zoom is relative to Fit, not
   RAW sensor pixels. Left/right navigate, +/minus zoom, **0** fits and **I**
   toggles Info; typing in inspector fields never navigates photos.
+  When zoomed in, drag the image with the mouse or a finger to pan, or use
+  the persistent scrollbars/trackpad. A small overview outlines the visible
+  viewport; click it to jump to another part of the picture. Focus the preview
+  and use **Shift+arrow keys** to pan without changing photos. Zoom and Info-panel
+  resizing preserve the viewed image center; Fit and opening another source
+  reset the viewport.
   The filmstrip keeps up to 24 opening selected/nearby photos and explicitly
   opened linked pictures, not the whole catalog. Background refreshes cannot
   reorder it or replace a chosen source with the preferred file.
