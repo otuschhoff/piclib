@@ -30,7 +30,7 @@
   import ViewerRotation from './ViewerRotation.svelte';
   import Icon from './Icon.svelte';
   import PhotoContextMenu from './PhotoContextMenu.svelte';
-  import {privacyPhotos,privacyState,privacyLabel,refreshPrivacy} from './photoPrivacy';
+  import {privacySelection,privacyPhotos,privacyState,privacyLabel,refreshPrivacy} from './photoPrivacy';
   import type {IconName} from './icons';
 
   const viewIcons:Record<LibraryView,IconName>={Grid:'grid',Timeline:'timeline',List:'list',Map:'map',People:'people',Folders:'folder',Compare:'compare'};
@@ -62,7 +62,7 @@
   let viewerPhotos=$state<BrowseItem[]>([]);
   let previewState=$state<'loading'|'ready'|'error'>('loading'),viewerError=$state('');
   let metadataDirty=$state(false),versionsDirty=$state(false);
-  let contextMenu=$state<{photo:BrowseItem;x:number;y:number}|null>(null);
+  let contextMenu=$state<{photos:BrowseItem[];x:number;y:number}|null>(null);
   let contextOpener:HTMLElement|null=null;
   let privacyBusy=$state(false),privacyError=$state(''),privacyMessage=$state('');
   let viewerMetadata=$state<MetadataResult|null>(null),viewerMetadataError=$state(false);
@@ -257,7 +257,7 @@
   }
   function showContext(photo:BrowseItem,opener:HTMLElement,x:number,y:number):void{
     if(!client.isOwner)return;
-    contextOpener=opener;contextMenu={photo,x,y};
+    contextOpener=opener;contextMenu={photos:privacySelection(photo,selected),x,y};
   }
   function contextPointer(event:MouseEvent,photo:BrowseItem):void{
     if(!client.isOwner||!(event.currentTarget instanceof HTMLElement))return;
@@ -270,11 +270,11 @@
     const rect=opener.getBoundingClientRect();
     showContext(photo,opener,rect.left,rect.bottom);
   }
-  async function changePrivacy(photo:BrowseItem,value:boolean):Promise<void>{
+  async function changePrivacy(photos:BrowseItem[],value:boolean):Promise<void>{
     if(!client.isOwner||privacyBusy||viewerDirty)return;
     closeContext(true);privacyBusy=true;privacyError='';privacyMessage='';
     try{
-      const result=await client.library.setPhotoPrivacy(privacyPhotos(photo),value);
+      const result=await client.library.setPhotoPrivacy(privacyPhotos(photos),value);
       if(!mounted)return;
       const refresh=(item:BrowseItem)=>refreshPrivacy(item,result.photos);
       pages=Object.fromEntries(Object.entries(pages).map(([offset,page])=>[offset,{...page,items:page.items.map(refresh)}]));
@@ -282,8 +282,8 @@
       viewerPhotos=viewerPhotos.map(refresh);
       if(viewerTile)viewerTile=refresh(viewerTile);
       if(viewer){viewer=refresh(viewer);viewerEditsRevision++}
-      privacyMessage=value?'Picture is private. Only the owner can see it.':'Picture is public. Editors and viewers can see it again.';
-      if(privacyPhotos(photo).length>1)privacyMessage+=' Both JPEG and ORF variants were updated.';
+      privacyMessage=photos.length>1?(value?`${photos.length} selected pictures are private. Only the owner can see them.`:`${photos.length} selected pictures are public. Editors and viewers can see them again.`):(value?'Picture is private. Only the owner can see it.':'Picture is public. Editors and viewers can see it again.');
+      if(result.photos.length>photos.length)privacyMessage+=' Available JPEG and ORF variants were updated together.';
       message=privacyMessage;reset(false);
     }catch(cause){
       privacyError='Privacy was not changed. '+(cause instanceof Error?cause.message:String(cause));
@@ -630,6 +630,7 @@
     <div class="selection-actions" hidden={!selected.size} data-selection-count={selected.size}>
       <strong>{selected.size} selected</strong>
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}><Icon name="image"/>Open selected</button>
+      {#if client.isOwner}<button class="quiet privacy-action-private" data-selection-privacy="private" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],true)}><Icon name="lock"/>Make private</button><button class="quiet privacy-action-public" data-selection-privacy="public" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],false)}><Icon name="unlock"/>Make public</button>{/if}
       <button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}><Icon name="tags"/>Tags</button>
       <button class="quiet" onclick={()=>void showTools('organize')}><Icon name="organize"/>Organize</button>
       <button class="quiet" onclick={()=>void changeView('Compare')}><Icon name="compare"/>Compare versions</button>
@@ -638,7 +639,7 @@
   </div>
 </div>
 </div>
-{#if contextMenu&&!viewer&&client.isOwner}<PhotoContextMenu {...contextMenu} disabled={privacyBusy} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photo,value)}} onclose={closeContext}/>{/if}
+{#if contextMenu&&!viewer&&client.isOwner}<PhotoContextMenu {...contextMenu} disabled={privacyBusy} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photos,value)}} onclose={closeContext}/>{/if}
 <div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
   <div class="sheet-chrome">
   <header class="sheet-header"><div><p class="eyebrow">piclib · {toolSection==='sources'?'Sources & photos':'Library tools'}</p><h2 id="workflow-title">{{sources:sourceWorkspace==='repair'?'Repair a source':sourceWorkspace==='sources'?'Sources':'Add photos',tags:'Photo tags',organize:'Organize selected photos',duplicates:'Duplicates & related photos',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet icon-button" data-close-tools onclick={closeTools} aria-label="Close tools" title="Close tools"><Icon name="close"/></button></header>
@@ -672,7 +673,7 @@
       <button class="quiet icon-button" onclick={closeViewer} data-close-viewer aria-label="Close viewer" title="Close viewer (Escape)"><Icon name="close"/></button>
       <h2>{(viewerMetadata?.description??viewer.description)||viewer.path.split('/').pop()||'Photo'}</h2>
       {#if privacyState(viewerTile??viewer)!=='public'}<span class="viewer-privacy-state" title={privacyLabel(viewerTile??viewer)}><Icon name="lock"/><span class="sr-only">{privacyLabel(viewerTile??viewer)}</span></span>{/if}
-      {#if client.isOwner}<button data-viewer-privacy disabled={privacyBusy||viewerDirty} title={viewerDirty?'Save or discard photo edits before changing privacy':'Changes privacy for this picture and both available JPEG/ORF variants'} onclick={()=>{if(viewer)void changePrivacy(viewerTile??viewer,privacyState(viewerTile??viewer)!=='private')}}><Icon name={privacyState(viewerTile??viewer)==='private'?'unlock':'lock'}/>{privacyState(viewerTile??viewer)==='private'?'Make public':'Make private'}</button>{/if}
+      {#if client.isOwner}<button data-viewer-privacy class:privacy-action-private={privacyState(viewerTile??viewer)!=='private'} class:privacy-action-public={privacyState(viewerTile??viewer)==='private'} disabled={privacyBusy||viewerDirty} title={viewerDirty?'Save or discard photo edits before changing privacy':'Changes privacy for this picture and both available JPEG/ORF variants; use the selection actions to change multiple pictures'} onclick={()=>{if(viewer)void changePrivacy([viewerTile??viewer],privacyState(viewerTile??viewer)!=='private')}}><Icon name={privacyState(viewerTile??viewer)==='private'?'unlock':'lock'}/>{privacyState(viewerTile??viewer)==='private'?'Make public':'Make private'}</button>{/if}
       <label class="viewer-search search-field"><Icon name="search"/><span class="sr-only">Global search</span><input data-viewer-search type="search" bind:value={query} maxlength="256" placeholder="Search photos..."/></label>
       <button class="quiet icon-button" title="Toggle photo information (I)" aria-label="Toggle photo information" aria-keyshortcuts="I" aria-expanded={infoOpen} aria-controls="photo-inspector" data-viewer-info onclick={()=>infoOpen=!infoOpen}><Icon name="info"/></button>
     </header>
@@ -727,7 +728,7 @@
     </details>
     </aside>
     </div>
-    {#if contextMenu&&client.isOwner}<PhotoContextMenu {...contextMenu} disabled={privacyBusy||viewerDirty} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photo,value)}} onclose={closeContext}/>{/if}
+    {#if contextMenu&&client.isOwner}<PhotoContextMenu {...contextMenu} disabled={privacyBusy||viewerDirty} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photos,value)}} onclose={closeContext}/>{/if}
   </dialog>
 {/if}
 {#if intent||browserIntent}

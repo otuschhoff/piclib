@@ -1,12 +1,20 @@
 import type {BrowseItem,BrowseVariant,PhotoSummary} from './contracts';
 
-export function privacyPhotos(photo:BrowseItem):{id:string;revision:string}[]{
+export function privacySelection(photo:BrowseItem,selected:ReadonlyMap<string,BrowseItem>):BrowseItem[]{
+  return selected.has(photo.id)?[...selected.values()]:[photo];
+}
+
+export function privacyPhotos(selection:readonly BrowseItem[]):{id:string;revision:string}[]{
   const photos=new Map<string,string>();
-  for(const member of [photo,...photo.variants]){
-    const revision=photos.get(member.id);
-    if(revision!==undefined&&revision!==member.revision)throw Error('Photo variants changed; refresh before changing privacy.');
-    photos.set(member.id,member.revision);
+  for(const photo of selection){
+    for(const member of [photo,...photo.variants]){
+      const revision=photos.get(member.id);
+      if(revision!==undefined&&revision!==member.revision)throw Error('Photo variants changed; refresh before changing privacy.');
+      photos.set(member.id,member.revision);
+    }
   }
+  if(photos.size===0)throw Error('Select at least one picture before changing privacy.');
+  if(photos.size>200)throw Error('Privacy changes are limited to 200 photos including JPEG/ORF variants. Select fewer pictures; nothing was changed.');
   return [...photos].map(([id,revision])=>({id,revision}));
 }
 

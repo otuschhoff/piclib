@@ -337,8 +337,15 @@ app now opens with photos, not a stack of administrative forms.
   (JPEG for a combined tile). Privacy is an explicit exception: **Make private**
   and **Make public** change both available JPEG/ORF variants together.
   Owners can right-click a thumbnail (including the viewer filmstrip), or press
-  **Shift+F10** on a focused photo, to open its privacy menu. The viewer also has
-  a visible **Make private / Make public** button. Private pictures have a small
+  **Shift+F10** on a focused photo, to open its privacy menu. Opening this menu
+  on a selected picture applies the action to the entire selection; an unselected
+  picture changes only itself. Selection-bar privacy actions also update all
+  selected pictures, including their available JPEG/ORF variants. Each atomic
+  change supports up to 200 photo records including variants; larger selections
+  are rejected without partial changes. The viewer's **Make private / Make public**
+  button changes only the currently viewed picture and its variants.
+  Private actions use a reddish lock; public actions use a greenish open lock.
+  Private pictures have a small
   lock badge in the overview and filmstrip. Save or discard unsaved inspector
   edits before changing privacy.
   Date/location/people and other chips can be removed independently. **Clear

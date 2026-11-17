@@ -4,13 +4,13 @@
   import {privacyState} from './photoPrivacy';
   import Icon from './Icon.svelte';
 
-  let {photo,x,y,disabled=false,onprivate,onclose}:{
-    photo:BrowseItem;x:number;y:number;disabled?:boolean;
+  let {photos,x,y,disabled=false,onprivate,onclose}:{
+    photos:BrowseItem[];x:number;y:number;disabled?:boolean;
     onprivate:(value:boolean)=>void;onclose:(restoreFocus:boolean)=>void;
   }=$props();
   let menu:HTMLDivElement;
   let left=$state(0),top=$state(0);
-  const visibility=$derived(privacyState(photo));
+  const visibility=$derived(photos.every(photo=>privacyState(photo)==='private')?'private':photos.every(photo=>privacyState(photo)==='public')?'public':'mixed');
   function keyboard(event:KeyboardEvent):void{
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();onclose(true);return}
     if(event.key==='Tab'){onclose(true);return}
@@ -32,7 +32,7 @@
 
 <svelte:window onpointerdown={event=>{if(event.target instanceof Node&&!menu.contains(event.target))onclose(false)}} onresize={()=>onclose(true)}/>
 <div class="photo-context-menu" role="menu" aria-label="Photo actions" tabindex="-1" bind:this={menu} style:left={`${left}px`} style:top={`${top}px`} onkeydown={keyboard}>
-  <button role="menuitem" data-photo-privacy="private" disabled={disabled||visibility==='private'} onclick={()=>onprivate(true)}><Icon name="lock"/>Make private</button>
-  <button role="menuitem" data-photo-privacy="public" disabled={disabled||visibility==='public'} onclick={()=>onprivate(false)}><Icon name="unlock"/>Make public</button>
-  <div role="none"><small>Private photos are visible only to the owner.{#if photo.variants.some(member=>member.id!==photo.id)}<br/>Both JPEG and ORF variants change together.{/if}{#if disabled}<br/>Wait for the current change, or save/discard unsaved photo edits.{/if}</small></div>
+  <button class="privacy-action-private" role="menuitem" data-photo-privacy="private" disabled={disabled||visibility==='private'} onclick={()=>onprivate(true)}><Icon name="lock"/>Make private{photos.length>1?` (${photos.length} selected)`:''}</button>
+  <button class="privacy-action-public" role="menuitem" data-photo-privacy="public" disabled={disabled||visibility==='public'} onclick={()=>onprivate(false)}><Icon name="unlock"/>Make public{photos.length>1?` (${photos.length} selected)`:''}</button>
+  <div role="none"><small>Private photos are visible only to the owner.{#if photos.some(photo=>photo.variants.some(member=>member.id!==photo.id))}<br/>Both JPEG and ORF variants change together.{/if}{#if disabled}<br/>Wait for the current change, or save/discard unsaved photo edits.{/if}</small></div>
 </div>

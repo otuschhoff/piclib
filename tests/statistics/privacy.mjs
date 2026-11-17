@@ -20,6 +20,24 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
     for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,button:'right',clickCount:1},sessionId);
     await until('!!document.querySelector(\'[role="menu"][aria-label="Photo actions"]\')','photo context menu');
   }
+  async function checkPrivacyIcons(scope){
+    for(const theme of ['light','dark']){
+      await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]},sessionId);
+      const icons=await evaluate(`(()=>{
+        const scope=document.querySelector(${JSON.stringify(scope)});
+        return ['private','public'].map(action=>{
+          const icon=scope.querySelector('.privacy-action-'+action+' .icon');
+          return {action,name:icon?.dataset.icon,color:icon?getComputedStyle(icon).color.match(/[\\d.]+/g).map(Number):[]};
+        });
+      })()`);
+      for(const icon of icons){
+        const [r,g,b]=icon.color;
+        if(icon.action==='private'&&(icon.name!=='lock'||!(r>g*1.2&&r>b*1.15)))throw Error('Make private icon is not a reddish lock in '+theme);
+        if(icon.action==='public'&&(icon.name!=='unlock'||!(g>r*1.2&&g>b*1.1)))throw Error('Make public icon is not a greenish open lock in '+theme);
+      }
+    }
+    await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]},sessionId);
+  }
   if(role==='owner'){
     await checkPhotoVariants({call,evaluate,until,nextEvent,sessionId,role,root,traffic});
     await click('[data-clear-browse-filters]');
@@ -32,6 +50,7 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
     if(!tile||!raw||!publicPhoto)throw Error('Privacy fixture identities missing');
     const before=await api('library');
     await rightClick(`.photo-button[data-photo-id="${tile.id}"]`);
+    await checkPrivacyIcons('.photo-context-menu');
     await click('[data-photo-privacy="private"]');
     await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"] [data-photo-private]')`,'overview lock badge');
     for(const photo of [tile,raw])if(!(await api('library/photos/'+photo.id)).private)throw Error('Combined privacy left a variant public');
@@ -55,6 +74,34 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
     for(const photo of [tile,raw])if((await api('library/photos/'+photo.id)).private)throw Error('Make public did not update both variants');
     await click('[data-close-viewer]');
     await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"] img')&&!document.querySelector('.browse-status')`,'refreshed public grid before keyboard menu');
+    const otherID=await evaluate(`[...document.querySelectorAll('.photo-button')].find(button=>button.dataset.photoId!==${JSON.stringify(tile.id)}).dataset.photoId`);
+    const other=page.items.find(photo=>photo.id===otherID);
+    if(!other)throw Error('Missing second bulk-privacy fixture');
+    await click(`.photo-button[data-photo-id="${tile.id}"]`);
+    await click(`.photo-button[data-photo-id="${other.id}"]`,1,4);
+    await until(`document.querySelector('[data-selection-count]')?.dataset.selectionCount==='2'`,'two-picture privacy selection');
+    await checkPrivacyIcons('.selection-actions');
+    await rightClick(`.photo-button[data-photo-id="${tile.id}"]`);
+    if(!await evaluate(`document.querySelector('[data-photo-privacy="private"]').textContent.includes('2 selected')`))throw Error('Bulk privacy menu does not disclose its selection scope');
+    await click('[data-photo-privacy="private"]');
+    await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"] [data-photo-private]')`,'bulk privacy response');
+    for(const photo of [tile,raw,other])if(!(await api('library/photos/'+photo.id)).private)throw Error('Bulk privacy left a selected picture or JPEG/ORF variant public');
+    await click('.selection-actions button');
+    await until(`document.querySelector('.production-viewer')?.dataset.previewState==='ready'`,'selected pictures in filmstrip');
+    await rightClick(strip);
+    await click('[data-photo-privacy="public"]');
+    await until(`!document.querySelector('${strip} [data-photo-private]')`,'bulk public response');
+    for(const photo of [tile,raw,other])if((await api('library/photos/'+photo.id)).private)throw Error('Bulk Make public left a selected picture or variant private');
+    await click('[data-close-viewer]');
+    await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"] img')&&!document.querySelector('.browse-status')`,'restored bulk pictures');
+    await click('[data-selection-privacy="private"]');
+    await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"] [data-photo-private]')`,'selection-bar private response');
+    for(const photo of [tile,raw,other])if(!(await api('library/photos/'+photo.id)).private)throw Error('Selection-bar privacy left a selected picture public');
+    await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"]')&&!document.querySelector('.browse-status')`,'bulk selection-bar refresh');
+    await click('[data-selection-privacy="public"]');
+    await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"]')&&!document.querySelector('.photo-button[data-photo-id="${tile.id}"] [data-photo-private]')`,'selection-bar public response');
+    for(const photo of [tile,raw,other])if((await api('library/photos/'+photo.id)).private)throw Error('Selection-bar Make public left a selected picture private');
+    await click('[data-clear-photo-selection]');
     await evaluate(`document.querySelector('.photo-button[data-photo-id="${tile.id}"]').focus()`);
     await key('F10','F10',121,8);
     await until('!!document.querySelector(\'[role="menu"][aria-label="Photo actions"]\')','keyboard photo menu');
