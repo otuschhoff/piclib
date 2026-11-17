@@ -46,6 +46,10 @@ func TestRealBrowserPhotoVariants(t *testing.T) {
 	testRealBrowser(t, "variants")
 }
 
+func TestRealBrowserPhotoPrivacy(t *testing.T) {
+	testRealBrowser(t, "privacy")
+}
+
 func TestRealBrowserGuidedIntake(t *testing.T) {
 	testRealBrowser(t, "intake")
 }
@@ -111,7 +115,7 @@ func testRealBrowser(t *testing.T, scenario string) {
 		originals[path] = observed{sha256.Sum256(sample), info.ModTime()}
 	}
 	navigationFiles := 240
-	if scenario == "variants" {
+	if scenario == "variants" || scenario == "privacy" {
 		raw, err := os.ReadFile(testutil.NativeFixture(t, "olympus-em5.orf"))
 		if err != nil {
 			t.Fatal(err)

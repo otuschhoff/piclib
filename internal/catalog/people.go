@@ -68,9 +68,23 @@ func readFaces(ctx context.Context, tx *sql.Tx, where string, args ...any) (out 
 	if len(out) > 1000 {
 		return nil, fmt.Errorf("%w: operation exceeds 1000 face regions; narrow the selection", ErrInvariant)
 	}
+	for _, f := range out {
+		if err := requireFileAccess(ctx, tx, f.File); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 func readPerson(ctx context.Context, tx *sql.Tx, id string) (p Person, err error) {
+	if !privateAccess(ctx) {
+		var hidden bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM faces f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE f.person_id=? AND p.private=1 AND f.deleted=0)`, id).Scan(&hidden); err != nil {
+			return
+		}
+		if hidden {
+			return p, ErrNotFound
+		}
+	}
 	err = tx.QueryRowContext(ctx, "SELECT id,name,revision,deleted FROM people WHERE id=?", id).Scan(&p.ID, &p.Name, &p.Revision, &p.Deleted)
 	return
 }
@@ -86,7 +100,8 @@ func savePeopleHistory(ctx context.Context, tx *sql.Tx, action string, before Pe
 func (s *Store) People(ctx context.Context, after string) (out []Person, more bool, err error) {
 	out = []Person{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, `SELECT p.id,p.name,p.revision,p.deleted,(SELECT count(*) FROM faces f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos ph ON ph.id=v.photo_id WHERE f.person_id=p.id AND f.deleted=0 AND ph.deleted=0) FROM people p WHERE p.deleted=0 AND p.id>? ORDER BY p.id LIMIT 101`, after)
+		rows, err := db.QueryContext(ctx, `WITH visible AS (SELECT f.person_id,count(*) AS n FROM faces f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos ph ON ph.id=v.photo_id WHERE f.deleted=0 AND ph.deleted=0 AND (ph.private=0 OR ?) GROUP BY f.person_id)
+SELECT p.id,p.name,p.revision,p.deleted,coalesce(visible.n,0) FROM people p LEFT JOIN visible ON visible.person_id=p.id WHERE p.deleted=0 AND p.id>? AND (? OR visible.n>0 OR NOT EXISTS(SELECT 1 FROM faces f WHERE f.person_id=p.id)) ORDER BY p.id LIMIT 101`, privateAccess(ctx), after, privateAccess(ctx))
 		if err != nil {
 			return err
 		}
@@ -109,6 +124,9 @@ func (s *Store) People(ctx context.Context, after string) (out []Person, more bo
 func (s *Store) Faces(ctx context.Context, photo ID) (out []Face, err error) {
 	out = []Face{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
+		if err := requirePhotoAccess(ctx, db, photo); err != nil {
+			return err
+		}
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
@@ -203,6 +221,9 @@ func (s *Store) SaveFace(ctx context.Context, in FaceInput, action string) (hist
 			if err != nil {
 				return err
 			}
+			if err := requireFileAccess(ctx, tx, old.File); err != nil {
+				return err
+			}
 			if old.Deleted || old.Revision != in.Expected {
 				return ErrConflict
 			}
@@ -219,6 +240,11 @@ func (s *Store) SaveFace(ctx context.Context, in FaceInput, action string) (hist
 			before.Faces = []Face{old}
 		} else if action != "save" || in.Expected != 0 {
 			return fmt.Errorf("%w: invalid new region", ErrInvariant)
+		}
+		if in.File != "" {
+			if err := requireFileAccess(ctx, tx, in.File); err != nil {
+				return err
+			}
 		}
 		if action == "delete" {
 			if _, err := tx.ExecContext(ctx, "UPDATE faces SET deleted=1,revision=revision+1 WHERE id=?", in.ID); err != nil {
@@ -354,11 +380,17 @@ func (s *Store) UndoPeople(ctx context.Context, id string) error {
 			return err
 		}
 		for _, p := range before.People {
+			if _, err := readPerson(ctx, tx, p.ID); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, "UPDATE people SET name=?,deleted=?,revision=revision+1 WHERE id=?", p.Name, p.Deleted, p.ID); err != nil {
 				return err
 			}
 		}
 		for _, f := range before.Faces {
+			if err := requireFileAccess(ctx, tx, f.File); err != nil {
+				return err
+			}
 			var person any
 			if f.Person != "" {
 				person = f.Person

@@ -134,6 +134,9 @@ func (s *Store) EditMetadata(ctx context.Context, id ID, expected int64, input M
 		timeout = projectionMaintenanceTimeout
 	}
 	return s.writeTimeout(ctx, timeout, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, id); err != nil {
+			return err
+		}
 		var zone string
 		var policyRevision int64
 		if err := tx.QueryRowContext(ctx, "SELECT timezone,revision FROM library_info WHERE singleton=1").Scan(&zone, &policyRevision); err != nil {
@@ -302,8 +305,11 @@ func metadataView(ctx context.Context, tx *sql.Tx, id ID) (view MetadataView, er
 }
 
 func metadataViewWithScope(ctx context.Context, tx *sql.Tx, id ID, version, representation sql.NullInt64) (view MetadataView, err error) {
+	if err = requirePhotoAccess(ctx, tx, id); err != nil {
+		return
+	}
 	var preferred sql.NullInt64
-	if err = tx.QueryRowContext(ctx, "SELECT id,description,preferred_version_id,revision,deleted FROM photos WHERE id=?", id).Scan(&view.Photo.ID, &view.Photo.Description, &preferred, &view.Photo.Revision, &view.Photo.Deleted); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT id,description,preferred_version_id,revision,deleted,private FROM photos WHERE id=?", id).Scan(&view.Photo.ID, &view.Photo.Description, &preferred, &view.Photo.Revision, &view.Photo.Deleted, &view.Photo.Private); err != nil {
 		return
 	}
 	if view.Photo.Deleted {

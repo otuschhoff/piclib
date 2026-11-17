@@ -117,6 +117,7 @@ func (q BrowseQuery) Validate() error {
 
 type BrowseRecord struct {
 	Photo                                     ID
+	Private                                   bool
 	Description                               string
 	Revision                                  int64
 	File                                      *ID
@@ -134,7 +135,7 @@ type BrowsePage struct {
 	Revision      int64
 }
 
-const browseSourceColumns = `SELECT p.id,p.description,p.revision,CASE WHEN EXISTS(SELECT 1 FROM file_observations o WHERE o.file_id=f.id) THEN f.id END AS file_id,f.root_id,
+const browseSourceColumns = `SELECT p.id,p.private,p.description,p.revision,CASE WHEN EXISTS(SELECT 1 FROM file_observations o WHERE o.file_id=f.id) THEN f.id END AS file_id,f.root_id,
 coalesce(f.relative_path,'') AS path,
 CASE WHEN NOT EXISTS(SELECT 1 FROM file_observations o WHERE o.file_id=f.id) THEN 'unbacked' WHEN (SELECT active FROM authorized_roots a WHERE a.root_id=f.root_id)=0 THEN 'revoked' ELSE f.status END AS status,
 coalesce(r.format,'') AS format,`
@@ -179,11 +180,19 @@ func browseProjection(root ID) (string, []any) {
 }
 
 func browseNamedProjection(root ID, name, columns string) (string, []any) {
+	return scopedBrowseProjection(context.Background(), root, name, columns)
+}
+
+func scopedBrowseProjection(ctx context.Context, root ID, name, columns string) (string, []any) {
 	start := "WITH " + name + " AS NOT MATERIALIZED (" + columns + browseProjectionFrom
-	if root == "" {
-		return start + browseProjectionFallback + browseProjectionEnd + ") ", nil
+	end := browseProjectionEnd
+	if !privateAccess(ctx) {
+		end += " AND p.private=0"
 	}
-	return start + " AND fi.root_id=?" + browseProjectionFallback + " AND fi.root_id=?" + browseProjectionEnd + ") ", []any{root, root}
+	if root == "" {
+		return start + browseProjectionFallback + end + ") ", nil
+	}
+	return start + " AND fi.root_id=?" + browseProjectionFallback + " AND fi.root_id=?" + end + ") ", []any{root, root}
 }
 
 func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err error) {

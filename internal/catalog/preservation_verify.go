@@ -10,7 +10,7 @@ func (s *Store) VerificationSamples(ctx context.Context, root ID, limit int) (ou
 		return nil, ErrInvariant
 	}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" WHERE f.root_id=? AND f.status IN ('present','offline','missing') ORDER BY f.id LIMIT ?", root, limit)
+		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE f.root_id=? AND f.status IN ('present','offline','missing') AND (p.private=0 OR ?) ORDER BY f.id LIMIT ?", root, privateAccess(ctx), limit)
 		if err != nil {
 			return err
 		}

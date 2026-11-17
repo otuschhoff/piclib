@@ -258,6 +258,14 @@ pre { max-width:100%;overflow:auto }
 .photo-app .photo-caption-row { display:flex;align-items:baseline;gap:8px;min-width:0 }
 .photo-app .photo-caption-row .photo-title { flex:1;min-width:0;text-align:left }
 .photo-app .photo-type { flex-shrink:0;text-align:right;font-size:11px }
+.photo-app .photo-button,.production-viewer .filmstrip button { position:relative }
+.photo-lock { position:absolute;top:6px;right:6px;display:inline-flex;align-items:center;justify-content:center;padding:4px;border-radius:4px;background:rgb(0 0 0 / 75%);color:#fff;pointer-events:none }
+.photo-lock .icon { width:14px;height:14px;margin:0 }
+.viewer-privacy-state { display:inline-flex;align-items:center }
+.photo-context-menu { position:fixed;z-index:100;width:min(280px,calc(100vw - 16px));padding:6px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px #0005 }
+.photo-context-menu button { display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:10px;text-align:left;background:transparent;color:inherit;border:0;border-radius:4px }
+.photo-context-menu button:hover:not(:disabled),.photo-context-menu button:focus-visible { background:var(--accent-soft);color:var(--accent) }
+.photo-context-menu small { display:block;padding:8px 10px 4px;font-size:11px;color:var(--muted) }
 .viewer-variants { display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px }
 .viewer-variants small { color:var(--muted) }
 .photo-app .photo-caption small { font-size:11px;line-height:1.5 }

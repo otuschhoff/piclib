@@ -56,7 +56,7 @@ func TestExactGroupsPaginateAllLocationsAndKeepVersionsDistinct(t *testing.T) {
 		t.Fatal(more, err)
 	}
 	var detail string
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+exactGroupsQuery, "", 50)
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+exactGroupsQuery, "", true, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

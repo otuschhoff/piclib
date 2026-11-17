@@ -60,6 +60,7 @@
   let requestedFile=$state<{photoId:string;fileId:string;nonce:number}|null>(null);
   let recordNonce=0;
   const productionBrowsing = $derived(!!capabilities?.canReadMedia && !prototype?.enabled);
+  const visibilityScope=$derived(`${capabilities?.accessRole??''}/${capabilities?.accessRole==='owner'?'':library?.privacyRevision??''}`);
   $effect(() => { if (productionBrowsing) runtimeSettingsOpen = false; });
 
   async function command(path: string, body: object = {}): Promise<void> {
@@ -289,7 +290,7 @@
   <PhotoLibrary role={session.role} csrf={session.csrf} revision={snapshot.revision} initial={prototype} canEdit={client?.canEdit??false} />
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
-  {#key capabilities.accessRole}
+  {#key visibilityScope}
   <LibraryBrowser {client} revision={snapshot.revision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile}/>
   {/key}
 {/if}
@@ -300,7 +301,7 @@
 <main class:production-runtime={productionBrowsing} class:preferences-open={productionBrowsing&&settingsOpen} class:authentication={!productionBrowsing&&!prototype?.enabled}>
   {#if client&&snapshot&&capabilities?.catalogAvailable}
     {#key client}
-    {#key capabilities.accessRole}
+    {#key visibilityScope}
     <LibrarySettings {client} bind:open={settingsOpen} revision={snapshot.revision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure}>
       {#snippet statistics(storage:boolean,active:boolean)}
         {#if client&&snapshot}<StatisticsOverview {client} revision={snapshot.revision} {storage} {active} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}

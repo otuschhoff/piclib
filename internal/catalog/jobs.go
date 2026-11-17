@@ -161,14 +161,32 @@ type JobItem struct {
 	Retryable     bool
 }
 
-const jobColumns = `j.id,j.request_key,j.intent,j.kind,j.pool,j.root_id,j.root_revision,j.state,j.revision,j.created_ns,j.updated_ns,
+const jobIdentityColumns = `j.id,j.request_key,j.intent,j.kind,j.pool,j.root_id,j.root_revision,j.state,j.revision,j.created_ns,j.updated_ns,`
+const jobActorColumns = `(SELECT actor_id FROM job_actors WHERE job_id=j.id),
+	coalesce((SELECT p.username FROM job_actors a JOIN principals p ON p.id=a.actor_id WHERE a.job_id=j.id),'')`
+const jobColumns = jobIdentityColumns + `
 	(SELECT count(*) FROM job_items WHERE job_id=j.id),
 	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='completed'),
 	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='failed'),
 	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='cancelled'),
-	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='running'),
-	(SELECT actor_id FROM job_actors WHERE job_id=j.id),
-	coalesce((SELECT p.username FROM job_actors a JOIN principals p ON p.id=a.actor_id WHERE a.job_id=j.id),'')`
+	(SELECT count(*) FROM job_items WHERE job_id=j.id AND state='running'),` + jobActorColumns
+
+const publicJobItem = `NOT EXISTS(SELECT 1 FROM jobs pj JOIN file_instances pf ON pf.root_id=pj.root_id AND pf.relative_path=job_items.relative_path JOIN representations pr ON pr.id=pf.representation_id JOIN photo_versions pv ON pv.id=pr.version_id JOIN photos pp ON pp.id=pv.photo_id WHERE pj.id=job_items.job_id AND pp.private=1)`
+
+func scopedJobColumns(ctx context.Context) string {
+	if privateAccess(ctx) {
+		return jobColumns
+	}
+	columns := jobIdentityColumns
+	for _, state := range []string{"", "completed", "failed", "cancelled", "running"} {
+		columns += "(SELECT count(*) FROM job_items WHERE job_id=j.id AND " + publicJobItem
+		if state != "" {
+			columns += " AND state='" + state + "'"
+		}
+		columns += "),"
+	}
+	return columns + jobActorColumns
+}
 
 type scanner interface{ Scan(...any) error }
 
@@ -182,8 +200,11 @@ func scanJob(row scanner) (job Job, err error) {
 }
 func (s *Store) Job(ctx context.Context, id ID) (job Job, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requireJobPrivacy(ctx, db, id); err != nil {
+			return err
+		}
 		var err error
-		job, err = scanJob(db.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs j WHERE j.id=?", id))
+		job, err = scanJob(db.QueryRowContext(ctx, "SELECT "+scopedJobColumns(ctx)+" FROM jobs j WHERE j.id=?", id))
 		return err
 	})
 	return
@@ -191,9 +212,12 @@ func (s *Store) Job(ctx context.Context, id ID) (job Job, err error) {
 func (s *Store) JobByKey(ctx context.Context, key string) (job Job, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var err error
-		job, err = scanJob(db.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs j WHERE j.request_key=?", key))
+		job, err = scanJob(db.QueryRowContext(ctx, "SELECT "+scopedJobColumns(ctx)+" FROM jobs j WHERE j.request_key=?", key))
 		if err == nil {
 			err = jobRequestAccess(ctx, db, job.ID)
+		}
+		if err == nil {
+			err = requireJobPrivacy(ctx, db, job.ID)
 		}
 		return err
 	})
@@ -205,26 +229,48 @@ func (s *Store) Jobs(ctx context.Context, before ID, limit int) (result []Job, e
 	}
 	result = make([]Job, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		query := "SELECT " + jobColumns + " FROM jobs j"
-		var args []any
-		if before != "" {
-			query += " WHERE j.id<?"
-			args = append(args, before)
-		}
-		query += " ORDER BY j.id DESC LIMIT ?"
-		args = append(args, limit)
-		rows, err := db.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			job, err := scanJob(rows)
-			if err != nil {
-				return errors.Join(err, rows.Close())
+		for len(result) < limit {
+			query := "SELECT " + scopedJobColumns(ctx) + " FROM jobs j"
+			var args []any
+			if before != "" {
+				query += " WHERE j.id<?"
+				args = append(args, before)
 			}
-			result = append(result, job)
+			query += " ORDER BY j.id DESC LIMIT ?"
+			args = append(args, limit)
+			rows, err := db.QueryContext(ctx, query, args...)
+			if err != nil {
+				return err
+			}
+			var page []Job
+			for rows.Next() {
+				job, err := scanJob(rows)
+				if err != nil {
+					return errors.Join(err, rows.Close())
+				}
+				page = append(page, job)
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+				return err
+			}
+			for _, job := range page {
+				if err := requireJobPrivacy(ctx, db, job.ID); err != nil {
+					if errors.Is(err, ErrNotFound) {
+						continue
+					}
+					return err
+				}
+				result = append(result, job)
+				if len(result) == limit {
+					return nil
+				}
+			}
+			if len(page) < limit {
+				break
+			}
+			before = page[len(page)-1].ID
 		}
-		return errors.Join(rows.Err(), rows.Close())
+		return nil
 	})
 	return
 }
@@ -242,6 +288,11 @@ func (s *Store) CreateJob(ctx context.Context, job Job, items []JobItem) (ID, er
 }
 
 func createJob(ctx context.Context, tx *sql.Tx, job Job, items []JobItem) (ID, error) {
+	for _, item := range items {
+		if err := requirePathAccess(ctx, tx, job.RootID, item.Path); err != nil {
+			return "", err
+		}
+	}
 	var id ID
 	err := func() error {
 		var intent string
@@ -331,7 +382,10 @@ func (s *Store) JobItems(ctx context.Context, id ID, after, limit int) (result [
 	}
 	result = make([]JobItem, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+itemColumns+" FROM job_items WHERE job_id=? AND ordinal>? ORDER BY ordinal LIMIT ?", id, after, limit)
+		if err := requireJobPrivacy(ctx, db, id); err != nil {
+			return err
+		}
+		rows, err := db.QueryContext(ctx, "SELECT "+itemColumns+` FROM job_items WHERE job_id=? AND ordinal>? AND (? OR `+publicJobItem+`) ORDER BY ordinal LIMIT ?`, id, after, privateAccess(ctx), limit)
 		if err != nil {
 			return err
 		}

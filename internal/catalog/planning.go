@@ -74,6 +74,9 @@ func (s *Store) PlanningSnapshot(ctx context.Context, photos []ID) (snapshot Pla
 			return err
 		}
 		for _, id := range photos {
+			if err := requirePhotoAccess(ctx, tx, id); err != nil {
+				return err
+			}
 			var description string
 			if err := tx.QueryRowContext(ctx, "SELECT description FROM photos WHERE id=? AND deleted=0", id).Scan(&description); err != nil {
 				return err

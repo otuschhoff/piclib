@@ -264,7 +264,7 @@ func (g *PortableGraph) Validate() error {
 		return portableError("node budget")
 	}
 	legacySchema := g.SchemaVersion == 23 && !g.Options.IncludeTags && len(g.Tags)+len(g.TagAliases)+len(g.TagHistory) == 0
-	if g.Version != PortableVersion || g.SchemaVersion != len(migrationNames) && !legacySchema || !portableUUID(g.LibraryUUID) || g.LibraryRevision <= 0 || g.LibraryRevision == math.MaxInt64 || g.CatalogRevision <= 0 || g.CatalogRevision > math.MaxInt64-PortableMaxNodes*20 {
+	if g.Version != PortableVersion || g.SchemaVersion != len(migrationNames) && g.SchemaVersion != 30 && !legacySchema || !portableUUID(g.LibraryUUID) || g.LibraryRevision <= 0 || g.LibraryRevision == math.MaxInt64 || g.CatalogRevision <= 0 || g.CatalogRevision > math.MaxInt64-PortableMaxNodes*20 {
 		return portableError("identity/schema/revision")
 	}
 	if _, err := validateZone(g.Timezone); err != nil {

@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"time"
@@ -221,6 +222,28 @@ func resourceAccess(ctx context.Context, q principalQuery, kind, id string) erro
 	a, ok := ContextAuthority(ctx)
 	if !ok || a.Principal.Role == "owner" && (kind == "operation" || kind == "job") {
 		return nil
+	}
+	if kind == "operation" || kind == "job" || kind == "preview" {
+		statement := "SELECT plan FROM operations WHERE id=?"
+		if kind == "job" {
+			statement = "SELECT plan FROM operations WHERE job_id=?"
+		} else if kind == "preview" {
+			statement = "SELECT plan FROM import_previews WHERE id=?"
+		}
+		var data string
+		err := q.QueryRowContext(ctx, statement, id).Scan(&data)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			var plan OperationPlan
+			if err := json.Unmarshal([]byte(data), &plan); err != nil {
+				return err
+			}
+			if err := requireOperationAccess(ctx, q, Operation{Plan: plan}); err != nil {
+				return err
+			}
+		}
 	}
 	var actor ID
 	err := q.QueryRowContext(ctx, "SELECT actor_id FROM resource_actors WHERE kind=? AND resource_id=?", kind, id).Scan(&actor)

@@ -80,6 +80,9 @@ func (s *Store) PutMetadata(ctx context.Context, expectedPhotoRevision int64, in
 	}
 	var id int64
 	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, input.Subject.Photo); err != nil {
+			return err
+		}
 		if input.Field == "capture_date" {
 			date, err := decodeDate(value)
 			if err != nil {
@@ -123,6 +126,9 @@ func (s *Store) metadataValues(ctx context.Context, subject Subject, field strin
 	}
 	var values []Metadata
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requirePhotoAccess(ctx, db, subject.Photo); err != nil {
+			return err
+		}
 		query := `SELECT id,value_json,source_kind,source_ref,source_revision,confidence,accepted,created_at
 			FROM metadata_values WHERE photo_id=? AND version_id IS ? AND representation_id IS ? AND field=? ORDER BY id DESC LIMIT 129`
 		if current {

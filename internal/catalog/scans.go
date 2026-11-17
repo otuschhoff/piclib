@@ -173,6 +173,23 @@ const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,invento
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='failed'),
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='ignored')`
 
+const visibleDiscovery = `NOT EXISTS(SELECT 1 FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id LEFT JOIN file_observations o ON o.file_id=f.id WHERE p.private=1 AND (f.id=e.file_id OR (f.root_id=(SELECT root_id FROM scan_runs WHERE job_id=e.job_id) AND f.path_key=e.path_key) OR (e.sha256!='' AND o.sha256=e.sha256)))`
+
+func scopedScanColumns(ctx context.Context) string {
+	if privateAccess(ctx) {
+		return scanColumns
+	}
+	columns := `job_id,root_id,root_revision,force_hash,epoch,state,inventory_complete,error_code,revision,collection_id,collection_path,classification_only,repair_device_changes`
+	for _, state := range []string{"", "pending", "ready", "cataloged", "unchanged", "review", "failed", "ignored"} {
+		columns += ",(SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND " + visibleDiscovery
+		if state != "" {
+			columns += " AND e.state='" + state + "'"
+		}
+		columns += ")"
+	}
+	return columns
+}
+
 func scanRun(row scanner) (r Scan, err error) {
 	err = row.Scan(&r.JobID, &r.RootID, &r.RootRevision, &r.ForceHash, &r.Epoch, &r.State, &r.InventoryComplete, &r.Error, &r.Revision, &r.CollectionID, &r.CollectionPath, &r.ClassificationOnly, &r.RepairDeviceChanges, &r.Discovered, &r.Pending, &r.Ready, &r.Cataloged, &r.Unchanged, &r.Review, &r.Failed, &r.Ignored)
 	return
@@ -180,7 +197,7 @@ func scanRun(row scanner) (r Scan, err error) {
 func (s *Store) Scan(ctx context.Context, id ID) (r Scan, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var err error
-		r, err = scanRun(db.QueryRowContext(ctx, "SELECT "+scanColumns+" FROM scan_runs s WHERE job_id=?", id))
+		r, err = scanRun(db.QueryRowContext(ctx, "SELECT "+scopedScanColumns(ctx)+" FROM scan_runs s WHERE job_id=?", id))
 		return err
 	})
 	return
@@ -188,7 +205,7 @@ func (s *Store) Scan(ctx context.Context, id ID) (r Scan, err error) {
 func (s *Store) Scans(ctx context.Context) (result []Scan, err error) {
 	result = make([]Scan, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+scanColumns+" FROM scan_runs s ORDER BY job_id DESC LIMIT 50")
+		rows, err := db.QueryContext(ctx, "SELECT "+scopedScanColumns(ctx)+" FROM scan_runs s ORDER BY job_id DESC LIMIT 50")
 		if err != nil {
 			return err
 		}
@@ -276,8 +293,11 @@ func scanDiscovery(row scanner) (e Discovery, err error) {
 func (s *Store) Discoveries(ctx context.Context, id, after ID, state string) (result []Discovery, err error) {
 	result = make([]Discovery, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		query := "SELECT " + discoveryColumns + " FROM scan_entries WHERE job_id=? AND epoch=(SELECT epoch FROM scan_runs WHERE job_id=?)"
+		query := "SELECT " + discoveryColumns + " FROM scan_entries e WHERE job_id=? AND epoch=(SELECT epoch FROM scan_runs WHERE job_id=?)"
 		args := []any{id, id}
+		if !privateAccess(ctx) {
+			query += " AND " + visibleDiscovery
+		}
 		if after != "" {
 			query += " AND id>?"
 			args = append(args, after)
@@ -306,7 +326,14 @@ func (s *Store) Discoveries(ctx context.Context, id, after ID, state string) (re
 func (s *Store) Discovery(ctx context.Context, id ID) (e Discovery, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var err error
-		e, err = scanDiscovery(db.QueryRowContext(ctx, "SELECT "+discoveryColumns+" FROM scan_entries WHERE id=?", id))
+		query := "SELECT " + discoveryColumns + " FROM scan_entries e WHERE id=?"
+		if !privateAccess(ctx) {
+			query += " AND " + visibleDiscovery
+		}
+		e, err = scanDiscovery(db.QueryRowContext(ctx, query, id))
+		if err == nil && e.FileID != nil {
+			err = requireFileAccess(ctx, db, *e.FileID)
+		}
 		return err
 	})
 	return
@@ -350,6 +377,9 @@ const observedJoin = " FROM file_instances f JOIN file_observations o ON o.file_
 
 func (s *Store) ObservedFile(ctx context.Context, id ID) (f ObservedFile, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requireFileAccess(ctx, db, id); err != nil {
+			return err
+		}
 		var err error
 		f, err = scanObserved(db.QueryRowContext(ctx, "SELECT "+observedColumns+observedJoin+" WHERE f.id=?", id))
 		return err
@@ -368,6 +398,9 @@ func (s *Store) ObservedPath(ctx context.Context, root ID, path string) (f Obser
 			return err
 		}
 		f, err = scanObserved(db.QueryRowContext(ctx, "SELECT "+observedColumns+observedJoin+" WHERE f.root_id=? AND f.path_key=? AND f.status!='retired'", root, key))
+		if err == nil {
+			err = requirePhotoAccess(ctx, db, f.PhotoID)
+		}
 		return err
 	})
 	return
@@ -377,6 +410,9 @@ func (s *Store) UnseenFiles(ctx context.Context, run Scan, after ID) (result []O
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		query := "SELECT " + observedColumns + observedJoin + ` WHERE f.root_id=? AND f.status!='retired' AND NOT EXISTS(SELECT 1 FROM scan_entries e WHERE e.job_id=? AND e.epoch=? AND e.path_key=f.path_key)`
 		args := []any{run.RootID, run.JobID, run.Epoch}
+		if !privateAccess(ctx) {
+			query += " AND v.photo_id IN (SELECT id FROM photos WHERE private=0)"
+		}
 		if after != "" {
 			query += " AND f.id>?"
 			args = append(args, after)
@@ -400,6 +436,9 @@ func (s *Store) UnseenFiles(ctx context.Context, run Scan, after ID) (result []O
 }
 func (s *Store) StageAbsent(ctx context.Context, run Scan, file ID) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireFileAccess(ctx, tx, file); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO scan_absent(job_id,file_id) VALUES(?,?) ON CONFLICT DO NOTHING", run.JobID, file)
 		return err
 	})
@@ -447,7 +486,7 @@ func (s *Store) ReconcileAbsentBatch(ctx context.Context, run Scan, after ID, av
 		if after != "" {
 			cursor = after
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT file_id FROM scan_absent WHERE job_id=? AND file_id>? ORDER BY file_id LIMIT ?", run.JobID, cursor, scanMissingBatchSize)
+		rows, err := tx.QueryContext(ctx, `SELECT a.file_id FROM scan_absent a JOIN file_instances f ON f.id=a.file_id JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE a.job_id=? AND a.file_id>? AND (p.private=0 OR ?) ORDER BY a.file_id LIMIT ?`, run.JobID, cursor, privateAccess(ctx), scanMissingBatchSize)
 		if err != nil {
 			return err
 		}
@@ -468,7 +507,7 @@ func (s *Store) ReconcileAbsentBatch(ctx context.Context, run Scan, after ID, av
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE file_instances SET status='missing',revision=revision+1
 WHERE status='present' AND root_id=? AND id IN(
-SELECT file_id FROM scan_absent WHERE job_id=? AND file_id>? AND file_id<=?)`, run.RootID, run.JobID, cursor, last); err != nil {
+SELECT file_id FROM scan_absent WHERE job_id=? AND file_id>? AND file_id<=?) AND (? OR representation_id IN(SELECT r.id FROM representations r JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE p.private=0))`, run.RootID, run.JobID, cursor, last, privateAccess(ctx)); err != nil {
 			return err
 		}
 		if count == scanMissingBatchSize {

@@ -131,6 +131,9 @@ func (s *Store) Operation(ctx context.Context, id string) (out Operation, err er
 			return err
 		}
 		out, err = scanOperation(db.QueryRowContext(ctx, "SELECT "+operationColumns+" FROM operations WHERE id=?", id))
+		if err == nil {
+			err = requireOperationAccess(ctx, db, out)
+		}
 		return err
 	})
 	return
@@ -152,6 +155,12 @@ func (s *Store) Operations(ctx context.Context) (out []Operation, err error) {
 		for rows.Next() {
 			op, err := scanOperation(rows)
 			if err != nil {
+				return err
+			}
+			if err := requireOperationAccess(ctx, db, op); err != nil {
+				if errors.Is(err, ErrNotFound) {
+					continue
+				}
 				return err
 			}
 			out = append(out, op)
@@ -234,6 +243,9 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 	op.Plan.RetireSources = op.Mode == "move"
 	op.Plan.CatalogRevision = expected
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireOperationAccess(ctx, tx, op); err != nil {
+			return err
+		}
 		if err := claimResource(ctx, tx, "operation", op.ID); err != nil {
 			return err
 		}
@@ -377,6 +389,9 @@ func (s *Store) OperationEntries(ctx context.Context, id string) (out []Operatio
 }
 func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 	return s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
+		if err := requireOperationAccess(ctx, db, op); err != nil {
+			return err
+		}
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
@@ -485,6 +500,9 @@ func (s *Store) OperationStatus(ctx context.Context, id, state, detail string) e
 func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int, sig source.Signature) (ID, error) {
 	var file ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireOperationAccess(ctx, tx, op); err != nil {
+			return err
+		}
 		f := op.Plan.Files[ordinal-1]
 		var state string
 		if err := tx.QueryRowContext(ctx, "SELECT state FROM operation_entries WHERE operation_id=? AND ordinal=?", op.ID, ordinal).Scan(&state); err != nil {
@@ -504,6 +522,13 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 		}
 		if !f.Sidecar {
 			var rep, photo, version ID
+			private, err := inheritedPrivacy(ctx, tx, f.SHA256)
+			if err != nil {
+				return err
+			}
+			if private && !privateAccess(ctx) {
+				return ErrNotFound
+			}
 			if f.SourceFile != nil {
 				var revision int64
 				if err := tx.QueryRowContext(ctx, "SELECT f.revision,f.representation_id,v.photo_id,v.id FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE f.id=? AND f.status='present' AND p.deleted=0", *f.SourceFile).Scan(&revision, &rep, &photo, &version); err != nil {
@@ -560,6 +585,20 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 					}
 				} else {
 					if err := changed(tx.ExecContext(ctx, "UPDATE photos SET deleted=0,revision=revision+1 WHERE id=? AND deleted=1", photo)); err != nil {
+						return err
+					}
+				}
+			}
+			if private {
+				var previous bool
+				if err := tx.QueryRowContext(ctx, "SELECT private FROM photos WHERE id=?", photo).Scan(&previous); err != nil {
+					return err
+				}
+				if !previous {
+					if _, err := tx.ExecContext(ctx, "UPDATE photos SET private=1,revision=revision+1 WHERE id=?", photo); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, "UPDATE library_info SET privacy_revision=privacy_revision+1 WHERE singleton=1"); err != nil {
 						return err
 					}
 				}
@@ -629,6 +668,9 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 func (s *Store) RetireOperationSource(ctx context.Context, op Operation, ordinal int) error {
 	f := op.Plan.Files[ordinal-1]
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireOperationAccess(ctx, tx, op); err != nil {
+			return err
+		}
 		if op.Plan.Cleanup != nil {
 			if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
 				return err
@@ -708,7 +750,7 @@ func (s *Store) ExactFiles(ctx context.Context, hash string) (out []ObservedFile
 	}
 	out = []ObservedFile{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE o.sha256=? AND p.deleted=0 AND f.status='present' ORDER BY f.id LIMIT 20", hash)
+		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE o.sha256=? AND p.deleted=0 AND f.status='present' AND (p.private=0 OR ?) ORDER BY f.id LIMIT 20", hash, privateAccess(ctx))
 		if err != nil {
 			return err
 		}
@@ -830,6 +872,9 @@ func checkUndoAssociation(ctx context.Context, tx *sql.Tx, f OperationFile) erro
 }
 func (s *Store) CheckOperationUndoFile(ctx context.Context, op Operation, f OperationFile) error {
 	return s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
+		if err := requireOperationAccess(ctx, db, op); err != nil {
+			return err
+		}
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
@@ -847,6 +892,9 @@ func (s *Store) CheckOperationUndoFile(ctx context.Context, op Operation, f Oper
 func (s *Store) CommitOperationUndo(ctx context.Context, op Operation, ordinal int, restored *source.Signature) error {
 	f := op.Plan.Files[ordinal-1]
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireOperationAccess(ctx, tx, op); err != nil {
+			return err
+		}
 		var state string
 		if err := tx.QueryRowContext(ctx, "SELECT state FROM operation_entries WHERE operation_id=? AND ordinal=?", op.ID, ordinal).Scan(&state); err != nil {
 			return err

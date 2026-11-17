@@ -6,7 +6,7 @@ export function viewerSourceKey(photo:BrowseItem,attempt:number):string{
 
 export function refreshViewedPhoto(active:BrowseItem,photo:BrowseItem):BrowseItem{
   if(active.id!==photo.id)return active;
-  return active.fileId===photo.fileId?{...photo}:{...active,description:photo.description,revision:photo.revision};
+  return active.fileId===photo.fileId?{...photo}:{...active,description:photo.description,revision:photo.revision,private:photo.private,variants:photo.variants};
 }
 
 export function viewerFilmstrip(selected:Iterable<BrowseItem>,visible:BrowseItem[],active:BrowseItem|null):BrowseItem[]{

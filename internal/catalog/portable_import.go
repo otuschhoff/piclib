@@ -74,7 +74,10 @@ func (s *Store) ImportPortable(ctx context.Context, g *PortableGraph, options Po
 			}
 		}
 		for _, p := range g.Photos {
-			if err := exec("INSERT INTO photos(id,description,preferred_version_id,revision,deleted,created_at,next_version_number) VALUES(?,?,NULL,?,?,?,?)", p.ID, p.Description, p.Revision, p.Deleted, p.CreatedAt, p.NextVersionNumber); err != nil {
+			if p.Private && !privateAccess(ctx) {
+				return ErrForbidden
+			}
+			if err := exec("INSERT INTO photos(id,description,preferred_version_id,revision,deleted,created_at,next_version_number,private) VALUES(?,?,NULL,?,?,?,?,?)", p.ID, p.Description, p.Revision, p.Deleted, p.CreatedAt, p.NextVersionNumber, p.Private); err != nil {
 				return err
 			}
 		}

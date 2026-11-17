@@ -31,6 +31,9 @@ type SnapshotInventory struct {
 // The caller must separately freeze upload writes and biometric key rotation.
 // The callback must not call catalog methods.
 func (s *Store) Snapshot(ctx context.Context, destination string, companions func(SnapshotInventory) error) (result error) {
+	if !privateAccess(ctx) {
+		return ErrForbidden
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	select {
@@ -49,6 +52,9 @@ func (s *Store) Snapshot(ctx context.Context, destination string, companions fun
 	defer s.mu.RUnlock()
 	if s.closed {
 		return ErrClosed
+	}
+	if err := checkAuthority(ctx, s.db); err != nil {
+		return err
 	}
 	var active int
 	if err := s.db.QueryRowContext(ctx, `SELECT
@@ -72,7 +78,7 @@ func (s *Store) Snapshot(ctx context.Context, destination string, companions fun
 	if unsettled > 0 {
 		inventory.Warnings = append(inventory.Warnings, fmt.Sprintf("Contains %d unsettled recovery journals. Their external originals/temporary/recovery files require separate backup; restore retains a needs-review fence, never automatic execution.", unsettled))
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT uuid,timezone,revision FROM library_info").Scan(&inventory.Info.UUID, &inventory.Info.Timezone, &inventory.Info.Revision); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT uuid,timezone,revision,privacy_revision FROM library_info").Scan(&inventory.Info.UUID, &inventory.Info.Timezone, &inventory.Info.Revision, &inventory.Info.PrivacyRevision); err != nil {
 		return err
 	}
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&inventory.Info.SchemaVersion); err != nil {

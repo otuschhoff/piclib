@@ -63,6 +63,9 @@ func (s *Store) ExportPortable(ctx context.Context, options PortableExportOption
 			return err
 		}
 		defer func() { result = errors.Join(result, rollback(tx)) }()
+		if err := requirePhotoAccess(ctx, tx, options.Photos...); err != nil {
+			return err
+		}
 		if err := tx.QueryRowContext(ctx, "SELECT uuid,timezone,revision,(SELECT revision FROM catalog_clock WHERE singleton=1) FROM library_info WHERE singleton=1").Scan(&g.LibraryUUID, &g.Timezone, &g.LibraryRevision, &g.CatalogRevision); err != nil {
 			return err
 		}
@@ -115,10 +118,10 @@ func (s *Store) ExportPortable(ctx context.Context, options PortableExportOption
 		}
 		photoWhere := " WHERE id IN " + in + " OR id IN (SELECT alias_id FROM photo_id_aliases WHERE photo_id IN " + in + ")"
 		photoArgs := append(append([]any{}, args...), args...)
-		err = query("SELECT id,description,preferred_version_id,revision,deleted,created_at,next_version_number FROM photos"+photoWhere+" ORDER BY id", photoArgs, func(r *sql.Rows) error {
+		err = query("SELECT id,description,preferred_version_id,revision,deleted,created_at,next_version_number,private FROM photos"+photoWhere+" ORDER BY id", photoArgs, func(r *sql.Rows) error {
 			var p PortablePhoto
 			var preferred sql.NullInt64
-			if err := r.Scan(&p.ID, &p.Description, &preferred, &p.Revision, &p.Deleted, &p.CreatedAt, &p.NextVersionNumber); err != nil {
+			if err := r.Scan(&p.ID, &p.Description, &preferred, &p.Revision, &p.Deleted, &p.CreatedAt, &p.NextVersionNumber, &p.Private); err != nil {
 				return err
 			}
 			var err error

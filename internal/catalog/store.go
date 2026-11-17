@@ -40,10 +40,11 @@ type Store struct {
 }
 
 type Info struct {
-	UUID          string
-	SchemaVersion int
-	Timezone      string
-	Revision      int64
+	UUID            string
+	SchemaVersion   int
+	Timezone        string
+	Revision        int64
+	PrivacyRevision int64
 }
 
 func Open(ctx context.Context, root string) (_ *Store, result error) {
@@ -293,7 +294,7 @@ func catalogError(err error) error {
 func (s *Store) Info(ctx context.Context) (Info, error) {
 	var info Info
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		if err := db.QueryRowContext(ctx, "SELECT uuid,timezone,revision FROM library_info WHERE singleton=1").Scan(&info.UUID, &info.Timezone, &info.Revision); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT uuid,timezone,revision,privacy_revision FROM library_info WHERE singleton=1").Scan(&info.UUID, &info.Timezone, &info.Revision, &info.PrivacyRevision); err != nil {
 			return err
 		}
 		return db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&info.SchemaVersion)
@@ -302,6 +303,9 @@ func (s *Store) Info(ctx context.Context) (Info, error) {
 }
 
 func (s *Store) Backup(ctx context.Context, destination string) error {
+	if !privateAccess(ctx) {
+		return ErrForbidden
+	}
 	return s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		if err := storage.Backup(ctx, db, destination); err != nil {
 			return err

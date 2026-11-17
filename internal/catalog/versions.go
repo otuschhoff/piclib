@@ -46,8 +46,11 @@ func scanEdition(row scanner) (v Edition, err error) {
 	return
 }
 func readPhoto(ctx context.Context, tx *sql.Tx, id ID) (p Photo, err error) {
+	if err = requirePhotoAccess(ctx, tx, id); err != nil {
+		return
+	}
 	var pref sql.NullInt64
-	err = tx.QueryRowContext(ctx, "SELECT id,description,preferred_version_id,revision,deleted FROM photos WHERE id=? AND deleted=0", id).Scan(&p.ID, &p.Description, &pref, &p.Revision, &p.Deleted)
+	err = tx.QueryRowContext(ctx, "SELECT id,description,preferred_version_id,revision,deleted,private FROM photos WHERE id=? AND deleted=0", id).Scan(&p.ID, &p.Description, &pref, &p.Revision, &p.Deleted, &p.Private)
 	if err == nil {
 		p.PreferredVersion, err = optionalID(pref)
 	}
@@ -119,6 +122,9 @@ func (s *Store) EditVersion(ctx context.Context, photo, version ID, expected int
 		}
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, photo); err != nil {
+			return err
+		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", photo, expected)); err != nil {
 			return err
 		}
@@ -499,13 +505,25 @@ func (s *Store) GroupPhotos(ctx context.Context, in GroupInput) (out GroupResult
 			}
 		}
 		var description string
+		private := false
 		for _, p := range snap.Photos {
+			private = private || p.Private
 			if p.ID == in.MetadataPhoto {
 				description = p.Description
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE photos SET description=?,preferred_version_id=?,revision=revision+1 WHERE id=?", description, in.Preferred, in.Retained); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE photos SET description=?,preferred_version_id=?,private=?,revision=revision+1 WHERE id=?", description, in.Preferred, private, in.Retained); err != nil {
 			return err
+		}
+		if private {
+			for _, p := range snap.Photos {
+				if !p.Private {
+					if _, err := tx.ExecContext(ctx, "UPDATE library_info SET privacy_revision=privacy_revision+1 WHERE singleton=1"); err != nil {
+						return err
+					}
+					break
+				}
+			}
 		}
 		union := []string{}
 		seen := map[string]bool{}
@@ -580,7 +598,7 @@ ORDER BY g.id DESC LIMIT 1`, version, photo, photo).Scan(&originSnapshot, &origi
 		newPhoto := origin
 		number := originNumber
 		if errors.Is(err, sql.ErrNoRows) {
-			newPhoto, err = allocate(ctx, tx, "photos", "INSERT INTO photos(description) VALUES(?)", snap.Photos[0].Description)
+			newPhoto, err = allocate(ctx, tx, "photos", "INSERT INTO photos(description,private) VALUES(?,?)", snap.Photos[0].Description, snap.Photos[0].Private)
 			if err != nil {
 				return err
 			}
@@ -602,7 +620,7 @@ ORDER BY g.id DESC LIMIT 1`, version, photo, photo).Scan(&originSnapshot, &origi
 			if _, err := tx.ExecContext(ctx, "DELETE FROM photo_id_aliases WHERE alias_id=?", origin); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE photos SET deleted=0,revision=revision+1 WHERE id=?", origin); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE photos SET deleted=0,private=max(private,?),revision=revision+1 WHERE id=?", snap.Photos[0].Private, origin); err != nil {
 				return err
 			}
 			for _, a := range original.Aliases {
@@ -728,6 +746,17 @@ func (s *Store) UndoGroup(ctx context.Context, id ID) (out GroupResult, err erro
 		if err := json.Unmarshal([]byte(data), &snap); err != nil {
 			return err
 		}
+		restorePrivate := false
+		for _, p := range snap.Photos {
+			if err := requirePhotoAccess(ctx, tx, p.ID); err != nil {
+				return err
+			}
+			var private bool
+			if err := tx.QueryRowContext(ctx, "SELECT private FROM photos WHERE id=?", p.ID).Scan(&private); err != nil {
+				return err
+			}
+			restorePrivate = restorePrivate || private
+		}
 		if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
 			return err
 		}
@@ -735,7 +764,18 @@ func (s *Store) UndoGroup(ctx context.Context, id ID) (out GroupResult, err erro
 			if _, err := tx.ExecContext(ctx, "DELETE FROM photo_id_aliases WHERE alias_id=?", p.ID); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE photos SET deleted=0,description=?,preferred_version_id=?,revision=revision+1 WHERE id=?", p.Description, p.PreferredVersion, p.ID); err != nil {
+			if restorePrivate {
+				var previous bool
+				if err := tx.QueryRowContext(ctx, "SELECT private FROM photos WHERE id=?", p.ID).Scan(&previous); err != nil {
+					return err
+				}
+				if !previous {
+					if _, err := tx.ExecContext(ctx, "UPDATE library_info SET privacy_revision=privacy_revision+1"); err != nil {
+						return err
+					}
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE photos SET deleted=0,description=?,preferred_version_id=?,private=max(private,?),revision=revision+1 WHERE id=?", p.Description, p.PreferredVersion, restorePrivate, p.ID); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM album_photos WHERE photo_id=?", p.ID); err != nil {

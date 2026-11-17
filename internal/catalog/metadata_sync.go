@@ -55,6 +55,9 @@ func validateMetadataOperation(op Operation) error {
 	return nil
 }
 func checkMetadataOperation(ctx context.Context, tx *sql.Tx, op Operation) error {
+	if err := requireOperationAccess(ctx, tx, op); err != nil {
+		return err
+	}
 	g, f := op.Plan.Metadata, op.Plan.Files[0]
 	if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
 		return err
@@ -72,6 +75,9 @@ func checkMetadataOperation(ctx context.Context, tx *sql.Tx, op Operation) error
 }
 func (s *Store) MetadataBaseline(ctx context.Context, file ID, target string) (out *MetadataBaseline, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requireFileAccess(ctx, db, file); err != nil {
+			return err
+		}
 		var baseline MetadataBaseline
 		var fields string
 		err := db.QueryRowContext(ctx, "SELECT sha256,fields_json FROM metadata_sync_baselines WHERE file_id=? AND target=?", file, target).Scan(&baseline.SHA256, &fields)
@@ -93,6 +99,9 @@ func (s *Store) CommitMetadataSync(ctx context.Context, op Operation, sig source
 		return ErrInvariant
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireOperationAccess(ctx, tx, op); err != nil {
+			return err
+		}
 		var state string
 		if err := tx.QueryRowContext(ctx, "SELECT state FROM operation_entries WHERE operation_id=? AND ordinal=1", op.ID).Scan(&state); err != nil {
 			return err

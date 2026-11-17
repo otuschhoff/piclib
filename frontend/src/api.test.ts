@@ -7,10 +7,19 @@ afterEach(() => vi.unstubAllGlobals());
 describe('typed API contract validation', () => {
   it('keeps canonical catalog counters as strings, including beyond JavaScript precision', () => {
     const revision = '9223372036854775807';
-    expect(parseLibraryInfo({ id: 'library', schemaVersion: 3, timezone: 'UTC', revision }).revision).toBe(revision);
+    expect(parseLibraryInfo({ id: 'library', schemaVersion: 3, timezone: 'UTC', revision, privacyRevision:revision }).privacyRevision).toBe(revision);
     expect(() => parseLibraryInfo({ id: 'library', schemaVersion: 3, timezone: 'UTC', revision: 1 })).toThrow();
-    expect(parsePhotoPage({ photos: [{ id: '7zzzzzzzzzzzz', description: '', preferredVersion: null, revision }], revision, nextCursor: '' }).photos[0]?.id).toBe('7zzzzzzzzzzzz');
+    expect(parsePhotoPage({ photos: [{ id: '7zzzzzzzzzzzz', description: '', preferredVersion: null, revision, private:true }], revision, nextCursor: '' }).photos[0]?.private).toBe(true);
     expect(() => parsePhotoPage({ photos: [{ id: 1 }], revision, nextCursor: '' })).toThrow();
+  });
+  it('sends exact optimistic revisions and privacy through the authenticated generated transport',async()=>{
+    const photos=[{id:'1',revision:'4'},{id:'6',revision:'9'}];
+    const result={revision:'20',photos:photos.map(photo=>({...photo,description:'',preferredVersion:null,private:true}))};
+    const fetch=vi.fn().mockResolvedValue(new Response(JSON.stringify(result)));
+    vi.stubGlobal('fetch',fetch);
+    const client=new Client({role:'browser',csrf:'privacy-csrf',smoke:false,expiresAt:'1797163200'});
+    expect(await client.library.setPhotoPrivacy(photos,true)).toEqual(result);
+    expect(fetch).toHaveBeenCalledWith('/api/v1/library/photos/privacy',expect.objectContaining({method:'POST',body:JSON.stringify({photos,private:true}),headers:expect.objectContaining({'X-Piclib-CSRF':'privacy-csrf'})}));
   });
   it('uses the generated command transport with CSRF and structured conflict errors', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(

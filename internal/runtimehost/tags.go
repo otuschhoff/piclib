@@ -194,6 +194,15 @@ func (l *listener) tagsRequest(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		id, err := catalog.ParseID(parts[0])
+		if err != nil {
+			problem(w, 400, "Invalid photo ID")
+			return
+		}
+		if _, err := l.host.store.Photo(r.Context(), id); err != nil {
+			l.catalogProblem(w, err)
+			return
+		}
 		l.tagSelection(w, r, TagSelectionCommand{PhotoIDs: []string{parts[0]}, Cursor: r.URL.Query().Get("cursor"), Limit: r.URL.Query().Get("limit")})
 		return
 	}

@@ -48,7 +48,10 @@ func (s *Store) ImportPreview(ctx context.Context, id string) (out ImportPreview
 		if err := db.QueryRowContext(ctx, "SELECT id,request_hash,plan,catalog_revision,expires FROM import_previews WHERE id=?", id).Scan(&out.ID, &out.RequestHash, &plan, &out.Revision, &out.Expires); err != nil {
 			return err
 		}
-		return json.Unmarshal([]byte(plan), &out.Plan)
+		if err := json.Unmarshal([]byte(plan), &out.Plan); err != nil {
+			return err
+		}
+		return requireOperationAccess(ctx, db, Operation{Plan: out.Plan})
 	})
 	return
 }
@@ -58,6 +61,9 @@ func (s *Store) SaveImportPreview(ctx context.Context, p ImportPreview) error {
 		return err
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireOperationAccess(ctx, tx, Operation{Plan: p.Plan}); err != nil {
+			return err
+		}
 		if err := claimResource(ctx, tx, "preview", p.ID); err != nil {
 			return err
 		}

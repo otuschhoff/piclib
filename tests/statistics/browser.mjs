@@ -10,9 +10,10 @@ import {checkAnonymousAccess,checkRevokedAccess} from './access.mjs';
 import {checkProductionScale} from './scale.mjs';
 import {checkThumbnailCongestion} from './congestion.mjs';
 import {checkPhotoVariants} from './variants.mjs';
+import {checkPhotoPrivacy} from './privacy.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','variants','intake','review','access','scale','congestion'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 const port=(await readFile(process.argv[3]+'/DevToolsActivePort','utf8')).split('\n')[0];
@@ -23,7 +24,7 @@ await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{onc
 let sequence=0;
 const pending=new Map();
 const requests=new Map();
-const mediaScenario=['navigation','viewer','variants'].includes(fixture.scenario);
+const mediaScenario=['navigation','viewer','variants','privacy'].includes(fixture.scenario);
 socket.addEventListener('message',event=>{
   const message=JSON.parse(event.data);
   if(message.method==='Network.requestWillBeSent'){
@@ -81,6 +82,7 @@ function completedRequest(url,sessionId){
   });
 }
 const reports=[];
+let privacyFixture;
 try{
   for(const account of fixture.navigationAccounts){
     const {browserContextId}=await call('Target.createBrowserContext');
@@ -146,6 +148,10 @@ try{
       }
       if(fixture.scenario==='variants'){
         await checkPhotoVariants({call,evaluate,until,nextEvent,sessionId,role:account.role,root:fixture.navigationRoot,traffic});
+        continue;
+      }
+      if(fixture.scenario==='privacy'){
+        privacyFixture=await checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId,role:account.role,root:fixture.navigationRoot,traffic,fixture,known:privacyFixture});
         continue;
       }
       if(fixture.scenario==='intake'){

@@ -49,16 +49,18 @@ type Capabilities struct {
 	ReverseProxy          bool   `json:"reverseProxy"`
 }
 type LibraryInfo struct {
-	ID            string `json:"id"`
-	SchemaVersion int64  `json:"schemaVersion"`
-	Timezone      string `json:"timezone"`
-	Revision      string `json:"revision"`
+	ID              string `json:"id"`
+	SchemaVersion   int64  `json:"schemaVersion"`
+	Timezone        string `json:"timezone"`
+	Revision        string `json:"revision"`
+	PrivacyRevision string `json:"privacyRevision"`
 }
 type PhotoSummary struct {
 	ID               string  `json:"id"`
 	Description      string  `json:"description"`
 	PreferredVersion *string `json:"preferredVersion"`
 	Revision         string  `json:"revision"`
+	Private          bool    `json:"private"`
 }
 type PhotoPage struct {
 	Photos     []PhotoSummary `json:"photos"`
@@ -199,16 +201,20 @@ func summary(photo catalog.Photo) PhotoSummary {
 		s := string(*photo.PreferredVersion)
 		preferred = &s
 	}
-	return PhotoSummary{string(photo.ID), photo.Description, preferred, strconv.FormatInt(photo.Revision, 10)}
+	return PhotoSummary{string(photo.ID), photo.Description, preferred, strconv.FormatInt(photo.Revision, 10), photo.Private}
 }
 func libraryInfo(info catalog.Info) LibraryInfo {
-	return LibraryInfo{info.UUID, int64(info.SchemaVersion), info.Timezone, strconv.FormatInt(info.Revision, 10)}
+	return LibraryInfo{info.UUID, int64(info.SchemaVersion), info.Timezone, strconv.FormatInt(info.Revision, 10), strconv.FormatInt(info.PrivacyRevision, 10)}
 }
 
 func (l *listener) catalogRequest(w http.ResponseWriter, r *http.Request) {
 	store := l.host.store
 	if store == nil {
 		problemCode(w, 503, "unavailable", "Production catalog is unavailable")
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/v1/library/photos/privacy" {
+		l.photoPrivacyRequest(w, r)
 		return
 	}
 	if r.Method == "GET" {

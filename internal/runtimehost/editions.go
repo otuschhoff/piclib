@@ -78,7 +78,7 @@ func photoSummary(p catalog.Photo) PhotoSummary {
 		v := string(*p.PreferredVersion)
 		pref = &v
 	}
-	return PhotoSummary{string(p.ID), p.Description, pref, strconv.FormatInt(p.Revision, 10)}
+	return PhotoSummary{string(p.ID), p.Description, pref, strconv.FormatInt(p.Revision, 10), p.Private}
 }
 func editionDTO(v catalog.Edition) EditionDTO {
 	file := ""

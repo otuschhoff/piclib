@@ -300,7 +300,7 @@ func (l *listener) scansRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("ETag", `"`+query.Get("revision")+`"`)
-		w.Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
+		w.Header().Set("Cache-Control", "private, no-store")
 		if thumb.Offline {
 			w.Header().Set("X-Piclib-Source-State", "offline")
 		}

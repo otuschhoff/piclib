@@ -99,6 +99,9 @@ func (s *Store) RotateFile(ctx context.Context, id ID, expected int64, sourceRev
 		return ErrInvariant
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireFileAccess(ctx, tx, id); err != nil {
+			return err
+		}
 		file, err := scanObserved(tx.QueryRowContext(ctx, "SELECT "+observedColumns+observedJoin+" WHERE f.id=? AND f.status IN ('present','offline')", id))
 		if err != nil {
 			return err

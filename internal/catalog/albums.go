@@ -98,6 +98,11 @@ func (s *Store) SaveAlbum(ctx context.Context, input Album, expected int64) (out
 		return
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if input.ID != "" {
+			if err := requireAlbumManagementAccess(ctx, tx, input.ID); err != nil {
+				return err
+			}
+		}
 		if input.Parent != nil {
 			var current any
 			if input.ID != "" {
@@ -155,6 +160,9 @@ SELECT coalesce((SELECT max(depth) FROM ancestors),0)+1+coalesce((SELECT max(dep
 }
 func (s *Store) DeleteAlbum(ctx context.Context, id ID, expected int64) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireAlbumManagementAccess(ctx, tx, id); err != nil {
+			return err
+		}
 		var children int
 		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM albums WHERE parent_id=? AND deleted=0", id).Scan(&children); err != nil {
 			return err
@@ -165,10 +173,25 @@ func (s *Store) DeleteAlbum(ctx context.Context, id ID, expected int64) error {
 		return changed(tx.ExecContext(ctx, "UPDATE albums SET deleted=1,revision=revision+1 WHERE id=? AND revision=? AND deleted=0", id, expected))
 	})
 }
+
+func requireAlbumManagementAccess(ctx context.Context, q principalQuery, id ID) error {
+	if privateAccess(ctx) {
+		return nil
+	}
+	var hidden bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM album_photos a JOIN photos p ON p.id=a.photo_id WHERE a.album_id=? AND p.private=1 AND p.deleted=0)`, id).Scan(&hidden); err != nil {
+		return err
+	}
+	if hidden {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) AlbumMembers(ctx context.Context, id ID) (out []ID, err error) {
 	out = []ID{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT ap.photo_id FROM album_photos ap JOIN albums a ON a.id=ap.album_id JOIN photos p ON p.id=ap.photo_id WHERE a.id=? AND a.kind='manual' AND a.deleted=0 AND p.deleted=0 ORDER BY ap.position,ap.photo_id LIMIT 1001", id)
+		rows, err := db.QueryContext(ctx, "SELECT ap.photo_id FROM album_photos ap JOIN albums a ON a.id=ap.album_id JOIN photos p ON p.id=ap.photo_id WHERE a.id=? AND a.kind='manual' AND a.deleted=0 AND p.deleted=0 AND (p.private=0 OR ?) ORDER BY ap.position,ap.photo_id LIMIT 1001", id, privateAccess(ctx))
 		if err != nil {
 			return err
 		}
@@ -211,6 +234,9 @@ func (s *Store) EditAlbumMembers(ctx context.Context, id ID, expected int64, pho
 		return fmt.Errorf("%w: invalid membership action", ErrInvariant)
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, photos...); err != nil {
+			return err
+		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE albums SET revision=revision+1 WHERE id=? AND revision=? AND kind='manual' AND deleted=0", id, expected)); err != nil {
 			return err
 		}
@@ -223,7 +249,7 @@ func (s *Store) EditAlbumMembers(ctx context.Context, id ID, expected int64, pho
 		}
 		if action == "order" {
 			var count int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM album_photos WHERE album_id=?", id).Scan(&count); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM album_photos ap JOIN photos p ON p.id=ap.photo_id WHERE ap.album_id=? AND p.deleted=0 AND (p.private=0 OR ?)", id, privateAccess(ctx)).Scan(&count); err != nil {
 				return err
 			}
 			if count != len(photos) {

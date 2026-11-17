@@ -141,7 +141,7 @@ func (s *Store) RootSummary(ctx context.Context, id ID) (out RootSummary, err er
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		if err := db.QueryRowContext(ctx, `SELECT count(DISTINCT v.photo_id),count(*),coalesce(sum(f.size_bytes),0),coalesce(sum(f.status!='present'),0)
 			FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id
-			JOIN photos p ON p.id=v.photo_id WHERE f.root_id=? AND f.status!='retired' AND p.deleted=0`, id).Scan(&out.Photos, &out.Files, &out.Bytes, &out.Missing); err != nil {
+			JOIN photos p ON p.id=v.photo_id WHERE f.root_id=? AND f.status!='retired' AND p.deleted=0 AND (p.private=0 OR ?)`, id, privateAccess(ctx)).Scan(&out.Photos, &out.Files, &out.Bytes, &out.Missing); err != nil {
 			return err
 		}
 

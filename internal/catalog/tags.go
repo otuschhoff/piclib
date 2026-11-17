@@ -91,6 +91,20 @@ type TagHistoryPage struct {
 
 const tagColumns = `t.id,t.label,t.normalized,t.revision,(SELECT count(*) FROM photo_tags pt JOIN photos p ON p.id=pt.photo_id WHERE pt.tag_id=t.id AND p.deleted=0),t.deleted,t.merged_into`
 
+func visibleTagColumns(ctx context.Context) string {
+	if privateAccess(ctx) {
+		return tagColumns
+	}
+	return `t.id,t.label,t.normalized,t.revision,(SELECT count(*) FROM photo_tags pt JOIN photos p ON p.id=pt.photo_id WHERE pt.tag_id=t.id AND p.deleted=0 AND p.private=0),t.deleted,t.merged_into`
+}
+
+func visibleTagWhere(ctx context.Context) string {
+	if privateAccess(ctx) {
+		return ""
+	}
+	return ` AND (NOT EXISTS(SELECT 1 FROM photo_tags pt WHERE pt.tag_id=t.id) OR EXISTS(SELECT 1 FROM photo_tags pt JOIN photos p ON p.id=pt.photo_id WHERE pt.tag_id=t.id AND p.private=0 AND p.deleted=0))`
+}
+
 func scanTag(row scanner) (t Tag, err error) {
 	var merged sql.NullInt64
 	err = row.Scan(&t.ID, &t.Label, &t.Normalized, &t.Revision, &t.Assigned, &t.Deleted, &merged)
@@ -102,7 +116,7 @@ func scanTag(row scanner) (t Tag, err error) {
 	return
 }
 func tagAt(ctx context.Context, tx *sql.Tx, id ID) (Tag, error) {
-	return scanTag(tx.QueryRowContext(ctx, "SELECT "+tagColumns+" FROM tags t WHERE t.id=?", id))
+	return scanTag(tx.QueryRowContext(ctx, "SELECT "+visibleTagColumns(ctx)+" FROM tags t WHERE t.id=?"+visibleTagWhere(ctx), id))
 }
 
 func requireTagEdit(ctx context.Context) error {
@@ -359,7 +373,7 @@ func (s *Store) Tags(ctx context.Context, search, cursor string, limit int, incl
 		if expected != 0 && expected != out.Revision {
 			return ErrStaleCursor
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT "+tagColumns+" FROM tags t WHERE t.id>? AND (? OR t.deleted=0) AND (?='' OR instr(t.normalized,?)>0 OR EXISTS(SELECT 1 FROM tag_aliases a WHERE a.tag_id=t.id AND instr(a.normalized,?)>0)) ORDER BY t.id LIMIT ?", after, includeDeleted, key, key, key, limit+1)
+		rows, err := tx.QueryContext(ctx, "SELECT "+visibleTagColumns(ctx)+" FROM tags t WHERE t.id>? AND (? OR t.deleted=0) AND (?='' OR instr(t.normalized,?)>0 OR EXISTS(SELECT 1 FROM tag_aliases a WHERE a.tag_id=t.id AND instr(a.normalized,?)>0))"+visibleTagWhere(ctx)+" ORDER BY t.id LIMIT ?", after, includeDeleted, key, key, key, limit+1)
 		if err != nil {
 			return err
 		}
@@ -436,7 +450,7 @@ func (s *Store) TagSelection(ctx context.Context, photos []ID, cursor string, li
 		for _, id := range photos {
 			var revision int64
 			var canonical ID
-			err := tx.QueryRowContext(ctx, `SELECT id,revision FROM photos WHERE id=coalesce((SELECT photo_id FROM photo_id_aliases WHERE alias_id=?),?) AND deleted=0`, id, id).Scan(&canonical, &revision)
+			err := tx.QueryRowContext(ctx, `SELECT id,revision FROM photos WHERE id=coalesce((SELECT photo_id FROM photo_id_aliases WHERE alias_id=?),?) AND deleted=0 AND (private=0 OR ?)`, id, id, privateAccess(ctx)).Scan(&canonical, &revision)
 			if errors.Is(err, sql.ErrNoRows) {
 				out.Conflicts = append(out.Conflicts, TagOutcome{Photo: id, Status: "not_found", Message: "Photo is unavailable"})
 				continue
@@ -503,7 +517,7 @@ func (s *Store) Tag(ctx context.Context, id ID) (out Tag, err error) {
 	}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var err error
-		out, err = scanTag(db.QueryRowContext(ctx, "SELECT "+tagColumns+" FROM tags t WHERE t.id=?", id))
+		out, err = scanTag(db.QueryRowContext(ctx, "SELECT "+visibleTagColumns(ctx)+" FROM tags t WHERE t.id=?"+visibleTagWhere(ctx), id))
 		return err
 	})
 	return
@@ -592,6 +606,9 @@ func captureTagState(ctx context.Context, tx *sql.Tx, ids []ID, photos []ID) (ou
 		}
 	}
 	for _, photo := range photos {
+		if err := requirePhotoAccess(ctx, tx, photo); err != nil {
+			return out, err
+		}
 		p := tagPhotoState{Photo: photo, Accepted: []int64{}}
 		if err := tx.QueryRowContext(ctx, "SELECT revision FROM photos WHERE id=?", photo).Scan(&p.Revision); err != nil {
 			return out, err
@@ -761,6 +778,13 @@ func (s *Store) MutateTags(ctx context.Context, id ID, expected int64, action st
 		before := tagSnapshot{Tags: []Tag{t}, Aliases: []tagAlias{}, Photos: []tagPhotoState{}}
 		for _, p := range photos {
 			o := TagOutcome{Photo: p.Photo}
+			if err := requirePhotoAccess(ctx, tx, p.Photo); err != nil {
+				if errors.Is(err, ErrNotFound) {
+					out.Outcomes = append(out.Outcomes, TagOutcome{Photo: p.Photo, Status: "not_found", Message: "Photo is unavailable"})
+					continue
+				}
+				return err
+			}
 			var canonical ID
 			err := tx.QueryRowContext(ctx, "SELECT photo_id FROM photo_id_aliases WHERE alias_id=?", p.Photo).Scan(&canonical)
 			if err == nil {
@@ -886,6 +910,9 @@ func affectedTagPhotos(ctx context.Context, tx *sql.Tx, ids []ID) ([]ID, error) 
 		}
 	}
 	slices.Sort(out)
+	if err := requirePhotoAccess(ctx, tx, out...); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 func touchTagPhotos(ctx context.Context, tx *sql.Tx, photos []ID) error {
@@ -1059,7 +1086,7 @@ func (s *Store) TagHistory(ctx context.Context, id ID, cursor string, limit int)
 		if expected != 0 && expected != out.Revision {
 			return ErrStaleCursor
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT id,tag_id,action,actor,created_at,restored,outcomes FROM tag_history WHERE id IN (SELECT history_id FROM tag_history_tags WHERE tag_id=?) AND id>? ORDER BY id LIMIT ?", id, after, limit+1)
+		rows, err := tx.QueryContext(ctx, `SELECT id,tag_id,action,actor,created_at,restored,outcomes FROM tag_history WHERE id IN (SELECT history_id FROM tag_history_tags WHERE tag_id=?) AND id>? AND (? OR json_array_length(outcomes)=0 OR EXISTS(SELECT 1 FROM json_each(outcomes) o JOIN photos p ON p.id=json_extract(o.value,'$.Photo') WHERE p.private=0)) ORDER BY id LIMIT ?`, id, after, privateAccess(ctx), limit+1)
 		if err != nil {
 			return err
 		}
@@ -1073,6 +1100,17 @@ func (s *Store) TagHistory(ctx context.Context, id ID, cursor string, limit int)
 			if err := json.Unmarshal([]byte(outcomes), &h.Outcomes); err != nil {
 				return err
 			}
+			visible := make([]TagOutcome, 0, len(h.Outcomes))
+			for _, o := range h.Outcomes {
+				if err := requirePhotoAccess(ctx, tx, o.Photo); err != nil {
+					if errors.Is(err, ErrNotFound) {
+						continue
+					}
+					return err
+				}
+				visible = append(visible, o)
+			}
+			h.Outcomes = visible
 			out.History = append(out.History, h)
 		}
 		if len(out.History) > limit {
@@ -1119,6 +1157,9 @@ func (s *Store) RestoreTagHistory(ctx context.Context, id, history ID, expected 
 			return ErrInvariant
 		}
 		for _, p := range after.Photos {
+			if err := requirePhotoAccess(ctx, tx, p.Photo); err != nil {
+				return err
+			}
 			var revision int64
 			var deleted bool
 			if err := tx.QueryRowContext(ctx, "SELECT revision,deleted FROM photos WHERE id=?", p.Photo).Scan(&revision, &deleted); err != nil {

@@ -21,6 +21,7 @@ type Photo struct {
 	PreferredVersion *ID
 	Revision         int64
 	Deleted          bool
+	Private          bool
 }
 
 type Version struct {
@@ -128,9 +129,12 @@ func (s *Store) CreatePhoto(ctx context.Context, description string) (Photo, err
 func (s *Store) Photo(ctx context.Context, id ID) (Photo, error) {
 	var photo Photo
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requirePhotoAccess(ctx, db, id); err != nil {
+			return err
+		}
 		var preferred sql.NullInt64
-		if err := db.QueryRowContext(ctx, "SELECT id,description,preferred_version_id,revision,deleted FROM photos WHERE id=?", id).
-			Scan(&photo.ID, &photo.Description, &preferred, &photo.Revision, &photo.Deleted); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT id,description,preferred_version_id,revision,deleted,private FROM photos WHERE id=?", id).
+			Scan(&photo.ID, &photo.Description, &preferred, &photo.Revision, &photo.Deleted, &photo.Private); err != nil {
 			return err
 		}
 		var err error
@@ -145,6 +149,9 @@ func (s *Store) UpdatePhoto(ctx context.Context, id ID, expected int64, descript
 		return fmt.Errorf("invalid photo revision/description")
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, id); err != nil {
+			return err
+		}
 		return changed(tx.ExecContext(ctx, "UPDATE photos SET description=?,revision=revision+1 WHERE id=? AND revision=? AND deleted=0", description, id, expected))
 	})
 }
@@ -154,6 +161,9 @@ func (s *Store) DeletePhoto(ctx context.Context, id ID, expected int64) error {
 		return fmt.Errorf("invalid photo revision")
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, id); err != nil {
+			return err
+		}
 		return changed(tx.ExecContext(ctx, "UPDATE photos SET deleted=1,revision=revision+1 WHERE id=? AND revision=? AND deleted=0", id, expected))
 	})
 }
@@ -164,6 +174,9 @@ func (s *Store) AddVersion(ctx context.Context, photo ID, expected int64, number
 	}
 	var version Version
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, photo); err != nil {
+			return err
+		}
 		var next int
 		if err := tx.QueryRowContext(ctx, "SELECT next_version_number FROM photos WHERE id=?", photo).Scan(&next); err != nil {
 			return err
@@ -192,6 +205,9 @@ func (s *Store) AddVersion(ctx context.Context, photo ID, expected int64, number
 func (s *Store) Version(ctx context.Context, id ID) (Version, error) {
 	var version Version
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requireVersionAccess(ctx, db, id); err != nil {
+			return err
+		}
 		var preferred sql.NullInt64
 		if err := db.QueryRowContext(ctx, "SELECT id,photo_id,number,title,preferred_representation_id,revision FROM migration_visible_versions WHERE id=?", id).
 			Scan(&version.ID, &version.PhotoID, &version.Number, &version.Title, &preferred, &version.Revision); err != nil {
@@ -210,6 +226,9 @@ func (s *Store) AddRepresentation(ctx context.Context, version ID, expected int6
 	}
 	var id ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireVersionAccess(ctx, tx, version); err != nil {
+			return err
+		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE photo_versions SET revision=revision+1 WHERE id=? AND revision=? AND photo_id IN (SELECT id FROM photos WHERE deleted=0)", version, expected)); err != nil {
 			return err
 		}
@@ -230,6 +249,9 @@ func (s *Store) AddRepresentation(ctx context.Context, version ID, expected int6
 func (s *Store) Representation(ctx context.Context, id ID) (Representation, error) {
 	var representation Representation
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requireRepresentationAccess(ctx, db, id); err != nil {
+			return err
+		}
 		return db.QueryRowContext(ctx, "SELECT id,version_id,role,format,width,height,revision FROM migration_visible_representations WHERE id=?", id).
 			Scan(&representation.ID, &representation.VersionID, &representation.Role, &representation.Format, &representation.Width, &representation.Height, &representation.Revision)
 	})
@@ -241,6 +263,12 @@ func (s *Store) SetPreferredVersion(ctx context.Context, photo, version ID, expe
 		return fmt.Errorf("invalid photo revision")
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, photo); err != nil {
+			return err
+		}
+		if err := requireVersionAccess(ctx, tx, version); err != nil {
+			return err
+		}
 		return changed(tx.ExecContext(ctx, "UPDATE photos SET preferred_version_id=?,revision=revision+1 WHERE id=? AND revision=? AND deleted=0", version, photo, expected))
 	})
 }
@@ -250,6 +278,12 @@ func (s *Store) SetPreferredRepresentation(ctx context.Context, version, represe
 		return fmt.Errorf("invalid version revision")
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireVersionAccess(ctx, tx, version); err != nil {
+			return err
+		}
+		if err := requireRepresentationAccess(ctx, tx, representation); err != nil {
+			return err
+		}
 		return changed(tx.ExecContext(ctx, "UPDATE photo_versions SET preferred_representation_id=?,revision=revision+1 WHERE id=? AND revision=? AND photo_id IN (SELECT id FROM photos WHERE deleted=0)", representation, version, expected))
 	})
 }
@@ -318,6 +352,9 @@ func (s *Store) AddFile(ctx context.Context, representation ID, expected int64, 
 	}
 	var id ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireRepresentationAccess(ctx, tx, representation); err != nil {
+			return err
+		}
 		key, err := rootPathKey(ctx, tx, input.RootID, input.RelativePath)
 		if err != nil {
 			return err
@@ -339,6 +376,9 @@ func (s *Store) AddFile(ctx context.Context, representation ID, expected int64, 
 func (s *Store) File(ctx context.Context, id ID) (FileInstance, error) {
 	var file FileInstance
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requireFileAccess(ctx, db, id); err != nil {
+			return err
+		}
 		return db.QueryRowContext(ctx, "SELECT id,representation_id,root_id,relative_path,status,size_bytes,modified_ns,revision FROM file_instances WHERE id=?", id).
 			Scan(&file.ID, &file.RepresentationID, &file.RootID, &file.RelativePath, &file.Status, &file.SizeBytes, &file.ModifiedNS, &file.Revision)
 	})
@@ -351,6 +391,9 @@ func (s *Store) UpdateFileLocation(ctx context.Context, file ID, expected int64,
 		return fmt.Errorf("invalid file revision")
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireFileAccess(ctx, tx, file); err != nil {
+			return err
+		}
 		key, err := rootPathKey(ctx, tx, root, relative)
 		if err != nil {
 			return err
@@ -364,6 +407,9 @@ func (s *Store) RetireFile(ctx context.Context, file ID, expected int64) error {
 		return fmt.Errorf("invalid file revision")
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireFileAccess(ctx, tx, file); err != nil {
+			return err
+		}
 		return changed(tx.ExecContext(ctx, "UPDATE file_instances SET status='retired',revision=revision+1 WHERE id=? AND revision=? AND status!='retired'", file, expected))
 	})
 }

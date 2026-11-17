@@ -17,6 +17,9 @@ func (s *Store) CommitReuse(ctx context.Context, op Operation, ordinal int, sig 
 		return ErrInvariant
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireOperationAccess(ctx, tx, op); err != nil {
+			return err
+		}
 		if err := writeAuthority(ctx, tx, op.Plan.Destination.ID, op.Plan.Destination.Revision); err != nil {
 			return err
 		}

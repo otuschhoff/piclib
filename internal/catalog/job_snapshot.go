@@ -18,11 +18,14 @@ func (s *Store) JobSnapshot(ctx context.Context, id ID, after, limit int) (job J
 			return err
 		}
 		defer func() { result = errors.Join(result, rollback(tx)) }()
-		job, err = scanJob(tx.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs j WHERE j.id=?", id))
+		if err := requireJobPrivacy(ctx, tx, id); err != nil {
+			return err
+		}
+		job, err = scanJob(tx.QueryRowContext(ctx, "SELECT "+scopedJobColumns(ctx)+" FROM jobs j WHERE j.id=?", id))
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT "+itemColumns+" FROM job_items WHERE job_id=? AND ordinal>? ORDER BY ordinal LIMIT ?", id, after, limit)
+		rows, err := tx.QueryContext(ctx, "SELECT "+itemColumns+" FROM job_items WHERE job_id=? AND ordinal>? AND (? OR "+publicJobItem+") ORDER BY ordinal LIMIT ?", id, after, privateAccess(ctx), limit)
 		if err != nil {
 			return err
 		}

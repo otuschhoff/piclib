@@ -42,18 +42,25 @@ func scanPair(row scanner) (p RawJPEGPair, err error) {
 
 // PairsByPhoto returns valid active links involving any file of this photo.
 func (s *Store) PairsByPhoto(ctx context.Context, photo ID) ([]RawJPEGPair, error) {
-	return s.pairs(ctx, " AND (raw.photo_id=? OR jpeg.photo_id=?)", photo)
+	return s.pairs(ctx, " AND (raw.photo_id=? OR jpeg.photo_id=?)", photo, true)
 }
 
 // PairsByFile returns at most one valid active link for the file.
 func (s *Store) PairsByFile(ctx context.Context, file ID) ([]RawJPEGPair, error) {
-	return s.pairs(ctx, " AND (raw.id=? OR jpeg.id=?)", file)
+	return s.pairs(ctx, " AND (raw.id=? OR jpeg.id=?)", file, false)
 }
 
-func (s *Store) pairs(ctx context.Context, filter string, id ID) (result []RawJPEGPair, err error) {
+func (s *Store) pairs(ctx context.Context, filter string, id ID, photo bool) (result []RawJPEGPair, err error) {
 	result = make([]RawJPEGPair, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+pairColumns+pairJoin+filter+" ORDER BY p.id", id, id)
+		if photo {
+			if err := requirePhotoAccess(ctx, db, id); err != nil {
+				return err
+			}
+		} else if err := requireFileAccess(ctx, db, id); err != nil {
+			return err
+		}
+		rows, err := db.QueryContext(ctx, "SELECT "+pairColumns+pairJoin+filter+" AND (? OR (raw.photo_id IN (SELECT id FROM photos WHERE private=0) AND jpeg.photo_id IN (SELECT id FROM photos WHERE private=0))) ORDER BY p.id", id, id, privateAccess(ctx))
 		if err != nil {
 			return err
 		}
@@ -90,6 +97,12 @@ func (s *Store) Pair(ctx context.Context, rawID, jpegID ID, expectedRawFileRevis
 }
 
 func createPair(ctx context.Context, tx *sql.Tx, rawID, jpegID ID, rawRevision, jpegRevision int64, source string) (RawJPEGPair, error) {
+	if err := requireFileAccess(ctx, tx, rawID); err != nil {
+		return RawJPEGPair{}, err
+	}
+	if err := requireFileAccess(ctx, tx, jpegID); err != nil {
+		return RawJPEGPair{}, err
+	}
 	var valid bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 SELECT 1 FROM pairing_eligible_files raw JOIN pairing_eligible_files jpeg ON raw.photo_id!=jpeg.photo_id
@@ -106,7 +119,19 @@ AND NOT EXISTS(SELECT 1 FROM raw_jpeg_pairs WHERE active=1 AND
 	if err != nil {
 		return RawJPEGPair{}, err
 	}
-	return scanPair(tx.QueryRowContext(ctx, "SELECT "+pairColumns+pairJoin+" AND p.id=?", id))
+	pair, err := scanPair(tx.QueryRowContext(ctx, "SELECT "+pairColumns+pairJoin+" AND p.id=?", id))
+	if err != nil {
+		return pair, err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE photos SET private=1,revision=revision+1 WHERE id IN (?,?) AND private=0 AND EXISTS(SELECT 1 FROM photos WHERE id IN (?,?) AND private=1)`, pair.Raw.PhotoID, pair.JPEG.PhotoID, pair.Raw.PhotoID, pair.JPEG.PhotoID)
+	if err != nil {
+		return pair, err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count > 0 {
+		_, err = tx.ExecContext(ctx, "UPDATE library_info SET privacy_revision=privacy_revision+?", count)
+	}
+	return pair, err
 }
 
 // Unpair ends a link using its pair revision, retaining history and all graphs.
@@ -116,6 +141,16 @@ func (s *Store) Unpair(ctx context.Context, pairID ID, expectedRevision int64) e
 		return ErrInvariant
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var raw, jpeg ID
+		if err := tx.QueryRowContext(ctx, "SELECT raw_file_id,jpeg_file_id FROM raw_jpeg_pairs WHERE id=?", pairID).Scan(&raw, &jpeg); err != nil {
+			return err
+		}
+		if err := requireFileAccess(ctx, tx, raw); err != nil {
+			return err
+		}
+		if err := requireFileAccess(ctx, tx, jpeg); err != nil {
+			return err
+		}
 		return changed(tx.ExecContext(ctx, `UPDATE raw_jpeg_pairs SET active=0,ended_reason='unpaired',revision=revision+1
 WHERE id=? AND revision=? AND active=1`, pairID, expectedRevision))
 	})

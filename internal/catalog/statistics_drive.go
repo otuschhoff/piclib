@@ -91,13 +91,24 @@ func statisticsDrive(ctx context.Context, tx *sql.Tx, files []statisticsFile, co
 		if e = json.Unmarshal([]byte(data), &sel); e != nil {
 			break
 		}
-		if sel.Enabled {
-			out.EnabledSelections++
-		} else {
-			out.DisabledSelections++
+		visible := privateAccess(ctx)
+		if !visible {
+			for _, file := range files {
+				if file.root == sel.RootID && (sel.Subpath == "" || file.path == sel.Subpath || strings.HasPrefix(file.path, sel.Subpath+"/")) {
+					visible = true
+					break
+				}
+			}
 		}
-		if sel.VerifiedAt > out.LastVerifiedAt {
-			out.LastVerifiedAt = sel.VerifiedAt
+		if visible {
+			if sel.Enabled {
+				out.EnabledSelections++
+			} else {
+				out.DisabledSelections++
+			}
+			if sel.VerifiedAt > out.LastVerifiedAt {
+				out.LastVerifiedAt = sel.VerifiedAt
+			}
 		}
 		selections = append(selections, sel)
 	}

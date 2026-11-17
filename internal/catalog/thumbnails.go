@@ -86,6 +86,9 @@ func (s *Store) CachedFileThumbnail(ctx context.Context, file ObservedFile, revi
 	var digest, storedKind string
 	var size int64
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requireFileAccess(ctx, db, file.ID); err != nil {
+			return err
+		}
 		if err := db.QueryRowContext(ctx, `SELECT bytes,sha256,kind,provenance,EXISTS(
 			SELECT 1 FROM thumbnail_cache_files f WHERE f.cache_key=c.cache_key AND f.file_id=? AND f.source_revision=? AND f.kind=?)
 			FROM thumbnail_cache c WHERE cache_key=?`, file.ID, revision, kind, key).Scan(&size, &digest, &storedKind, &provenance, &linked); err != nil {
@@ -118,6 +121,9 @@ func (s *Store) CacheFileThumbnail(ctx context.Context, file ObservedFile, revis
 		return ErrInvariant
 	}
 	return s.thumbnailWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireFileAccess(ctx, tx, file.ID); err != nil {
+			return err
+		}
 		current, err := scanObserved(tx.QueryRowContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE f.id=? AND p.deleted=0 AND f.status IN ('present','offline')", file.ID))
 		if err != nil {
 			return err
@@ -156,6 +162,9 @@ func (s *Store) CacheFileThumbnail(ctx context.Context, file ObservedFile, revis
 
 func (s *Store) DeleteFileThumbnails(ctx context.Context, file ID, revision string) error {
 	return s.thumbnailWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireFileAccess(ctx, tx, file); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM thumbnail_cache WHERE cache_key IN (
 			SELECT cache_key FROM thumbnail_cache_files WHERE file_id=? AND source_revision=?)`, file, revision)
 		return err
@@ -166,6 +175,15 @@ func (s *Store) CachedThumbnail(ctx context.Context, key string) (jpeg []byte, p
 	var digest, kind string
 	var size int64
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if !privateAccess(ctx) {
+			var allowed bool
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thumbnail_cache_files c JOIN file_instances f ON f.id=c.file_id JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE c.cache_key=? AND p.private=0 AND p.deleted=0) AND NOT EXISTS(SELECT 1 FROM thumbnail_cache_files c JOIN file_instances f ON f.id=c.file_id JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE c.cache_key=? AND p.private=1)`, key, key).Scan(&allowed); err != nil {
+				return err
+			}
+			if !allowed {
+				return ErrNotFound
+			}
+		}
 		if err := db.QueryRowContext(ctx, "SELECT bytes,sha256,kind,provenance FROM thumbnail_cache WHERE cache_key=?", key).Scan(&size, &digest, &kind, &provenance); err != nil {
 			return err
 		}
@@ -335,6 +353,9 @@ func (s *Store) thumbnailWrite(ctx context.Context, fn func(context.Context, *sq
 func (s *Store) PhotoFiles(ctx context.Context, photo ID) (result []ObservedFile, err error) {
 	result = make([]ObservedFile, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requirePhotoAccess(ctx, db, photo); err != nil {
+			return err
+		}
 		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE v.photo_id=? AND p.deleted=0 ORDER BY f.id LIMIT 101", photo)
 		if err != nil {
 			return err

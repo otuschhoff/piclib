@@ -159,6 +159,9 @@ func (s *Store) CommitAIAnalysis(ctx context.Context, a AIAnalysis) error {
 		seen[d.ID] = true
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireFileAccess(ctx, tx, a.File); err != nil {
+			return err
+		}
 		c, err := readAIConfig(tx.QueryRowContext(ctx, aiConfigQuery))
 		if err != nil {
 			return err
@@ -346,7 +349,7 @@ func (s *Store) AIFacesPage(ctx context.Context, model, state, after string, lim
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		rows, err := db.QueryContext(ctx, `SELECT f.id,coalesce(f.person_id,''),f.state,a.model,a.source_revision,
 			f.file_id,f.representation_id,f.revision,af.confidence,af.embedding`+aiLive+
-			` AND a.model=? AND (?='' OR f.state=?) AND f.id>? ORDER BY f.id LIMIT ?`, model, state, state, after, limit+1)
+			` AND (p.private=0 OR ?) AND a.model=? AND (?='' OR f.state=?) AND f.id>? ORDER BY f.id LIMIT ?`, privateAccess(ctx), model, state, state, after, limit+1)
 		if err != nil {
 			return err
 		}
@@ -370,8 +373,9 @@ func (s *Store) AIFacesPage(ctx context.Context, model, state, after string, lim
 // AIStats counts all durable AI rows, including inactive annotations awaiting purge.
 func (s *Store) AIStats(ctx context.Context) (stats AIStats, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM ai_analyses),
-			(SELECT count(*) FROM ai_faces),(SELECT count(*) FROM ai_faces WHERE embedding IS NOT NULL)`).
+		return db.QueryRowContext(ctx, `WITH visible AS (SELECT a.id FROM ai_analyses a JOIN representations r ON r.id=a.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE p.private=0 OR ?)
+SELECT (SELECT count(*) FROM visible),
+			(SELECT count(*) FROM ai_faces WHERE analysis_id IN (SELECT id FROM visible)),(SELECT count(*) FROM ai_faces WHERE embedding IS NOT NULL AND analysis_id IN (SELECT id FROM visible))`, privateAccess(ctx)).
 			Scan(&stats.Analyses, &stats.Faces, &stats.Embeddings)
 	})
 	return

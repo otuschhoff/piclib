@@ -112,6 +112,14 @@ func SimilaritySourceRevision(f ObservedFile) string {
 }
 
 const similarityLive = `f.status='present' AND p.deleted=0 AND a.active=1`
+
+func similarityVisibility(ctx context.Context) string {
+	if privateAccess(ctx) {
+		return ""
+	}
+	return " AND p.private=0"
+}
+
 const similarityFresh = `d.recipe=? AND d.file_revision=f.revision AND d.source_hash=o.sha256 AND d.source_signature=o.signature AND d.source_pipeline=o.pipeline`
 const similarityJoins = observedJoin + ` JOIN photos p ON p.id=v.photo_id JOIN authorized_roots a ON a.root_id=f.root_id`
 
@@ -139,7 +147,7 @@ func (s *Store) SimilaritySources(ctx context.Context, after ID, limit int) (pag
 		return page, err
 	}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+similarityJoins+` WHERE f.id>? AND `+similarityLive+` AND NOT EXISTS(SELECT 1 FROM similarity_descriptors d WHERE d.file_id=f.id AND `+similarityFresh+`) ORDER BY f.id LIMIT ?`, cursor, SimilarityRecipe, limit+1)
+		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+similarityJoins+` WHERE f.id>? AND `+similarityLive+similarityVisibility(ctx)+` AND NOT EXISTS(SELECT 1 FROM similarity_descriptors d WHERE d.file_id=f.id AND `+similarityFresh+`) ORDER BY f.id LIMIT ?`, cursor, SimilarityRecipe, limit+1)
 		if err != nil {
 			return err
 		}
@@ -170,6 +178,9 @@ func (s *Store) PutSimilarityDescriptor(ctx context.Context, d SimilarityDescrip
 		return fmt.Errorf("%w: %v", ErrInvariant, err)
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requireFileAccess(ctx, tx, d.FileID); err != nil {
+			return err
+		}
 		f, err := scanObserved(tx.QueryRowContext(ctx, "SELECT "+observedColumns+similarityJoins+` WHERE f.id=? AND `+similarityLive, d.FileID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConflict
@@ -230,6 +241,9 @@ const similarityRecordJoin = similarityJoins + ` JOIN similarity_descriptors d O
 func similarityCurrent(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, id ID) (similarityRecord, error) {
+	if err := requireFileAccess(ctx, q, id); err != nil {
+		return similarityRecord{}, err
+	}
 	r, err := scanSimilarityRecord(q.QueryRowContext(ctx, "SELECT "+similarityRecordColumns+similarityRecordJoin+` WHERE f.id=? AND `+similarityLive+` AND `+similarityFresh, id, SimilarityRecipe))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrConflict
@@ -240,10 +254,18 @@ func similarityCurrent(ctx context.Context, q interface {
 // Each band performs an ordered index seek with its own LIMIT. Even a saturated
 // hash bucket cannot trigger an unbounded sort/rerank or whole-library all pairs.
 func similarityBandQuery(bands [8]byte, after int64, limit int) (string, []any) {
+	return scopedSimilarityBandQuery(context.Background(), bands, after, limit)
+}
+
+func scopedSimilarityBandQuery(ctx context.Context, bands [8]byte, after int64, limit int) (string, []any) {
 	parts := make([]string, 0, len(bands))
 	args := make([]any, 0, len(bands)*5+1)
 	for band, value := range bands {
-		parts = append(parts, `SELECT file_id FROM (SELECT file_id FROM similarity_bands WHERE recipe=? AND band=? AND value=? AND file_id>? ORDER BY file_id LIMIT ?)`)
+		visibility := ""
+		if !privateAccess(ctx) {
+			visibility = ` AND file_id IN (SELECT f.id FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE p.private=0)`
+		}
+		parts = append(parts, `SELECT file_id FROM (SELECT file_id FROM similarity_bands WHERE recipe=? AND band=? AND value=? AND file_id>?`+visibility+` ORDER BY file_id LIMIT ?)`)
 		args = append(args, SimilarityRecipe, band, int(value), after, limit)
 	}
 	args = append(args, limit)
@@ -261,7 +283,7 @@ func (s *Store) SimilarityCandidates(ctx context.Context, file ID, after ID, lim
 		if err != nil {
 			return err
 		}
-		query, args := similarityBandQuery(anchor.pixels.Bands(), cursor, limit+1)
+		query, args := scopedSimilarityBandQuery(ctx, anchor.pixels.Bands(), cursor, limit+1)
 		rows, err := db.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
@@ -295,7 +317,7 @@ func (s *Store) SimilarityCandidates(ctx context.Context, file ID, after ID, lim
 			args = append(args, id)
 		}
 		args = append(args, SimilarityRecipe)
-		rows, err = db.QueryContext(ctx, "SELECT "+similarityRecordColumns+similarityRecordJoin+` WHERE f.id IN (`+strings.Join(marks, ",")+`) AND `+similarityLive+` AND `+similarityFresh+` ORDER BY f.id`, args...)
+		rows, err = db.QueryContext(ctx, "SELECT "+similarityRecordColumns+similarityRecordJoin+` WHERE f.id IN (`+strings.Join(marks, ",")+`) AND `+similarityLive+similarityVisibility(ctx)+` AND `+similarityFresh+` ORDER BY f.id`, args...)
 		if err != nil {
 			return err
 		}

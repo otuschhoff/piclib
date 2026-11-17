@@ -95,8 +95,8 @@ func emptyStatistics() StatisticsSnapshot {
 	return StatisticsSnapshot{Notes: []string{}, Categories: []StatisticsCategory{}, Years: []StatisticsYear{}, Auxiliary: []StatisticsAuxiliary{}}
 }
 
-// Statistics reads only the last atomically published SQL snapshot. An absent
-// or invalidated snapshot never triggers background work from a reader.
+// Statistics reads the published snapshot, or derives a current public-only
+// view for restricted readers. Reads never schedule background work.
 func (s *Store) Statistics(ctx context.Context) (out StatisticsSnapshot, err error) {
 	out = emptyStatistics()
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
@@ -118,6 +118,28 @@ func (s *Store) Statistics(ctx context.Context) (out StatisticsSnapshot, err err
 		out.CurrentRevision, out.CurrentSyncRevision, out.JobID, out.Error = current, sync, job, failure
 		out.Rebuilding = state == "queued" || state == "running"
 		out.Stale = !out.Ready || out.Rebuilding || out.Error != "" || out.CatalogRevision != current || out.SyncRevision != sync
+		var hidden bool
+		if !privateAccess(ctx) && out.Ready {
+			if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM photos WHERE private=1)").Scan(&hidden); err != nil {
+				return err
+			}
+		}
+		if hidden {
+			tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			scoped, _, err := buildStatistics(ctx, tx, out.Drive.Configured, nil)
+			if err != nil {
+				return err
+			}
+			scoped.Generation = out.Generation
+			scoped.Auxiliary = []StatisticsAuxiliary{}
+			scoped.Notes = append(scoped.Notes, "Owner-only auxiliary storage measurements are excluded from this public-photo view.")
+			out = scoped
+			return tx.Commit()
+		}
 		return nil
 	})
 	return
@@ -229,7 +251,7 @@ func buildStatistics(ctx context.Context, tx *sql.Tx, configured bool, auxiliary
 		JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id
 		JOIN photos p ON p.id=v.photo_id LEFT JOIN file_observations o ON o.file_id=f.id
 		LEFT JOIN photo_views pv ON pv.photo_id=p.id
-		WHERE f.status!='retired' AND p.deleted=0 ORDER BY f.id`)
+		WHERE f.status!='retired' AND p.deleted=0 AND (p.private=0 OR ?) ORDER BY f.id`, privateAccess(ctx))
 	if e != nil {
 		err = e
 		return
@@ -429,7 +451,56 @@ func (s *Store) StatisticsRecords(ctx context.Context, q StatisticsRecordsQuery)
 		if out.Generation != q.Generation || revision != current || sync != currentSync {
 			return ErrConflict
 		}
+		var hidden bool
+		if !privateAccess(ctx) {
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM photos WHERE private=1)").Scan(&hidden); err != nil {
+				return err
+			}
+		}
+		if hidden {
+			var configured bool
+			if err := tx.QueryRowContext(ctx, "SELECT coalesce(json_extract(data,'$.Drive.Configured'),0) FROM statistics_snapshot WHERE singleton=1").Scan(&configured); err != nil {
+				return err
+			}
+			_, files, err := buildStatistics(ctx, tx, configured, nil)
+			if err != nil {
+				return err
+			}
+			var last int64
+			for _, file := range files {
+				id, err := file.FileID.Int64()
+				if err != nil {
+					return err
+				}
+				if id <= cursor.After || file.categories&bit == 0 || q.Year != "" && file.Year != q.Year {
+					continue
+				}
+				if len(out.Records) == q.Limit {
+					data, _ := json.Marshal(statisticsCursor{q.Generation, q.Category, q.Year, last})
+					out.NextCursor = base64.RawURLEncoding.EncodeToString(data)
+					break
+				}
+				f := file.StatisticsRecord
+				if file.uniqueCategories&bit != 0 {
+					f.UniqueBytes = f.Bytes
+				}
+				if q.Category == "exact_duplicates" {
+					if file.duplicateKeeper {
+						f.DuplicateGroups = 1
+					}
+					if f.Redundant {
+						f.RedundantBytes = f.Bytes
+					}
+				}
+				out.Records = append(out.Records, f)
+				last = id
+			}
+			return tx.Commit()
+		}
 		query := "SELECT stats.file_id,stats.unique_categories,stats.duplicate_keeper,stats.data,files.relative_path FROM statistics_files stats JOIN file_instances files ON files.id=stats.file_id WHERE stats.file_id>? AND stats.categories&?!=0"
+		if !privateAccess(ctx) {
+			query += " AND stats.photo_id IN (SELECT id FROM photos WHERE private=0 AND deleted=0)"
+		}
 		args := []any{cursor.After, bit}
 		if q.Year != "" {
 			query += " AND year=?"

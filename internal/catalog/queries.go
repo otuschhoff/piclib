@@ -63,14 +63,14 @@ func (s *Store) ListPhotos(ctx context.Context, after ID, limit int, expected in
 		if expected != 0 && page.Revision != expected {
 			return ErrStaleCursor
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT id,description,preferred_version_id,revision FROM photos WHERE deleted=0 AND id>? ORDER BY id LIMIT ?", afterNumber, limit+1)
+		rows, err := tx.QueryContext(ctx, "SELECT id,description,preferred_version_id,revision,private FROM photos WHERE deleted=0 AND (private=0 OR ?) AND id>? ORDER BY id LIMIT ?", privateAccess(ctx), afterNumber, limit+1)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var photo Photo
 			var preferred sql.NullInt64
-			if err := rows.Scan(&photo.ID, &photo.Description, &preferred, &photo.Revision); err != nil {
+			if err := rows.Scan(&photo.ID, &photo.Description, &preferred, &photo.Revision, &photo.Private); err != nil {
 				return errors.Join(err, rows.Close())
 			}
 			photo.PreferredVersion, err = optionalID(preferred)

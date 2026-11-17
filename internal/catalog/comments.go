@@ -53,6 +53,9 @@ func scanComment(row scanner) (c Comment, err error) {
 func (s *Store) Comments(ctx context.Context, photo ID) (out []Comment, err error) {
 	out = []Comment{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := requirePhotoAccess(ctx, db, photo); err != nil {
+			return err
+		}
 		rows, err := db.QueryContext(ctx, "SELECT "+commentColumns+" FROM comments WHERE photo_id=? ORDER BY created_at,id LIMIT 501", photo)
 		if err != nil {
 			return err
@@ -76,6 +79,9 @@ func (s *Store) Comment(ctx context.Context, id string) (out Comment, err error)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var err error
 		out, err = scanComment(db.QueryRowContext(ctx, "SELECT "+commentColumns+" FROM comments WHERE id=?", id))
+		if err == nil {
+			err = requirePhotoAccess(ctx, db, out.Photo, out.Origin)
+		}
 		return err
 	})
 	return
@@ -89,6 +95,9 @@ func (s *Store) CreateComment(ctx context.Context, photo ID, expected int64, inp
 	}
 	id := uuid.NewString()
 	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, photo); err != nil {
+			return err
+		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", photo, expected)); err != nil {
 			return err
 		}
@@ -127,6 +136,9 @@ func (s *Store) EditComment(ctx context.Context, id string, expected int64, inpu
 		if err != nil {
 			return err
 		}
+		if err := requirePhotoAccess(ctx, tx, c.Photo, c.Origin); err != nil {
+			return err
+		}
 		if c.Revision != expected {
 			return ErrConflict
 		}
@@ -157,6 +169,13 @@ func (s *Store) CommentHistory(ctx context.Context, id string, before int64) (ou
 	}
 	out = []CommentRevision{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		var photo, origin ID
+		if err := db.QueryRowContext(ctx, "SELECT photo_id,origin_photo_id FROM comments WHERE id=?", id).Scan(&photo, &origin); err != nil {
+			return err
+		}
+		if err := requirePhotoAccess(ctx, db, photo, origin); err != nil {
+			return err
+		}
 		rows, err := db.QueryContext(ctx, `SELECT revision,photo_id,version_id,source,format,author,deleted,updated_at FROM comment_revisions WHERE comment_id=? AND (?=0 OR revision<?) ORDER BY revision DESC LIMIT 100`, id, before, before)
 		if err != nil {
 			return err
@@ -195,7 +214,10 @@ func (s *Store) ResolvePhotoID(ctx context.Context, id ID) (ID, error) {
 	}
 	var out ID
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, `SELECT p.id FROM photos p WHERE p.id=coalesce((SELECT photo_id FROM photo_id_aliases WHERE alias_id=?),?) AND p.deleted=0`, id, id).Scan(&out)
+		if err := requirePhotoAccess(ctx, db, id); err != nil {
+			return err
+		}
+		return db.QueryRowContext(ctx, `SELECT p.id FROM photos p WHERE p.id=coalesce((SELECT photo_id FROM photo_id_aliases WHERE alias_id=?),?) AND p.deleted=0 AND (p.private=0 OR ?)`, id, id, privateAccess(ctx)).Scan(&out)
 	})
 	return out, err
 }

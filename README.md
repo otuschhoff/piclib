@@ -333,8 +333,14 @@ app now opens with photos, not a stack of administrative forms.
   preview, information, comments, rotation and original download without adding
   a second filmstrip stop. Unsaved edits are guarded when switching. These are
   display associations, not merges: catalog identities and files stay independent.
-  Grid selection and bulk actions target only the visible representative (JPEG
-  for a combined tile), never silently both members.
+  Grid selection and ordinary bulk actions target only the visible representative
+  (JPEG for a combined tile). Privacy is an explicit exception: **Make private**
+  and **Make public** change both available JPEG/ORF variants together.
+  Owners can right-click a thumbnail (including the viewer filmstrip), or press
+  **Shift+F10** on a focused photo, to open its privacy menu. The viewer also has
+  a visible **Make private / Make public** button. Private pictures have a small
+  lock badge in the overview and filmstrip. Save or discard unsaved inspector
+  edits before changing privacy.
   Date/location/people and other chips can be removed independently. **Clear
   filters** preserves the album scope and selected photos; a no-match result
   offers filter recovery rather than incorrectly suggesting an import.
@@ -811,6 +817,19 @@ a role never grants filesystem access by itself. Albums are shared, not private
 ACL boundaries. View preferences remain client-local, not shared global policy.
 The API enforces these rules independently of hidden/disabled UI controls;
 unknown endpoints default to owner-only access.
+
+The **Owner** role is the library administrator. Only the owner can mark a
+picture **private** or make it public again. Existing pictures are public by
+default; public means visible to authenticated library users, not anonymous
+internet access. Private-picture access is enforced by the server, including
+direct thumbnail, preview and original URLs, rather than only hidden in the UI.
+Non-owner browsing, related records and photo statistics exclude private
+pictures. Owner-only auxiliary storage measurements are omitted from non-owner
+statistics with an explanatory note, rather than exposing private storage totals.
+Changing privacy does not modify EXIF, move files, or encrypt originals. It
+cannot revoke copies already downloaded or protect files from people who have
+independent filesystem access. Non-owner views clear loaded pictures and image
+caches when notified of a privacy change; privacy persists across app restarts.
 
 Uploads and saved import previews belong to their initiating principal.
 Approval tokens remain bound to the exact browser session. Editors see only

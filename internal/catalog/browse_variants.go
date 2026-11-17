@@ -9,14 +9,14 @@ import (
 	"piclib/internal/source"
 )
 
-const browseColumns = "id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place,catalog_orientation"
+const browseColumns = "id,private,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place,catalog_orientation"
 
 func scanBrowseRecord(row scanner, prefix ...any) (item BrowseRecord, err error) {
 	var file, root sql.NullInt64
 	var signature, hash string
 	var revision int64
 	var orientation int
-	err = row.Scan(append(prefix, &item.Photo, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place, &orientation)...)
+	err = row.Scan(append(prefix, &item.Photo, &item.Private, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place, &orientation)...)
 	if err != nil {
 		return
 	}
@@ -89,11 +89,11 @@ func browseRelation(ctx context.Context, tx *sql.Tx, q BrowseQuery) (projection,
 	}
 	var rootArgs []any
 	if !q.Coalesce {
-		projection, rootArgs = browseProjection(q.Root)
+		projection, rootArgs = scopedBrowseProjection(ctx, q.Root, "browsing", browseProjectionColumns)
 		args = append(rootArgs, args...)
 		return
 	}
-	projection, _ = browseNamedProjection("", "all_browsing", browseSourceColumns+browseViewColumns)
+	projection, _ = scopedBrowseProjection(ctx, "", "all_browsing", browseSourceColumns+browseViewColumns)
 	projection += browseVariantProjection
 	if q.Root == "" && q.Search == "" && q.Album == "" {
 		projection += ", scoped_browsing AS NOT MATERIALIZED (SELECT * FROM all_browsing) "
@@ -103,7 +103,7 @@ func browseRelation(ctx context.Context, tx *sql.Tx, q BrowseQuery) (projection,
 		if q.Search != "" || q.Album != "" {
 			columns = browseProjectionColumns
 		}
-		scoped, rootArgs = browseNamedProjection(q.Root, "scoped_browsing", columns)
+		scoped, rootArgs = scopedBrowseProjection(ctx, q.Root, "scoped_browsing", columns)
 		projection += ", " + strings.TrimPrefix(scoped, "WITH ")
 	}
 	projection += ", filtered AS MATERIALIZED (SELECT id FROM scoped_browsing AS browsing" + where + `),
@@ -122,7 +122,7 @@ func hydrateBrowseRecords(ctx context.Context, tx *sql.Tx, root ID, ids map[ID]i
 	if len(ids) == 0 {
 		return nil
 	}
-	projection, args := browseProjection(root)
+	projection, args := scopedBrowseProjection(ctx, root, "browsing", browseProjectionColumns)
 	for id := range ids {
 		args = append(args, id)
 	}

@@ -392,6 +392,9 @@ func (e *Engine) execute(job catalog.Job, item catalog.JobItem, handler Handler)
 		err = context.Canceled
 	}
 	if err == nil {
+		err = e.store.CheckJobItem(ctx, job, item)
+	}
+	if err == nil {
 		err = ctx.Err()
 	}
 	last := time.Time{}

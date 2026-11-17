@@ -19,7 +19,7 @@ const exactGroupsQuery = `SELECT o.sha256,min(f.size_bytes),count(*)
 	JOIN file_instances f ON f.id=o.file_id
 	JOIN representations r ON r.id=f.representation_id
 	JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id
-	WHERE o.sha256>? AND f.status!='retired' AND p.deleted=0
+	WHERE o.sha256>? AND f.status!='retired' AND p.deleted=0 AND (p.private=0 OR ?)
 	GROUP BY o.sha256 HAVING count(*)>1 AND min(f.size_bytes)=max(f.size_bytes)
 	ORDER BY o.sha256 LIMIT ?`
 
@@ -29,7 +29,7 @@ func (s *Store) ExactGroups(ctx context.Context, after string, limit int) (out [
 	}
 	out = []ExactGroup{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, exactGroupsQuery, after, limit)
+		rows, err := db.QueryContext(ctx, exactGroupsQuery, after, privateAccess(ctx), limit)
 		if err != nil {
 			return err
 		}
@@ -74,8 +74,8 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			 CASE WHEN EXISTS(SELECT 1 FROM representations rr JOIN photo_versions vv ON vv.id=rr.version_id JOIN file_instances rf ON rf.representation_id=rr.id WHERE vv.photo_id=p.id AND rr.role='raw' AND rf.status='present') THEN 1000 ELSE 0 END+
 			 min((SELECT count(DISTINCT field) FROM metadata_values m WHERE m.photo_id=p.id AND m.accepted=1),999)) AS score
 			`+observedJoin+` JOIN photos p ON p.id=v.photo_id
-			WHERE o.sha256=? AND p.deleted=0 AND f.status!='retired'
-			ORDER BY score DESC,f.id LIMIT ? OFFSET ?`, hash, limit, offset)
+			WHERE o.sha256=? AND p.deleted=0 AND f.status!='retired' AND (p.private=0 OR ?)
+			ORDER BY score DESC,f.id LIMIT ? OFFSET ?`, hash, privateAccess(ctx), limit, offset)
 		if err != nil {
 			return err
 		}
@@ -123,6 +123,28 @@ func (s *Store) MergeDuplicateMetadata(ctx context.Context, from, to ID, fromRev
 		return ErrInvariant
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, from, to); err != nil {
+			return err
+		}
+		var private bool
+		if err := tx.QueryRowContext(ctx, "SELECT private FROM photos WHERE id=?", from).Scan(&private); err != nil {
+			return err
+		}
+		if private {
+			result, err := tx.ExecContext(ctx, "UPDATE photos SET private=1 WHERE id=? AND private=0", to)
+			if err != nil {
+				return err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if count != 0 {
+				if _, err := tx.ExecContext(ctx, "UPDATE library_info SET privacy_revision=privacy_revision+1 WHERE singleton=1"); err != nil {
+					return err
+				}
+			}
+		}
 		var current int64
 		if err := tx.QueryRowContext(ctx, "SELECT revision FROM photos WHERE id=? AND deleted=0", from).Scan(&current); err != nil {
 			return err

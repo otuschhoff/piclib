@@ -16,7 +16,7 @@ func (s *Store) IdentityCandidates(ctx context.Context, e Discovery) (result []O
 		scope = e.Signature.VolumeUUID
 	}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE p.deleted=0 AND (coalesce(json_extract(o.signature,'$.VolumeUUID'),o.device)=? OR o.device=?) AND (json_extract(o.signature,'$.VolumeUUID') IS NULL OR ?='' OR json_extract(o.signature,'$.VolumeUUID')=?) AND o.inode=? AND o.birth=? AND f.status!='retired' LIMIT 3", scope, device, e.Signature.VolumeUUID, e.Signature.VolumeUUID, inode, birth)
+		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE p.deleted=0 AND (p.private=0 OR ?) AND (coalesce(json_extract(o.signature,'$.VolumeUUID'),o.device)=? OR o.device=?) AND (json_extract(o.signature,'$.VolumeUUID') IS NULL OR ?='' OR json_extract(o.signature,'$.VolumeUUID')=?) AND o.inode=? AND o.birth=? AND f.status!='retired' LIMIT 3", privateAccess(ctx), scope, device, e.Signature.VolumeUUID, e.Signature.VolumeUUID, inode, birth)
 		if err != nil {
 			return err
 		}
@@ -36,7 +36,7 @@ func (s *Store) HashCandidates(ctx context.Context, e Discovery) (result []Obser
 	result = make([]ObservedFile, 0)
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		// Bytes alone cannot identify a move between independently discovered roots.
-		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE p.deleted=0 AND o.sha256=? AND f.status='missing' AND f.root_id=(SELECT root_id FROM scan_runs WHERE job_id=?) LIMIT 3", e.SHA256, e.JobID)
+		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id WHERE p.deleted=0 AND (p.private=0 OR ?) AND o.sha256=? AND f.status='missing' AND f.root_id=(SELECT root_id FROM scan_runs WHERE job_id=?) LIMIT 3", privateAccess(ctx), e.SHA256, e.JobID)
 		if err != nil {
 			return err
 		}
@@ -119,6 +119,11 @@ func (s *Store) CommitDiscovery(ctx context.Context, e Discovery, target *Observ
 	}
 	var result ID
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if target != nil {
+			if err := requireFileAccess(ctx, tx, target.ID); err != nil {
+				return err
+			}
+		}
 		var runRoot ID
 		var revision, grant int64
 		var active bool
@@ -140,6 +145,9 @@ func (s *Store) CommitDiscovery(ctx context.Context, e Discovery, target *Observ
 		if err != nil {
 			return err
 		}
+		if err := requirePathAccess(ctx, tx, runRoot, e.Path); err != nil {
+			return err
+		}
 		var photo, version, representation ID
 		if target != nil {
 			result = target.ID
@@ -158,7 +166,14 @@ func (s *Store) CommitDiscovery(ctx context.Context, e Discovery, target *Observ
 					return err
 				}
 			}
-			photo, err = allocate(ctx, tx, "photos", "INSERT INTO photos(description) VALUES('')")
+			private, err := inheritedPrivacy(ctx, tx, e.SHA256)
+			if err != nil {
+				return err
+			}
+			if private && !privateAccess(ctx) {
+				return ErrNotFound
+			}
+			photo, err = allocate(ctx, tx, "photos", "INSERT INTO photos(description,private) VALUES('',?)", private)
 			if err != nil {
 				return err
 			}
