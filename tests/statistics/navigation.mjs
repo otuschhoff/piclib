@@ -1,4 +1,4 @@
-import {browserControls,checkIconButtons} from './controls.mjs';
+import {browserControls,checkIconButtons,checkThumbnailCaptions} from './controls.mjs';
 
 export async function checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role,root,traffic}){
   const {click,input,select,escape}=browserControls({call,evaluate,sessionId});
@@ -40,8 +40,10 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await select('.browse-options label:nth-of-type(2) select','asc');
   await until('!!document.querySelector(".photo-button")&&!document.querySelector(".browse-status")','rendered sorted first window');
   await click('.photo-button');
+  await until('document.querySelector("[data-selection-count]").dataset.selectionCount==="1"','single-photo selection before modifier click');
+  const firstSelected=await evaluate('document.querySelector(".photo-cell[aria-selected=true] .photo-button").dataset.photoId');
   const modifier=await evaluate('navigator.platform.startsWith("Mac")?4:2');
-  await click('.photo-button:not([data-photo-id="'+await evaluate('document.querySelector(".photo-button").dataset.photoId')+'"])',1,modifier);
+  await click('.photo-button:not([data-photo-id="'+firstSelected+'"])',1,modifier);
   await until('document.querySelector("[data-selection-count]").dataset.selectionCount==="2"','stable explicit selection');
   const selection=await evaluate('[...document.querySelectorAll(".photo-cell[aria-selected=true] .photo-button")].map(button=>button.dataset.photoId).sort()');
   await view('List');
@@ -139,11 +141,13 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   for(const name of ['Grid','Timeline','Map','People','Folders','Compare','List']){
     await view(name);
     await expectCount(240);
+    await until('!!document.querySelector(".grid-viewport .photo-caption")','rendered thumbnail captions for '+name);
+    await checkThumbnailCaptions(evaluate,name!=='List');
     if(!await evaluate(`document.querySelector(${JSON.stringify(search)}).value==="nav-"&&!!document.querySelector('[data-filter-chip="source"]')&&!!document.querySelector('[data-filter-chip="format"]')&&document.querySelector('[data-selection-count]').dataset.selectionCount==="2"`))throw Error('View change lost compatible search/source/format or selection');
   }
   await until(`Math.abs(document.querySelector(".grid-viewport").scrollTop-${listTop})<1&&[...document.querySelectorAll(".photo-caption")].some(element=>element.textContent.includes("nav-215.jpg"))`,'logical scroll and decoded records restored beyond the first page');
   await view('Grid');
-  await evaluate('document.querySelector(".grid-viewport").scrollTop=20*242');
+  await evaluate('document.querySelector(".grid-viewport").scrollTop=20*parseFloat(document.querySelector(".photo-row").style.height)');
   await until('[...document.querySelectorAll(".photo-caption")].some(element=>element.textContent.includes("nav-120.jpg"))','grid logical anchor before resize');
   const firstVisible=`(()=>{const viewport=document.querySelector('.grid-viewport').getBoundingClientRect();return [...document.querySelectorAll('.photo-button')].find(button=>button.getBoundingClientRect().bottom>viewport.top+1)?.dataset.photoId})()`;
   const anchor=await evaluate(firstVisible);

@@ -253,8 +253,12 @@ pre { max-width:100%;overflow:auto }
 .library-feedback p { margin:0;font-size:13px }
 .library-feedback [role=alert] { border-left:3px solid #bc4e4e;padding-left:10px }
 .photo-app .photo-button { border-width:3px;background:var(--surface) }
-.photo-app .photo-caption { padding:7px 9px;font-size:12px }
+.photo-app .photo-caption { padding:7px 9px;font-size:12px;min-width:0 }
+.photo-app .photo-title,.photo-app .photo-caption small,.photo-app .photo-caption strong { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .photo-app .photo-caption small { font-size:11px;line-height:1.5 }
+.photo-app .grid-viewport:not(.list) .photo-button { position:relative }
+.photo-app .grid-viewport:not(.list) .photo-caption { position:absolute;inset:auto 0 0;background:rgb(0 0 0 / 68%);color:#fff;pointer-events:none }
+.photo-app .grid-viewport:not(.list) .photo-caption small { color:#fff }
 .photo-app .thumbnail { background:#252b33 }
 .photo-app .empty-grid { inset:12% 16px auto;text-align:center;max-width:560px;margin:0 auto }
 .empty-grid h3 { font-size:25px;margin-bottom:8px }

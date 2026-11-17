@@ -83,7 +83,7 @@
   let debounce:ReturnType<typeof setTimeout>;
   const positions=new Map<LibraryView,BrowsePosition>();
   let viewEpoch=0,switchingView=false;
-  const geometry=$derived(layout(total,width,height,size,top,view==='List'));
+  const geometry=$derived(layout(total,width,height,size,top,view==='List',true));
   const readAhead=$derived(thumbnailWindow(total,geometry,top,height,scrollDirection));
   const rows=$derived(Array.from({length:Math.max(0,geometry.last-geometry.first)},(_,i)=>geometry.first+i));
   const visible=$derived.by(()=>{
@@ -541,11 +541,11 @@
               <div class="photo-cell" role="gridcell" aria-selected={photo?selected.has(photo.id):false}>
                 {#if photo}
                   {@const thumbnail=image(photo)}
-                  <button class="photo-button" data-photo-id={photo.id} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
+                  <button class="photo-button" data-photo-id={photo.id} title={photo.description?`${photo.description}\n${photo.path}`:photo.path||'Photo '+photo.id} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
                     <span class="thumbnail" style:height={`${view==='List'?80:size}px`}>
                       {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
                     </span>
-                    <span class="photo-caption">{#if view==='Timeline'&&(index===0||at(index-1)?.bucket!==photo.bucket)}<strong>{photo.bucket}</strong>{/if}{photo.description||photo.path.split('/').pop()||'Untitled'}<small>{view==='Timeline'?`${timelineDate(photo)} · ${photo.precision||'unknown precision'} · ${photo.dateState}`:view==='Map'?`${photo.place||photo.locationState}${photo.locationState==='located'?` · ${photo.latitude}, ${photo.longitude}`:''}`:`${photo.format.toUpperCase()}${photo.status==='present'?'':' · '+photo.status}`}</small></span>
+                    <span class="photo-caption">{#if view==='Timeline'&&(index===0||at(index-1)?.bucket!==photo.bucket)}<strong>{photo.bucket}</strong>{/if}<span class="photo-title">{photo.description||photo.path.split('/').pop()||'Untitled'}</span><small>{view==='Timeline'?`${timelineDate(photo)} · ${photo.precision||'unknown precision'} · ${photo.dateState}`:view==='Map'?`${photo.place||photo.locationState}${photo.locationState==='located'?` · ${photo.latitude}, ${photo.longitude}`:''}`:`${photo.format.toUpperCase()}${photo.status==='present'?'':' · '+photo.status}`}</small></span>
                   </button>
                   {#if thumbnail?.error&&photo.status!=='missing'}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
                 {:else}<span class="loading">{failures[Math.floor(index/200)*200]||'Loading library window…'}</span>{/if}

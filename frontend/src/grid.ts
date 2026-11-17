@@ -39,9 +39,9 @@ export function selectionIDs(value: unknown): Set<string> {
   return new Set(o.ids as string[]);
 }
 
-export function layout(total: number, width: number, height: number, size: number, top: number, list: boolean) {
+export function layout(total: number, width: number, height: number, size: number, top: number, list: boolean, overlayCaptions = false) {
   const columns = list ? 1 : Math.max(1, Math.floor((width + 12) / (size + 12)));
-  const rowHeight = list ? 96 : size + 62;
+  const rowHeight = list ? 96 : size + (overlayCaptions ? 18 : 62);
   const rows = Math.ceil(total / columns);
   const first = Math.min(rows, Math.max(0, Math.floor(top / rowHeight) - 2));
   const last = Math.min(rows, Math.ceil((top + height) / rowHeight) + 2);

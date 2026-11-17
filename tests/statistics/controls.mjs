@@ -45,3 +45,30 @@ export async function checkIconButtons(evaluate,scope='body'){
   })()`);
   if(!result.count||result.invalid.length)throw Error('Icon button usability regression: '+JSON.stringify(result));
 }
+
+export async function checkThumbnailCaptions(evaluate,overlay=true){
+  const result=await evaluate(`(()=>{
+    const buttons=[...document.querySelectorAll('.grid-viewport .photo-button')];
+    const rgba=value=>{const parts=value.match(/[\\d.]+/g).map(Number);return [...parts.slice(0,3),parts[3]??1]};
+    const luminance=color=>color.map(value=>{value/=255;return value<=.04045?value/12.92:((value+.055)/1.055)**2.4}).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
+    return {count:buttons.length,invalid:buttons.flatMap(button=>{
+      const caption=button.querySelector('.photo-caption'),frame=button.querySelector('.thumbnail').getBoundingClientRect(),rect=caption.getBoundingClientRect(),style=getComputedStyle(caption);
+      const reasons=[];
+      if(!button.title.trim()||!caption.querySelector('.photo-title')?.textContent.trim())reasons.push('missing full-title tooltip or visible title');
+      if(${overlay}){
+        if(style.position!=='absolute'||rect.top<frame.top||rect.top>=frame.bottom||rect.left<frame.left-.5||rect.right>frame.right+.5||Math.abs(rect.bottom-frame.bottom)>.5)reasons.push('caption is outside the picture');
+        if(Math.abs(button.getBoundingClientRect().bottom-frame.bottom-parseFloat(getComputedStyle(button).borderBottomWidth))>.5)reasons.push('unused caption strip below the picture');
+        const background=rgba(style.backgroundColor);
+        if(background[3]<=0||background[3]>=1||background.slice(0,3).some(value=>value>32))reasons.push('pane is not translucent and dark');
+        const worstBackground=background.slice(0,3).map(value=>value*background[3]+255*(1-background[3])),back=luminance(worstBackground);
+        for(const text of caption.querySelectorAll('.photo-title,small,strong')){
+          const textStyle=getComputedStyle(text),color=rgba(textStyle.color),front=luminance(color.slice(0,3));
+          if(color[3]!==1||color.slice(0,3).some(value=>value<230)||getComputedStyle(caption).opacity!=='1'||textStyle.opacity!=='1')reasons.push('caption text is not opaque and light');
+          if((Math.max(front,back)+.05)/(Math.min(front,back)+.05)<4.5)reasons.push('caption contrast below 4.5:1 over a white photo');
+        }
+      }else if(style.position==='absolute'||rect.left<frame.right-.5)reasons.push('List caption is no longer beside its thumbnail');
+      return reasons.length?[{photo:button.dataset.photoId,reasons}]:[];
+    })};
+  })()`);
+  if(!result.count||result.invalid.length)throw Error('Thumbnail caption layout regression: '+JSON.stringify(result));
+}

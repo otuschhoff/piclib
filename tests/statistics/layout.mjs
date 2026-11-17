@@ -1,6 +1,6 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve,isAbsolute} from 'node:path';
-import {browserControls,checkIconButtons} from './controls.mjs';
+import {browserControls,checkIconButtons,checkThumbnailCaptions} from './controls.mjs';
 import {checkAccessibility} from './accessibility.mjs';
 
 export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}){
@@ -44,6 +44,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     report.screens.push({width,height,theme,gridRatio:ratio,...metrics});
     await checkAccessibility({call,evaluate,sessionId});
     await checkIconButtons(evaluate,'.photo-app');
+    await checkThumbnailCaptions(evaluate);
     if(width===1440){
       report.frameBaseline=await evaluate(`new Promise(resolve=>{
         const samples=[];let previous=performance.now();
@@ -61,7 +62,8 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
       await click('.sidebar-toggle');
     }
     await until('!!document.querySelector(".photo-button")&&!document.querySelector(".browse-status")','settled photo window after layout capture');
-    await click('.photo-button');
+    const captionPoint=await evaluate('(()=>{const rect=document.querySelector(".photo-caption").getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}})()');
+    for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...captionPoint,button:'left',clickCount:1},sessionId);
     await until('document.querySelector("[data-selection-count]")?.dataset.selectionCount==="1"','contextual selection actions');
     if(await evaluate('document.querySelector(".selection-actions").hidden'))throw Error('Selected-photo actions remain hidden');
     const selectedRatio=await evaluate('(innerHeight-document.querySelector(".library-views").getBoundingClientRect().bottom)>0?document.querySelector(".grid-viewport").getBoundingClientRect().height/(innerHeight-document.querySelector(".library-views").getBoundingClientRect().bottom):0');

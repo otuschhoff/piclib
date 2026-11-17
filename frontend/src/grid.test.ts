@@ -4,10 +4,22 @@ import { anchoredTop, defaultThumbnailFetchWorkers, ImagePool, layout, maxCached
 afterEach(() => vi.restoreAllMocks());
 
 describe('fixed-overscan virtualizer', () => {
+  it.each([120,180,260])('reserves no caption strip below %ipx overlay thumbnails',size=>{
+    const geometry=layout(100000,1100,550,size,0,false,true);
+    expect(geometry.rowHeight).toBe(size+18);
+    expect(geometry.height).toBe(Math.ceil(100000/geometry.columns)*(size+18));
+    expect(geometry.end-geometry.start).toBeLessThanOrEqual(geometry.limit);
+    const top=anchoredTop(1200,.4,geometry.columns,geometry.rowHeight);
+    const scrolled=layout(100000,1100,550,size,top,false,true);
+    expect(scrolled.start).toBeLessThanOrEqual(1200);
+    expect(scrolled.end).toBeGreaterThan(1200);
+    expect(layout(100000,1100,550,size,0,true,true).rowHeight).toBe(96);
+    expect(layout(100000,1100,550,size,0,false).rowHeight).toBe(size+62);
+  });
   it('mounts a viewport-sized window independent of dataset size', () => {
-    for (const list of [false, true]) for (const size of [72, 160, 280]) for (const top of [0, 1000, 100_000]) {
-      const a = layout(20_000, 1100, 550, size, top, list);
-      const b = layout(100_000, 1100, 550, size, top, list);
+    for (const overlay of [false,true]) for (const list of [false, true]) for (const size of [72, 160, 280]) for (const top of [0, 1000, 100_000]) {
+      const a = layout(20_000, 1100, 550, size, top, list, overlay);
+      const b = layout(100_000, 1100, 550, size, top, list, overlay);
       expect(a.end - a.start).toBeLessThanOrEqual(a.limit);
       expect(b.end - b.start).toBe(a.end - a.start);
       expect(b.limit).toBe(a.limit);
@@ -61,10 +73,10 @@ describe('viewport thumbnail readahead',()=>{
     expect(window.pages).toEqual(pages);
   });
   it('bounds extra work independently of catalog size and mounted overscan',()=>{
-    for(const list of [false,true])for(const size of [72,160,280]){
+    for(const overlay of [false,true])for(const list of [false,true])for(const size of [72,160,280]){
       const top=10000;
-      const small=thumbnailWindow(20000,layout(20000,1100,550,size,top,list),top,550,1);
-      const large=thumbnailWindow(100000,layout(100000,1100,550,size,top,list),top,550,1);
+      const small=thumbnailWindow(20000,layout(20000,1100,550,size,top,list,overlay),top,550,1);
+      const large=thumbnailWindow(100000,layout(100000,1100,550,size,top,list,overlay),top,550,1);
       expect(small).toEqual(large);
       expect(small.prefetch.length).toBeLessThanOrEqual(Math.max(0,maxCachedThumbnails-small.foreground.length));
     }

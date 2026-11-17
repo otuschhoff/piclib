@@ -316,6 +316,10 @@ app now opens with photos, not a stack of administrative forms.
   Browsing defaults to **Date taken**, **Newest** first; manually ordered albums
   retain their explicit album order. The shorter date label does not change UTC
   date resolution or timeline grouping.
+  Thumbnail tiles show their title and details over the bottom of the picture
+  on a translucent dark pane with opaque light text, without a separate caption
+  strip below. Long labels truncate; hovering shows the full title/path. List
+  view keeps its text beside the thumbnail.
   Date/location/people and other chips can be removed independently. **Clear
   filters** preserves the album scope and selected photos; a no-match result
   offers filter recovery rather than incorrectly suggesting an import.
