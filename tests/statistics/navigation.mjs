@@ -49,7 +49,7 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await view('List');
   for(const index of [100,0,100,0]){
     await evaluate(`document.querySelector('.grid-viewport').scrollTop=${index}*96`);
-    await until(`[...document.querySelectorAll('.photo-caption')].some(element=>element.textContent.includes(${JSON.stringify('nav-'+String(index).padStart(3,'0')+'.jpg')}))`,'rapid scroll window '+index);
+    await until(`[...document.querySelectorAll('.photo-title')].some(element=>element.textContent===${JSON.stringify('nav-'+String(index).padStart(3,'0'))})`,'rapid scroll window '+index);
   }
   await until(`(()=>{
     const buttons=[...document.querySelectorAll('.photo-button')];
@@ -97,7 +97,7 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     await evaluate('window.thumbnailReadaheadCheck.restore();delete window.thumbnailReadaheadCheck');
   }
   await evaluate('document.querySelector(".grid-viewport").scrollTop=215*96');
-  await until('[...document.querySelectorAll(".photo-caption")].some(element=>element.textContent.includes("nav-215.jpg"))','actual second browse window beyond 200 records');
+  await until('[...document.querySelectorAll(".photo-title")].some(element=>element.textContent==="nav-215")','actual second browse window beyond 200 records');
   const listTop=await evaluate('document.querySelector(".grid-viewport").scrollTop');
   if(role==='owner'){
     await until('document.querySelectorAll(".photo-button img").length===document.querySelectorAll(".photo-button").length&&document.querySelectorAll(".photo-button img").length>0&&[...document.querySelectorAll(".photo-button img")].every(image=>image.complete&&image.naturalWidth>0)','decoded second-page photos before scan refresh');
@@ -154,10 +154,10 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     await checkThumbnailCaptions(evaluate,name!=='List');
     if(!await evaluate(`document.querySelector(${JSON.stringify(search)}).value==="nav-"&&!!document.querySelector('[data-filter-chip="source"]')&&!!document.querySelector('[data-filter-chip="format"]')&&document.querySelector('[data-selection-count]').dataset.selectionCount==="2"`))throw Error('View change lost compatible search/source/format or selection');
   }
-  await until(`Math.abs(document.querySelector(".grid-viewport").scrollTop-${listTop})<1&&[...document.querySelectorAll(".photo-caption")].some(element=>element.textContent.includes("nav-215.jpg"))`,'logical scroll and decoded records restored beyond the first page');
+  await until(`Math.abs(document.querySelector(".grid-viewport").scrollTop-${listTop})<1&&[...document.querySelectorAll(".photo-title")].some(element=>element.textContent==="nav-215")`,'logical scroll and decoded records restored beyond the first page');
   await view('Grid');
   await evaluate('document.querySelector(".grid-viewport").scrollTop=20*parseFloat(document.querySelector(".photo-row").style.height)');
-  await until('[...document.querySelectorAll(".photo-caption")].some(element=>element.textContent.includes("nav-120.jpg"))','grid logical anchor before resize');
+  await until('[...document.querySelectorAll(".photo-title")].some(element=>element.textContent==="nav-120")','grid logical anchor before resize');
   const firstVisible=`(()=>{const viewport=document.querySelector('.grid-viewport').getBoundingClientRect();return [...document.querySelectorAll('.photo-button')].find(button=>button.getBoundingClientRect().bottom>viewport.top+1)?.dataset.photoId})()`;
   const anchor=await evaluate(firstVisible);
   for(const width of [1024,1440]){
@@ -165,7 +165,7 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     await until(`(${firstVisible})===${JSON.stringify(anchor)}`,'logical photo anchor after column-count resize');
   }
   await evaluate(`for(const view of ['Map','Grid','List'])document.querySelector('[data-library-view="'+view+'"]').click()`);
-  await until(`document.querySelector('[data-library-view="List"]').getAttribute('aria-pressed')==='true'&&Math.abs(document.querySelector('.grid-viewport').scrollTop-${listTop})<1&&[...document.querySelectorAll('.photo-caption')].some(element=>element.textContent.includes('nav-215.jpg'))`,'rapid view switches cannot overwrite the final saved window');
+  await until(`document.querySelector('[data-library-view="List"]').getAttribute('aria-pressed')==='true'&&Math.abs(document.querySelector('.grid-viewport').scrollTop-${listTop})<1&&[...document.querySelectorAll('.photo-title')].some(element=>element.textContent==='nav-215')`,'rapid view switches cannot overwrite the final saved window');
   await input(search,'nav-00');
   await expectCount(10);
   await view('Grid');await view('List');

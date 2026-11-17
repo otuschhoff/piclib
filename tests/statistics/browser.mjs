@@ -9,9 +9,10 @@ import {checkSettings,checkSignIn,checkUnreadSettings} from './settings.mjs';
 import {checkAnonymousAccess,checkRevokedAccess} from './access.mjs';
 import {checkProductionScale} from './scale.mjs';
 import {checkThumbnailCongestion} from './congestion.mjs';
+import {checkPhotoVariants} from './variants.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','intake','review','access','scale','congestion'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','variants','intake','review','access','scale','congestion'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 const port=(await readFile(process.argv[3]+'/DevToolsActivePort','utf8')).split('\n')[0];
@@ -22,14 +23,15 @@ await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{onc
 let sequence=0;
 const pending=new Map();
 const requests=new Map();
+const mediaScenario=['navigation','viewer','variants'].includes(fixture.scenario);
 socket.addEventListener('message',event=>{
   const message=JSON.parse(event.data);
   if(message.method==='Network.requestWillBeSent'){
     const entries=requests.get(message.sessionId);
     if(entries)entries.push({method:message.params.request.method,path:new URL(message.params.request.url).pathname,
-      ...(['navigation','viewer'].includes(fixture.scenario)?{url:message.params.request.url,requestId:message.params.requestId,status:0,complete:false}:{})});
+      ...(mediaScenario?{url:message.params.request.url,requestId:message.params.requestId,status:0,complete:false}:{})});
   }
-  if(['navigation','viewer'].includes(fixture.scenario)&&['Network.responseReceived','Network.loadingFinished'].includes(message.method)){
+  if(mediaScenario&&['Network.responseReceived','Network.loadingFinished'].includes(message.method)){
     const entry=requests.get(message.sessionId)?.findLast(entry=>entry.requestId===message.params.requestId);
     if(entry){
       if(message.method==='Network.responseReceived')entry.status=message.params.response.status;
@@ -140,6 +142,10 @@ try{
       }
       if(fixture.scenario==='viewer'){
         await checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role:account.role,traffic});
+        continue;
+      }
+      if(fixture.scenario==='variants'){
+        await checkPhotoVariants({call,evaluate,until,nextEvent,sessionId,role:account.role,root:fixture.navigationRoot,traffic});
         continue;
       }
       if(fixture.scenario==='intake'){

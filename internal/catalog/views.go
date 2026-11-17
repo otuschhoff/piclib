@@ -337,7 +337,7 @@ func (s *Store) ViewGroups(ctx context.Context, q BrowseQuery, kind, level, afte
 		if q.Revision != 0 && q.Revision != out.Revision {
 			return ErrStaleCursor
 		}
-		where, args, err := browseWhere(ctx, tx, q)
+		projection, where, args, err := browseRelation(ctx, tx, q)
 		if err != nil {
 			return err
 		}
@@ -356,8 +356,6 @@ func (s *Store) ViewGroups(ctx context.Context, q BrowseQuery, kind, level, afte
 			latExpr = "avg(CASE WHEN location_state='located' THEN latitude END)"
 			lonExpr = "avg(CASE WHEN location_state='located' THEN longitude END)"
 		}
-		projection, rootArgs := browseProjection(q.Root)
-		args = append(rootArgs, args...)
 		query := projection + "SELECT group_key,n,coalesce(lat,0),coalesce(lon,0) FROM (SELECT " + key + " AS group_key,count(*) AS n," + latExpr + " AS lat," + lonExpr + " AS lon FROM browsing" + where + " GROUP BY group_key) AS groups WHERE group_key>? ORDER BY group_key LIMIT 201"
 		rows, err := tx.QueryContext(ctx, query, append(args, after)...)
 		if err != nil {

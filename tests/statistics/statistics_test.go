@@ -42,6 +42,10 @@ func TestRealBrowserPhotoViewer(t *testing.T) {
 	testRealBrowser(t, "viewer")
 }
 
+func TestRealBrowserPhotoVariants(t *testing.T) {
+	testRealBrowser(t, "variants")
+}
+
 func TestRealBrowserGuidedIntake(t *testing.T) {
 	testRealBrowser(t, "intake")
 }
@@ -105,6 +109,23 @@ func testRealBrowser(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 		originals[path] = observed{sha256.Sum256(sample), info.ModTime()}
+	}
+	navigationFiles := 240
+	if scenario == "variants" {
+		raw, err := os.ReadFile(testutil.NativeFixture(t, "olympus-em5.orf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(navigationSource, "one.ORF")
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		originals[path] = observed{sha256.Sum256(raw), info.ModTime()}
+		navigationFiles++
 	}
 	args := []string{"--server", "--authorize-root=" + source, "--authorize-root=" + navigationSource}
 	if scenario == "intake" {
@@ -292,7 +313,7 @@ func testRealBrowser(t *testing.T, scenario string) {
 		t.Fatal(err)
 	}
 	runBrowser(t, scenario, config)
-	for path, count := range map[string]int{source: 3, navigationSource: 240} {
+	for path, count := range map[string]int{source: 3, navigationSource: navigationFiles} {
 		entries, err := os.ReadDir(path)
 		if err != nil || len(entries) != count {
 			t.Fatal("browser workflow changed the source inventory")

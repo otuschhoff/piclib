@@ -1,6 +1,7 @@
 package runtimehost
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -11,7 +12,7 @@ import (
 	"piclib/internal/source"
 )
 
-type BrowseItem struct {
+type BrowseVariant struct {
 	ID             string  `json:"id"`
 	Description    string  `json:"description"`
 	Revision       string  `json:"revision"`
@@ -34,6 +35,11 @@ type BrowseItem struct {
 	Longitude      float64 `json:"longitude"`
 	LocationState  string  `json:"locationState"`
 	Place          string  `json:"place"`
+}
+type BrowseItem struct {
+	BrowseVariant
+	Coalesced bool            `json:"coalesced"`
+	Variants  []BrowseVariant `json:"variants"`
 }
 type BrowseResult struct {
 	Items    []BrowseItem `json:"items"`
@@ -65,7 +71,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, values := range query {
 		switch key {
-		case "q", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude":
+		case "q", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude", "coalesce":
 		default:
 			problem(w, 400, "Unsupported browse query")
 			return
@@ -81,6 +87,13 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	q.FaceState = query.Get("faceState")
 	q.Place = query.Get("place")
 	q.Cell = query.Get("cell")
+	if query.Has("coalesce") {
+		if query.Get("coalesce") != "true" {
+			problem(w, 400, "Invalid variant coalescing option")
+			return
+		}
+		q.Coalesce = true
+	}
 	for _, filter := range []struct {
 		key string
 		ids *[]catalog.ID
@@ -193,41 +206,49 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	result := BrowseResult{Items: make([]BrowseItem, 0, len(page.Items)), Total: int64(page.Total), Offset: int64(page.Offset), Revision: strconv.FormatInt(page.Revision, 10)}
 	rootStates := map[catalog.ID]string{}
 	for _, p := range page.Items {
-		item := BrowseItem{ID: string(p.Photo), Description: p.Description, Revision: strconv.FormatInt(p.Revision, 10), Path: p.Path, Status: p.Status, Format: p.Format, Width: int64(p.Width), Height: int64(p.Height), Date: p.CaptureDate, Camera: p.Camera}
-		item.DateKey = p.View.DateKey
-		item.Bucket = p.View.Bucket
-		item.Precision = p.View.Precision
-		item.DateState = p.View.DateState
-		item.Latitude = p.View.Latitude
-		item.Longitude = p.View.Longitude
-		item.LocationState = p.View.LocationState
-		item.Place = p.View.Place
-		if p.File != nil {
-			file := p.Observed
-			item.FileID = string(file.ID)
-			item.FileRevision = strconv.FormatInt(file.Revision, 10)
-			item.RootID = string(file.RootID)
-			item.SourceRevision = scanning.SourceRevision(file)
-			state, found := rootStates[file.RootID]
-			if !found {
-				root, err := l.host.store.AuthorizedRoot(r.Context(), file.RootID)
-				if err != nil {
-					l.catalogProblem(w, err)
-					return
-				}
-
-				if !root.Active {
-					state = "revoked"
-				} else if err := root.Source.Available(); err != nil {
-					state = source.Classify(err).Code
-				}
-				rootStates[file.RootID] = state
+		primary, err := l.browseVariant(r.Context(), p, rootStates)
+		if err != nil {
+			l.catalogProblem(w, err)
+			return
+		}
+		item := BrowseItem{BrowseVariant: primary, Coalesced: p.Coalesced, Variants: make([]BrowseVariant, 0, len(p.Variants))}
+		for _, member := range p.Variants {
+			variant, err := l.browseVariant(r.Context(), member, rootStates)
+			if err != nil {
+				l.catalogProblem(w, err)
+				return
 			}
-			if state != "" {
-				item.Status = state
-			}
+			item.Variants = append(item.Variants, variant)
 		}
 		result.Items = append(result.Items, item)
 	}
 	reply(w, 200, result)
+}
+
+func (l *listener) browseVariant(ctx context.Context, p catalog.BrowseRecord, rootStates map[catalog.ID]string) (BrowseVariant, error) {
+	item := BrowseVariant{ID: string(p.Photo), Description: p.Description, Revision: strconv.FormatInt(p.Revision, 10), Path: p.Path, Status: p.Status, Format: p.Format, Width: int64(p.Width), Height: int64(p.Height), Date: p.CaptureDate, Camera: p.Camera}
+	item.DateKey, item.Bucket, item.Precision, item.DateState = p.View.DateKey, p.View.Bucket, p.View.Precision, p.View.DateState
+	item.Latitude, item.Longitude, item.LocationState, item.Place = p.View.Latitude, p.View.Longitude, p.View.LocationState, p.View.Place
+	if p.File != nil {
+		file := p.Observed
+		item.FileID, item.FileRevision, item.RootID = string(file.ID), strconv.FormatInt(file.Revision, 10), string(file.RootID)
+		item.SourceRevision = scanning.SourceRevision(file)
+		state, found := rootStates[file.RootID]
+		if !found {
+			root, err := l.host.store.AuthorizedRoot(ctx, file.RootID)
+			if err != nil {
+				return BrowseVariant{}, err
+			}
+			if !root.Active {
+				state = "revoked"
+			} else if err := root.Source.Available(); err != nil {
+				state = source.Classify(err).Code
+			}
+			rootStates[file.RootID] = state
+		}
+		if state != "" {
+			item.Status = state
+		}
+	}
+	return item, nil
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { APIError, type Client } from './api';
-  import { parseBrowseResult, type BrowseItem, type BrowseResult, type RootDTO, type ImportIntent,type MapProviderDTO,type MetadataResult,type RotationDTO } from './contracts';
+  import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type ImportIntent,type MapProviderDTO,type MetadataResult,type RotationDTO } from './contracts';
   import { ImagePool, layout, anchoredTop, thumbnailWindow } from './grid';
   import SourceDetails from './SourceDetails.svelte';
   import Discovery from './Discovery.svelte';
@@ -25,6 +25,7 @@
   import type {TagFilters} from './tagSelection';
   import {libraryViews,browseContext,restorePosition,type LibraryView,type BrowsePosition} from './browseNavigation';
   import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
+  import {photoFilename,photoType,photoVariant,viewedVariant,refreshVariantSource,refreshViewerTile} from './photoVariants';
   import ViewerViewport from './ViewerViewport.svelte';
   import ViewerRotation from './ViewerRotation.svelte';
   import Icon from './Icon.svelte';
@@ -55,6 +56,7 @@
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
   const scopeName=$derived(album?albumName||'Album':root?roots.find(r=>r.id===root)?.name??'Folder':'All photos');
   let viewer=$state<BrowseItem|null>(null),previewError=$state(''),zoom=$state(1);
+  let viewerTile=$state<BrowseItem|null>(null);
   let viewerPhotos=$state<BrowseItem[]>([]);
   let previewState=$state<'loading'|'ready'|'error'>('loading'),viewerError=$state('');
   let metadataDirty=$state(false),versionsDirty=$state(false);
@@ -91,8 +93,9 @@
     for(let i=geometry.start;i<geometry.end;i++){const photo=at(i);if(photo)result.push({index:i,photo})}
     return result;
   });
-  const filmstrip=$derived(viewerFilmstrip([],viewerPhotos,viewer));
-  const viewerIndex=$derived(filmstrip.findIndex(photo=>photo.id===viewer?.id));
+  const viewerNavigation=$derived(viewer&&viewerTile&&viewer.id===viewerTile.id?photoVariant(viewerTile,viewer):viewerTile);
+  const filmstrip=$derived(viewerFilmstrip([],viewerPhotos,viewerNavigation));
+  const viewerIndex=$derived(filmstrip.findIndex(photo=>photo.id===viewerTile?.id));
   function at(index:number):BrowseItem|undefined{return pages[Math.floor(index/200)*200]?.items[index%200]}
   function key(photo:BrowseItem):string{return `${photo.fileId}/${photo.sourceRevision}`}
   function image(photo:BrowseItem){void poolRevision;return photo.status==='missing'?{url:'',error:'Source file is missing'}:pool.get(key(photo))}
@@ -105,7 +108,7 @@
   }
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function parameters(offset:number):URLSearchParams{
-    const p=new URLSearchParams({q:search,sort,direction,format,status,root,at:String(offset),limit:'200'});
+    const p=new URLSearchParams({q:search,sort,direction,format,status,root,at:String(offset),limit:'200',coalesce:'true'});
     if(catalogRevision)p.set('revision',catalogRevision);
     if(album)p.set('album',album);
     if(bucket)p.set('bucket',bucket);
@@ -161,11 +164,17 @@
           pages=next;
           if(message===retainedRefreshMessage)message='';
           if(viewer){
-            const refreshed=Object.values(next).flatMap(result=>result.items).find(x=>x.id===viewer?.id);
+            const current=viewer,items=Object.values(next).flatMap(result=>result.items);
+            const refreshed=items.find(x=>x.id===viewerTile?.id)||items.find(x=>viewedVariant(x,current));
             if(refreshed){
-              const next=refreshViewedPhoto(viewer,refreshed);
-              if(viewer.sourceRevision!==next.sourceRevision){previewState='loading';previewError=''}
-              viewer=next;
+              const member=viewedVariant(refreshed,current);
+              if(member){
+                const next=refreshViewedPhoto(current,member);
+                if(current.sourceRevision!==next.sourceRevision){previewState='loading';previewError=''}
+                viewer=next;
+              }
+              viewerTile=viewerTile?refreshViewerTile(viewerTile,refreshed):refreshed;
+              viewerPhotos=viewerFilmstrip(viewerPhotos,[],viewerTile);
             }
           }
           for(const p of Object.values(next).flatMap(result=>result.items))if(selected.has(p.id))selected.set(p.id,p);
@@ -240,18 +249,21 @@
   let viewerRequest=0;
   async function closeViewer(){
     if(!leaveDraft())return;
-    viewerRequest++;viewer=null;viewerPhotos=[];await tick();
+    viewerRequest++;viewer=null;viewerTile=null;viewerPhotos=[];await tick();
     const origin=viewerOriginPhoto?viewport?.querySelector<HTMLButtonElement>(`[data-photo-id="${CSS.escape(viewerOriginPhoto)}"]`):null;
     if(viewerOpener?.isConnected&&viewerOpener.getClientRects().length)viewerOpener.focus();
     else (origin??viewport??searchInput)?.focus();
   }
-  function open(photo:BrowseItem):void{
+  function open(photo:BrowseItem,tile:BrowseItem=photo):void{
     if(viewer?.id!==photo.id&&!leaveDraft())return;
     if(!viewer){viewerOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;viewerOriginPhoto=viewerOpener?.dataset.photoId??''}
-    viewerPhotos=viewer?viewerFilmstrip(viewerPhotos,[],photo):viewerFilmstrip(selected.values(),visible.map(x=>x.photo),photo);
+    viewerPhotos=viewer?viewerFilmstrip(viewerPhotos,[],tile):viewerFilmstrip(selected.values(),visible.map(x=>x.photo),tile);
     if(viewer?.id!==photo.id){viewerMetadata=null;viewerMetadataError=false}
     if(!viewer||viewerSourceKey(viewer,0)!==viewerSourceKey(photo,0)){previewState='loading';previewError=''}
-    viewerRequest++;viewer=photo;viewerError='';zoom=1;
+    viewerRequest++;viewer=photo;viewerTile=tile;viewerError='';zoom=1;
+  }
+  function switchVariant(variant:BrowseVariant):void{
+    if(viewerTile)open(photoVariant(viewerTile,variant),viewerTile);
   }
   function selectAlbum(id:string,manual:boolean,name=''){if(!leaveDraft())return;album=id;albumName=name;manualAlbum=manual;sort=manual?'album':'date';direction=manual?'asc':'desc';sidebarOpen=false;reset(true)}
   function clearFilters():void{
@@ -320,7 +332,9 @@
       const [p,files]=await Promise.all([active.library.photo(id),active.library.files(id)]);
       if(!mounted||request!==viewerRequest||client!==active)return;
       const file=files.files.find(x=>x.id===fileID&&x.status!=='retired');if(!file)throw Error('Requested photo has no active source instance');
-      open({id:p.id,description:p.description,revision:p.revision,fileId:file.id,fileRevision:file.revision,rootId:file.rootId,path:file.path,status:file.status,format:file.format,width:file.width,height:file.height,date:'',camera:'',sourceRevision:file.sourceRevision,dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:''});
+      const tile=viewerTile&&(viewerTile.id===p.id||viewerTile.variants.some(variant=>variant.id===p.id))?viewerTile:null;
+      const photo:BrowseItem={id:p.id,description:p.description,revision:p.revision,fileId:file.id,fileRevision:file.revision,rootId:file.rootId,path:file.path,status:file.status,format:file.format,width:file.width,height:file.height,date:'',camera:'',sourceRevision:file.sourceRevision,dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:'',coalesced:tile?.coalesced??false,variants:tile?.variants??[]};
+      open(photo,tile??photo);
       if(retry&&viewer?.id===p.id&&viewer.fileId===file.id){previewError='';previewState='loading';previewNonce++}
     }catch(cause){if(mounted&&request===viewerRequest&&client===active){viewerError='Could not open the requested photo/source. The current photo has not changed. '+(cause instanceof Error?cause.message:String(cause));fail(cause)}}
   }
@@ -335,7 +349,7 @@
   }
   function moveViewer(delta:number):void{
     if(!viewer)return;
-    const i=filmstrip.findIndex(x=>x.id===viewer?.id),next=filmstrip[i+delta];if(next)open(next);
+    const next=filmstrip[viewerIndex+delta];if(next)open(next);
   }
   async function restoreViewerControlFocus():Promise<void>{
     await tick();
@@ -351,7 +365,8 @@
     const updated={...viewer,revision:value.photoRevision,fileRevision:value.fileRevision,sourceRevision:value.sourceRevision};
     if(viewer.sourceRevision!==value.sourceRevision){previewState='loading';previewError=''}
     viewer=updated;
-    const refresh=(photo:BrowseItem)=>photo.fileId===updated.fileId?{...photo,revision:updated.revision,fileRevision:updated.fileRevision,sourceRevision:updated.sourceRevision}:photo;
+    const refresh=(photo:BrowseItem)=>refreshVariantSource(photo,updated);
+    if(viewerTile)viewerTile=refresh(viewerTile);
     viewerPhotos=viewerPhotos.map(refresh);
     selected=new Map([...selected].map(([id,photo])=>[id,refresh(photo)]));
     pages=Object.fromEntries(Object.entries(pages).map(([at,page])=>[at,{...page,items:page.items.map(refresh)}]));
@@ -544,11 +559,11 @@
               <div class="photo-cell" role="gridcell" aria-selected={photo?selected.has(photo.id):false}>
                 {#if photo}
                   {@const thumbnail=image(photo)}
-                  <button class="photo-button" data-photo-id={photo.id} title={photo.description?`${photo.description}\n${photo.path}`:photo.path||'Photo '+photo.id} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photo.format}; ${photo.status}`}>
+                  <button class="photo-button" data-photo-id={photo.id} title={photo.description?`${photo.description}\n${photo.path}`:photo.path||'Photo '+photo.id} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photoType(photo)}; ${photo.status}`}>
                     <span class="thumbnail" style:height={`${view==='List'?80:size}px`}>
                       {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
                     </span>
-                    <span class="photo-caption">{#if view==='Timeline'&&(index===0||at(index-1)?.bucket!==photo.bucket)}<strong>{photo.bucket}</strong>{/if}<span class="photo-title">{photo.description||photo.path.split('/').pop()||'Untitled'}</span><small>{view==='Timeline'?`${timelineDate(photo)} · ${photo.precision||'unknown precision'} · ${photo.dateState}`:view==='Map'?`${photo.place||photo.locationState}${photo.locationState==='located'?` · ${photo.latitude}, ${photo.longitude}`:''}`:`${photo.format.toUpperCase()}${photo.status==='present'?'':' · '+photo.status}`}</small></span>
+                    <span class="photo-caption">{#if view==='Timeline'&&(index===0||at(index-1)?.bucket!==photo.bucket)}<strong>{photo.bucket}</strong>{/if}<span class="photo-caption-row"><span class="photo-title">{photoFilename(photo)}</span><span class="photo-type">{photoType(photo)}</span></span>{#if view==='Timeline'||view==='Map'||photo.status!=='present'}<small>{view==='Timeline'?`${timelineDate(photo)} · ${photo.precision||'unknown precision'} · ${photo.dateState}`:view==='Map'?`${photo.place||photo.locationState}${photo.locationState==='located'?` · ${photo.latitude}, ${photo.longitude}`:''}`:photo.status}</small>{/if}</span>
                   </button>
                   {#if thumbnail?.error&&photo.status!=='missing'}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
                 {:else}<span class="loading">{failures[Math.floor(index/200)*200]||'Loading library window…'}</span>{/if}
@@ -598,7 +613,7 @@
   <section data-tool-section="help" hidden={toolSection!=='help'} tabindex="-1"><h3>Browsing help</h3><p>Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Selection and filters survive view changes. Timeline uses UTC for resolved instants and retains partial precision and explicit unknown/review groups.</p><p>File availability reflects the last scan. Originals and ORF files are never rewritten by catalog edits; managed-file writes require separate review and approval.</p></section>
 </div>
 {#if viewer}
-  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
+  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null;viewerTile=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
     <header class="viewer-header">
       <button class="quiet icon-button" onclick={closeViewer} data-close-viewer aria-label="Close viewer" title="Close viewer (Escape)"><Icon name="close"/></button>
       <h2>{(viewerMetadata?.description??viewer.description)||viewer.path.split('/').pop()||'Photo'}</h2>
@@ -607,6 +622,7 @@
     </header>
     <div class="viewer-body" class:inspector-open={infoOpen}>
     <div class="viewer-visual">
+    {#if viewerTile&&viewerTile.variants.length>1}<div class="viewer-variants" role="group" aria-label="Picture variants">{#each viewerTile.variants as variant(variant.fileId)}<button data-viewer-variant={variant.format} title={variant.path} aria-pressed={viewer.fileId===variant.fileId} onclick={()=>switchVariant(variant)}>{variant.format.toUpperCase()}</button>{/each}<small>Edits and downloads apply only to the selected variant.</small></div>{/if}
     {#if viewerError}<p role="alert">{viewerError}</p>{/if}
     {#if viewer.fileId}
       {#key previewIdentity}
@@ -624,7 +640,7 @@
     </div>
     {#if viewer.fileId}{#key viewer.fileId}<ViewerRotation {client} file={viewer.fileId} sourceRevision={viewer.sourceRevision} photoRevision={viewer.revision} ready={previewState==='ready'} disabled={viewerDirty} onchanged={rotated} {onfailure}/>{/key}{/if}
     <p class="preview-scale">Zoom {Math.round(zoom*100)}% of the fitted bounded 1280-pixel preview. {viewer.format==='orf'?'RAW preview, not original sensor pixels.':'Oriented preview.'}<br/>Drag to pan when zoomed in; scrollbars and the overview show your viewport.<br/>{viewerIndex+1} of {filmstrip.length} · Opening selection &amp; nearby photos (up to 24).</p>
-    <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')} aria-pressed={viewer.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}</button>{/each}</div>
+    <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')} aria-pressed={viewerTile?.id===photo.id} onclick={()=>open(photo)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}</button>{/each}</div>
     </div>
     <aside class="viewer-inspector" id="photo-inspector" aria-label="Photo inspector" hidden={!infoOpen}>
     <h3>About this photo</h3>

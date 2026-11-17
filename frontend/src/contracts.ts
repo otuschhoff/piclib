@@ -3994,6 +3994,59 @@ export function parsePairCommand(value: unknown): PairCommand {
   };
 }
 
+export interface BrowseVariant {
+  id: string;
+  description: string;
+  revision: string;
+  fileId: string;
+  fileRevision: string;
+  rootId: string;
+  path: string;
+  status: string;
+  format: string;
+  width: number;
+  height: number;
+  date: string;
+  camera: string;
+  sourceRevision: string;
+  dateKey: string;
+  bucket: string;
+  precision: string;
+  dateState: string;
+  latitude: number;
+  longitude: number;
+  locationState: string;
+  place: string;
+}
+
+export function parseBrowseVariant(value: unknown): BrowseVariant {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    description: stringValue(data.description),
+    revision: stringValue(data.revision),
+    fileId: stringValue(data.fileId),
+    fileRevision: stringValue(data.fileRevision),
+    rootId: stringValue(data.rootId),
+    path: stringValue(data.path),
+    status: stringValue(data.status),
+    format: stringValue(data.format),
+    width: integerValue(data.width),
+    height: integerValue(data.height),
+    date: stringValue(data.date),
+    camera: stringValue(data.camera),
+    sourceRevision: stringValue(data.sourceRevision),
+    dateKey: stringValue(data.dateKey),
+    bucket: stringValue(data.bucket),
+    precision: stringValue(data.precision),
+    dateState: stringValue(data.dateState),
+    latitude: finiteValue(data.latitude),
+    longitude: finiteValue(data.longitude),
+    locationState: stringValue(data.locationState),
+    place: stringValue(data.place),
+  };
+}
+
 export interface BrowseItem {
   id: string;
   description: string;
@@ -4017,6 +4070,8 @@ export interface BrowseItem {
   longitude: number;
   locationState: string;
   place: string;
+  coalesced: boolean;
+  variants: BrowseVariant[];
 }
 
 export function parseBrowseItem(value: unknown): BrowseItem {
@@ -4044,6 +4099,8 @@ export function parseBrowseItem(value: unknown): BrowseItem {
     longitude: finiteValue(data.longitude),
     locationState: stringValue(data.locationState),
     place: stringValue(data.place),
+    coalesced: booleanValue(data.coalesced),
+    variants: arrayValue(data.variants).map((item) => parseBrowseVariant(item)),
   };
 }
 

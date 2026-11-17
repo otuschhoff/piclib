@@ -68,6 +68,7 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     if(rotated.sourceRevision===rotationBefore.sourceRevision||rotated.orientation===rotationBefore.orientation)throw Error('Rotation did not persist or invalidate derivative identity');
     if(!await evaluate('document.querySelector(".viewer-image").src!=='+JSON.stringify(imageBefore.src)))throw Error('Rotated photo retained its old preview URL');
     if(!await evaluate('document.querySelector("[data-viewer-commit-rotation]").disabled'))throw Error('Reference source bypassed managed-write approval');
+    await until(`${ready}&&!document.querySelector('[data-viewer-rotate="left"]').disabled`,'inverse rotation available after catalog refresh');
     await click('[data-viewer-rotate="left"]');
     await until(`${ready}&&!document.querySelector('[data-viewer-rotate="right"]').disabled&&document.querySelector('.viewer-image').naturalWidth===${imageBefore.width}&&document.querySelector('.viewer-image').naturalHeight===${imageBefore.height}`,'counterclockwise rotation preserves original geometry');
     const restored=await api(rotationPath);

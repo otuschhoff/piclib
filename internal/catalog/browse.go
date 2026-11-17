@@ -3,15 +3,12 @@ package catalog
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"piclib/internal/source"
 )
 
 type BrowseQuery struct {
@@ -24,6 +21,7 @@ type BrowseQuery struct {
 	Cell                                    string
 	Bounds                                  *Bounds
 	NoLocation                              bool
+	Coalesce                                bool
 	TagAny, TagAll, TagExclude              []ID
 }
 
@@ -127,6 +125,8 @@ type BrowseRecord struct {
 	Width, Height                             int
 	Observed                                  ObservedFile
 	View                                      PhotoView
+	Coalesced                                 bool
+	Variants                                  []BrowseRecord
 }
 type BrowsePage struct {
 	Items         []BrowseRecord
@@ -134,11 +134,15 @@ type BrowsePage struct {
 	Revision      int64
 }
 
-const browseProjectionStart = `WITH browsing AS NOT MATERIALIZED (
-SELECT p.id,p.description,p.revision,CASE WHEN EXISTS(SELECT 1 FROM file_observations o WHERE o.file_id=f.id) THEN f.id END AS file_id,f.root_id,
+const browseSourceColumns = `SELECT p.id,p.description,p.revision,CASE WHEN EXISTS(SELECT 1 FROM file_observations o WHERE o.file_id=f.id) THEN f.id END AS file_id,f.root_id,
 coalesce(f.relative_path,'') AS path,
 CASE WHEN NOT EXISTS(SELECT 1 FROM file_observations o WHERE o.file_id=f.id) THEN 'unbacked' WHEN (SELECT active FROM authorized_roots a WHERE a.root_id=f.root_id)=0 THEN 'revoked' ELSE f.status END AS status,
-coalesce(r.format,'') AS format,coalesce(r.width,0) AS width,coalesce(r.height,0) AS height,
+coalesce(r.format,'') AS format,`
+
+const browseViewColumns = `coalesce(pv.date_key,'') AS date_key,coalesce(pv.date_bucket,'unknown') AS date_bucket,coalesce(pv.date_precision,'') AS date_precision,coalesce(pv.date_state,'unknown') AS date_state,
+coalesce(pv.latitude,0) AS latitude,coalesce(pv.longitude,0) AS longitude,coalesce(pv.location_state,'no_location') AS location_state,coalesce(pv.place,'') AS place`
+
+const browseProjectionColumns = browseSourceColumns + `coalesce(r.width,0) AS width,coalesce(r.height,0) AS height,
 coalesce((SELECT signature FROM file_observations o WHERE o.file_id=f.id),'{}') AS signature,coalesce((SELECT sha256 FROM file_observations o WHERE o.file_id=f.id),'') AS sha256,coalesce(f.revision,0) AS file_revision,
 coalesce((WITH current AS (
 SELECT m.value_json,row_number() OVER(PARTITION BY m.version_id,m.representation_id,m.source_kind,m.source_ref ORDER BY m.id DESC) AS ordinal,
@@ -149,9 +153,9 @@ ranked AS (SELECT * FROM current WHERE ordinal=1),
 chosen AS (SELECT value_json FROM ranked WHERE priority=(SELECT min(priority) FROM ranked))
 SELECT CASE WHEN count(DISTINCT value_json)=1 AND (SELECT count(*) FROM ranked)<=128 THEN json_extract(min(value_json),'$.local') ELSE '' END FROM chosen),'') AS capture_date,
 coalesce((SELECT coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Make"'),'')||' '||coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Model"'),'') FROM file_observations o WHERE o.file_id=f.id),' ') AS camera,
-coalesce(pv.date_key,'') AS date_key,coalesce(pv.date_bucket,'unknown') AS date_bucket,coalesce(pv.date_precision,'') AS date_precision,coalesce(pv.date_state,'unknown') AS date_state,
-coalesce(pv.latitude,0) AS latitude,coalesce(pv.longitude,0) AS longitude,coalesce(pv.location_state,'no_location') AS location_state,coalesce(pv.place,'') AS place,
-` + orientationExpression + ` AS catalog_orientation
+` + browseViewColumns + `,` + orientationExpression + ` AS catalog_orientation`
+
+const browseProjectionFrom = `
 FROM photos p
 LEFT JOIN photo_versions preferred_v ON preferred_v.id=p.preferred_version_id AND preferred_v.photo_id=p.id
 LEFT JOIN file_instances f ON f.id=coalesce((
@@ -168,14 +172,18 @@ WHERE vi.photo_id=p.id AND fi.status!='retired'`
 const browseProjectionEnd = `
 ORDER BY (vi.id=p.preferred_version_id) DESC,(ri.id=vi.preferred_representation_id) DESC,(fi.status='present' AND coalesce(ai.active,0)=1) DESC,(fi.status='present') DESC,fi.id LIMIT 1))
 LEFT JOIN representations r ON r.id=f.representation_id
-LEFT JOIN photo_views pv ON pv.photo_id=p.id WHERE p.deleted=0
-) `
+LEFT JOIN photo_views pv ON pv.photo_id=p.id WHERE p.deleted=0`
 
 func browseProjection(root ID) (string, []any) {
+	return browseNamedProjection(root, "browsing", browseProjectionColumns)
+}
+
+func browseNamedProjection(root ID, name, columns string) (string, []any) {
+	start := "WITH " + name + " AS NOT MATERIALIZED (" + columns + browseProjectionFrom
 	if root == "" {
-		return browseProjectionStart + browseProjectionFallback + browseProjectionEnd, nil
+		return start + browseProjectionFallback + browseProjectionEnd + ") ", nil
 	}
-	return browseProjectionStart + " AND fi.root_id=?" + browseProjectionFallback + " AND fi.root_id=?" + browseProjectionEnd, []any{root, root}
+	return start + " AND fi.root_id=?" + browseProjectionFallback + " AND fi.root_id=?" + browseProjectionEnd + ") ", []any{root, root}
 }
 
 func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err error) {
@@ -196,12 +204,10 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		if q.Revision != 0 && q.Revision != page.Revision {
 			return ErrStaleCursor
 		}
-		where, args, err := browseWhere(ctx, tx, q)
+		projection, where, args, err := browseRelation(ctx, tx, q)
 		if err != nil {
 			return err
 		}
-		projection, rootArgs := browseProjection(q.Root)
-		args = append(rootArgs, args...)
 		order := "id"
 		if q.Sort == "album" {
 			number, err := q.Album.Int64()
@@ -222,40 +228,37 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		}
 		// Count and paginate one identity projection, then hydrate only the
 		// bounded window. Do not rank every photo's files twice per request.
-		window := ", matched AS MATERIALIZED (SELECT id," + order + " AS sort_key FROM browsing" + where + "), page AS MATERIALIZED (SELECT id FROM matched ORDER BY sort_key" + direction + ",id" + direction + " LIMIT ? OFFSET ?) "
-		query := projection + window + "SELECT (SELECT count(*) FROM matched),id,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place,catalog_orientation FROM browsing WHERE id IN (SELECT id FROM page) ORDER BY " + order + direction + ",id" + direction
+		window := ", matched AS MATERIALIZED (SELECT id," + order + " AS sort_key FROM browsing" + where + "), page AS MATERIALIZED (SELECT id,sort_key FROM matched ORDER BY sort_key" + direction + ",id" + direction + " LIMIT ? OFFSET ?) "
+		query := projection + window + "SELECT (SELECT count(*) FROM matched),0,NULL," + browseColumns + " FROM browsing WHERE id IN (SELECT id FROM page) ORDER BY " + order + direction + ",id" + direction
+		if q.Coalesce {
+			window += ", page_variants AS MATERIALIZED (SELECT id,other_id FROM variant_links WHERE id IN (SELECT id FROM page)) "
+			query = projection + window + "SELECT (SELECT count(*) FROM matched),page.id IN (SELECT jpeg_id FROM display_pairs),page_variants.other_id,page.id FROM page LEFT JOIN page_variants ON page_variants.id=page.id ORDER BY page.sort_key" + direction + ",page.id" + direction
+		}
 		rows, err := tx.QueryContext(ctx, query, append(args, q.Limit, q.Offset)...)
 		if err != nil {
 			return err
 		}
+		variants := map[ID]int{}
 		for rows.Next() {
+			var other sql.NullInt64
+			var coalesced bool
 			var item BrowseRecord
-			var file, root sql.NullInt64
-			var signature, hash string
-			var revision int64
-			var orientation int
-			if err := rows.Scan(&page.Total, &item.Photo, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place, &orientation); err != nil {
-				rows.Close()
-				return err
+			if q.Coalesce {
+				err = rows.Scan(&page.Total, &coalesced, &other, &item.Photo)
+			} else {
+				item, err = scanBrowseRecord(rows, &page.Total, &coalesced, &other)
 			}
-			item.File, err = optionalID(file)
 			if err != nil {
-				rows.Close()
-				return err
+				return errors.Join(err, rows.Close())
 			}
-			item.Root, err = optionalID(root)
+			otherID, err := optionalID(other)
 			if err != nil {
-				rows.Close()
-				return err
+				return errors.Join(err, rows.Close())
 			}
-			var sig source.Signature
-			if err := json.Unmarshal([]byte(signature), &sig); err != nil {
-				rows.Close()
-				return err
+			if otherID != nil {
+				variants[*otherID] = len(page.Items)
 			}
-			if item.File != nil && item.Root != nil {
-				item.Observed = ObservedFile{FileInstance: FileInstance{ID: *item.File, RootID: *item.Root, RelativePath: item.Path, Status: item.Status, Revision: revision}, PhotoID: item.Photo, Signature: sig, SHA256: hash, Orientation: orientation}
-			}
+			item.Coalesced = coalesced
 			page.Items = append(page.Items, item)
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
@@ -265,6 +268,26 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 			if err := tx.QueryRowContext(ctx, projection+"SELECT count(*) FROM browsing"+where, args...).Scan(&page.Total); err != nil {
 				return err
 			}
+		}
+		if q.Coalesce {
+			primaryIDs := map[ID]int{}
+			for i, item := range page.Items {
+				primaryIDs[item.Photo] = i
+			}
+			if err := hydrateBrowseRecords(ctx, tx, q.Root, primaryIDs, func(item BrowseRecord, index int) {
+				item.Coalesced = page.Items[index].Coalesced
+				page.Items[index] = item
+			}); err != nil {
+				return err
+			}
+		}
+		if err := hydrateBrowseRecords(ctx, tx, "", variants, func(variant BrowseRecord, index int) {
+			parent := &page.Items[index]
+			primary := *parent
+			primary.Variants = nil
+			parent.Variants = []BrowseRecord{primary, variant}
+		}); err != nil {
+			return err
 		}
 		return tx.Commit()
 	})

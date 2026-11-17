@@ -3,7 +3,7 @@ import type {BrowseItem} from './contracts';
 import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
 
 function photo(id:string,fileId=id):BrowseItem{
-  return {id,fileId,description:'',revision:'1',fileRevision:'1',rootId:'root',path:id+'.jpg',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'source',dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:''};
+  return {id,fileId,description:'',revision:'1',fileRevision:'1',rootId:'root',path:id+'.jpg',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'source',dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:'',coalesced:false,variants:[]};
 }
 
 describe('viewer source identity and bounded navigation',()=>{

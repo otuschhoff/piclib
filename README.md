@@ -316,10 +316,25 @@ app now opens with photos, not a stack of administrative forms.
   Browsing defaults to **Date taken**, **Newest** first; manually ordered albums
   retain their explicit album order. The shorter date label does not change UTC
   date resolution or timeline grouping.
-  Thumbnail tiles show their title and details over the bottom of the picture
+  Thumbnail tiles show their extensionless filename on the left and file type
+  on the right of the same row, with details over the bottom of the picture
   on a translucent dark pane with opaque light text, without a separate caption
   strip below. Long labels truncate; hovering shows the full title/path. List
   view keeps its text beside the thumbnail.
+  JPEG and Olympus ORF photos with exactly matching filename stems and resolved
+  capture times **less than five seconds apart** share one **JPEG+ORF** tile,
+  even across different folders or sources. Matching must be unique in both
+  directions across the whole library; unknown/partial dates and ambiguous
+  candidates remain separate. The JPEG supplies the default thumbnail and
+  preview. If filters match only one member, that member remains a standalone
+  result. Grouping happens before counting and paging; explicit RAW/JPEG unpair
+  decisions are respected.
+  The viewer's **JPEG / ORF** buttons switch the exact photo and source used for
+  preview, information, comments, rotation and original download without adding
+  a second filmstrip stop. Unsaved edits are guarded when switching. These are
+  display associations, not merges: catalog identities and files stay independent.
+  Grid selection and bulk actions target only the visible representative (JPEG
+  for a combined tile), never silently both members.
   Date/location/people and other chips can be removed independently. **Clear
   filters** preserves the album scope and selected photos; a no-match result
   offers filter recovery rather than incorrectly suggesting an import.
@@ -477,6 +492,12 @@ An independent viewer scenario additionally checks owner/editor/viewer
 annotation/conflict/navigation flows, exact source/download hashes, stable
 filmstrip/source identity across catalog refresh, blocked preview/lookup retry,
 stale image events, readonly mutation denial and metadata-read recovery.
+The photo-variants scenario uses the checksum-pinned CC0 Olympus E-M5 ORF from
+`make setup-fixtures` and a generated JPEG in separate sources. Across all three
+roles it checks combined captions, JPEG-default thumbnails/previews, actual RAW
+preview switching, exact inspector/download identity, stable opening filmstrip
+through filtered refreshes, draft protection and RAW-only filtering. Both source
+inventories, hashes and modification times must remain unchanged.
 A fourth scenario starts with an empty library and no managed storage, then
 checks actual owner/editor/viewer guided scans, explicit destination role/write
 consent, revocation invalidation, fresh exact copies, private staging and

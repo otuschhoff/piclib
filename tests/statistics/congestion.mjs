@@ -32,7 +32,7 @@ export async function checkThumbnailCongestion({call,evaluate,until,sessionId,ro
   await select('.browse-options label:first-child select','name');
   await select('.browse-options label:nth-of-type(2) select','asc');
   await evaluate(`document.querySelector('[data-library-view="List"]').click()`);
-  await until(`document.querySelector('[data-library-view="List"]')?.getAttribute('aria-pressed')==='true'&&[...document.querySelectorAll('.photo-caption')].some(element=>element.textContent.includes('nav-000.jpg'))`,'initial congestion window');
+  await until(`document.querySelector('[data-library-view="List"]')?.getAttribute('aria-pressed')==='true'&&[...document.querySelectorAll('.photo-title')].some(element=>element.textContent==='nav-000')`,'initial congestion window');
   await command('/hold');
   try{
     await evaluate(`document.querySelector('.grid-viewport').scrollTop=100*96`);
@@ -52,7 +52,7 @@ export async function checkThumbnailCongestion({call,evaluate,until,sessionId,ro
       document.querySelector('[aria-label="Refresh photos"]').click();
     })()`);
     try{
-      await until(`window.thumbnailCongestionCheck.complete&&[...document.querySelectorAll('.photo-caption')].some(element=>element.textContent.includes('nav-100.jpg'))&&!document.querySelector('.browse-status')`,'library refresh while thumbnail connections are held',3000);
+      await until(`window.thumbnailCongestionCheck.complete&&[...document.querySelectorAll('.photo-title')].some(element=>element.textContent==='nav-100')&&!document.querySelector('.browse-status')`,'library refresh while thumbnail connections are held',3000);
     }catch(cause){
       throw Error('Library page was starved by slow thumbnails: '+JSON.stringify(await command('')),{cause});
     }

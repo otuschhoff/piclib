@@ -166,7 +166,7 @@ func TestProductionBrowsePreviewOriginalAndDropBoundary(t *testing.T) {
 	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].FileID != file.ID || page.Items[0].SourceRevision != file.SourceRevision || strings.Contains(page.Items[0].Path, filepath.Dir(path)) {
 		t.Fatalf("browse transport: %+v", page)
 	}
-	for _, bad := range []string{"?q=%xx", "?q=a&q=b", "?at=-1", "?sort=random", "?format=svg", "?revision=01", "?limit=201"} {
+	for _, bad := range []string{"?q=%xx", "?q=a&q=b", "?at=-1", "?sort=random", "?format=svg", "?revision=01", "?limit=201", "?coalesce=false", "?coalesce=", "?coalesce=true&coalesce=true"} {
 		client.call("GET", "/api/v1/library/browse"+bad, "", 400).Body.Close()
 	}
 	if _, err := store.CreatePhoto(context.Background(), "catalog-only"); err != nil {

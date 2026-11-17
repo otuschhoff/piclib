@@ -72,13 +72,17 @@ func TestProductionBrowseQueriesPreserveFiltersAndSnapshot(t *testing.T) {
 	}
 }
 
-func BenchmarkProductionBrowse100k(b *testing.B) {
+func benchmarkBrowseStore(b *testing.B) *Store {
 	// This benchmark measures catalog windows, not source or GUI certification.
 	store, err := Open(context.Background(), filepath.Join(b.TempDir(), "state"))
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer store.Close()
+	b.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			b.Error(err)
+		}
+	})
 	if _, err := store.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000) INSERT INTO photos(description) SELECT printf('Synthetic %06d',i) FROM n`); err != nil {
 		b.Fatal(err)
 	}
@@ -94,6 +98,11 @@ SELECT id,'1',CAST(id AS TEXT),'1',json_object('Identity',json_object('Device',1
 INSERT INTO metadata_values(photo_id,version_id,representation_id,field,value_json,source_kind,source_ref,source_revision,accepted) SELECT id,id,id,'capture_date','{"original":"2020:01:02 03:04:05","local":"2020-01-02T03:04:05","precision":"second"}','embedded','synthetic','1',1 FROM photos;`); err != nil {
 		b.Fatal(err)
 	}
+	return store
+}
+
+func BenchmarkProductionBrowse100k(b *testing.B) {
+	store := benchmarkBrowseStore(b)
 	for _, at := range []int{0, 50000, 99800} {
 		b.Run(fmt.Sprint(at), func(b *testing.B) {
 			for range b.N {
@@ -104,4 +113,37 @@ INSERT INTO metadata_values(photo_id,version_id,representation_id,field,value_js
 			}
 		})
 	}
+}
+
+func BenchmarkBrowseVariants100k(b *testing.B) {
+	store := benchmarkBrowseStore(b)
+	if _, err := store.db.Exec(`UPDATE representations SET format=CASE id%2 WHEN 0 THEN 'jpeg' ELSE 'orf' END;
+UPDATE file_instances SET relative_path=printf('%06d/pair.%s',(id+1)/2,CASE id%2 WHEN 0 THEN 'jpg' ELSE 'ORF' END),
+path_key=printf('%06d/pair.%s',(id+1)/2,CASE id%2 WHEN 0 THEN 'jpg' ELSE 'ORF' END);
+UPDATE file_observations SET extraction=json_set(extraction,'$.format',CASE file_id%2 WHEN 0 THEN 'jpeg' ELSE 'orf' END);
+INSERT INTO photo_views(photo_id,date_key,date_bucket,date_precision,date_state,location_state)
+SELECT id,strftime('%Y-%m-%dT%H:%M:%S',1577934245+((id+1)/2)*10,'unixepoch')||'.000000000Z','2020-01-02','second','utc','no_location' FROM photos;`); err != nil {
+		b.Fatal(err)
+	}
+	for _, at := range []int{0, 25000, 49800} {
+		b.Run(fmt.Sprint(at), func(b *testing.B) {
+			for b.Loop() {
+				page, err := store.Browse(b.Context(), BrowseQuery{Sort: "date", Direction: "asc", Limit: 200, Offset: at, Coalesce: true})
+				if err != nil || len(page.Items) != 200 || page.Total != 50000 || !page.Items[0].Coalesced || len(page.Items[0].Variants) != 2 {
+					b.Fatalf("coalesced window: total=%d length=%d err=%v", page.Total, len(page.Items), err)
+				}
+			}
+		})
+	}
+	b.Run("ambiguous", func(b *testing.B) {
+		if _, err := store.db.Exec("UPDATE photo_views SET date_key='2020-01-02T03:04:05.000000000Z'"); err != nil {
+			b.Fatal(err)
+		}
+		for b.Loop() {
+			page, err := store.Browse(b.Context(), BrowseQuery{Sort: "date", Direction: "asc", Limit: 200, Coalesce: true})
+			if err != nil || len(page.Items) != 200 || page.Total != 100000 || page.Items[0].Coalesced {
+				b.Fatalf("ambiguous window: total=%d length=%d err=%v", page.Total, len(page.Items), err)
+			}
+		}
+	})
 }

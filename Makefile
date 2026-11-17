@@ -71,7 +71,7 @@ test-browsing: package-native
 	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),browsing" -count=1 -timeout=120s -v ./tests/browsing
 
 test-statistics-browser: package-native
-	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" $(GO) test -tags="$(BUILD_TAGS),statisticsbrowser" -count=1 -timeout=180s -v ./tests/statistics
+	PICLIB_TEST_BINARY="$(NATIVE_DIR)/piclib" PICLIB_NATIVE_FIXTURES="$(CURDIR)/.native-cache/fixtures" $(GO) test -tags="$(BUILD_TAGS),statisticsbrowser" -count=1 -timeout=180s -v ./tests/statistics
 
 test-usability-performance: package-native
 	PICLIB_BROWSE_PERF=1 PICLIB_STATISTICS_PERF=1 $(GO) test -tags="$(BUILD_TAGS)" -run='^Test(Browse|Statistics)AuthorizedHTTPReferenceP95$$' -count=1 -timeout=360s -v ./internal/runtimehost
