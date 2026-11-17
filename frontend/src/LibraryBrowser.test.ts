@@ -20,6 +20,12 @@ describe('photo-first production browsing',()=>{
     expect(body).toMatch(/class="workflow-sheet"[^>]*hidden/);
     expect(body).toMatch(/class="browse-filters"[^>]*hidden/);
   });
+  it('leaves Fit photos unchecked by default',()=>{
+    const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
+    const checkbox=body.match(/<input\b[^>]*>\s*Fit photos/)?.[0];
+    expect(checkbox).toBeDefined();
+    expect(checkbox).not.toMatch(/\bchecked\b/);
+  });
   it('offers a native-only non-executing file intent',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:true,onfailure:()=>{},onsettings:()=>{}}});
     expect(body).toContain('Choose files for import intent');expect(body).not.toContain('About browser upload');

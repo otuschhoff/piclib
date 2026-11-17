@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"piclib/internal/catalog"
 	"piclib/internal/source"
@@ -68,6 +69,16 @@ func TestDerivativeMissingSourceIsExplicitAndRendererErrorsArePreserved(t *testi
 				if len(out.JPEG) != 0 {
 					t.Fatal("missing source served derivative bytes")
 				}
+				if boundary == "cached" {
+					recipe := catalog.ThumbnailDerivative
+					if kind == "preview" {
+						recipe = catalog.PreviewDerivative
+					}
+					key := catalog.ThumbnailCacheKey(file.ID, SourceRevision(file), recipe)
+					if _, _, err := store.CachedThumbnail(ctx, key); !errors.Is(err, catalog.ErrNotFound) {
+						t.Fatal("missing source retained cached bytes", err)
+					}
+				}
 			})
 		}
 	}
@@ -115,4 +126,88 @@ func TestConcurrentThumbnailRequestsCoalesceAndRevocationFencesResults(t *testin
 	if _, err := s.Thumbnail(ctx, file.ID, SourceRevision(file)); !errors.Is(err, catalog.ErrConflict) {
 		t.Fatalf("revoked source served cached bytes: %v", err)
 	}
+}
+
+func TestThumbnailCoalescingSharesSuccessAndFailure(t *testing.T) {
+	for _, name := range []string{"success", "failure"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var s Service
+				var calls atomic.Int32
+				entered, release := make(chan struct{}), make(chan struct{})
+				failure := errors.New("controlled render failure")
+				run := func() (Thumbnail, error) {
+					calls.Add(1)
+					close(entered)
+					<-release
+					if name == "failure" {
+						return Thumbnail{}, failure
+					}
+					return Thumbnail{JPEG: []byte("coalesced JPEG")}, nil
+				}
+				var work sync.WaitGroup
+				call := func() {
+					result, err := s.coalesceThumbnail(t.Context(), "same-source-and-recipe", run)
+					if name == "failure" {
+						if !errors.Is(err, failure) {
+							t.Error("waiter did not receive shared failure", err)
+						}
+					} else if err != nil || string(result.JPEG) != "coalesced JPEG" {
+						t.Error("waiter did not receive shared result", result, err)
+					}
+				}
+				work.Go(call)
+				<-entered
+				for range 32 {
+					work.Go(call)
+				}
+				synctest.Wait()
+				close(release)
+				work.Wait()
+				if calls.Load() != 1 {
+					t.Fatal("duplicate generation for coalesced requests", calls.Load())
+				}
+				result, err := s.coalesceThumbnail(t.Context(), "same-source-and-recipe", func() (Thumbnail, error) {
+					return Thumbnail{JPEG: []byte("explicit retry")}, nil
+				})
+				if err != nil || string(result.JPEG) != "explicit retry" {
+					t.Fatal("completed flight prevented retry", result, err)
+				}
+			})
+		})
+	}
+}
+
+func TestThumbnailCoalescingWaiterCancellationDoesNotCancelGeneration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s Service
+		entered, release := make(chan struct{}), make(chan struct{})
+		var work sync.WaitGroup
+		work.Go(func() {
+			result, err := s.coalesceThumbnail(t.Context(), "source", func() (Thumbnail, error) {
+				close(entered)
+				<-release
+				return Thumbnail{JPEG: []byte("JPEG")}, nil
+			})
+			if err != nil || string(result.JPEG) != "JPEG" {
+				t.Error("waiter cancellation interrupted leader", err)
+			}
+		})
+		<-entered
+		ctx, cancel := context.WithCancel(t.Context())
+		work.Go(func() {
+			_, err := s.coalesceThumbnail(ctx, "source", func() (Thumbnail, error) {
+				t.Error("cancelled waiter started another render")
+				return Thumbnail{}, nil
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Error("waiter ignored cancellation", err)
+			}
+		})
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		close(release)
+		work.Wait()
+	})
 }

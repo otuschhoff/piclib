@@ -159,6 +159,7 @@ func TestPartialMetadataRecoversWithoutChangingSourceIdentity(t *testing.T) {
 		info.Warnings = []string{"embedded_metadata_failed"}
 		return info, err
 	}
+
 	first := complete(t, s, root.ID, "partial-metadata-initial")
 	if first.Cataloged != 1 {
 		t.Fatalf("valid image not cataloged: %+v", first)
@@ -185,5 +186,63 @@ func TestPartialMetadataRecoversWithoutChangingSourceIdentity(t *testing.T) {
 	value, err := store.EffectiveMetadata(ctx, subject, "exif.IFD0:Make")
 	if err != nil || value.Value == nil || string(value.Value.Value) != `"recovered camera"` {
 		t.Fatalf("recovered extraction absent from effective provenance: %+v %v", value, err)
+	}
+}
+
+func TestFilenameDatesDuringScanPreserveExplicitDatesAndSources(t *testing.T) {
+	s, store, _, root, directory := setup(t)
+	ctx := context.Background()
+	cases := []struct{ name, local, precision, kind string }{
+		{"Vacation 2024-02-29 edited.jpg", "2024-02-29", "day", "inferred"},
+		{"Photo on 1-2-20 at 03.04.jpg", "2020-01-02T03:04", "minute", "inferred"},
+		{"Photo on 31.12.99 at 23.59.jpg", "1999-12-31T23:59", "minute", "inferred"},
+		{"20240229_235959.jpg", "2024-02-29T23:59:59", "second", "inferred"},
+		{"IMG-20240229-WA0001.jpg", "2024-02-29", "day", "inferred"},
+		{"explicit 2024-02-29.jpg", "1999-01-02T03:04:05", "second", "embedded"},
+	}
+	before := map[string][]byte{}
+	for _, tc := range cases {
+		filename := filepath.Join(directory, tc.name)
+		photo(t, filename)
+		data, err := os.ReadFile(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[tc.name] = data
+	}
+	extract := s.Extract
+	s.Extract = func(ctx context.Context, file *os.File) (catalog.Extraction, error) {
+		x, err := extract(ctx, file)
+		if filepath.Base(file.Name()) == "explicit 2024-02-29.jpg" {
+			x.Metadata = json.RawMessage(`{"tags":{"IFD0/Exif:DateTimeOriginal":"1999:01:02 03:04:05"}}`)
+		}
+		return x, err
+	}
+	if scan := complete(t, s, root.ID, "filename-dates-first"); scan.State != "completed" || scan.Cataloged != int64(len(cases)) {
+		t.Fatal("filename scan failed", scan)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file, err := store.ObservedPath(ctx, root.ID, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			representation, err := store.Representation(ctx, file.RepresentationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			subject := catalog.Subject{Photo: file.PhotoID, Version: &representation.VersionID, Representation: &representation.ID}
+			date, err := store.EffectiveDate(ctx, subject)
+			if err != nil || date.Local != tc.local || date.Precision != tc.precision || date.SourceKind != tc.kind {
+				t.Fatalf("scan date: %+v %v", date, err)
+			}
+			data, err := os.ReadFile(filepath.Join(directory, tc.name))
+			if err != nil || !bytes.Equal(data, before[tc.name]) {
+				t.Fatal("source bytes changed", err)
+			}
+		})
+	}
+	if scan := complete(t, s, root.ID, "filename-dates-repeat"); scan.State != "completed" || scan.Unchanged != int64(len(cases)) {
+		t.Fatal("incremental filename scan failed", scan)
 	}
 }

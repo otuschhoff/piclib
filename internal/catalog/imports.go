@@ -14,7 +14,7 @@ type ImportPreview struct {
 	Revision, Expires int64
 }
 
-func (s *Store) ImportDate(ctx context.Context, x Extraction) (DateValue, error) {
+func (s *Store) ImportDate(ctx context.Context, x Extraction, filename string) (DateValue, error) {
 	var meta struct {
 		Tags map[string]json.RawMessage `json:"tags"`
 	}
@@ -22,14 +22,22 @@ func (s *Store) ImportDate(ctx context.Context, x Extraction) (DateValue, error)
 		return DateValue{}, err
 	}
 	input, ok := exifCaptureDate(meta.Tags)
+	kind := "embedded"
+	if !ok {
+		input, ok = filenameCaptureDate(filename)
+		kind = "inferred"
+	}
 	if !ok {
 		input = DateInput{Precision: "unknown"}
+		kind = ""
 	}
 	info, err := s.Info(ctx)
 	if err != nil {
 		return DateValue{}, err
 	}
-	return ResolveDate(input, info.Timezone)
+	date, err := ResolveDate(input, info.Timezone)
+	date.SourceKind = kind
+	return date, err
 }
 func (s *Store) ImportPreview(ctx context.Context, id string) (out ImportPreview, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {

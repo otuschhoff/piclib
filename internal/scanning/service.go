@@ -22,7 +22,7 @@ type Extractor func(context.Context, *os.File) (catalog.Extraction, error)
 type Service struct {
 	notifyMu        sync.RWMutex
 	cacheMu         sync.Mutex
-	flights         map[string]chan struct{}
+	flights         map[string]*thumbnailFlight
 	renderMu        sync.Mutex
 	renderRevision  int64
 	renderGate      imaging.PriorityGate

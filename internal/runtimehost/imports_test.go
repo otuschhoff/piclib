@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -127,7 +128,7 @@ func TestResumableUploadChecksumAndVerifiedImport(t *testing.T) {
 	}
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
-	command := UploadCommand{ID: uuid.NewString(), Name: "browser.jpg", Bytes: strconv.Itoa(len(data)), SHA256: hash}
+	command := UploadCommand{ID: uuid.NewString(), Name: "IMG-20240229-WA0001.jpg", Bytes: strconv.Itoa(len(data)), SHA256: hash}
 	upload := decodeResponse[UploadDTO](t, client.call("POST", "/api/v1/uploads", jsonCommand(t, command), 200))
 	uploadChunkForTest(t, client, upload.ID, 0, data, "wrong", 409)
 	current, err := store.Upload(ctx, upload.ID)
@@ -160,11 +161,27 @@ func TestResumableUploadChecksumAndVerifiedImport(t *testing.T) {
 	}
 	input := ImportCommand{RequestID: uuid.NewString(), UploadID: upload.ID, DestinationRoot: string(dest.ID), Prefix: "Uploaded", Decision: "separate"}
 	preview := decodeResponse[ImportPreviewDTO](t, client.call("POST", "/api/v1/imports/preview", jsonCommand(t, input), 200))
+	if !strings.HasPrefix(preview.Destination, "Uploaded/2024/2024-02/2024-02-29") {
+		t.Fatal("upload filename date missing from organization preview", preview.Destination)
+	}
 	client.call("POST", "/api/v1/imports/apply", jsonCommand(t, ImportApplyCommand{ID: input.RequestID, Token: preview.Token, Confirmed: true}), 200).Body.Close()
 	op := waitOperation(t, store, input.RequestID, "completed")
 	imported, err := store.ObservedFile(ctx, *op.Plan.Files[0].File)
 	if err != nil || imported.SHA256 != hash {
 		t.Fatal("upload import bytes", err)
+	}
+	view, err := store.FileMetadata(ctx, imported.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDate := false
+	for _, field := range view.Fields {
+		if field.Name == "capture_date" && field.Date != nil {
+			foundDate = field.Date.Local == "2024-02-29" && field.Date.Precision == "day" && field.Date.SourceKind == "inferred"
+		}
+	}
+	if !foundDate {
+		t.Fatal("upload staging name replaced original filename date", view)
 	}
 	client.call("POST", "/api/v1/uploads/"+upload.ID+"/expire", jsonCommand(t, OperationCommand{Confirmed: true}), 200).Body.Close()
 	root, err := store.AuthorizedRoot(ctx, dest.ID)

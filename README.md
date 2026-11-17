@@ -1900,11 +1900,29 @@ production viewer and Details view.
 
 Visible on-demand thumbnails precede queued background native inspections;
 an already-running native operation is not preempted. Concurrent requests for
-the same file/source/recipe revision coalesce. The private SQLite JPEG cache
-keeps at most 64 entries of at most 2 MiB each (128 MiB payload ceiling).
+the same file/source/recipe revision coalesce, sharing failures as well as successes
+rather than starting a render for each waiting request. The private SQLite cache
+retains every generated 320-pixel thumbnail for both managed and reference-only
+photos across browsing and app restarts, with one thumbnail per file/source/recipe
+revision and at most 2 MiB per JPEG. Larger viewer previews have a separate
+64-entry LRU budget (at most 128 MiB of preview payloads). Thumbnail storage
+therefore grows with the number of pictures; it is not globally limited to 64.
+Migration 029 associates existing valid cached derivatives with their catalog
+files without opening originals, including offline sources, and discards orphaned
+or superseded legacy cache entries.
+The ownership pass is transactional: after a failed startup, update and restart
+normally rather than deleting the catalog or cached thumbnails.
 Previously cached previews work while a root is unavailable; an unavailable
 original or changed signature never silently generates a fresh derivative.
 Revoked grants and deleted photos cannot serve cached bytes.
+Confirmed missing files, retired files, catalog-deleted photos and changed
+catalog source revisions remove their thumbnail/preview bytes transactionally.
+A request that confirms a missing/changed file under an available root also
+purges that source revision's cached derivatives. A disconnected root, network
+error or permission failure does not count as deletion. External deletions are
+detected by source scans or the next derivative request, not a filesystem watcher.
+The grid also revokes its in-memory thumbnail URL when a catalog refresh reports
+a missing file.
 
 Current bounds: depth 128, one million directory entries per pass, one actual
 scan at a time, two minutes and three durable attempts per file (transient
@@ -1915,6 +1933,22 @@ kernel-call caveats still apply. The UI lists the latest 50 scans and pages
 above 100 instances. Extraction snapshots are capped at 3 MiB. Metadata history
 retains superseded source values; removed source tags no longer remain current.
 Valid EXIF original dates preserve subsecond precision and explicit offsets.
+If `DateTimeOriginal` is absent/invalid, valid `DateTimeDigitized` and then IFD0
+`DateTime` are considered before filename inference, with their own subsecond
+and offset tags.
+When no accepted explicit capture date exists, Piclib infers one from the
+filename (not parent directories): `YYYY-MM-DD` anywhere in the basename,
+`Photo on M-D-YY at hh.mm`, `Photo on DD.MM.YY at hh.mm`,
+`YYYYMMDD_hhmmss`, or WhatsApp `IMG-YYYYMMDD-WA<number>`. Two-digit years
+00-68 mean 2000-2068; 69-99 mean 1969-1999. Invalid calendar dates and
+conflicting filename dates remain unknown. Date-only names retain day precision;
+floating times use the library timezone policy, never the machine timezone.
+These values are labeled `inferred` with the original date text and file provenance;
+user, sidecar, source-catalog and embedded dates take precedence.
+On library open, an idempotent, paged catalog-only backfill applies these rules
+to existing non-retired files of non-deleted photos, including offline sources.
+No photo files are read or modified, no filesystem timestamps are substituted,
+and existing filename inferences survive subsequent managed renaming.
 
 Protected API additions (normal production mode only):
 

@@ -41,6 +41,26 @@ describe('prototype transport guards', () => {
 });
 
 describe('bounded derivative requests', () => {
+  it('forgets missing-source URLs and prevents in-flight responses from restoring them',async()=>{
+    const revoke=vi.spyOn(URL,'revokeObjectURL');
+    let finish:(response:Response)=>void=()=>{};
+    const fetcher=vi.fn<typeof fetch>(async input=>{
+      if(input.toString().includes('pending'))return new Promise<Response>(resolve=>{finish=resolve});
+      return new Response(new Blob(['jpeg'],{type:'image/jpeg'}));
+    });
+    const pool=new ImagePool(()=>{},fetcher,key=>'/'+key);
+    try{
+      pool.want(['cached','pending']);
+      await vi.waitFor(()=>expect(pool.get('cached')?.url).toMatch(/^blob:/));
+      pool.forget('cached');pool.forget('pending');
+      expect(revoke).toHaveBeenCalledTimes(1);
+      finish(new Response(new Blob(['late JPEG'],{type:'image/jpeg'})));
+      await new Promise(resolve=>setTimeout(resolve,0));
+      expect(pool.get('cached')).toBeUndefined();
+      expect(pool.get('pending')).toBeUndefined();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    }finally{pool.dispose()}
+  });
   it.each([1,16,64,128])('actually admits the configured %i fetches and cancels them on disposal',concurrency=>{
     const fetcher=vi.fn<typeof fetch>((_input,init)=>new Promise<Response>((_resolve,reject)=>{
       init?.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});

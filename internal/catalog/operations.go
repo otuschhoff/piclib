@@ -595,6 +595,13 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 			if err := putExtraction(ctx, tx, file, photo, version, rep, f.SHA256+":"+ScanPipeline, f.Extraction); err != nil {
 				return err
 			}
+			filename := f.Source
+			if f.OriginalName != "" {
+				filename = f.OriginalName
+			}
+			if _, err := putFilenameDate(ctx, tx, file, photo, version, rep, filename); err != nil {
+				return err
+			}
 			// Persist the allocated destination ID for conditional undo.
 			op.Plan.Files[ordinal-1].File = &file
 			op.Plan.Files[ordinal-1].PublishedPhoto = &photo

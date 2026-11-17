@@ -111,6 +111,9 @@ func Open(ctx context.Context, root string) (_ *Store, result error) {
 		return nil, fmt.Errorf("catalog migrations: %w", err)
 	}
 	store := &Store{db: db, lock: lock, writers: make(chan struct{}, 1), queue: make(chan struct{}, 16), thumbnailWrites: make(chan struct{}, 4)}
+	if err := store.migrateThumbnailCache(ctx); err != nil {
+		return nil, fmt.Errorf("catalog thumbnail cache ownership: %w", err)
+	}
 	// Schema upgrades backfill derived indexes once; normal catalog writes keep
 	// the five-second budget and refresh only the transaction's affected photos.
 	if err := store.writeTimeout(ctx, projectionMaintenanceTimeout, func(context.Context, *sql.Tx) error { return nil }); err != nil {
@@ -141,6 +144,9 @@ func Open(ctx context.Context, root string) (_ *Store, result error) {
 	}
 	if err := store.refreshRootVolumes(ctx); err != nil {
 		return nil, fmt.Errorf("catalog source volume bindings: %w", err)
+	}
+	if err := store.backfillFilenameDates(ctx); err != nil {
+		return nil, fmt.Errorf("catalog filename capture date backfill: %w", err)
 	}
 	return store, nil
 }

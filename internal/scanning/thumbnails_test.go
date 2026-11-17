@@ -2,6 +2,7 @@ package scanning
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -120,6 +121,61 @@ func TestThumbnailGenerationSaturatesConfiguredPoolAndCacheBypassesIt(t *testing
 			if peak.Load() != int32(workers) {
 				t.Fatal("generation did not obey the configured ceiling", peak.Load(), workers)
 			}
+			s.Render = func(context.Context, *os.File) ([]byte, string, error) {
+				return nil, "", errors.New("retained thumbnail was regenerated")
+			}
+			for i := range workers + 2 {
+				file, err := store.ObservedPath(ctx, root.ID, fmt.Sprintf("%03d.jpg", i))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Thumbnail(ctx, file.ID, SourceRevision(file)); err != nil {
+					t.Fatal("browsing evicted a generated thumbnail", i, err)
+				}
+			}
 		})
+	}
+}
+
+func TestScanMissingSourceRemovesCachedDerivatives(t *testing.T) {
+	s, store, _, root, directory := setup(t)
+	ctx := t.Context()
+	filename := filepath.Join(directory, "one.jpg")
+	photo(t, filename)
+	complete(t, s, root.ID, "cached-source-initial")
+	file, err := store.ObservedPath(ctx, root.ID, "one.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	render := func(context.Context, *os.File) ([]byte, string, error) {
+		calls.Add(1)
+		return []byte("controlled JPEG"), `{}`, nil
+	}
+	s.Render, s.RenderPreview = render, render
+	revision := SourceRevision(file)
+	if _, err := s.Thumbnail(ctx, file.ID, revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Preview(ctx, file.ID, revision); err != nil {
+		t.Fatal(err)
+	}
+	complete(t, s, root.ID, "cached-source-unchanged")
+	if _, err := s.Thumbnail(ctx, file.ID, revision); err != nil || calls.Load() != 2 {
+		t.Fatal("unchanged scan discarded a thumbnail", err, calls.Load())
+	}
+	if err := os.Remove(filename); err != nil {
+		t.Fatal(err)
+	}
+	complete(t, s, root.ID, "cached-source-removed")
+	current, err := store.ObservedFile(ctx, file.ID)
+	if err != nil || current.Status != "missing" {
+		t.Fatal("scan did not confirm missing source", current, err)
+	}
+	for _, kind := range []string{catalog.ThumbnailDerivative, catalog.PreviewDerivative} {
+		key := catalog.ThumbnailCacheKey(file.ID, revision, kind)
+		if _, _, err := store.CachedThumbnail(ctx, key); !errors.Is(err, catalog.ErrNotFound) {
+			t.Fatal("scan retained missing-source cache", kind, err)
+		}
 	}
 }

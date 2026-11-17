@@ -403,7 +403,7 @@ func (l *listener) prepareMigrationInput(w http.ResponseWriter, r *http.Request,
 						problem(w, 409, "Manifest media format differs from inspected content")
 						return
 					}
-					dates[resource.ID], err = l.host.store.ImportDate(ctx, probe.File.Extraction)
+					dates[resource.ID], err = l.host.store.ImportDate(ctx, probe.File.Extraction, resource.Path)
 					if err != nil {
 						l.jobProblem(w, err)
 						return

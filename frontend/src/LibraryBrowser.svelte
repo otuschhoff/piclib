@@ -31,7 +31,7 @@
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
   let query=$state(''),search=$state(''),sort=$state('added'),direction=$state('asc'),format=$state(''),status=$state(''),root=$state('');
-  let view=$state<LibraryView>('Grid'),size=$state(180),fit=$state(true);
+  let view=$state<LibraryView>('Grid'),size=$state(180),fit=$state(false);
   let sidebarOpen=$state(false),filtersOpen=$state(false),toolsOpen=$state(false),infoOpen=$state(true);
   let toolSection=$state('sources');
   let toolsPanel:HTMLElement,searchInput:HTMLInputElement,filtersPanel:HTMLDivElement;
@@ -88,7 +88,7 @@
   const viewerIndex=$derived(filmstrip.findIndex(photo=>photo.id===viewer?.id));
   function at(index:number):BrowseItem|undefined{return pages[Math.floor(index/200)*200]?.items[index%200]}
   function key(photo:BrowseItem):string{return `${photo.fileId}/${photo.sourceRevision}`}
-  function image(photo:BrowseItem){void poolRevision;return pool.get(key(photo))}
+  function image(photo:BrowseItem){void poolRevision;return photo.status==='missing'?{url:'',error:'Source file is missing'}:pool.get(key(photo))}
   function media(photo:BrowseItem,kind:'preview'|'original'):string{return `/api/v1/media/files/${encodeURIComponent(photo.fileId)}/${kind}?revision=${encodeURIComponent(photo.sourceRevision)}`}
   function timelineDate(photo:BrowseItem):string{
     if(!['utc','assumed_utc'].includes(photo.dateState))return photo.dateKey||photo.bucket;
@@ -380,7 +380,12 @@
     else browserIntent=true;
   }
   $effect(()=>{geometry.start;geometry.end;pages;updatePages()});
-  $effect(()=>{pool.want(thumbnailSettingsReady?[...visible.map(x=>x.photo),...(viewer?filmstrip:[])].filter(x=>x.fileId).map(key):[])});
+  $effect(()=>{
+    for(const photo of [...Object.values(pages).flatMap(page=>page.items),...filmstrip]){
+      if(photo.status==='missing')pool.forget(key(photo));
+    }
+    pool.want(thumbnailSettingsReady?[...visible.map(x=>x.photo),...(viewer?filmstrip:[])].filter(x=>x.fileId&&x.status!=='missing').map(key):[]);
+  });
   $effect(()=>{revision;if(mounted){dirty=true;void loadIntent()}});
   $effect(()=>{const request=requestedFile;if(mounted&&request)void openPair(request.photoId,request.fileId)});
   $effect(()=>{const value=query;clearTimeout(debounce);debounce=setTimeout(()=>{if(search!==value){search=value;reset(true)}},180)});
@@ -494,7 +499,7 @@
                     </span>
                     <span class="photo-caption">{#if view==='Timeline'&&(index===0||at(index-1)?.bucket!==photo.bucket)}<strong>{photo.bucket}</strong>{/if}{photo.description||photo.path.split('/').pop()||'Untitled'}<small>{view==='Timeline'?`${timelineDate(photo)} · ${photo.precision||'unknown precision'} · ${photo.dateState}`:view==='Map'?`${photo.place||photo.locationState}${photo.locationState==='located'?` · ${photo.latitude}, ${photo.longitude}`:''}`:`${photo.format.toUpperCase()}${photo.status==='present'?'':' · '+photo.status}`}</small></span>
                   </button>
-                  {#if thumbnail?.error}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
+                  {#if thumbnail?.error&&photo.status!=='missing'}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
                 {:else}<span class="loading">{failures[Math.floor(index/200)*200]||'Loading library window…'}</span>{/if}
               </div>
             {/each}

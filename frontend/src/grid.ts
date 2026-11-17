@@ -146,6 +146,13 @@ export class ImagePool {
     this.maxCached = Math.max(this.maxCached, this.entries.size);
   }
   get(key: string) { return this.entries.get(key); }
+  forget(key: string): void {
+    this.wanted.delete(key);
+    this.active.get(key)?.abort();
+    const entry = this.entries.get(key);
+    if (entry?.url) URL.revokeObjectURL(entry.url);
+    this.entries.delete(key);
+  }
   retry(key: string): void {
     const entry = this.entries.get(key);
     if (entry?.url) URL.revokeObjectURL(entry.url);

@@ -306,7 +306,7 @@ func (l *listener) prepareImport(w http.ResponseWriter, r *http.Request, session
 	named.SHA256 = f.SHA256
 	named.Signature = f.Signature
 	named.Description = input.Description
-	named.Date, err = l.host.store.ImportDate(ctx, x)
+	named.Date, err = l.host.store.ImportDate(ctx, x, named.Path)
 	if err != nil {
 		l.uploadFailure(w, err)
 		return

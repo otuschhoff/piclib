@@ -1380,6 +1380,18 @@ Preserve extracted values and provenance separately from effective values:
 5. Inferred value, clearly labeled.
 6. Filesystem timestamp as a visible fallback, never silently "capture time."
 
+Filename capture-date inference uses only the basename and records `inferred`
+provenance, the matched date text, and a versioned rule/path fingerprint. Support
+`YYYY-MM-DD`, `Photo on M-D-YY at hh.mm` (month first),
+`Photo on DD.MM.YY at hh.mm` (day first), `YYYYMMDD_hhmmss`, and
+WhatsApp `IMG-YYYYMMDD-WA<number>` (day precision). Map years 00-68 to
+2000-2068 and 69-99 to 1969-1999. Reject invalid or competing filename dates;
+never invent midnight precision or a source timezone. Apply during reference
+publication and explicit import using the source filename before managed
+renaming. Backfill existing catalog filenames in bounded, restart-safe pages
+on open, retaining existing inferences and all explicit dates. This maintenance
+does not open originals, require source availability, or rewrite image metadata.
+
 Keep timestamp precision, original text, known offset, and source. Convert
 timestamps with known offsets to UTC for default ordering, timeline grouping,
 managed directories, and filenames; a conversion can change the calendar day.
@@ -3456,7 +3468,16 @@ Phase 08 implementation handoff (macOS ARM64 only):
 
 - Migration 005 adds atomic scan-controller creation, durable inventory entries,
   bounded attempts, verified observations, staged absence, association-decision
-  history, and a private SQLite thumbnail cache. Existing Phase 07 jobs remain
+  history, and a private SQLite thumbnail cache. Generated grid thumbnails for
+  managed and reference-only files are durable across browsing/restarts, one
+  current source/recipe derivative per file, with a 2 MiB JPEG limit and no
+  global thumbnail count eviction. Viewer previews retain a separate 64-entry
+  LRU. Indexed source associations delete both derivative kinds atomically when
+  files become confirmed missing/retired, observations change, or photos are
+  deleted. Request-time confirmed absence also purges that revision; unavailable
+  roots retain offline thumbnails. Shared in-flight results include failures,
+  while every caller retains its cancellation and authorization/source fences.
+  Existing Phase 07 jobs remain
   compatible with signatures that predate birth-time recording.
 - Inventory is descriptor-relative/no-follow, checks opened directory identity
   and traversal mutation, excludes unsafe aliases/private trees/Apple packages,

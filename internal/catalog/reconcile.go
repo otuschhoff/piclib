@@ -213,6 +213,9 @@ func (s *Store) CommitDiscovery(ctx context.Context, e Discovery, target *Observ
 ON CONFLICT(file_id) DO UPDATE SET device=excluded.device,inode=excluded.inode,birth=excluded.birth,signature=excluded.signature,sha256=excluded.sha256,pipeline=excluded.pipeline,extraction=excluded.extraction`, result, device, inode, birth, string(signature), e.SHA256, ScanPipeline, string(extraction)); err != nil {
 			return err
 		}
+		if _, err := putFilenameDate(ctx, tx, result, photo, version, representation, e.Path); err != nil {
+			return err
+		}
 		next := "cataloged"
 		if action == "unchanged" {
 			next = "unchanged"

@@ -1101,7 +1101,7 @@ func (s *Service) download(ctx context.Context, p *Plan, sel Selection, i Item, 
 		f.SHA256 = u.SHA256
 		f.OriginalName = i.Remote.Name
 		f.Extraction = x
-		date, err := s.cfg.Store.ImportDate(ctx, x)
+		date, err := s.cfg.Store.ImportDate(ctx, x, i.Remote.Name)
 		if err != nil {
 			return Baseline{}, false, err
 		}

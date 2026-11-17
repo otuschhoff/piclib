@@ -2,9 +2,6 @@ package scanning
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -13,13 +10,46 @@ import (
 	"piclib/internal/source"
 )
 
-const ThumbnailRecipe = "orientation-320-jpeg90-v2:" + catalog.ScanPipeline
+const ThumbnailRecipe = catalog.ThumbnailRecipe
 
 type Renderer func(context.Context, *os.File) ([]byte, string, error)
 type Thumbnail struct {
 	JPEG       []byte
 	Provenance string
 	Offline    bool
+}
+
+type thumbnailFlight struct {
+	done   chan struct{}
+	result Thumbnail
+	err    error
+}
+
+func (s *Service) coalesceThumbnail(ctx context.Context, key string, run func() (Thumbnail, error)) (result Thumbnail, err error) {
+	s.cacheMu.Lock()
+	if s.flights == nil {
+		s.flights = make(map[string]*thumbnailFlight)
+	}
+	if flight, ok := s.flights[key]; ok {
+		s.cacheMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return Thumbnail{}, ctx.Err()
+		case <-flight.done:
+			return flight.result, flight.err
+		}
+	}
+	flight := &thumbnailFlight{done: make(chan struct{})}
+	s.flights[key] = flight
+	s.cacheMu.Unlock()
+	defer func() {
+		s.cacheMu.Lock()
+		flight.result, flight.err = result, err
+		close(flight.done)
+		delete(s.flights, key)
+		s.cacheMu.Unlock()
+	}()
+	return run()
 }
 
 func (s *Service) ConfigureThumbnails(settings catalog.ThumbnailSettings) error {
@@ -36,12 +66,7 @@ func (s *Service) ConfigureThumbnails(settings catalog.ThumbnailSettings) error 
 }
 
 func SourceRevision(file catalog.ObservedFile) string {
-	data, _ := json.Marshal(struct {
-		Signature    source.Signature
-		Hash, Recipe string
-	}{file.Signature, file.SHA256, ThumbnailRecipe})
-	hash := sha256.Sum256(data)
-	return hex.EncodeToString(hash[:])
+	return catalog.ThumbnailSourceRevision(file)
 }
 func (s *Service) Thumbnail(ctx context.Context, id catalog.ID, revision string) (Thumbnail, error) {
 	return s.derivative(ctx, id, revision, false)
@@ -76,6 +101,9 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 	if photo.Deleted || file.Status == "retired" {
 		return Thumbnail{}, catalog.ErrNotFound
 	}
+	if file.Status == "missing" {
+		return Thumbnail{}, &source.Failure{Code: "file_missing"}
+	}
 	if SourceRevision(file) != revision {
 		return Thumbnail{}, catalog.ErrConflict
 	}
@@ -85,6 +113,18 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 	}
 	if !root.Active {
 		return Thumbnail{}, catalog.ErrConflict
+	}
+	sourceIssue := func(err error) error {
+		failure := source.Classify(err)
+		if failure.Code == "file_missing" || failure.Code == "source_changed" {
+			if err := root.Source.Available(); err != nil {
+				return source.Classify(err)
+			}
+			if err := s.Store.DeleteFileThumbnails(ctx, id, revision); err != nil {
+				return errors.Join(failure, err)
+			}
+		}
+		return failure
 	}
 	offline := false
 	stillAuthorized := func() error {
@@ -100,7 +140,7 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 		if err != nil {
 			return err
 		}
-		if !grant.Active || grant.Revision != root.Revision || current.RootID != root.ID || photo.Deleted || current.Status == "retired" || SourceRevision(current) != revision {
+		if !grant.Active || grant.Revision != root.Revision || current.RootID != root.ID || photo.Deleted || current.Status == "retired" || current.Status == "missing" || SourceRevision(current) != revision {
 			return catalog.ErrConflict
 		}
 		if err := grant.Source.Available(); err != nil {
@@ -113,10 +153,10 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 		}
 		signature, err := grant.Source.Inspect(current.RelativePath)
 		if err != nil {
-			return source.Classify(err)
+			return sourceIssue(err)
 		}
 		if !source.Matches(signature, current.Signature) {
-			return &source.Failure{Code: "source_changed"}
+			return sourceIssue(&source.Failure{Code: "source_changed"})
 		}
 		offline = false
 		return nil
@@ -130,80 +170,63 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 	} else {
 		signature, err := root.Source.Inspect(file.RelativePath)
 		if err != nil {
-			return Thumbnail{}, source.Classify(err)
+			return Thumbnail{}, sourceIssue(err)
 		}
 		if !source.Matches(signature, file.Signature) {
-			return Thumbnail{}, &source.Failure{Code: "source_changed"}
+			return Thumbnail{}, sourceIssue(&source.Failure{Code: "source_changed"})
 		}
 	}
-	recipe := "thumbnail"
+	recipe := catalog.ThumbnailDerivative
 	render := s.Render
 	if preview {
-		recipe = "preview-1280-jpeg90-v1"
+		recipe = catalog.PreviewDerivative
 		render = s.RenderPreview
 	}
-	keyHash := sha256.Sum256([]byte(string(id) + ":" + revision + ":" + recipe))
-	key := hex.EncodeToString(keyHash[:])
-	for {
-		s.cacheMu.Lock()
-		if s.flights == nil {
-			s.flights = make(map[string]chan struct{})
+	key := catalog.ThumbnailCacheKey(id, revision, recipe)
+	result, err := s.coalesceThumbnail(ctx, key, func() (Thumbnail, error) {
+		data, provenance, err := s.Store.CachedFileThumbnail(ctx, file, revision, recipe, key)
+		if err == nil {
+			return Thumbnail{data, provenance, offline}, nil
 		}
-		wait, waiting := s.flights[key]
-		if !waiting {
-			s.flights[key] = make(chan struct{})
+		if !errors.Is(err, catalog.ErrNotFound) {
+			return Thumbnail{}, err
 		}
-		s.cacheMu.Unlock()
-		if !waiting {
-			break
+		if offline {
+			return Thumbnail{}, &source.Failure{Code: "root_unavailable", Retryable: true}
 		}
-		select {
-		case <-ctx.Done():
-			return Thumbnail{}, ctx.Err()
-		case <-wait:
+		if render == nil {
+			return Thumbnail{}, &source.Failure{Code: "renderer_unavailable"}
 		}
-	}
-	defer func() { s.cacheMu.Lock(); close(s.flights[key]); delete(s.flights, key); s.cacheMu.Unlock() }()
-	data, provenance, err := s.Store.CachedThumbnail(ctx, key)
-	if err == nil {
+		release, err := s.renderGate.Acquire(ctx, true)
+		if err != nil {
+			return Thumbnail{}, err
+		}
+		defer release()
+		var renderErr error
+		err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(input *os.File) error {
+			data, provenance, renderErr = render(ctx, input)
+			return renderErr
+		})
+		if err != nil {
+			if renderErr == nil && source.Classify(err).Code == "file_missing" {
+				return Thumbnail{}, sourceIssue(err)
+			}
+			return Thumbnail{}, err
+		}
 		if err := stillAuthorized(); err != nil {
 			return Thumbnail{}, err
 		}
+		if err := s.Store.CacheFileThumbnail(ctx, file, revision, recipe, key, data, provenance); err != nil {
+			return Thumbnail{}, err
+		}
 		return Thumbnail{data, provenance, offline}, nil
-	}
-	if !errors.Is(err, catalog.ErrNotFound) {
-		return Thumbnail{}, err
-	}
-	if offline {
-		return Thumbnail{}, &source.Failure{Code: "root_unavailable", Retryable: true}
-	}
-	if render == nil {
-		return Thumbnail{}, &source.Failure{Code: "renderer_unavailable"}
-	}
-	release, err := s.renderGate.Acquire(ctx, true)
-	if err != nil {
-		return Thumbnail{}, err
-	}
-	defer release()
-	var renderErr error
-	err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(input *os.File) error {
-		data, provenance, renderErr = render(ctx, input)
-		return renderErr
 	})
 	if err != nil {
-		if renderErr == nil && errors.Is(err, os.ErrNotExist) {
-			return Thumbnail{}, source.Classify(err)
-		}
 		return Thumbnail{}, err
 	}
 	if err := stillAuthorized(); err != nil {
 		return Thumbnail{}, err
 	}
-	if err := s.Store.CacheThumbnail(ctx, key, data, provenance); err != nil {
-		return Thumbnail{}, err
-	}
-	if err := stillAuthorized(); err != nil {
-		return Thumbnail{}, err
-	}
-	return Thumbnail{data, provenance, offline}, nil
+	result.Offline = offline
+	return result, nil
 }
