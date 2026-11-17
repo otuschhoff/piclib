@@ -136,6 +136,11 @@ HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 On the trusted desktop, open **Settings → Server / Remote**. Choose **Localhost**
 (this computer only), **All interfaces**, or a detected interface/address from
 the **Share on** dropdown. Refresh the interface list after changing networks.
+Detected loopback adapters are omitted in favor of the single Localhost choice.
+Interface labels include the OS-reported hardware/link type where available
+(for example `Wi-Fi (en0: 192.0.2.4)`), with tunnel-type hints when the OS does
+not supply a hardware name. A red status and dot mean sharing is off; green
+means sharing is on.
 The initial selection is localhost; simply opening Settings never starts a server.
 
 The proposed **HTTP port is 4444**, with **HTTPS on the next port (4445)**.
@@ -146,6 +151,8 @@ Turning off a protocol closes its port. Stop sharing before editing settings.
 LAN exposure requires an owner password and explicit confirmation; unencrypted
 LAN HTTP requires an additional warning confirmation. If the owner password is
 not yet configured, the sharing pane links directly to its setup form.
+Remote starts use a visible in-page confirmation with Cancel and an explicit
+unencrypted-HTTP approval when needed; no native JavaScript dialog is required.
 
 HTTPS uses an automatically generated, durable self-signed certificate for the
 computer's actual local hostname (for example `my-mac.local`), not a wildcard

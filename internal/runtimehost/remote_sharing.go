@@ -107,24 +107,16 @@ func sharingInterfaces() ([]sharingInterface, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list network interfaces: %w", err)
 	}
+	descriptions := sharingInterfaceDescriptions(adapters)
 	for _, adapter := range adapters {
-		if adapter.Flags&net.FlagUp == 0 {
+		if adapter.Flags&net.FlagUp == 0 || adapter.Flags&net.FlagLoopback != 0 {
 			continue
 		}
 		addresses, err := adapter.Addrs()
 		if err != nil {
 			return nil, fmt.Errorf("list addresses for %s: %w", adapter.Name, err)
 		}
-		for _, address := range addresses {
-			ip, _, err := net.ParseCIDR(address.String())
-			if err != nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			sum := sha256.Sum256([]byte(adapter.Name + "\x00" + ip.String()))
-			out = append(out, sharingInterface{RemoteInterfaceDTO{
-				"adapter-" + hex.EncodeToString(sum[:12]), adapter.Name + " — " + ip.String(),
-			}, ip.String()})
-		}
+		out = append(out, sharingAdapterOptions(adapter, addresses, descriptions[adapter.Name])...)
 	}
 	sort.Slice(out[2:], func(i, j int) bool { return out[i+2].Label < out[j+2].Label })
 	return out, nil

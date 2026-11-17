@@ -15,6 +15,8 @@ describe('trusted desktop remote sharing controls',()=>{
           expect(body).toContain('data-remote-sharing');
           expect(body).toContain('Allow HTTP');expect(body).toContain('Enable HTTPS');expect(body).toContain('Force HTTPS');
           expect(body).toContain('4444');expect(body).toContain('4445');
+          expect(body).toContain('data-sharing-dot');
+          expect(body).toContain('Sharing is off');
           expect(body).toContain('self-signed certificate');
           expect(body).toContain('does not change system trust settings');
           expect(body).not.toContain('Private key path');
