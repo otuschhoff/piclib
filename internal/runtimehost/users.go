@@ -141,7 +141,7 @@ func (l *listener) usersRequest(w http.ResponseWriter, r *http.Request) {
 
 func (h *Host) revokePrincipal(id catalog.ID) {
 	h.mu.Lock()
-	listeners := []*listener{h.desktop, h.browser}
+	listeners := []*listener{h.desktop, h.browser, h.browserHTTP}
 	h.changedLocked()
 	h.mu.Unlock()
 	for _, l := range listeners {

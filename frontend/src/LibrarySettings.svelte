@@ -13,7 +13,7 @@
   const tabIcons:Record<SettingsTab,IconName>={overview:'overview',storage:'storage',drive:'cloud',users:'people',tags:'tags',performance:'performance',server:'storage'};
   let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure}:{
     client:Client;open?:boolean;revision:number;canManageUsers:boolean;
-    statistics:Snippet<[boolean,boolean]>;server:Snippet;onfailure:(cause:unknown)=>void;
+    statistics:Snippet<[boolean,boolean]>;server:Snippet<[boolean]>;onfailure:(cause:unknown)=>void;
   }=$props();
   let tab=$state<SettingsTab>('overview');
   let activated=$state(false),visited=$state<SettingsTab[]>([]);
@@ -83,9 +83,9 @@
         <ScanSettings {client} active={open&&tab==='performance'} {onfailure}/>
       </div>{/if}
       {#if visited.includes('server')}<div hidden={tab!=='server'}>
-        <h3>Server</h3>
-        <p>Browser access is separate from organizing photos. HTTPS deployment and private paths belong to the trusted desktop or startup operator.</p>
-        {#if client.isOwner}{@render server()}
+        <h3>Server / Remote</h3>
+        <p>Share this library with browsers without moving any pictures.</p>
+        {#if client.isOwner}{@render server(open&&tab==='server')}
         {:else}<p class="settings-restricted">Only the owner can manage server access. No private paths or connection secrets are shown here.</p>{/if}
       </div>{/if}
     </div>

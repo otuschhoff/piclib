@@ -129,10 +129,11 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-	if strings.HasPrefix(l.url, "https://") {
+	// HSTS cannot represent a redirect from the HTTP port to a different TLS port.
+	if strings.HasPrefix(l.url, "https://") && l.origins == nil {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	}
-	if r.URL.Path == "/auth/callback" {
+	if r.URL.Path == "/auth/callback" && l.origins == nil {
 		if l.ctx.Err() != nil {
 			problem(w, http.StatusServiceUnavailable, "listener stopped")
 			return
@@ -141,17 +142,31 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authority := strings.TrimPrefix(strings.TrimPrefix(l.url, "http://"), "https://")
-	if r.Host != authority {
+	requestOrigin := l.url
+	if l.origins != nil {
+		requestOrigin = l.origins[r.Host]
+	}
+	if requestOrigin == "" || l.origins == nil && r.Host != authority {
 		problem(w, http.StatusForbidden, "invalid Host")
 		return
 	}
 	origin := r.Header.Get("Origin")
-	if (origin != "" && origin != l.url) || (r.Method != http.MethodGet && r.Method != http.MethodHead && origin != l.url) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+	if (origin != "" && origin != requestOrigin) || (r.Method != http.MethodGet && r.Method != http.MethodHead && origin != requestOrigin) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		problem(w, http.StatusForbidden, "same-origin requests required")
 		return
 	}
 	if l.ctx.Err() != nil {
 		problem(w, http.StatusServiceUnavailable, "listener stopped")
+		return
+	}
+	if l.redirectURL != "" {
+		// Never derive a redirect authority from request Host or forwarding headers.
+		w.Header().Set("Location", l.redirectURL+r.URL.EscapedPath()+sharingQuery(r.URL.RawQuery))
+		w.WriteHeader(http.StatusPermanentRedirect)
+		return
+	}
+	if r.URL.Path == "/auth/callback" && l.origins != nil {
+		l.host.DriveCallback(w, r)
 		return
 	}
 	if recoverCookieHeaders(w, r) {
@@ -202,6 +217,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.URL.Path == "/api/v1/desktop/browser/sharing" || r.URL.Path == "/api/v1/desktop/browser/sharing/certificate" {
+		l.remoteSharingRequest(w, r, session)
+		return
+	}
 	if l.host.scanner != nil && interactiveThumbnailRequest(r) {
 		defer l.host.scanner.BeginForeground()()
 	}

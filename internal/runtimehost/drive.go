@@ -99,7 +99,7 @@ func (h *Host) DriveCallback(w http.ResponseWriter, r *http.Request) {
 		problem(w, 410, "Piclib host closed")
 		return
 	}
-	listeners := []*listener{h.desktop, h.browser}
+	listeners := []*listener{h.desktop, h.browser, h.browserHTTP}
 	h.mu.Unlock()
 	for _, l := range listeners {
 		if l == nil {
@@ -113,7 +113,7 @@ func (h *Host) DriveCallback(w http.ResponseWriter, r *http.Request) {
 		l.mu.Unlock()
 		for _, session := range candidates {
 			h.mu.Lock()
-			current := !h.closed && (h.desktop == l || h.browser == l)
+			current := !h.closed && (h.desktop == l || h.browser == l || h.browserHTTP == l)
 			h.mu.Unlock()
 			if current && service.MatchesCallback(r.URL.Query().Get("state"), session.token, session.principal) && l.active(session) {
 				l.driveRequest(w, r, session)

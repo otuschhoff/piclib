@@ -11,11 +11,18 @@ import {checkProductionScale} from './scale.mjs';
 import {checkThumbnailCongestion} from './congestion.mjs';
 import {checkPhotoVariants} from './variants.mjs';
 import {checkPhotoPrivacy} from './privacy.mjs';
+import {checkDesktopSharing} from './sharing.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion','sharing'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
+let entry=fixture.url;
+if(fixture.scenario==='sharing'){
+  const desktop=new URL(fixture.desktopURL);
+  if(desktop.origin!==target.origin||desktop.pathname!==target.pathname||desktop.search||!/^#desktop=[A-Za-z0-9_-]+$/.test(desktop.hash))throw Error('Desktop sharing fixture must use its isolated loopback bootstrap');
+  entry=desktop.href;
+}
 const port=(await readFile(process.argv[3]+'/DevToolsActivePort','utf8')).split('\n')[0];
 if(!/^\d+$/.test(port))throw Error('Invalid isolated Chrome debugger port');
 const info=await fetch('http://127.0.0.1:'+port+'/json/version').then(response=>response.json());
@@ -87,7 +94,7 @@ try{
   for(const account of fixture.navigationAccounts){
     const {browserContextId}=await call('Target.createBrowserContext');
     try{
-      const {targetId}=await call('Target.createTarget',{url:fixture.url,browserContextId});
+      const {targetId}=await call('Target.createTarget',{url:entry,browserContextId});
       const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
       const traffic=[];requests.set(sessionId,traffic);
       await call('Network.enable',{},sessionId);
@@ -105,13 +112,18 @@ try{
               return {open:sheet?.open,tab:document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-settings-tab'),browseHeading:document.querySelector('.workspace-heading p')?.textContent,browseStatus:document.querySelector('.browse-status')?.textContent,browseErrors:[...document.querySelectorAll('.production-notice,.photo-workspace [role=alert]')].map(node=>node.textContent),statisticsAlerts:[...document.querySelectorAll('.statistics [role="alert"]')].map(node=>node.textContent),statisticsStatus:[...document.querySelectorAll('.statistics [role="status"]')].map(node=>node.textContent),tagAlerts:[...document.querySelectorAll('[data-tag-manager] [role="alert"]')].map(node=>node.textContent),intakeAlerts:[...document.querySelectorAll('[data-discovery] [role="alert"]')].map(node=>node.textContent),intakeStatus:[...document.querySelectorAll('[data-discovery] [role="status"]')].map(node=>node.textContent),intakeSteps:[...document.querySelectorAll('[data-intake-step]')].map(node=>node.dataset.intakeStep)};
             })()`);
             const review=await evaluate(`({alerts:[...document.querySelectorAll('[data-duplicate-review] [role=alert],.group-versions [role=alert]')].map(x=>x.textContent),group:[...document.querySelectorAll('.group-versions [role=status]')].map(x=>x.textContent)})`);
-            throw Error('Browser acceptance timed out: '+label+' '+JSON.stringify(detail)+' review '+JSON.stringify(review));
+            const sharing=fixture.scenario==='sharing'?await evaluate(`({alerts:[...document.querySelectorAll('[data-remote-sharing] [role=alert]')].map(x=>x.textContent),status:document.querySelector('[data-sharing-status]')?.textContent})`):undefined;
+            throw Error('Browser acceptance timed out: '+label+' '+JSON.stringify(detail)+' review '+JSON.stringify(review)+(sharing?' sharing '+JSON.stringify(sharing):''));
           }
           await pause(50);
         }
       }
       async function click(selector){
         await evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(selector)});if(!button||button.disabled)throw Error('Expected enabled browser control');button.click()})()`);
+      }
+      if(fixture.scenario==='sharing'){
+        await checkDesktopSharing({call,evaluate,until,click,sessionId,fixture,traffic});
+        continue;
       }
       await until('!!document.querySelector(\'input[autocomplete="username"]\')','password login');
       if(fixture.scenario==='access')await checkAnonymousAccess({evaluate});
@@ -248,6 +260,7 @@ try{
     }finally{await call('Target.disposeBrowserContext',{browserContextId})}
   }
   if(fixture.scenario==='scale')console.log('PASS isolated Chrome physical production scale');
+  else if(fixture.scenario==='sharing')console.log('PASS isolated Chrome trusted-desktop sharing');
   else if(fixture.scenario!=='settings')console.log('PASS isolated Chrome owner/editor/viewer production '+fixture.scenario);
   else{
     console.log('PASS real isolated Chrome Settings, exact totals/year contributors, retained drafts, credential clearing, keyboard tables, light/dark/narrow layouts and three-role authorization');

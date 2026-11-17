@@ -81,10 +81,13 @@ func (h *Host) revokeBrowsers() error {
 		}
 	}
 	h.mu.Lock()
-	browser := h.browser
+	browsers := []*listener{h.browser, h.browserHTTP}
 	h.changedLocked()
 	h.mu.Unlock()
-	if browser != nil {
+	for _, browser := range browsers {
+		if browser == nil {
+			continue
+		}
 		browser.mu.Lock()
 		for token := range browser.sessions {
 			browser.revokeLocked(token)

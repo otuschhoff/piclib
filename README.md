@@ -131,6 +131,42 @@ HTTP API and authenticated event stream; no Wails API is exposed to browsers.
 
 ### Settings and storage accounting (Phase 23)
 
+#### Simple browser sharing
+
+On the trusted desktop, open **Settings → Server / Remote**. Choose **Localhost**
+(this computer only), **All interfaces**, or a detected interface/address from
+the **Share on** dropdown. Refresh the interface list after changing networks.
+The initial selection is localhost; simply opening Settings never starts a server.
+
+The proposed **HTTP port is 4444**, with **HTTPS on the next port (4445)**.
+**Allow HTTP**, **Enable HTTPS**, and **Force HTTPS** initially are checked.
+With Force HTTPS, HTTP only redirects to the equivalent HTTPS URL, preserving
+the path and query; sign-in and photos are not served over plaintext HTTP.
+Turning off a protocol closes its port. Stop sharing before editing settings.
+LAN exposure requires an owner password and explicit confirmation; unencrypted
+LAN HTTP requires an additional warning confirmation. If the owner password is
+not yet configured, the sharing pane links directly to its setup form.
+
+HTTPS uses an automatically generated, durable self-signed certificate for the
+computer's actual local hostname (for example `my-mac.local`), not a wildcard
+`*.local` certificate. Localhost sharing advertises a loopback address instead.
+Local name resolution depends on the network and the operating system's mDNS
+service. Browsers initially show a certificate warning: explicitly trust the
+public certificate on each connecting device if desired, after checking the
+SHA-256 fingerprint shown in **Certificate & local network details**. Piclib
+never installs trust automatically. Only the public certificate is downloadable;
+the private key remains in protected local library storage.
+
+**Save settings** persists the stopped configuration without opening ports.
+**Start sharing** saves and starts it; **Stop sharing** closes both ports and
+revokes browser sessions for those addresses. Saved settings do not automatically
+expose the library after a restart. Existing explicit command-line TLS,
+custom-certificate, public-origin and reverse-proxy deployments remain supported;
+an active startup-configured listener must be stopped before applying the simple
+desktop settings. These GUI defaults do not change CLI defaults.
+
+#### Storage accounting
+
 Open **Settings** in the photo browser's top bar. Overview and Storage distinguish
 logical photos from active physical file instances, managed from unmanaged files,
 recorded payload bytes from unique verified content, and exact-duplicate
@@ -2783,16 +2819,18 @@ same library. The durable SQLite catalog resides here. Help/version do not creat
 
 ### Browser access and authentication
 
-Browser access defaults to private HTTP at `127.0.0.1:8080`. Only literal IP
-bind addresses are accepted. Remote access requires the HTTPS gates below.
+Command-line browser access defaults to private HTTP at `127.0.0.1:8080`.
+CLI bind addresses must be literal IPs. Explicit CLI remote deployments require
+the HTTPS gates below. The desktop's simplified sharing settings instead propose
+HTTP 4444 / HTTPS 4445 and discover assigned interfaces, as described above.
 Port `0` explicitly requests an OS-assigned port on private listeners;
 ordinary bind failures never silently select another address/port. A
 server-only bind failure exits nonzero. A combined-mode failure is reported
 in the UI while the desktop remains usable.
 
-Start/Stop browser access from the desktop's **Browser access / Server**
-section. It shows the URL, listener state/error, authenticated event-connection
-count, and authentication/TLS status. Stop access before editing the address,
+Start/Stop browser access from the desktop's **Settings → Server / Remote**
+section. It shows sharing state/errors and connection addresses, with certificate
+details for automatically configured HTTPS. Stop access before editing settings,
 then restart it; desktop transport and shared service state remain intact.
 Closing the native window with browser access active offers **Keep server
 running**, **Quit everything**, or **Cancel**. Keep hides the window but
@@ -2868,17 +2906,18 @@ Non-loopback binds require explicit `--allow-remote` on **each launch**;
 confirmation cannot be persisted in JSON. The public origin must be canonical:
 lowercase ASCII/punycode host, no trailing slash/dot, user info, query or fragment,
 no explicit `:443`, and no leading-zero ports. Direct TLS ports must match.
-There is no automatic certificate issuance or live certificate reload; restart
-browser access after renewing the certificate.
+Piclib does not obtain public-CA certificates or live-reload custom certificate
+files; restart browser access after renewing a supplied certificate.
 
 Saved settings may include
 `"server":{"publicURL":"https://photos.example.test:8443","tlsCert":"/absolute/fullchain.pem","tlsKey":"/absolute/privkey.pem"}`.
-CLI flags override these fields individually. Native **Apply stopped-listener
-settings** replaces all HTTPS fields for the current process only; empty fields
-clear them. Changing settings is refused while browser access is running.
+CLI flags override these fields individually. Custom TLS paths and public
+origins are configured at startup; the normal desktop UI uses automatic local
+certificates rather than asking for these paths. Changing sharing settings is
+refused while browser access is running.
 Stopping/reconfiguring/restarting it leaves desktop and catalog state alive.
-The native Start confirmation checkbox authorizes non-loopback exposure for
-that start; it is not permanent consent.
+The desktop's Start confirmation authorizes non-loopback exposure for that
+start; it is not permanent consent.
 
 ### HTTPS reverse proxy with a loopback-only backend
 

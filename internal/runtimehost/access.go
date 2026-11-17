@@ -189,18 +189,20 @@ func (l *listener) accessRequest(w http.ResponseWriter, r *http.Request) {
 
 func (h *Host) invalidateAccess(tokenID, deviceID string, all bool) {
 	h.mu.Lock()
-	browser := h.browser
+	browsers := []*listener{h.browser, h.browserHTTP}
 	h.changedLocked()
 	h.mu.Unlock()
-	if browser == nil {
-		return
-	}
-	browser.mu.Lock()
-	defer browser.mu.Unlock()
-	for key, s := range browser.sessions {
-		if all || tokenID != "" && s.tokenID == tokenID || deviceID != "" && s.deviceID == deviceID {
-			browser.revokeLocked(key)
+	for _, browser := range browsers {
+		if browser == nil {
+			continue
 		}
+		browser.mu.Lock()
+		for key, s := range browser.sessions {
+			if all || tokenID != "" && s.tokenID == tokenID || deviceID != "" && s.deviceID == deviceID {
+				browser.revokeLocked(key)
+			}
+		}
+		browser.mu.Unlock()
 	}
 }
 

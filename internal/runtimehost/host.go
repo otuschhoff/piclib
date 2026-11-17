@@ -90,6 +90,8 @@ type Host struct {
 	closed              bool
 	desktop             *listener
 	browser             *listener
+	browserHTTP         *listener
+	sharing             bool
 	browserErr          string
 	revision            int64
 	checks              int64
@@ -113,6 +115,8 @@ type ownerSession struct {
 }
 
 type listener struct {
+	origins     map[string]string
+	redirectURL string
 	csrfKey     []byte
 	cookies     *sessions.CookieStore
 	remote      bool
@@ -247,7 +251,10 @@ func (h *Host) stopBrowser() error {
 func (h *Host) stopBrowserMode(revoke bool) error {
 	h.mu.Lock()
 	l := h.browser
+	secondary := h.browserHTTP
 	h.browser = nil
+	h.browserHTTP = nil
+	h.sharing = false
 	h.closeAsked = false
 	h.changedLocked()
 	h.mu.Unlock()
@@ -255,10 +262,15 @@ func (h *Host) stopBrowserMode(revoke bool) error {
 		return nil
 	}
 	var err error
-	if revoke && h.store != nil {
-		err = h.store.RevokeRemoteSessions(context.Background(), l.url)
+	for _, current := range []*listener{l, secondary} {
+		if current == nil {
+			continue
+		}
+		if revoke && h.store != nil {
+			err = errors.Join(err, h.store.RevokeRemoteSessions(context.Background(), current.url))
+		}
+		err = errors.Join(err, current.stop())
 	}
-	err = errors.Join(err, l.stop())
 	if removeErr := os.Remove(h.AccessFile()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		err = errors.Join(err, fmt.Errorf("remove browser access file: %w", removeErr))
 	}
@@ -281,8 +293,9 @@ func (h *Host) Close() error {
 	}
 	h.closed = true
 	desktop := h.desktop
+	sharing := h.sharing
 	h.mu.Unlock()
-	err := h.stopBrowserMode(false)
+	err := h.stopBrowserMode(sharing)
 	h.opMu.Unlock()
 	if desktop != nil {
 		err = errors.Join(err, desktop.stop())
@@ -310,6 +323,9 @@ func (h *Host) State(desktop bool) State {
 	if h.browser != nil {
 		status.Running, status.URL = true, h.browser.url
 		status.Connections = h.browser.connections.Load()
+		if h.browserHTTP != nil {
+			status.Connections += h.browserHTTP.connections.Load()
+		}
 		if desktop {
 			status.AccessFile = h.AccessFile()
 		}
@@ -343,6 +359,19 @@ func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig
 	if err != nil {
 		return nil, err
 	}
+	socket, err := net.Listen("tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	l, err := h.prepareListener(socket, address, desktop, config, tlsConfig)
+	if err != nil {
+		return nil, errors.Join(err, socket.Close())
+	}
+	h.serveListener(l)
+	return l, nil
+}
+
+func (h *Host) prepareListener(socket net.Listener, address string, desktop bool, config bootstrap.ServerConfig, tlsConfig *tls.Config) (*listener, error) {
 	cookies := cookieStore()
 	var csrfKey []byte
 	if !desktop && h.store != nil {
@@ -353,10 +382,6 @@ func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig
 		cookies = sessions.NewCookieStore(auth, encryption)
 		cookies.MaxAge(90 * 24 * 60 * 60)
 		csrfKey = auth
-	}
-	socket, err := net.Listen("tcp", address)
-	if err != nil {
-		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &listener{
@@ -387,14 +412,19 @@ func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: cookieRecoveryHeaderLimit,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
+	return l, nil
+}
+
+func (h *Host) serveListener(l *listener) {
 	go func() {
-		if err := l.server.Serve(socket); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := l.server.Serve(l.socket); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			desktop := l.desktop
 			slog.Error("runtime listener failed", "desktop", desktop, "error", err)
 			l.cancel()
 			if !desktop {
 				h.opMu.Lock()
 				h.mu.Lock()
-				current := h.browser == l
+				current := h.browser == l || h.browserHTTP == l
 				h.mu.Unlock()
 				if current {
 					err = errors.Join(err, h.stopBrowser())
@@ -402,10 +432,12 @@ func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig
 				}
 				h.opMu.Unlock()
 			}
-			h.Errors <- ListenerError{Desktop: desktop, Err: err}
+			select {
+			case h.Errors <- ListenerError{Desktop: desktop, Err: err}:
+			default:
+			}
 		}
 	}()
-	return l, nil
 }
 
 func (l *listener) stop() error {
@@ -424,6 +456,10 @@ func (l *listener) stop() error {
 	err := l.server.Shutdown(ctx)
 	if err != nil {
 		err = errors.Join(err, l.server.Close())
+	}
+	// Shutdown may run before Serve has registered this socket.
+	if closeErr := l.socket.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+		err = errors.Join(err, closeErr)
 	}
 	return err
 }
