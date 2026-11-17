@@ -332,10 +332,64 @@ func validateRemoteSession(ctx context.Context, q principalQuery, r RemoteSessio
 }
 
 func (s *Store) CreateRemoteSession(ctx context.Context, r RemoteSession, verifier string, now int64) (out RemoteSession, err error) {
+	return s.createRemoteSession(ctx, r, verifier, now, "")
+}
+
+// CreateVisitorSession creates a distinct passwordless principal and its ticket atomically.
+func (s *Store) CreateVisitorSession(ctx context.Context, r RemoteSession, name, verifier string, now int64) (out RemoteSession, p Principal, err error) {
+	if !accessText(name, 128, false) {
+		return out, p, ErrInvariant
+	}
+	out, err = s.createRemoteSession(ctx, r, verifier, now, name)
+	if err == nil {
+		p = Principal{ID: out.PrincipalID, Username: out.Username, Role: out.Role, Revision: out.PrincipalRevision, DisplayName: name}
+	}
+	return
+}
+
+func (s *Store) createRemoteSession(ctx context.Context, r RemoteSession, verifier string, now int64, visitorName string) (out RemoteSession, err error) {
+	if visitorName != "" {
+		if !accessText(visitorName, 128, false) || (r.Role != "viewer" && r.Role != "editor") || r.TokenID != "" {
+			return out, ErrInvariant
+		}
+		r.PrincipalRevision = 1
+	}
 	if !accessVerifier(verifier) || !accessNow(now) || !accessText(r.Origin, 512, false) || !accessText(r.Label, 256, true) || r.PrincipalRevision < 1 || accessRoleRank(r.Role) == 0 || r.ExpiresAt < 0 || r.TokenID == "" && r.TokenRevision != 0 {
 		return out, ErrInvariant
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if visitorName != "" {
+			if err := accessAdmin(ctx, tx); err != nil {
+				return err
+			}
+			var count int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM principals").Scan(&count); err != nil {
+				return err
+			}
+			if count >= 256 {
+				return ErrBusy
+			}
+			id, err := accessID()
+			if err != nil {
+				return err
+			}
+			result, err := tx.ExecContext(ctx, "INSERT INTO principals(username,role,password_hash) VALUES(?,?,'')", "visitor-"+id, r.Role)
+			if err != nil {
+				return err
+			}
+			number, err := result.LastInsertId()
+			if err != nil {
+				return err
+			}
+			r.PrincipalID, err = EncodeID(number)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO visitor_names(principal_id,display_name) VALUES(?,?)", r.PrincipalID, visitorName); err != nil {
+				return err
+			}
+			r.ExpiresAt = now + remoteDefaultAge
+		}
 		r.CreatedAt, r.LastSeen = now, now
 		policy, err := readRemotePolicy(ctx, tx)
 		if err != nil {

@@ -19,7 +19,8 @@ import (
 	"piclib/internal/runtimehost"
 )
 
-func TestRealBrowserDesktopSharing(t *testing.T) {
+func isolatedDesktop(t *testing.T) (*runtimehost.Host, string) {
+	t.Helper()
 	root := filepath.Join(t.TempDir(), "state")
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
@@ -48,6 +49,11 @@ func TestRealBrowserDesktopSharing(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	return host, entry
+}
+
+func TestRealBrowserDesktopSharing(t *testing.T) {
+	host, entry := isolatedDesktop(t)
 	base, err := url.Parse(entry)
 	if err != nil {
 		t.Fatal(err)

@@ -57,6 +57,7 @@ type Host struct {
 	drive               *drivesync.Service
 	clock               func() time.Time
 	enrollmentMu        sync.Mutex
+	visitors            map[string]*visitorRequest
 	enrollments         map[string]*connectionRequest
 	enrollmentRates     map[string]enrollmentRate
 	admissionMu         sync.Mutex

@@ -49,6 +49,7 @@ func main() {
 		runtimehost.RemotePolicyDTO{}, runtimehost.AccessTokenDTO{}, runtimehost.DeviceDTO{}, runtimehost.AccessSettingsDTO{},
 		runtimehost.TokenIssueCommand{}, runtimehost.TokenRotateCommand{}, runtimehost.AccessRevokeCommand{}, runtimehost.TokenIssuedDTO{},
 		runtimehost.RemotePolicyCommand{}, runtimehost.TokenExchangeCommand{}, runtimehost.ConnectionStartCommand{}, runtimehost.ConnectionCommand{},
+		runtimehost.VisitorStartCommand{}, runtimehost.VisitorCommand{}, runtimehost.VisitorAnswerCommand{}, runtimehost.VisitorDecisionCommand{}, runtimehost.VisitorConnectionDTO{}, runtimehost.VisitorRequestDTO{}, runtimehost.VisitorRequestsDTO{},
 		runtimehost.ConnectionAnswerCommand{}, runtimehost.ConnectionDecisionCommand{}, runtimehost.ConnectionDTO{}, runtimehost.DesktopConnectionDTO{}, runtimehost.DesktopConnectionsDTO{},
 		runtimehost.PrincipalDTO{}, runtimehost.PrincipalList{}, runtimehost.PrincipalCommand{}, runtimehost.AuditEventDTO{}, runtimehost.AuditList{},
 		runtimehost.RootManageCommand{},
@@ -134,6 +135,12 @@ export type Transport = (path: string, method?: string, body?: object) => Promis
 export class LibraryClient {
   private readonly transport: Transport;
   constructor(transport: Transport) { this.transport = transport; }
+  async visitorStart(input:VisitorStartCommand):Promise<VisitorConnectionDTO>{return parseVisitorConnectionDTO(await this.transport('visitor/start','POST',input));}
+  async visitorStatus(input:VisitorCommand):Promise<VisitorConnectionDTO>{return parseVisitorConnectionDTO(await this.transport('visitor/status','POST',input));}
+  async visitorAnswer(input:VisitorAnswerCommand):Promise<VisitorConnectionDTO>{return parseVisitorConnectionDTO(await this.transport('visitor/answer','POST',input));}
+  async visitorCancel(input:VisitorCommand):Promise<VisitorConnectionDTO>{return parseVisitorConnectionDTO(await this.transport('visitor/cancel','POST',input));}
+  async visitorRequests():Promise<VisitorRequestsDTO>{return parseVisitorRequestsDTO(await this.transport('visitor/requests'));}
+  async visitorDecision(input:VisitorDecisionCommand):Promise<VisitorRequestDTO>{return parseVisitorRequestDTO(await this.transport('visitor/decision','POST',input));}
   async remoteSharingSettings():Promise<RemoteSharingDTO>{return parseRemoteSharingDTO(await this.transport('desktop/browser/sharing'));}
   async configureRemoteSharing(input:RemoteSharingCommand):Promise<RemoteSharingDTO>{return parseRemoteSharingDTO(await this.transport('desktop/browser/sharing','POST',input));}
   async driveStatus():Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/status'));}

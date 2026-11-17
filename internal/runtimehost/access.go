@@ -188,6 +188,7 @@ func (l *listener) accessRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Host) invalidateAccess(tokenID, deviceID string, all bool) {
+	h.cancelVisitors()
 	h.mu.Lock()
 	browsers := []*listener{h.browser, h.browserHTTP}
 	h.changedLocked()

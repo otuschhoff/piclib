@@ -17,6 +17,53 @@ import (
 
 func accessTestVerifier(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
 
+func TestVisitorSessionAtomicCapacityIdentityAndPolicy(t *testing.T) {
+	for _, age := range []int64{3600, remoteDefaultAge, remoteMaximumAge} {
+		t.Run(fmt.Sprint(age), func(t *testing.T) {
+			s, _ := testStore(t)
+			ctx := context.Background()
+			policy, err := s.RemotePolicy(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := int64(1700000000)
+			if _, err := s.SetRemotePolicy(ctx, policy.Revision, age, now); err != nil {
+				t.Fatal(err)
+			}
+			create := func(index int) (RemoteSession, Principal, error) {
+				return s.CreateVisitorSession(ctx, RemoteSession{Role: "viewer", Origin: "https://photos.example", Label: "Unverified visitor: owner"}, "owner", accessTestVerifier(fmt.Sprint(index)), now)
+			}
+			seen := map[ID]bool{}
+			for i := 0; i < 32; i++ {
+				device, p, err := create(i)
+				if err != nil {
+					t.Fatal(i, err)
+				}
+				if p.ID == "1" || p.Hash != "" || p.FriendlyName() != "owner" || p.Username == "owner" || p.Role != "viewer" || device.ExpiresAt != now+min(age, remoteDefaultAge) || seen[p.ID] {
+					t.Fatal(device, p)
+				}
+				seen[p.ID] = true
+			}
+			before, err := s.Principals(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := create(32); !errors.Is(err, ErrBusy) {
+				t.Fatal(err)
+			}
+			after, err := s.Principals(ctx)
+			if err != nil || len(before) != len(after) {
+				t.Fatal("failed ticket allocated an orphan principal", err)
+			}
+			for _, role := range []string{"owner", "unknown"} {
+				if _, _, err := s.CreateVisitorSession(ctx, RemoteSession{Role: role, Origin: "https://photos.example"}, "Name", accessTestVerifier(role), now); !errors.Is(err, ErrInvariant) {
+					t.Fatal(role, err)
+				}
+			}
+		})
+	}
+}
+
 func accessTestToken(t *testing.T, s *Store, p Principal, role, scope, name string, now int64) AccessToken {
 	t.Helper()
 	token, err := s.IssueAccessToken(context.Background(), p.ID, role, scope, name, accessTestVerifier(name), now+remoteMaximumAge, now)

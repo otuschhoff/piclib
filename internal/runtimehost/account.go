@@ -75,6 +75,7 @@ func (l *listener) active(session ownerSession) bool {
 	return ok && l.host.now().Before(current.expires)
 }
 func (h *Host) revokeBrowsers() error {
+	h.cancelVisitors()
 	if h.store != nil {
 		if err := h.store.RevokeRemoteSessions(context.Background(), ""); err != nil {
 			return err

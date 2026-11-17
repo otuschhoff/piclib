@@ -108,7 +108,7 @@ func (l *listener) capabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	canEdit, owner := principal.Allows(catalog.EditLibrary), principal.Allows(catalog.AdminLibrary)
 	reply(w, 200, Capabilities{
-		AccessRole: principal.Role, PrincipalID: string(principal.ID), Username: principal.Username, CanEdit: canEdit, CanManageUsers: owner && l.host.store != nil,
+		AccessRole: principal.Role, PrincipalID: string(principal.ID), Username: principal.FriendlyName(), CanEdit: canEdit, CanManageUsers: owner && l.host.store != nil,
 		JobsAvailable: l.host.jobs != nil, CanAuthorizeRoots: owner && l.desktop && l.host.jobs != nil, CanVerifyFiles: canEdit && l.host.jobs != nil,
 		APIVersion: "v1", Role: role, CatalogAvailable: l.host.store != nil, OwnerConfigured: configured,
 		CanSetupOwner: owner && l.host.store != nil && !configured && !l.remote, CanResetOwnerPassword: owner && l.desktop,

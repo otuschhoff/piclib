@@ -25,7 +25,7 @@ export async function checkAccessibility(context){
   if(!contrast.checked||contrast.failures.length)throw Error('Rendered text contrast failed: '+JSON.stringify(contrast));
   const {key}=browserControls(context);
   await call('Page.bringToFront',{},sessionId);
-  await evaluate('document.querySelector("header input[type=search],input[autocomplete=username]")?.focus()');
+  await evaluate('document.querySelector("header input[type=search],[data-visitor-name],input[autocomplete=username]")?.focus()');
   await key('Tab','Tab',9);
   const focus=await evaluate('(()=>{const node=document.activeElement,style=getComputedStyle(node);return {tag:node.tagName,className:node.className,visible:node.matches(":focus-visible"),outline:style.outlineStyle,width:parseFloat(style.outlineWidth)}})()');
   if(!focus.visible||focus.outline==='none'||focus.width<2)throw Error('Keyboard focus has no visible outline: '+JSON.stringify(focus));

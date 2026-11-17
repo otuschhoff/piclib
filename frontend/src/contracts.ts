@@ -1362,6 +1362,109 @@ export function parseConnectionCommand(value: unknown): ConnectionCommand {
   };
 }
 
+export interface VisitorStartCommand {
+  name: string;
+}
+
+export function parseVisitorStartCommand(value: unknown): VisitorStartCommand {
+  const data = objectValue(value);
+  return {
+    name: stringValue(data.name),
+  };
+}
+
+export interface VisitorCommand {
+  id: string;
+}
+
+export function parseVisitorCommand(value: unknown): VisitorCommand {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+  };
+}
+
+export interface VisitorAnswerCommand {
+  id: string;
+  pin: string;
+}
+
+export function parseVisitorAnswerCommand(value: unknown): VisitorAnswerCommand {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    pin: stringValue(data.pin),
+  };
+}
+
+export interface VisitorDecisionCommand {
+  id: string;
+  approve: boolean;
+  role: string;
+}
+
+export function parseVisitorDecisionCommand(value: unknown): VisitorDecisionCommand {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    approve: booleanValue(data.approve),
+    role: stringValue(data.role),
+  };
+}
+
+export interface VisitorConnectionDTO {
+  id: string;
+  name: string;
+  status: string;
+  expiresAt: string;
+  attemptsRemaining: number;
+}
+
+export function parseVisitorConnectionDTO(value: unknown): VisitorConnectionDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    name: stringValue(data.name),
+    status: stringValue(data.status),
+    expiresAt: stringValue(data.expiresAt),
+    attemptsRemaining: integerValue(data.attemptsRemaining),
+  };
+}
+
+export interface VisitorRequestDTO {
+  id: string;
+  name: string;
+  origin: string;
+  status: string;
+  expiresAt: string;
+  pin: string;
+  role: string;
+}
+
+export function parseVisitorRequestDTO(value: unknown): VisitorRequestDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    name: stringValue(data.name),
+    origin: stringValue(data.origin),
+    status: stringValue(data.status),
+    expiresAt: stringValue(data.expiresAt),
+    pin: stringValue(data.pin),
+    role: stringValue(data.role),
+  };
+}
+
+export interface VisitorRequestsDTO {
+  requests: VisitorRequestDTO[];
+}
+
+export function parseVisitorRequestsDTO(value: unknown): VisitorRequestsDTO {
+  const data = objectValue(value);
+  return {
+    requests: arrayValue(data.requests).map((item) => parseVisitorRequestDTO(item)),
+  };
+}
+
 export interface ConnectionAnswerCommand {
   id: string;
   number: string;
@@ -4853,6 +4956,12 @@ export type Transport = (path: string, method?: string, body?: object) => Promis
 export class LibraryClient {
   private readonly transport: Transport;
   constructor(transport: Transport) { this.transport = transport; }
+  async visitorStart(input:VisitorStartCommand):Promise<VisitorConnectionDTO>{return parseVisitorConnectionDTO(await this.transport('visitor/start','POST',input));}
+  async visitorStatus(input:VisitorCommand):Promise<VisitorConnectionDTO>{return parseVisitorConnectionDTO(await this.transport('visitor/status','POST',input));}
+  async visitorAnswer(input:VisitorAnswerCommand):Promise<VisitorConnectionDTO>{return parseVisitorConnectionDTO(await this.transport('visitor/answer','POST',input));}
+  async visitorCancel(input:VisitorCommand):Promise<VisitorConnectionDTO>{return parseVisitorConnectionDTO(await this.transport('visitor/cancel','POST',input));}
+  async visitorRequests():Promise<VisitorRequestsDTO>{return parseVisitorRequestsDTO(await this.transport('visitor/requests'));}
+  async visitorDecision(input:VisitorDecisionCommand):Promise<VisitorRequestDTO>{return parseVisitorRequestDTO(await this.transport('visitor/decision','POST',input));}
   async remoteSharingSettings():Promise<RemoteSharingDTO>{return parseRemoteSharingDTO(await this.transport('desktop/browser/sharing'));}
   async configureRemoteSharing(input:RemoteSharingCommand):Promise<RemoteSharingDTO>{return parseRemoteSharingDTO(await this.transport('desktop/browser/sharing','POST',input));}
   async driveStatus():Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/status'));}

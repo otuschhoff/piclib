@@ -851,7 +851,8 @@ remains the local owner. In **Settings**, the owner can create named users,
 assign editor/viewer roles, disable/re-enable users, reset their passwords,
 and explicitly load recent attributed activity. Usernames are immutable
 lowercase ASCII, 3-64 characters, matching `[a-z][a-z0-9._-]*`; passwords
-use the existing Argon2id policy. Browsers sign in using a username and password.
+use the existing Argon2id policy. Existing accounts can use the secondary
+password sign-in option; the normal visitor screen uses owner approval and a PIN.
 Omitting the username in older API clients still selects `owner`.
 
 | Role | Shared-library access |
@@ -953,15 +954,36 @@ and its browser devices. Revocation does the same without issuing a replacement.
 Enrollment tokens may enroll devices until expiry or revocation; they are not
 the single-use desktop challenge.
 
-On the browser login screen, choose an enrollment token and enter a device
-label. Password and private-local-code sign-in remain available. Remote access
+The normal browser login screen asks only for the name the visitor wants the
+owner to see. With an existing valid browser ticket, no prompt is shown.
+Without one, submit the name and wait for an owner to approve on the desktop
+or in an authenticated owner browser. Approval defaults to **Viewer**; the
+owner can choose **Editor** instead. This flow never grants Owner access and
+never treats a supplied name as an existing authenticated account.
+
+After approval, the owner sees a random **four-digit PIN**, including any
+leading zeroes. Give it to the visitor verbally or through another trusted
+channel; it is not shown to the requesting browser. The browser then asks for
+that PIN. A correct answer grants access and a persistent, HttpOnly **30-day**
+browser ticket (or a shorter lifetime if an explicit owner policy requires it).
+There are **three PIN attempts** per approved request. Three wrong answers lock
+the request; starting again requires a fresh request and another approval.
+Declined, expired and cancelled requests do not grant access. Never approve
+requests from people you do not recognize.
+
+**Sign in with a password** remains a small secondary option for existing
+accounts and owner administration, including server-only deployments.
+The existing token and private-local-code APIs remain available for explicit
+legacy integrations rather than appearing as competing login-screen choices.
+Remote access
 still requires the existing explicit HTTPS configuration and owner setup.
 An API token uses `Authorization: Bearer <token>` instead of a cookie and cannot
 be exchanged for a browser session. Supply the exact configured `Origin` on API
 writes as well; cookie-authenticated writes additionally require the session
 CSRF header. Revoke API tokens explicitly rather than using cookie logout.
 
-With the native desktop available, a browser may instead **request connection**.
+The legacy desktop enrollment API remains compatible for existing integrations:
+with the native desktop available, a browser may **request connection**.
 It receives three different two-digit numbers, not an account assignment.
 The native window is brought forward and displays the correct number, unverified
 browser label and origin. The owner must explicitly choose a principal and

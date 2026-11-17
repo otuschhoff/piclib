@@ -8,9 +8,9 @@
   import LibrarySettings from './LibrarySettings.svelte';
   import RemoteSharing from './RemoteSharing.svelte';
   import StatisticsOverview from './StatisticsOverview.svelte';
-  import ConnectionLogin from './ConnectionLogin.svelte';
   import DesktopConnections from './DesktopConnections.svelte';
-  import {exchangeToken} from './enrollment';
+  import VisitorLogin from './VisitorLogin.svelte';
+  import VisitorApprovals from './VisitorApprovals.svelte';
   import {exactTime} from './access';
   import type { PrototypeInfo } from './grid';
   import {activityLabel,type JobActivity} from './jobActivity';
@@ -23,10 +23,6 @@
   let events: EventSource | null = null;
   let error = $state('');
   let connection = $state('Connecting');
-  let code = $state('');
-  let deviceLabel = $state('');
-  let username = $state('owner');
-  let loginMethod = $state('password');
   let ownerPassword = $state('');
   let currentPassword = $state('');
   let capabilities = $state<Capabilities | null>(null);
@@ -167,18 +163,6 @@
     };
   }
 
-  async function login(): Promise<void> {
-    busy = true;
-    error = '';
-    try {
-      if(loginMethod==='token')await exchangeToken(code,deviceLabel);
-      else await request('session/login', 'POST', loginMethod === 'password' ? { username, password: code } : { code });
-      code = '';
-      await connect();
-    } catch (cause) { showFailure(cause); }
-    finally { code = ''; busy = false; }
-  }
-
   function openDialog(node: HTMLDialogElement): void { node.showModal(); }
 
   async function refreshCatalog(): Promise<void> {
@@ -194,8 +178,7 @@
     client = null; session = null; snapshot = null; prototype = null;
     capabilities = null; library = null;
     settingsOpen=false;requestedFile=null;
-    ownerPassword = ''; currentPassword = ''; code = '';
-    loginMethod = 'password';
+    ownerPassword = ''; currentPassword = '';
     signedOut = true; connection = message;
   }
 
@@ -277,6 +260,9 @@
 {#if client && capabilities?.accessRole==='owner' && session?.role==='desktop'}
   {#key client}<DesktopConnections {client} onfailure={showFailure}/>{/key}
 {/if}
+{#if client&&capabilities?.accessRole==='owner'}
+  {#key client}<VisitorApprovals {client}/>{/key}
+{/if}
 
 {#if !prototype?.enabled && !(client && capabilities?.canReadMedia)}
 <header class="application-bar">
@@ -324,6 +310,9 @@
     {/key}
     {/key}
   {/if}
+  {#if signedOut}
+    <VisitorLogin onauthenticated={connect}/>
+  {:else}
   <details data-library-settings bind:open={runtimeSettingsOpen} ontoggle={event=>{const summary=event.currentTarget.querySelector('summary');if(event.currentTarget.open&&document.activeElement===summary)activityOpener=summary}}>
   <summary data-activity-status>{productionBrowsing?'Account & activity':signedOut?'Sign in':'Library status'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
   <section aria-label="Account and activity">
@@ -338,21 +327,6 @@
     <p>{prototype?.enabled ? 'Only explicitly selected licensed fixtures are shown. Your photos have not been scanned or changed.' : signedOut?'Sign in to browse and organize your photo library.':'Scanning adds photos without moving originals. Importing copies, metadata writes and browser access require their separate permissions and approvals.'}</p>
     <p role="status">{signedOut?'Sign-in required':connection}{session ? ` · ${session.role} host` : ''}{session && capabilities ? ` · ${capabilities.username} (${capabilities.accessRole})` : ''}</p>
     {#if error&&!productionBrowsing}<p role="alert">{error}</p>{/if}
-    {#if signedOut}
-      <form onsubmit={(event) => { event.preventDefault(); void login(); }}>
-        <h3>Sign in to the library</h3>
-        <p>Use your library account. The owner can help you connect.</p>
-        <label>Authentication<select bind:value={loginMethod} onchange={()=>{code='';error=''}}><option value="password">Username and password</option><option value="token">Owner-issued token</option><option value="connection">Connect with trusted desktop</option><option value="pair">Private local pairing code</option></select></label>
-        {#if loginMethod === 'password'}<label>Username<input bind:value={username} required minlength="3" maxlength="64" pattern="[a-z][a-z0-9._\-]*" autocomplete="username" autocapitalize="none" spellcheck="false" /></label>{/if}
-        {#if loginMethod==='token'}<label>Browser/device label (unverified)<input bind:value={deviceLabel} maxlength="128" required autocomplete="off"/></label>{/if}
-        {#if loginMethod!=='connection'}
-        <label>{loginMethod === 'password' ? 'Password' : loginMethod==='token'?'Enrollment token':'One-time local access code'}<input type="password" bind:value={code} required autocomplete={loginMethod === 'password' ? 'current-password' : 'off'} /></label>
-        <button type="submit" disabled={busy}>Sign in</button>
-        {/if}
-      </form>
-      {#if loginMethod==='connection'}<ConnectionLogin onauthenticated={connect}/>{/if}
-      <details><summary>Other sign-in methods &amp; privacy</summary><p>Use your named account and password, an owner-issued enrollment token, or ask the trusted desktop owner to approve a connection. Initial local pairing requires the private browser-access.json code and is unavailable remotely. Credentials are never included in URLs, logs or browser storage.</p></details>
-    {/if}
     {#if session && snapshot}
       {#if session.role === 'browser'}
         <p>Browser session expires at <time datetime={exactTime(session.expiresAt)}>{exactTime(session.expiresAt)}</time> (absolute expiry; activity does not extend it).</p>
@@ -394,6 +368,7 @@
     </div>
   </section>
   </details>
+  {/if}
   {#if session?.role === 'desktop' && snapshot?.closeRequested}
     <dialog use:openDialog aria-labelledby="close-heading" class="close-prompt" oncancel={(event) => { event.preventDefault(); void act('desktop/cancel-close'); }}>
       <h2 id="close-heading">Browser access is still running</h2>

@@ -126,6 +126,8 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
         }
       }
       const viewer=fixture.navigationAccounts.find(account=>account.role==='viewer');
+      await peerUntil(`!!document.querySelector('[data-password-sign-in]')`);
+      await peerEvaluate(`document.querySelector('[data-password-sign-in]').click()`);
       await peerUntil(`!!document.querySelector('input[autocomplete="username"]')`);
       await peerEvaluate(`(()=>{
         const name=document.querySelector('input[autocomplete="username"]'),password=document.querySelector('input[autocomplete="current-password"]');

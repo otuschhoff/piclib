@@ -24,7 +24,16 @@ type Principal struct {
 	Username, Role, Hash string
 	Disabled             bool
 	Revision             int64
+	DisplayName          string
 }
+
+func (p Principal) FriendlyName() string {
+	if p.DisplayName != "" {
+		return p.DisplayName
+	}
+	return p.Username
+}
+
 type ActorAudit struct {
 	ID                         int64
 	PrincipalID                ID
@@ -87,10 +96,10 @@ type principalQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-const principalColumns = "id,username,role,disabled,revision,password_hash"
+const principalColumns = "id,username,role,disabled,revision,password_hash,coalesce((SELECT display_name FROM visitor_names WHERE principal_id=principals.id),'')"
 
 func scanPrincipal(row *sql.Row) (p Principal, err error) {
-	err = row.Scan(&p.ID, &p.Username, &p.Role, &p.Disabled, &p.Revision, &p.Hash)
+	err = row.Scan(&p.ID, &p.Username, &p.Role, &p.Disabled, &p.Revision, &p.Hash, &p.DisplayName)
 	return
 }
 func checkAuthority(ctx context.Context, q principalQuery) error {
@@ -133,7 +142,7 @@ func (s *Store) Principals(ctx context.Context) (out []Principal, err error) {
 		defer rows.Close()
 		for rows.Next() {
 			var p Principal
-			if err := rows.Scan(&p.ID, &p.Username, &p.Role, &p.Disabled, &p.Revision, &p.Hash); err != nil {
+			if err := rows.Scan(&p.ID, &p.Username, &p.Role, &p.Disabled, &p.Revision, &p.Hash, &p.DisplayName); err != nil {
 				return err
 			}
 			out = append(out, p)

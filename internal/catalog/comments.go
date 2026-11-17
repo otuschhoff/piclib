@@ -88,7 +88,7 @@ func (s *Store) Comment(ctx context.Context, id string) (out Comment, err error)
 }
 func (s *Store) CreateComment(ctx context.Context, photo ID, expected int64, input CommentInput) (out Comment, err error) {
 	if a, ok := ContextAuthority(ctx); ok {
-		input.Author = a.Principal.Username
+		input.Author = a.Principal.FriendlyName()
 	}
 	if err = input.Validate(); err != nil {
 		return
@@ -121,7 +121,7 @@ func (s *Store) CreateComment(ctx context.Context, photo ID, expected int64, inp
 // EditComment never changes scope. A deleted comment must be explicitly restored.
 func (s *Store) EditComment(ctx context.Context, id string, expected int64, input CommentInput, action string) (out Comment, err error) {
 	if a, ok := ContextAuthority(ctx); ok {
-		input.Author = a.Principal.Username
+		input.Author = a.Principal.FriendlyName()
 	}
 	if action != "edit" && action != "delete" && action != "restore" {
 		return out, fmt.Errorf("%w: invalid comment action", ErrInvariant)
@@ -150,7 +150,7 @@ func (s *Store) EditComment(ctx context.Context, id string, expected int64, inpu
 		}
 		deleted := action == "delete"
 		if a, ok := ContextAuthority(ctx); ok {
-			c.Author = a.Principal.Username
+			c.Author = a.Principal.FriendlyName()
 		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND deleted=0", c.Photo)); err != nil {
 			return err

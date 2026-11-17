@@ -12,13 +12,14 @@ import {checkThumbnailCongestion} from './congestion.mjs';
 import {checkPhotoVariants} from './variants.mjs';
 import {checkPhotoPrivacy} from './privacy.mjs';
 import {checkDesktopSharing} from './sharing.mjs';
+import {checkVisitorLogin} from './visitor.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion','sharing'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion','sharing','visitor'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 let entry=fixture.url;
-if(fixture.scenario==='sharing'){
+if(['sharing','visitor'].includes(fixture.scenario)){
   const desktop=new URL(fixture.desktopURL);
   if(desktop.origin!==target.origin||desktop.pathname!==target.pathname||desktop.search||!/^#desktop=[A-Za-z0-9_-]+$/.test(desktop.hash))throw Error('Desktop sharing fixture must use its isolated loopback bootstrap');
   entry=desktop.href;
@@ -125,9 +126,15 @@ try{
         await checkDesktopSharing({call,evaluate,until,click,sessionId,fixture,traffic});
         continue;
       }
-      await until('!!document.querySelector(\'input[autocomplete="username"]\')','password login');
+      if(fixture.scenario==='visitor'){
+        await checkVisitorLogin({call,evaluate,until,click,sessionId,fixture});
+        continue;
+      }
+      await until('!!document.querySelector("[data-visitor-login]")','simple visitor login');
       if(fixture.scenario==='access')await checkAnonymousAccess({evaluate});
       if(fixture.scenario==='settings')await checkSignIn({call,evaluate,sessionId,role:account.role});
+      await click('[data-password-sign-in]');
+      await until('!!document.querySelector(\'input[autocomplete="username"]\')','explicit password login');
       const loginStart=Date.now();
       await evaluate(`(()=>{
         const username=document.querySelector('input[autocomplete="username"]');
@@ -261,6 +268,7 @@ try{
   }
   if(fixture.scenario==='scale')console.log('PASS isolated Chrome physical production scale');
   else if(fixture.scenario==='sharing')console.log('PASS isolated Chrome trusted-desktop sharing');
+  else if(fixture.scenario==='visitor')console.log('PASS isolated Chrome visitor PIN authentication');
   else if(fixture.scenario!=='settings')console.log('PASS isolated Chrome owner/editor/viewer production '+fixture.scenario);
   else{
     console.log('PASS real isolated Chrome Settings, exact totals/year contributors, retained drafts, credential clearing, keyboard tables, light/dark/narrow layouts and three-role authorization');

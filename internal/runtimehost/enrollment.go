@@ -179,7 +179,7 @@ func (l *listener) allowEnrollment(w http.ResponseWriter, r *http.Request) bool 
 		}
 	}
 	limits := map[string]int{"global": 600, "client:" + host: 120}
-	if r.URL.Path == "/api/v1/enrollment/start" {
+	if r.URL.Path == "/api/v1/enrollment/start" || r.URL.Path == "/api/v1/visitor/start" {
 		limits["start-global"], limits["start:"+host] = 10, 3
 	}
 	if len(h.enrollmentRates)+len(limits) > 256 {
@@ -356,6 +356,11 @@ func (l *listener) desktopConnections(w http.ResponseWriter, r *http.Request) {
 func (h *Host) cancelConnections(l *listener) {
 	h.enrollmentMu.Lock()
 	defer h.enrollmentMu.Unlock()
+	for id, request := range h.visitors {
+		if request.listener == l || l.desktop {
+			delete(h.visitors, id)
+		}
+	}
 	for id, request := range h.enrollments {
 		if request.listener == l || l.desktop {
 			delete(h.enrollments, id)

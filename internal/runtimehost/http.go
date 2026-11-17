@@ -196,6 +196,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.enrollmentRequest(w, r)
 		return
 	}
+	if r.URL.Path == "/api/v1/visitor/start" || r.URL.Path == "/api/v1/visitor/status" || r.URL.Path == "/api/v1/visitor/answer" || r.URL.Path == "/api/v1/visitor/cancel" {
+		l.visitorPublic(w, r)
+		return
+	}
 	if r.URL.Path == "/api/v1/session/bootstrap" || r.URL.Path == "/api/v1/session/login" {
 		if (r.URL.Path == "/api/v1/session/bootstrap") != l.desktop {
 			http.NotFound(w, r)
@@ -217,6 +221,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if r.URL.Path == "/api/v1/visitor/requests" || r.URL.Path == "/api/v1/visitor/decision" {
+		l.visitorAdmin(w, r, session)
+		return
+	}
 	if r.URL.Path == "/api/v1/desktop/browser/sharing" || r.URL.Path == "/api/v1/desktop/browser/sharing/certificate" {
 		l.remoteSharingRequest(w, r, session)
 		return

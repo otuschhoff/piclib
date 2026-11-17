@@ -44,7 +44,7 @@ export async function checkRevokedAccess(context){
       if(!devices.length)throw Error('Authenticated device was not recorded');
       for(const device of devices)await control('access/devices/revoke',{id:device.id});
     })()`);
-    await until('!!document.querySelector(\'input[autocomplete="username"]\')&&!document.querySelector(".production-library")','server-revoked session returns to sign in');
+    await until('!!document.querySelector("[data-visitor-name]")&&!document.querySelector(".production-library")','server-revoked session returns to name prompt');
     await call('Fetch.continueResponse',{requestId:interception.requestId},sessionId);
     interception=null;
     await call('Fetch.disable',{},sessionId);
