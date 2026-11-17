@@ -267,8 +267,9 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
   }
   await click('[data-close-tools]');
   await until('!!document.querySelector(".photo-button")&&!document.querySelector(".browse-status")','settled source photos');
-  await click('.photo-button');
-  const photo=await evaluate('document.querySelector(".photo-cell[aria-selected=true] .photo-button").dataset.photoId');
+  const photo=(await read('library/browse?root='+encodeURIComponent(fixture.initialRoot)+'&sort=name&direction=asc')).items[0]?.id;
+  if(!photo)throw Error('Expected generated original source photo');
+  await click(`.photo-button[data-photo-id="${photo}"]`);
   const original=(await read('library/photos/'+photo+'/files')).files.filter(file=>file.rootId===fixture.initialRoot)[0];
   if(!original)throw Error('Expected generated original');
   await click('[data-add-photos]');

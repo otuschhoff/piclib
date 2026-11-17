@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import {onMount} from 'svelte';
   import {APIError,type Client} from './api';
   import type {MetadataCommand,MetadataResult} from './contracts';
@@ -74,8 +75,8 @@
           <label><input type="checkbox" checked={clear.has(field)} onchange={event=>reset(field,event.currentTarget.checked)}/> Reset {field} override to source (history retained)</label>
         {/each}
         <p>Changed: {[...changed,...clear].join(', ')||'none'}.</p>
-        <button data-save-metadata disabled={changed.size+clear.size===0||comparison!==null}>Save catalog metadata</button>
-        <button data-reload-metadata type="button" onclick={()=>void load()}>Discard draft and reload current</button>
+        <button data-save-metadata disabled={changed.size+clear.size===0||comparison!==null}><Icon name="save"/>Save catalog metadata</button>
+        <button data-reload-metadata type="button" onclick={()=>void load()}><Icon name="refresh"/>Discard draft and reload current</button>
       </fieldset>
     </form>{/if}
     {#each view.fields as field}

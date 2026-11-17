@@ -372,6 +372,12 @@ app now opens with photos, not a stack of administrative forms.
   recovery flow, including manifests, per-file outcomes and conditional undo.
   Opening these panels grants no write consent and starts no operation.
 - Double-click a photo or use **Open selected** for the image-first viewer.
+  Common toolbar actions use consistent outlined symbols: settings, close,
+  photo information, previous/next, rotation, zoom and Fit. Icon-only buttons
+  have descriptive accessible names and hover tooltips; keyboard shortcuts,
+  disabled states and focus indicators remain available. Views, import,
+  organization and metadata actions keep text beside their icons. File-write
+  confirmations remain explicit text, not ambiguous symbols.
   **Info** shows common photo information, unchanged-original download, tags
   and comments. **More details & editing** contains versions, catalog metadata
   and provenance, exact source selection, RAW/JPEG links and permitted

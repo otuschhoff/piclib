@@ -27,6 +27,10 @@
   import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
   import ViewerViewport from './ViewerViewport.svelte';
   import ViewerRotation from './ViewerRotation.svelte';
+  import Icon from './Icon.svelte';
+  import type {IconName} from './icons';
+
+  const viewIcons:Record<LibraryView,IconName>={Grid:'grid',Timeline:'timeline',List:'list',Map:'map',People:'people',Folders:'folder',Compare:'compare'};
 
   let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
@@ -454,15 +458,15 @@
 <svelte:window onkeydown={searchShortcut} onbeforeunload={event=>{if(viewer&&viewerDirty){event.preventDefault();event.returnValue=''}}} onpointerdown={event=>{if(filtersOpen&&event.target instanceof Element&&!event.target.closest('.browse-filters,[data-toggle-filters]'))filtersOpen=false}} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
 <div class="photo-app">
 <header class="application-bar">
-  <button class="quiet sidebar-toggle" aria-label="Toggle library sidebar" aria-expanded={sidebarOpen} onclick={()=>sidebarOpen=!sidebarOpen}>Menu</button>
+  <button class="quiet icon-button sidebar-toggle" title="Toggle library sidebar" aria-label="Toggle library sidebar" aria-expanded={sidebarOpen} onclick={()=>sidebarOpen=!sidebarOpen}><Icon name="menu"/></button>
   <h1 class="wordmark">piclib<span>.</span></h1>
-  <label class="global-search"><span class="sr-only">Global search</span><input bind:this={searchInput} type="search" bind:value={query} maxlength="256" placeholder="Search photos, tags, filenames..." aria-keyshortcuts="Control+K Meta+K"/></label>
-  {#if client.canEdit}<button class="primary" data-add-photos onclick={()=>void showTools('sources')}>+ Add photos</button>{/if}
-  <button class="quiet" onclick={onsettings} data-open-settings>Settings</button>
+  <label class="global-search search-field"><Icon name="search"/><span class="sr-only">Global search</span><input bind:this={searchInput} type="search" bind:value={query} maxlength="256" placeholder="Search photos, tags, filenames..." aria-keyshortcuts="Control+K Meta+K"/></label>
+  {#if client.canEdit}<button class="primary" data-add-photos onclick={()=>void showTools('sources')}><Icon name="add"/>Add photos</button>{/if}
+  <button class="quiet icon-button" onclick={onsettings} data-open-settings aria-label="Settings" title="Settings"><Icon name="settings"/></button>
 </header>
 <nav class="library-views" aria-label="Library views">
   {#each libraryViews as destination}
-    <button class="quiet" data-library-view={destination} aria-pressed={view===destination} onclick={()=>{sidebarOpen=false;void changeView(destination)}} title={destination}>{destination}</button>
+    <button class="quiet" data-library-view={destination} aria-pressed={view===destination} onclick={()=>{sidebarOpen=false;void changeView(destination)}} title={destination}><Icon name={viewIcons[destination]}/>{destination}</button>
   {/each}
 </nav>
 <div class="production-library" class:sidebar-open={sidebarOpen}>
@@ -470,29 +474,29 @@
     <h2>Your library</h2>
     <Albums {client} {revision} selected={[...selected.keys()]} active={album} onselect={selectAlbum} onname={name=>albumName=name} {onfailure}/>
     <h2>Manage</h2>
-    <button class="quiet" data-open-tools onclick={()=>void showTools('sources','sources')}>Sources</button>
-    <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}>Duplicates</button>
-    {#if client.canEdit}<button class="quiet" data-open-activity onclick={onactivity}>Activity</button>{/if}
+    <button class="quiet" data-open-tools onclick={()=>void showTools('sources','sources')}><Icon name="folder"/>Sources</button>
+    <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}><Icon name="copy"/>Duplicates</button>
+    {#if client.canEdit}<button class="quiet" data-open-activity onclick={onactivity}><Icon name="activity"/>Activity</button>{/if}
     <details class="sidebar-more"><summary>More tools</summary>
-      <button class="quiet" onclick={()=>void showTools('advanced')}>Advanced tools &amp; recovery</button>
-      <button class="quiet" onclick={settings}>Account &amp; connection</button>
-      <button class="quiet" onclick={()=>void showTools('help')}>Browsing help</button>
+      <button class="quiet" onclick={()=>void showTools('advanced')}><Icon name="tools"/>Advanced tools &amp; recovery</button>
+      <button class="quiet" onclick={settings}><Icon name="user"/>Account &amp; connection</button>
+      <button class="quiet" onclick={()=>void showTools('help')}><Icon name="help"/>Browsing help</button>
     </details>
     <p class="sidebar-note">Your photos, in one place.<br/>Original files stay unchanged until you approve a file operation.</p>
   </aside>
   <div class="photo-workspace">
     <div class="workspace-heading"><div><h2 data-browse-scope title={scopeName}>{scopeName}</h2><p>{total.toLocaleString()} matching photos<span class="search-scope"> · Search in {album?'this album':'all photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
-      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}>Filters{hasFilters?' •':''}</button><button class="quiet" onclick={()=>reset(false,true)} aria-label="Refresh photos">Refresh</button></div>
+      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}><Icon name="filter"/>Filters{hasFilters?' •':''}</button><button class="quiet icon-button" onclick={()=>reset(false,true)} aria-label="Refresh photos" title="Refresh photos"><Icon name="refresh"/></button></div>
     </div>
     <div class="grid-toolbar browse-options">
       <label>Sort<select bind:value={sort} onchange={changeFilters}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
       <label>Order<select bind:value={direction} onchange={changeFilters}><option value="asc">{sort==='name'?'A-Z first':'Oldest'}</option><option value="desc">{sort==='name'?'Z-A first':'Newest'}</option></select></label>
       <label class="thumbnail-size">Size<input aria-label="Thumbnail size" type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
       <label class="checkbox-label"><input type="checkbox" bind:checked={fit}/> Fit photos</label>
-      <button class="quiet" onclick={()=>void showTools('help')}>Help</button>
+      <button class="quiet icon-button" onclick={()=>void showTools('help')} aria-label="Browsing help" title="Browsing help"><Icon name="help"/></button>
     </div>
     <div id="photo-filters" class="browse-filters" bind:this={filtersPanel} hidden={!filtersOpen} role="region" aria-label="Photo filters">
-    <div class="filter-heading"><h3>Filter photos</h3><button class="quiet" onclick={()=>void toggleFilters()}>Close filters</button></div>
+    <div class="filter-heading"><h3>Filter photos</h3><button class="quiet icon-button" onclick={()=>void toggleFilters()} aria-label="Close filters" title="Close filters"><Icon name="close"/></button></div>
     <label>Source folder<select bind:value={root} onchange={changeFilters}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'unmanaged'}, {r.availability})</option>{/each}</select></label>
     <label>Format<select bind:value={format} onchange={changeFilters}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
     <label>File availability<select bind:value={status} onchange={changeFilters}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
@@ -554,10 +558,10 @@
     </div>
     <div class="selection-actions" hidden={!selected.size} data-selection-count={selected.size}>
       <strong>{selected.size} selected</strong>
-      <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}>Open selected</button>
-      <button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}>Tags</button>
-      <button class="quiet" onclick={()=>void showTools('organize')}>Organize</button>
-      <button class="quiet" onclick={()=>void changeView('Compare')}>Compare versions</button>
+      <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}><Icon name="image"/>Open selected</button>
+      <button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}><Icon name="tags"/>Tags</button>
+      <button class="quiet" onclick={()=>void showTools('organize')}><Icon name="organize"/>Organize</button>
+      <button class="quiet" onclick={()=>void changeView('Compare')}><Icon name="compare"/>Compare versions</button>
       <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
     </div>
   </div>
@@ -565,7 +569,7 @@
 </div>
 <div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
   <div class="sheet-chrome">
-  <header class="sheet-header"><div><p class="eyebrow">piclib · {toolSection==='sources'?'Sources & photos':'Library tools'}</p><h2 id="workflow-title">{{sources:sourceWorkspace==='repair'?'Repair a source':sourceWorkspace==='sources'?'Sources':'Add photos',tags:'Photo tags',organize:'Organize selected photos',duplicates:'Duplicates & related photos',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet" data-close-tools onclick={closeTools}>Close</button></header>
+  <header class="sheet-header"><div><p class="eyebrow">piclib · {toolSection==='sources'?'Sources & photos':'Library tools'}</p><h2 id="workflow-title">{{sources:sourceWorkspace==='repair'?'Repair a source':sourceWorkspace==='sources'?'Sources':'Add photos',tags:'Photo tags',organize:'Organize selected photos',duplicates:'Duplicates & related photos',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet icon-button" data-close-tools onclick={closeTools} aria-label="Close tools" title="Close tools"><Icon name="close"/></button></header>
   {#if toolSection==='sources'&&sourceWorkspace!=='add'}<button class="quiet" data-back-source-workspace onclick={()=>void showTools('sources',sourceWorkspace==='repair'?'sources':'add')}>{sourceWorkspace==='repair'?'Back to Sources':'Add photos'}</button>{/if}
   <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Tags'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'advanced',label:'Advanced'}] as task}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/each}</nav></details>
   </div>
@@ -593,10 +597,10 @@
 {#if viewer}
   <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
     <header class="viewer-header">
-      <button class="quiet" onclick={closeViewer} data-close-viewer>Close viewer</button>
+      <button class="quiet icon-button" onclick={closeViewer} data-close-viewer aria-label="Close viewer" title="Close viewer (Escape)"><Icon name="close"/></button>
       <h2>{(viewerMetadata?.description??viewer.description)||viewer.path.split('/').pop()||'Photo'}</h2>
-      <label class="viewer-search"><span class="sr-only">Global search</span><input data-viewer-search type="search" bind:value={query} maxlength="256" placeholder="Search photos..."/></label>
-      <button class="quiet" title="Toggle photo information (I)" aria-keyshortcuts="I" aria-expanded={infoOpen} aria-controls="photo-inspector" data-viewer-info onclick={()=>infoOpen=!infoOpen}>Info</button>
+      <label class="viewer-search search-field"><Icon name="search"/><span class="sr-only">Global search</span><input data-viewer-search type="search" bind:value={query} maxlength="256" placeholder="Search photos..."/></label>
+      <button class="quiet icon-button" title="Toggle photo information (I)" aria-label="Toggle photo information" aria-keyshortcuts="I" aria-expanded={infoOpen} aria-controls="photo-inspector" data-viewer-info onclick={()=>infoOpen=!infoOpen}><Icon name="info"/></button>
     </header>
     <div class="viewer-body" class:inspector-open={infoOpen}>
     <div class="viewer-visual">
@@ -612,8 +616,8 @@
       {/key}
     {:else}<div class="viewer-pan"><p>No cataloged source is available for this photo.</p></div>{/if}
     <div class="viewer-controls">
-      <button data-viewer-previous title="Previous photo (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled={viewerIndex<=0} onclick={()=>moveViewer(-1)}>Previous</button><button data-viewer-next title="Next photo (Right arrow)" aria-keyshortcuts="ArrowRight" disabled={viewerIndex<0||viewerIndex===filmstrip.length-1} onclick={()=>moveViewer(1)}>Next</button>
-      <button data-viewer-zoom="out" disabled={previewState!=='ready'||zoom<=.25} onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}>Zoom out</button><button data-viewer-zoom="in" disabled={previewState!=='ready'||zoom>=8} onclick={()=>{zoom=Math.min(8,zoom*1.5)}}>Zoom in</button><button data-viewer-zoom="fit" disabled={previewState!=='ready'} onclick={()=>{zoom=1}}>Fit preview</button>
+      <button class="icon-button" data-viewer-previous aria-label="Previous photo" title="Previous photo (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled={viewerIndex<=0} onclick={()=>moveViewer(-1)}><Icon name="previous"/></button><button class="icon-button" data-viewer-next aria-label="Next photo" title="Next photo (Right arrow)" aria-keyshortcuts="ArrowRight" disabled={viewerIndex<0||viewerIndex===filmstrip.length-1} onclick={()=>moveViewer(1)}><Icon name="next"/></button>
+      <button class="icon-button" data-viewer-zoom="out" aria-label="Zoom out" title="Zoom out (-)" aria-keyshortcuts="-" disabled={previewState!=='ready'||zoom<=.25} onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}><Icon name="zoomOut"/></button><button class="icon-button" data-viewer-zoom="in" aria-label="Zoom in" title="Zoom in (+)" aria-keyshortcuts="Plus" disabled={previewState!=='ready'||zoom>=8} onclick={()=>{zoom=Math.min(8,zoom*1.5)}}><Icon name="zoomIn"/></button><button class="icon-button" data-viewer-zoom="fit" aria-label="Fit preview" title="Fit preview (0)" aria-keyshortcuts="0" disabled={previewState!=='ready'} onclick={()=>{zoom=1}}><Icon name="fit"/></button>
     </div>
     {#if viewer.fileId}{#key viewer.fileId}<ViewerRotation {client} file={viewer.fileId} sourceRevision={viewer.sourceRevision} photoRevision={viewer.revision} ready={previewState==='ready'} disabled={viewerDirty} onchanged={rotated} {onfailure}/>{/key}{/if}
     <p class="preview-scale">Zoom {Math.round(zoom*100)}% of the fitted bounded 1280-pixel preview. {viewer.format==='orf'?'RAW preview, not original sensor pixels.':'Oriented preview.'}<br/>Drag to pan when zoomed in; scrollbars and the overview show your viewport.<br/>{viewerIndex+1} of {filmstrip.length} · Opening selection &amp; nearby photos (up to 24).</p>
@@ -629,7 +633,7 @@
       {#if viewerMetadata?.rating!==null&&viewerMetadata?.rating!==undefined}<dt>Rating</dt><dd>{viewerMetadata.rating} / 5</dd>{/if}
       {#if viewerMetadata?.location?.place}<dt>Place</dt><dd>{viewerMetadata.location.place}</dd>{/if}
     </dl>
-    {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer">Download unchanged original</a>{/if}
+    {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer"><Icon name="download"/>Download unchanged original</a>{/if}
     <p class="grid-hint">Catalog edits leave originals unchanged. Save to file separately previews a recoverable JPEG / ORF orientation write.{#if viewer.format==='orf'} Catalog-rotated RAW uses supported sensor rendering so preview orientation is not guessed.{/if}</p>
     {#key viewer.id}<PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision}]} {revision} {onfailure} onchanged={()=>reset(false)}/>{/key}
     {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/>{/key}

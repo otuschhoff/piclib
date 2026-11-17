@@ -1,4 +1,4 @@
-import {browserControls} from './controls.mjs';
+import {browserControls,checkIconButtons} from './controls.mjs';
 
 export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role,traffic}){
   const {click,input,key,escape,select}=browserControls({call,evaluate,sessionId});
@@ -47,6 +47,11 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await click(opener,2);
   const ready='document.querySelector(".production-viewer")?.dataset.previewState==="ready"';
   await until(ready,'exact source preview');
+  await checkIconButtons(evaluate,'.production-viewer');
+  if(!await evaluate(`(()=>{
+    const controls={'[data-close-viewer]':'Close viewer','[data-viewer-info]':'Toggle photo information','[data-viewer-previous]':'Previous photo','[data-viewer-next]':'Next photo','[data-viewer-zoom="out"]':'Zoom out','[data-viewer-zoom="in"]':'Zoom in','[data-viewer-zoom="fit"]':'Fit preview'};
+    return Object.entries(controls).every(([selector,label])=>document.querySelector(selector)?.getAttribute('aria-label')===label);
+  })()`))throw Error('Icon-only viewer controls lost their accessible names');
   const openingStrip=await evaluate('[...document.querySelectorAll("[data-viewer-thumbnail]")].map(button=>button.dataset.viewerThumbnail)');
   await until('document.querySelector("[data-photo-overview]").textContent.includes("Unknown capture date")','authoritative common photo information');
   const rotationPath='library/files/'+photo.fileId+'/rotation';

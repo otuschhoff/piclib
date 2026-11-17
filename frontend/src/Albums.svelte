@@ -2,6 +2,7 @@
   import {onMount} from 'svelte';
   import type {Client} from './api';
   import type {AlbumDTO,AlbumCommand} from './contracts';
+  import Icon from './Icon.svelte';
   let {client,selected,active,revision=0,onselect,onfailure,onname}:{client:Client;selected:string[];active:string;revision?:number;onselect:(id:string,manual:boolean,name?:string)=>void;onfailure:(cause:unknown)=>void;onname?:(name:string)=>void}=$props();
   let albums=$state<AlbumDTO[]>([]),editing=$state<AlbumDTO|null>(null);
   let name=$state(''),description=$state(''),parent=$state(''),kind=$state('manual'),position=$state(0);
@@ -65,12 +66,12 @@
 </script>
 <section class="albums-panel" aria-label="Album organization">
   <h2>Albums</h2>
-  <button onclick={()=>{onselect('',false)}} aria-pressed={!active}>All photos</button>
+  <button onclick={()=>{onselect('',false)}} aria-pressed={!active}><Icon name="image"/>All photos</button>
   {#if error}<p role="alert">{error} Refresh current albums before explicitly retrying; form drafts are retained.</p>{/if}
   {#if message}<p role="status">{message}</p>{/if}
   <ul>{#each tree as a(a.id)}
     <li style:margin-left={`${depth(a)*10}px`}>
-      <button data-album-id={a.id} data-album-folder={a.kind==='folder'?a.id:undefined} aria-pressed={a.kind==='folder'?undefined:a.id===active} aria-expanded={a.kind==='folder'?!collapsed.has(a.id):undefined} onclick={()=>{if(a.kind==='folder'){const next=new Set(collapsed);if(next.has(a.id))next.delete(a.id);else next.add(a.id);collapsed=next}else onselect(a.id,a.kind==='manual',a.name)}} ondragover={event=>{if(a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}} ondrop={event=>drop(event,a)}>{a.kind==='folder'?'Folder: ':a.kind==='smart'?'Smart: ':''}{a.name}</button>
+      <button data-album-id={a.id} data-album-folder={a.kind==='folder'?a.id:undefined} aria-pressed={a.kind==='folder'?undefined:a.id===active} aria-expanded={a.kind==='folder'?!collapsed.has(a.id):undefined} onclick={()=>{if(a.kind==='folder'){const next=new Set(collapsed);if(next.has(a.id))next.delete(a.id);else next.add(a.id);collapsed=next}else onselect(a.id,a.kind==='manual',a.name)}} ondragover={event=>{if(a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}} ondrop={event=>drop(event,a)}><Icon name={a.kind==='folder'?'folder':a.kind==='smart'?'filter':'album'}/>{a.kind==='folder'?'Folder: ':a.kind==='smart'?'Smart: ':''}{a.name}</button>
       {#if client.canEdit}<details class="album-actions"><summary aria-label={'Actions for '+a.name}>Actions</summary><button aria-label={`Edit album ${a.name}`} onclick={()=>edit(a)}>Edit</button><button aria-label={`Remove album ${a.name}`} onclick={()=>void remove(a)}>Remove</button></details>{/if}
     </li>
   {/each}</ul>
@@ -80,7 +81,7 @@
     <button disabled={busy||selected.length!==1} onclick={()=>void reorder(-1)}>Earlier in album</button><button disabled={busy||selected.length!==1} onclick={()=>void reorder(1)}>Later in album</button>
   {/if}
   {#if client.canEdit}<details bind:open={formOpen}><summary>Create or edit album/folder</summary>
-    <button onclick={()=>edit(null)}>New album or folder</button>
+    <button onclick={()=>edit(null)}><Icon name="add"/>New album or folder</button>
     <form onsubmit={event=>{event.preventDefault();void save()}}>
       <label>Name<input bind:value={name} maxlength="256" required/></label>
       <label>Description<textarea bind:value={description} maxlength="4096"></textarea></label>
@@ -93,8 +94,8 @@
         <label>Source-local capture year<input bind:value={year} maxlength="4" placeholder="2024"/></label>
         <label>Minimum catalog override rating<select bind:value={rating}><option value="">Any / unset</option>{#each [0,1,2,3,4,5] as r}<option value={String(r)}>{r}</option>{/each}</select></label>
       {/if}
-      <button type="submit" disabled={busy||!name.trim()}>Save album</button>
+      <button type="submit" disabled={busy||!name.trim()}><Icon name="save"/>Save album</button>
     </form>
   </details>{/if}
-  <details class="album-help"><summary>About albums</summary><p>{client.canEdit?'Drop library photos onto an album to add them without moving files. Disk file drops never grant paths or add membership. ':''}Smart albums use saved filters. Albums are shared.</p><button onclick={()=>void load()}>Refresh albums</button></details>
+  <details class="album-help"><summary>About albums</summary><p>{client.canEdit?'Drop library photos onto an album to add them without moving files. Disk file drops never grant paths or add membership. ':''}Smart albums use saved filters. Albums are shared.</p><button onclick={()=>void load()}><Icon name="refresh"/>Refresh albums</button></details>
 </section>

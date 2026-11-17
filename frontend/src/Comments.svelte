@@ -2,6 +2,7 @@
   import {onMount} from 'svelte';
   import {APIError,type Client} from './api';
   import type {CommentDTO,CommentHistoryDTO,EditionDTO} from './contracts';
+  import Icon from './Icon.svelte';
   let {client,photo,onfailure,ondirty=()=>{}}:{client:Client;photo:string;onfailure:(cause:unknown)=>void;ondirty?:(dirty:boolean)=>void}=$props();
   let comments=$state<CommentDTO[]>([]),editions=$state<EditionDTO[]>([]),history=$state<CommentHistoryDTO[]>([]);
   let source=$state(''),format=$state('plain'),version=$state(''),editing=$state<CommentDTO|null>(null);
@@ -36,11 +37,11 @@
 </script>
 <svelte:window onbeforeunload={event=>{if(dirty){event.preventDefault();event.returnValue=''}}}/>
 <details class="comments-panel">
-  <summary>Comments</summary>
+  <summary><Icon name="comment"/>Comments</summary>
   <p>Write plain text or Markdown. Comments stay in the catalog; originals are unchanged. Embedded HTML and remote images are disabled.</p>
   <details><summary>Comment options</summary>
-  <button data-refresh-comments onclick={()=>void load()} disabled={busy}>Refresh comments (keep draft)</button>
-  <a href={`/api/v1/annotations/photos/${encodeURIComponent(photo)}/export`} download>Export comments JSON</a>
+  <button data-refresh-comments onclick={()=>void load()} disabled={busy}><Icon name="refresh"/>Refresh comments (keep draft)</button>
+  <a href={`/api/v1/annotations/photos/${encodeURIComponent(photo)}/export`} download><Icon name="download"/>Export comments JSON</a>
   <label><input type="checkbox" bind:checked={deleted}/> Show recoverable deleted comments</label>
   </details>
   {#if error}<p role="alert">{error}</p>{/if}
@@ -52,8 +53,8 @@
     <label>Comment format<select bind:value={format} onchange={changed}><option value="plain">Plain text</option><option value="markdown">Markdown</option></select></label>
     <label>Comment source<textarea bind:value={source} oninput={changed} maxlength="65536" rows="5"></textarea></label>
     <p>{dirty?'Unsaved draft — navigation will ask before discarding.':'No unsaved changes.'}</p>
-    <button data-save-comment disabled={busy||!source.trim()||conflict} type="submit">Save comment</button>
-    <button data-preview-comment type="button" disabled={!source} onclick={()=>void renderPreview()}>Preview comment</button>
+    <button data-save-comment disabled={busy||!source.trim()||conflict} type="submit"><Icon name="save"/>Save comment</button>
+    <button data-preview-comment type="button" disabled={!source} onclick={()=>void renderPreview()}><Icon name="search"/>Preview comment</button>
     <button data-discard-comment type="button" onclick={()=>{if(!dirty||confirm('Discard this unsaved comment draft?'))clear()}}>Discard draft</button>
   </form>{/if}
   {#if preview}<div class="comment-preview" aria-label="Comment preview">{@html preview}</div>{/if}
@@ -61,7 +62,7 @@
     <article class="comment" data-comment-id={c.id}>
       <header>{c.author} · {#if c.versionId}{@const edition=editions.find(v=>v.id===c.versionId)}{edition?'v'+edition.number:'Version'}{:else}Photo{/if} · {c.updatedAt} {c.deleted?'(deleted)':''}</header>
       {#if c.format==='plain'}<pre>{c.source}</pre>{:else}<div class="comment-markdown">{@html c.html}</div>{/if}
-      {#if client.canEdit}{#if !c.deleted}<button onclick={()=>edit(c)}>Edit comment</button><button disabled={busy} onclick={()=>void action(c,'delete')}>Delete comment</button>{:else}<button disabled={busy} onclick={()=>void action(c,'restore')}>Restore comment</button>{/if}{/if}
+      {#if client.canEdit}{#if !c.deleted}<button onclick={()=>edit(c)}><Icon name="edit"/>Edit comment</button><button disabled={busy} onclick={()=>void action(c,'delete')}><Icon name="trash"/>Delete comment</button>{:else}<button disabled={busy} onclick={()=>void action(c,'restore')}><Icon name="undo"/>Restore comment</button>{/if}{/if}
       <details><summary>Comment details &amp; history</summary>
       <p>Photo {c.originPhotoId}{c.versionId?' · version '+c.versionId:''} · revision {c.revision}</p>
       <button onclick={()=>void showHistory(c.id)}>Comment history</button>

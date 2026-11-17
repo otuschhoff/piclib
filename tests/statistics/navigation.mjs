@@ -1,4 +1,4 @@
-import {browserControls} from './controls.mjs';
+import {browserControls,checkIconButtons} from './controls.mjs';
 
 export async function checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role,root,traffic}){
   const {click,input,select,escape}=browserControls({call,evaluate,sessionId});
@@ -19,9 +19,15 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     const order=document.querySelector('.browse-options label:nth-of-type(2) select');
     return sort?.value==='date'&&sort.selectedOptions[0]?.textContent==='Date taken'&&order?.value==='desc'&&order.selectedOptions[0]?.textContent==='Newest';
   })()`,'Date taken and Newest defaults');
+  for(const width of [390,1440]){
+    await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+    await checkIconButtons(evaluate,'.photo-app');
+    if(!await evaluate(`[...document.querySelectorAll('.library-views button')].every(button=>button.querySelector('svg[aria-hidden="true"]')&&button.textContent.trim()===button.dataset.libraryView)`))throw Error('View navigation lost its text labels or decorative icons');
+    if(!await evaluate('document.documentElement.scrollWidth<=innerWidth'))throw Error('Icon toolbar overflowed the page');
+  }
   if(role==='owner'){
     const scan=await api('scans/start',{rootId:root,requestKey:'p252-owned-navigation'});
-    await until(`fetch('/api/v1/scans').then(response=>response.json()).then(data=>{const scan=data.scans.find(scan=>scan.id===${JSON.stringify(scan.id)});if(scan&&['failed','completed_with_errors'].includes(scan.state))throw Error('Owned navigation scan failed');return scan?.state==='completed'&&scan.cataloged===240})`,'actual authorized navigation scan');
+    await until(`fetch('/api/v1/scans').then(response=>response.json()).then(data=>{const scan=data.scans.find(scan=>scan.id===${JSON.stringify(scan.id)});if(scan&&['failed','completed_with_errors'].includes(scan.state))throw Error('Owned navigation scan failed');return scan?.state==='completed'&&scan.cataloged===240})`,'actual authorized navigation scan',60000);
   }
   await input(search,'nav-');
   await expectCount(240);

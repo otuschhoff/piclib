@@ -8,6 +8,9 @@
   import ScanSettings from './ScanSettings.svelte';
   import ThumbnailSettings from './ThumbnailSettings.svelte';
   import {nextSettingsTab,settingsTabs,type SettingsTab} from './settingsNavigation';
+  import Icon from './Icon.svelte';
+  import type {IconName} from './icons';
+  const tabIcons:Record<SettingsTab,IconName>={overview:'overview',storage:'storage',drive:'cloud',users:'people',tags:'tags',performance:'performance',server:'storage'};
   let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure}:{
     client:Client;open?:boolean;revision:number;canManageUsers:boolean;
     statistics:Snippet<[boolean,boolean]>;server:Snippet;onfailure:(cause:unknown)=>void;
@@ -47,11 +50,11 @@
   {#if open||activated}
     <header class="settings-header">
       <div><h2 id="library-settings-heading">Settings</h2><p>Manage your library. Browsing and background jobs can continue.</p></div>
-      <button onclick={()=>{open=false}} data-close-settings>Close Settings</button>
+      <button class="quiet icon-button" onclick={()=>{open=false}} data-close-settings aria-label="Close Settings" title="Close Settings (Escape)"><Icon name="close"/></button>
     </header>
     <div class="settings-tabs" role="tablist" aria-label="Settings sections">
       {#each settingsTabs as item}
-        <button id={'settings-tab-'+item.id} role="tab" data-settings-tab={item.id} aria-selected={tab===item.id} aria-controls="settings-panel" tabindex={tab===item.id?0:-1} onclick={()=>choose(item.id)}>{item.label}</button>
+        <button id={'settings-tab-'+item.id} role="tab" data-settings-tab={item.id} aria-selected={tab===item.id} aria-controls="settings-panel" tabindex={tab===item.id?0:-1} onclick={()=>choose(item.id)}><Icon name={tabIcons[item.id]}/>{item.label}</button>
       {/each}
     </div>
     <div role="tabpanel" id="settings-panel" aria-labelledby={'settings-tab-'+tab} tabindex="0">

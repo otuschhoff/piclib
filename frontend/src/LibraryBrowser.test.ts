@@ -28,6 +28,24 @@ describe('photo-first production browsing',()=>{
     expect(sort).not.toContain('UTC');
     expect(order).toMatch(/<option\b(?=[^>]*value="desc")(?=[^>]*\bselected\b)[^>]*>Newest<\/option>/);
   });
+  it('uses labeled symbols for familiar toolbar actions and keeps navigation text',()=>{
+    const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
+    for(const label of ['Settings','Refresh photos','Close filters','Close tools']){
+      const button=body.match(new RegExp(`<button\\b[^>]*aria-label="${label}"[^>]*>[\\s\\S]*?</button>`))?.[0]??'';
+      expect(button).toContain(`title="${label}"`);
+      expect(button).toContain('aria-hidden="true"');
+      expect(button).toContain('focusable="false"');
+    }
+    for(const view of ['Grid','Timeline','List','Map','People','Folders','Compare']){
+      const button=body.match(new RegExp(`<button\\b[^>]*data-library-view="${view}"[^>]*>[\\s\\S]*?</button>`))?.[0]??'';
+      expect(button).toContain('data-icon=');
+      expect(button).toContain(view+'</button>');
+    }
+    const add=body.match(/<button\b[^>]*data-add-photos[^>]*>[\s\S]*?<\/button>/)?.[0]??'';
+    expect(add).toContain('data-icon="add"');
+    expect(add).toContain('Add photos</button>');
+    expect(add).not.toContain('+ Add photos');
+  });
   it('leaves Fit photos unchecked by default',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
     const checkbox=body.match(/<input\b[^>]*>\s*Fit photos/)?.[0];

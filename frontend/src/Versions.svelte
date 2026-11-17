@@ -2,6 +2,7 @@
   import {onMount} from 'svelte';
   import type {Client} from './api';
   import type {EditionDTO,EditionList,GroupResultDTO} from './contracts';
+  import Icon from './Icon.svelte';
   let {client,photo,onfailure,onchanged=()=>{},ondirty=()=>{}}:{client:Client;photo:string;onfailure:(cause:unknown)=>void;onchanged?:(id:string)=>void;ondirty?:(dirty:boolean)=>void}=$props();
   let view=$state<EditionList|null>(null),titles=$state<Record<string,string>>({}),compare=$state<string[]>([]);
   let error=$state(''),message=$state(''),busy=$state(false),undo=$state<GroupResultDTO|null>(null);
@@ -28,9 +29,9 @@
   onMount(()=>{mounted=true;void load();return()=>{mounted=false;request++;ondirty(false)}});
 </script>
 <details class="versions-panel">
-  <summary>Versions, preferred edition and compare</summary>
+  <summary><Icon name="compare"/>Versions, preferred edition and compare</summary>
   <p>Grouping creates editions from already cataloged resources; it is not RAW/JPEG format pairing. No files are changed. Labels vN are never reused; presentation order is separate.</p>
-  <button data-refresh-versions onclick={()=>void load()} disabled={busy}>Refresh versions (keep title drafts)</button>
+  <button data-refresh-versions onclick={()=>void load()} disabled={busy}><Icon name="refresh"/>Refresh versions (keep title drafts)</button>
   {#if client.canEdit}<button data-discard-version-titles disabled={busy||!dirty} onclick={()=>{if(view&&confirm('Discard unsaved version title drafts?'))titles=Object.fromEntries(view.editions.map(v=>[v.id,v.title]))}}>Discard version title drafts</button>{/if}
   {#if error}<p role="alert">{error} Refresh before explicitly retrying a conflict.</p>{/if}
   {#if message}<p role="status">{message}</p>{/if}
@@ -41,7 +42,7 @@
       <button disabled={busy} onclick={()=>detaching=null}>Cancel detach</button>
     </div>
   {/if}
-  {#if client.isOwner && undo}<button disabled={busy} onclick={()=>void reverse()}>Undo last detach</button>{/if}
+  {#if client.isOwner && undo}<button disabled={busy} onclick={()=>void reverse()}><Icon name="undo"/>Undo last detach</button>{/if}
   {#if view}
     <details><summary>Recent grouping/detach history (survives restart)</summary>
       <p>Undo is deliberately conservative: any catalog change after an operation requires review instead of overwriting later edits.</p>
@@ -50,9 +51,9 @@
     <ul>{#each view.editions as v,i(v.id)}
       <li><strong>v{v.number} · {v.id} {view.photo.preferredVersion===v.id?'(preferred)':''}</strong>
         {#if client.canEdit}<label>Version title<input data-version-title={v.id} disabled={busy} bind:value={titles[v.id]} maxlength="512"/></label>
-        <button data-save-version={v.id} disabled={busy} onclick={()=>void save(v)}>Save version title</button>
+        <button data-save-version={v.id} disabled={busy} onclick={()=>void save(v)}><Icon name="save"/>Save version title</button>
         <button disabled={busy||view.photo.preferredVersion===v.id} onclick={()=>void save(v,true)}>Prefer this version</button>
-        <button disabled={busy||i===0} onclick={()=>void save(v,false,-1)}>Earlier edition</button><button disabled={busy||i===view.editions.length-1} onclick={()=>void save(v,false,1)}>Later edition</button>
+        <button disabled={busy||i===0} onclick={()=>void save(v,false,-1)}><Icon name="previous"/>Earlier edition</button><button disabled={busy||i===view.editions.length-1} onclick={()=>void save(v,false,1)}><Icon name="next"/>Later edition</button>
         <button disabled={busy||view.editions.length<2} onclick={()=>detaching=v}>Detach version</button>{:else}<p>{v.title}</p>{/if}
         <label><input type="checkbox" checked={compare.includes(v.id)} onchange={()=>toggle(v.id)}/> Compare v{v.number}</label>
       </li>

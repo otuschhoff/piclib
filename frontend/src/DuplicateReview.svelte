@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import {APIError,type Client} from './api';
   import type {ExactGroupDTO,ExactMemberDTO,DuplicateComparison,DuplicateCleanupCommand,BrowseItem} from './contracts';
   import SimilarityReview from './SimilarityReview.svelte';
@@ -54,13 +55,13 @@
   <div hidden={mode!=='exact'} data-exact-review>
   <h3>Exact content copies</h3>
   <p>Equal size and full SHA-256 group files, not photos. RAW/JPEG representations and v1/v2 remain distinct. A suggested keeper is not removal permission.</p>
-  <button disabled={busy} onclick={()=>void load()}>Refresh exact-copy groups</button>
+  <button disabled={busy} onclick={()=>void load()}><Icon name="refresh"/>Refresh exact-copy groups</button>
   {#if busy}<p role="status">Reading the current review…</p>{/if}
   {#if loaded&&!busy&&!error&&!groups.length}<p>No exact-copy groups on this catalog page. Similar photos and RAW/JPEG pairs are reviewed separately.</p>{/if}
   {#each groups as g(g.sha256)}
     <button class="exact-group" disabled={busy} aria-pressed={hash===g.sha256} onclick={()=>void inspect(g.sha256)}><strong>{g.copies} identical file locations</strong> · {g.bytes} bytes per file <small>Same file content. No automatic removal.</small><span class="sr-only">SHA-256 {g.sha256}</span></button>
   {/each}
-  {#if groupMore}<button disabled={busy} onclick={()=>void load(groups.at(-1)?.sha256)}>Next exact groups</button>{/if}
+  {#if groupMore}<button disabled={busy} onclick={()=>void load(groups.at(-1)?.sha256)}><Icon name="next"/>Next exact groups</button>{/if}
   {#if hash}
     <p>Locations {offset+1}–{offset+members.length}.{#if kept}{' '}Chosen keeper: <strong>{kept.path}</strong>.{/if}</p>
     <details><summary>Exact-group identity &amp; keeper strategy</summary><p>SHA-256 {hash}. Keeper order: present, no extraction warnings, user preference, RAW availability, preserved metadata. Identical bytes have equal resolution; extraction warnings require review. Presence is revalidated at execution.</p>{#if kept}<p>Chosen keeper across location pages: {kept.path} · file {kept.fileId}</p>{/if}</details>
@@ -78,8 +79,8 @@
         </article>
       {/each}
     </div>
-    {#if offset>0}<button disabled={busy} onclick={()=>void inspect(hash,Math.max(0,offset-100))}>Previous locations</button>{/if}
-    {#if more}<button disabled={busy} onclick={()=>void inspect(hash,offset+100)}>Next locations</button>{/if}
+    {#if offset>0}<button disabled={busy} onclick={()=>void inspect(hash,Math.max(0,offset-100))}><Icon name="previous"/>Previous locations</button>{/if}
+    {#if more}<button disabled={busy} onclick={()=>void inspect(hash,offset+100)}><Icon name="next"/>Next locations</button>{/if}
     <button disabled={busy||!keeper||!remove||keeper===remove} onclick={()=>void compare()}>{client.isOwner?'Compare metadata before cleanup':'Compare metadata'}</button>
     {#if comparison}
       <h4>Photo-preferred metadata comparison (selected files retain their version/representation identities)</h4>

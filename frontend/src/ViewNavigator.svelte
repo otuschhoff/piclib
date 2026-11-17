@@ -2,6 +2,7 @@
   import {onMount} from 'svelte';
   import type {Client} from './api';
   import type {ViewGroupsDTO,ViewGroupDTO,MapProviderDTO} from './contracts';
+  import Icon from './Icon.svelte';
   let {client,view,filters,revision=0,provider=null,onbucket,onbounds,onfailure}:{client:Client;view:string;filters:string;revision?:number;provider?:MapProviderDTO|null;onbucket:(key:string)=>void;onbounds:(bounds:string,noLocation:boolean,cell?:string)=>void;onfailure:(cause:unknown)=>void}=$props();
   let groups=$state<ViewGroupsDTO|null>(null),level=$state('month'),error=$state(''),busy=$state(false),after=$state('');
   let south=$state('-90'),west=$state('-180'),north=$state('90'),east=$state('180');
@@ -63,9 +64,9 @@
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if busy}<p role="status">Loading catalog groups…</p>{/if}
-  <button disabled={busy||!after} onclick={()=>{after=''}}>First groups</button>
-  <button disabled={busy||!groups?.more} onclick={()=>{const last=groups?.groups.at(-1);if(last)after=last.key}}>Next groups</button>
-  <button disabled={busy} onclick={()=>void load(filters,level,after)}>Refresh groups</button>
+  <button disabled={busy||!after} onclick={()=>{after=''}}><Icon name="first"/>First groups</button>
+  <button disabled={busy||!groups?.more} onclick={()=>{const last=groups?.groups.at(-1);if(last)after=last.key}}><Icon name="next"/>Next groups</button>
+  <button disabled={busy} onclick={()=>void load(filters,level,after)}><Icon name="refresh"/>Refresh groups</button>
 </section>
 <style>
   .view-navigation{padding:1rem;border:1px solid #526477;border-radius:.5rem}.atlas{display:block;width:100%;max-width:900px;margin:1rem 0}button{margin:.2rem}input{max-width:7rem}

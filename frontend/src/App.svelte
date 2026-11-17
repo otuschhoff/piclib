@@ -13,6 +13,7 @@
   import {exactTime} from './access';
   import type { PrototypeInfo } from './grid';
   import {activityLabel,type JobActivity} from './jobActivity';
+  import Icon from './Icon.svelte';
 
   let session = $state<Session | null>(null);
   let snapshot = $state<State | null>(null);
@@ -279,7 +280,7 @@
 <header class="application-bar">
   <h1>Piclib</h1>
   <p>Your photos, organized.</p>
-  {#if client&&capabilities?.catalogAvailable}<button onclick={()=>{settingsOpen=true}} data-open-settings>Settings</button>{/if}
+  {#if client&&capabilities?.catalogAvailable}<button class="icon-button" onclick={()=>{settingsOpen=true}} data-open-settings aria-label="Settings" title="Settings"><Icon name="settings"/></button>{/if}
 </header>
 
 {/if}
@@ -294,7 +295,7 @@
 {/if}
 
 {#if productionBrowsing&&error}
-  <div class="production-notice" role="alert"><span>{error}</span><button aria-label="Dismiss notification" onclick={()=>{error=''}}>Dismiss</button></div>
+  <div class="production-notice" role="alert"><span>{error}</span><button class="icon-button" aria-label="Dismiss notification" title="Dismiss notification" onclick={()=>{error=''}}><Icon name="close"/></button></div>
 {/if}
 <main class:production-runtime={productionBrowsing} class:preferences-open={productionBrowsing&&settingsOpen} class:authentication={!productionBrowsing&&!prototype?.enabled}>
   {#if client&&snapshot&&capabilities?.catalogAvailable}
@@ -337,8 +338,8 @@
   <summary data-activity-status>{productionBrowsing?'Account & activity':signedOut?'Sign in':'Library status'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
   <section aria-label="Account and activity">
     {#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}
-      <header class="sheet-header"><h2>Activity</h2><button data-close-activity onclick={()=>void closeActivity()}>Close Activity</button></header>
-      <nav aria-label="Activity and connection"><button data-activity-tab aria-pressed={runtimeTab==='activity'} onclick={()=>runtimeTab='activity'}>Activity</button><button data-connection-tab aria-pressed={runtimeTab==='account'} onclick={()=>runtimeTab='account'}>Account &amp; connection</button></nav>
+      <header class="sheet-header"><h2>Activity</h2><button class="quiet icon-button" data-close-activity onclick={()=>void closeActivity()} aria-label="Close Activity" title="Close Activity"><Icon name="close"/></button></header>
+      <nav aria-label="Activity and connection"><button data-activity-tab aria-pressed={runtimeTab==='activity'} onclick={()=>runtimeTab='activity'}><Icon name="activity"/>Activity</button><button data-connection-tab aria-pressed={runtimeTab==='account'} onclick={()=>runtimeTab='account'}><Icon name="user"/>Account &amp; connection</button></nav>
     {/if}
     {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&runtimeTab!=='activity'}>{#key client}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}</div>{/if}
     <div hidden={productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable&&runtimeTab==='activity'}>

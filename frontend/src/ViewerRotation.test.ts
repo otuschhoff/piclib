@@ -9,6 +9,13 @@ describe('saved viewer rotation',()=>{
     const body=render(ViewerRotation,{props:{client,file:'1',sourceRevision:'source',photoRevision:'1',ready:true,onchanged:()=>{},onfailure:()=>{}}}).body;
     expect(body).toContain('aria-label="Rotate left"');
     expect(body).toContain('aria-label="Rotate right"');
+    for(const direction of ['left','right']){
+      const button=body.match(new RegExp(`<button\\b[^>]*data-viewer-rotate="${direction}"[^>]*>[\\s\\S]*?</button>`))?.[0]??'';
+      expect(button).toContain('icon-button');
+      expect(button).toContain(`data-icon="rotate${direction==='left'?'Left':'Right'}"`);
+      expect(button).toContain('save in catalog only');
+      expect(button).toContain('aria-hidden="true"');
+    }
     expect(body).toContain('data-viewer-commit-rotation');
     expect(body).toContain('Save to file');
     expect(body).not.toContain('Commit orientation to file');

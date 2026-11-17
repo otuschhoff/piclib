@@ -1,6 +1,6 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve,isAbsolute} from 'node:path';
-import {browserControls} from './controls.mjs';
+import {browserControls,checkIconButtons} from './controls.mjs';
 import {checkAccessibility} from './accessibility.mjs';
 
 export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}){
@@ -43,6 +43,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     if(width===390&&metrics.grid.bottom>metrics.activity.y)throw Error('Compact Activity overlaps the narrow photo grid: '+JSON.stringify(metrics));
     report.screens.push({width,height,theme,gridRatio:ratio,...metrics});
     await checkAccessibility({call,evaluate,sessionId});
+    await checkIconButtons(evaluate,'.photo-app');
     if(width===1440){
       report.frameBaseline=await evaluate(`new Promise(resolve=>{
         const samples=[];let previous=performance.now();
@@ -71,13 +72,17 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     await until('document.querySelector(".selection-actions")?.hidden','selection bar closes');
     await click('.photo-button',2);
     await until('document.querySelector(".production-viewer[open]")?.dataset.previewState==="ready"&&!!document.querySelector(".production-viewer[open] .viewer-image")?.naturalWidth','ready image-first viewer');
+    await checkIconButtons(evaluate,'.production-viewer');
     await until('document.querySelector("[data-photo-overview] dd:nth-of-type(3)").textContent==="Camera not recorded"','honest empty camera information');
     await until('(()=>{const pan=document.querySelector(".viewer-pan"),image=document.querySelector(".viewer-image");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','entire fitted preview, without cropped portrait/landscape content');
     await click('.filmstrip button[aria-pressed=true]');
     await until('(()=>{const pan=document.querySelector(".viewer-pan");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','reselecting the same cached representation retains Fit geometry');
-    const fittedWidth=await evaluate('document.querySelector(".viewer-image").getBoundingClientRect().width');
     await click('[data-viewer-zoom="in"]');
-    await until(`Math.abs(document.querySelector(".viewer-image").getBoundingClientRect().width-${fittedWidth}*1.5)<1`,'zoom relative to fitted preview');
+    await until(`(()=>{
+      const image=document.querySelector('.viewer-image'),pan=document.querySelector('.viewer-pan');
+      const scale=Math.min(pan.clientWidth/image.naturalWidth,pan.clientHeight/image.naturalHeight)*1.5;
+      return document.querySelector('.preview-scale').textContent.includes('Zoom 150%')&&image.getBoundingClientRect().width===Math.floor(image.naturalWidth*scale);
+    })()`,'zoom relative to fitted preview with exact pixel rounding');
     await click('[data-viewer-zoom="fit"]');
     await until('(()=>{const pan=document.querySelector(".viewer-pan");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','Fit restores full image after zoom');
     const viewer=await evaluate(`(()=>{

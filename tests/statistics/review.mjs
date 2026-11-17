@@ -34,7 +34,7 @@ export async function checkTaskReview({call,evaluate,until,sessionId,role,fixtur
   };
   if(role==='owner'){
     const scan=await api('scans/start',{rootId:fixture.navigationRoot,requestKey:'p255-review-fixture'});
-    await until(`fetch('/api/v1/scans').then(r=>r.json()).then(p=>p.scans.some(s=>s.id==='${scan.id}'&&s.state==='completed'&&s.cataloged===240))`,'real duplicate fixture scan');
+    await until(`fetch('/api/v1/scans').then(r=>r.json()).then(p=>p.scans.some(s=>s.id==='${scan.id}'&&s.state==='completed'&&s.cataloged===240))`,'real duplicate fixture scan',60000);
   }
   await until(`document.body.innerText.includes("${role==='viewer'?242:243} matching photos")&&!document.querySelector(".browse-status")`,'review inventory');
   const authority=p=>p.roots.map(({id,revision,active,kind,default:primary,forgotten})=>({id,revision,active,kind,primary,forgotten}));

@@ -91,8 +91,8 @@ try{
         if(result.exceptionDetails)throw Error('Browser assertion failed: '+(result.result?.description??result.exceptionDetails.text));
         return result.result.value;
       }
-      async function until(expression,label){
-        const deadline=Date.now()+15000;
+      async function until(expression,label,timeout=15000){
+        const deadline=Date.now()+timeout;
         while(!await evaluate(expression)){
           if(Date.now()>deadline){
             const detail=await evaluate(`(()=>{

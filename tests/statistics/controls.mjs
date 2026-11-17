@@ -11,6 +11,7 @@ export function browserControls({call,evaluate,sessionId}){
     await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:count,modifiers},sessionId);
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:count,modifiers},sessionId);
   }
+
   async function key(key,code,windowsVirtualKeyCode,modifiers=0){
     for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode,modifiers},sessionId);
   }
@@ -27,4 +28,20 @@ export function browserControls({call,evaluate,sessionId}){
     })()`);
   }
   return {click,key,input,select,escape:()=>key('Escape','Escape',27)};
+}
+
+export async function checkIconButtons(evaluate,scope='body'){
+  const result=await evaluate(`(()=>{
+    const buttons=[...document.querySelectorAll(${JSON.stringify(scope)}+' button.icon-button')].filter(button=>button.getBoundingClientRect().width>0);
+    return {count:buttons.length,invalid:buttons.flatMap(button=>{
+      const icon=button.querySelector('svg'),rect=button.getBoundingClientRect(),glyph=icon?.getBoundingClientRect();
+      const reasons=[];
+      if(!button.getAttribute('aria-label')?.trim()||!button.title.trim())reasons.push('missing accessible label or tooltip');
+      if(!icon||icon.getAttribute('aria-hidden')!=='true'||icon.getAttribute('focusable')!=='false')reasons.push('nondecorative or focusable glyph');
+      if(rect.width<36||rect.height<36)reasons.push('target below 36 CSS pixels');
+      if(!glyph||glyph.width<12||glyph.height<12||glyph.left<rect.left||glyph.right>rect.right||glyph.top<rect.top||glyph.bottom>rect.bottom)reasons.push('missing or clipped glyph');
+      return reasons.length?[{label:button.getAttribute('aria-label'),reasons}]:[];
+    })};
+  })()`);
+  if(!result.count||result.invalid.length)throw Error('Icon button usability regression: '+JSON.stringify(result));
 }

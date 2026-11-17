@@ -6,6 +6,7 @@
   import ScanCenter from './ScanCenter.svelte';
   import JobActions from './JobActions.svelte';
   import ScanProgress from './ScanProgress.svelte';
+  import Icon from './Icon.svelte';
   import {APIError,type Client} from './api';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,JobDTO,ScanDTO} from './contracts';
   let {client,revision,desktop,photos,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{}}:{client:Client;revision:number;desktop:boolean;photos:string[];flow?:'scan'|'copy'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>}=$props();
@@ -160,7 +161,7 @@
     <p>The server owner authorizes directories with --authorize-root before they can be discovered here. Browser paths are never treated as server filesystem authority. {client.isOwner?'Use an authorized folder below, or ask the server administrator to add one.':'Only the owner can authorize a new folder; editors can scan existing authorized folders.'}</p>
   {/if}
     <label>Folder to scan<select data-scan-source bind:value={scanRoot} disabled={busy} onchange={()=>{scanID='';job=null}}><option value="">Choose an authorized folder</option>{#each roots.filter(root=>root.active&&!root.forgotten) as root}<option value={root.id}>{root.name} · {root.availability}</option>{/each}</select></label>
-    <button class="primary" data-start-guided-scan disabled={busy||!scanSource||scanSource.availability!=='available'||scanRunning(scanSource)} onclick={()=>{if(scanSource)void act(()=>scan(scanSource))}}>Scan selected folder</button>
+    <button class="primary" data-start-guided-scan disabled={busy||!scanSource||scanSource.availability!=='available'||scanRunning(scanSource)} onclick={()=>{if(scanSource)void act(()=>scan(scanSource))}}><Icon name="search"/>Scan selected folder</button>
     {#if loaded&&!roots.some(root=>root.active&&!root.forgotten)}<p>No authorized folders yet. {desktop&&client.isOwner?'Enter a folder above to authorize read-only discovery.':'Ask the owner to authorize a folder on the server. You can still use the copy flow to stage a local file privately.'}</p>{/if}
     {#if scanSource}<p data-scan-progress>{scanSource.name}: {scanSource.scanState||'Not scanned yet'} · {scanSource.photos} photos · {scanSource.files} files · {scanSource.missing} missing/offline. {scanSource.scanError}</p>{/if}
     <p>Offline or incomplete scans never mark absent files missing. Cancellation retains completed observations; rescan the folder to continue. Detailed outcomes and identity review are under Source management below.</p>

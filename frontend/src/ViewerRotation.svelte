@@ -2,6 +2,7 @@
   import {onMount,untrack} from 'svelte';
   import type {Client} from './api';
   import type {MetadataSyncDTO,OperationDTO,RotationDTO} from './contracts';
+  import Icon from './Icon.svelte';
   let {client,file,sourceRevision,photoRevision,ready,disabled=false,onchanged,onfailure}:{
     client:Client;file:string;sourceRevision:string;photoRevision:string;ready:boolean;disabled?:boolean;
     onchanged:(value:RotationDTO)=>void;onfailure:(cause:unknown)=>void;
@@ -82,9 +83,9 @@
 <div class="viewer-rotation" data-viewer-rotation>
   {#if client.canEdit}
     <div class="rotation-buttons" role="group" aria-label="Saved photo rotation">
-      <button class="quiet" data-viewer-rotate="left" title="Rotate 90 degrees left; save in catalog only" aria-label="Rotate left" disabled={locked||!current} onclick={()=>void rotate(false)}>Rotate left</button>
-      <button class="quiet" data-viewer-rotate="right" title="Rotate 90 degrees right; save in catalog only" aria-label="Rotate right" disabled={locked||!current} onclick={()=>void rotate(true)}>Rotate right</button>
-      <button class="quiet commit-rotation" data-viewer-commit-rotation title={!client.isOwner?'Only the owner can approve original-file metadata writes.':current?.commitReason||'Preview a backed-up JPEG / ORF orientation commit'} disabled={locked||!current?.canCommit||!client.isOwner} onclick={()=>void previewCommit()}>Save to file</button>
+      <button class="quiet icon-button" data-viewer-rotate="left" title="Rotate 90 degrees left; save in catalog only" aria-label="Rotate left" disabled={locked||!current} onclick={()=>void rotate(false)}><Icon name="rotateLeft"/></button>
+      <button class="quiet icon-button" data-viewer-rotate="right" title="Rotate 90 degrees right; save in catalog only" aria-label="Rotate right" disabled={locked||!current} onclick={()=>void rotate(true)}><Icon name="rotateRight"/></button>
+      <button class="quiet commit-rotation" data-viewer-commit-rotation title={!client.isOwner?'Only the owner can approve original-file metadata writes.':current?.commitReason||'Preview a backed-up JPEG / ORF orientation commit'} disabled={locked||!current?.canCommit||!client.isOwner} onclick={()=>void previewCommit()}><Icon name="save"/>Save to file</button>
     </div>
     {#if disabled}<small>Save or discard inspector drafts before rotating.</small>{/if}
     {#if current?.commitReason}<span class="sr-only" data-rotation-commit-reason>{current.commitReason}</span>{/if}
