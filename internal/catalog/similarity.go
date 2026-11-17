@@ -16,7 +16,7 @@ import (
 )
 
 // Changing either the descriptor or render recipe invalidates prior evidence.
-const SimilarityRecipe = similarity.Recipe + ":orientation-320-jpeg90-v2:" + ScanPipeline
+const SimilarityRecipe = similarity.Recipe + ":" + ThumbnailRecipe
 const SimilarityMaxPage = 128
 
 type SimilaritySourcePage struct {

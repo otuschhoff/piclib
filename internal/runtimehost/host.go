@@ -288,6 +288,9 @@ func (h *Host) Close() error {
 		err = errors.Join(err, desktop.stop())
 	}
 	err = errors.Join(err, h.stopDriveCallback())
+	if h.scanner != nil {
+		err = errors.Join(err, h.scanner.Close())
+	}
 	if h.statistics != nil {
 		err = errors.Join(err, h.statistics.Close())
 	}

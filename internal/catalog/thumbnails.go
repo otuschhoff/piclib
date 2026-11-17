@@ -13,9 +13,58 @@ import (
 	"piclib/internal/source"
 )
 
-const ThumbnailRecipe = "orientation-320-jpeg90-v2:" + ScanPipeline
+const ThumbnailRecipe = "orientation-320-jpeg90-v3:" + ScanPipeline
 const ThumbnailDerivative = "thumbnail"
 const PreviewDerivative = "preview-1280-jpeg90-v1"
+
+type ThumbnailCandidate struct {
+	FileID   ID
+	Revision string
+}
+
+// ThumbnailCandidates advances through all eligible observations, including
+// cached pages, so old recipes and files added outside scanning are discovered.
+func (s *Store) ThumbnailCandidates(ctx context.Context, after ID) (files []ThumbnailCandidate, next ID, err error) {
+	var cursor any = int64(0)
+	if after != "" {
+		cursor = after
+	}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT f.id,o.signature,o.sha256,coalesce(c.source_revision,'')`+observedJoin+`
+			JOIN photos p ON p.id=v.photo_id
+			JOIN authorized_roots a ON a.root_id=f.root_id AND a.active=1
+			LEFT JOIN thumbnail_cache_files c ON c.file_id=f.id AND c.kind='thumbnail'
+			WHERE f.id>? AND p.deleted=0 AND f.status IN ('present','offline')
+			ORDER BY f.id LIMIT 256`, cursor)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var file ObservedFile
+			var signature, cachedRevision string
+			if err := rows.Scan(&file.ID, &signature, &file.SHA256, &cachedRevision); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(signature), &file.Signature); err != nil {
+				return err
+			}
+			next = file.ID
+			if revision := ThumbnailSourceRevision(file); cachedRevision != revision {
+				files = append(files, ThumbnailCandidate{file.ID, revision})
+			}
+		}
+		return rows.Err()
+	})
+	return
+}
+
+func (s *Store) ThumbnailBackgroundBusy(ctx context.Context) (busy bool, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM jobs WHERE state IN ('running','cancel_requested'))").Scan(&busy)
+	})
+	return
+}
 
 func ThumbnailSourceRevision(file ObservedFile) string {
 	data, _ := json.Marshal(struct {

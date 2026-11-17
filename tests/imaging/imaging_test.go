@@ -181,7 +181,7 @@ func TestRawOrientationAndPreviewFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, force := range []bool{false, true} {
-		upright, err := tl.Render(context.Background(), original, 512, force)
+		upright, err := tl.Render(context.Background(), original, 512, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -191,10 +191,9 @@ func TestRawOrientationAndPreviewFallback(t *testing.T) {
 		}
 		p := preview.Provenance
 		if !force {
-			if p.OrientationKnown || p.Raw.Orientation != 0 || p.Orientation != 1 || preview.Metadata.Orientation != 6 || !strings.Contains(p.OrientationBasis, "stored pixels preserved") || !bytes.Equal(upright.JPEG, preview.JPEG) {
-				t.Fatalf("unknown embedded orientation was guessed from sensor EXIF: %+v", p)
+			if p.Method != "decoded" || !strings.Contains(p.Fallback, "orientation unverified") || preview.Metadata.Orientation != 6 {
+				t.Fatalf("unverified embedded orientation did not use sensor fallback: %+v", p)
 			}
-			continue
 		}
 		if p.Orientation != 6 || !p.OrientationKnown || p.Height != 512 || p.Width >= p.Height || !strings.HasPrefix(p.OrientationBasis, "libraw-go ") {
 			t.Fatalf("orientation not applied exactly once: %+v", p)
@@ -221,6 +220,13 @@ func TestRawOrientationAndPreviewFallback(t *testing.T) {
 		if float64(difference)/float64(samples) > 12 {
 			t.Fatalf("real RAW pixels not rotated 90 degrees exactly once (mean channel error %.2f)", float64(difference)/float64(samples))
 		}
+	}
+	background, err := tl.Render(imaging.WithBackgroundRendering(context.Background()), portrait, 512, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := background.Provenance; p.Method != "decoded" || p.Orientation != 6 || !p.OrientationKnown || p.Height != 512 || p.Width >= p.Height {
+		t.Fatalf("background RAW rendering lost verified rotation: %+v", p)
 	}
 	fallback, err := tl.Render(context.Background(), original, 4096, false)
 	if err != nil {

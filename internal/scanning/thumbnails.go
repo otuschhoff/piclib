@@ -7,10 +7,13 @@ import (
 	"time"
 
 	"piclib/internal/catalog"
+	"piclib/internal/imaging"
 	"piclib/internal/source"
 )
 
 const ThumbnailRecipe = catalog.ThumbnailRecipe
+
+var errThumbnailDeferred = errors.New("thumbnail background work deferred")
 
 type Renderer func(context.Context, *os.File) ([]byte, string, error)
 type Thumbnail struct {
@@ -69,19 +72,28 @@ func SourceRevision(file catalog.ObservedFile) string {
 	return catalog.ThumbnailSourceRevision(file)
 }
 func (s *Service) Thumbnail(ctx context.Context, id catalog.ID, revision string) (Thumbnail, error) {
-	return s.derivative(ctx, id, revision, false)
+	defer s.BeginForeground()()
+	return s.derivative(ctx, id, revision, false, false)
 }
 func (s *Service) Preview(ctx context.Context, id catalog.ID, revision string) (Thumbnail, error) {
-	return s.derivative(ctx, id, revision, true)
+	defer s.BeginForeground()()
+	return s.derivative(ctx, id, revision, true, false)
 }
-func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string, preview bool) (Thumbnail, error) {
+func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string, preview, background bool) (Thumbnail, error) {
 	ctx, stop := context.WithTimeout(ctx, 45*time.Second)
 	defer stop()
-	select {
-	case s.thumbnails <- struct{}{}:
-		defer func() { <-s.thumbnails }()
-	default:
-		return Thumbnail{}, catalog.ErrBusy
+	if background {
+		if !s.thumbnailIdle() {
+			return Thumbnail{}, errThumbnailDeferred
+		}
+		ctx = imaging.WithBackgroundRendering(ctx)
+	} else {
+		select {
+		case s.thumbnails <- struct{}{}:
+			defer func() { <-s.thumbnails }()
+		default:
+			return Thumbnail{}, catalog.ErrBusy
+		}
 	}
 	settings, err := s.Store.ThumbnailSettings(ctx)
 	if err != nil {
@@ -183,7 +195,7 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 		render = s.RenderPreview
 	}
 	key := catalog.ThumbnailCacheKey(id, revision, recipe)
-	result, err := s.coalesceThumbnail(ctx, key, func() (Thumbnail, error) {
+	generate := func() (Thumbnail, error) {
 		data, provenance, err := s.Store.CachedFileThumbnail(ctx, file, revision, recipe, key)
 		if err == nil {
 			return Thumbnail{data, provenance, offline}, nil
@@ -197,9 +209,21 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 		if render == nil {
 			return Thumbnail{}, &source.Failure{Code: "renderer_unavailable"}
 		}
-		release, err := s.renderGate.Acquire(ctx, true)
-		if err != nil {
-			return Thumbnail{}, err
+		var release func()
+		if background {
+			if !s.thumbnailIdle() {
+				return Thumbnail{}, errThumbnailDeferred
+			}
+			var admitted bool
+			release, admitted = s.renderGate.TryAcquire()
+			if !admitted {
+				return Thumbnail{}, errThumbnailDeferred
+			}
+		} else {
+			release, err = s.renderGate.Acquire(ctx, true)
+			if err != nil {
+				return Thumbnail{}, err
+			}
 		}
 		defer release()
 		var renderErr error
@@ -208,6 +232,9 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 			return renderErr
 		})
 		if err != nil {
+			if errors.Is(err, imaging.ErrBackgroundBusy) {
+				return Thumbnail{}, errThumbnailDeferred
+			}
 			if renderErr == nil && source.Classify(err).Code == "file_missing" {
 				return Thumbnail{}, sourceIssue(err)
 			}
@@ -220,7 +247,15 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 			return Thumbnail{}, err
 		}
 		return Thumbnail{data, provenance, offline}, nil
-	})
+	}
+	result, err := s.coalesceThumbnail(ctx, key, generate)
+	// A foreground waiter may have joined a background flight before admission.
+	for !background && errors.Is(err, errThumbnailDeferred) {
+		if err := ctx.Err(); err != nil {
+			return Thumbnail{}, err
+		}
+		result, err = s.coalesceThumbnail(ctx, key, generate)
+	}
 	if err != nil {
 		return Thumbnail{}, err
 	}

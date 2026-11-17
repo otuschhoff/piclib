@@ -36,6 +36,17 @@ type gateWaiter struct {
 	granted bool
 }
 
+// TryAcquire admits spare-capacity work without queuing ahead of visible demand.
+func (g *PriorityGate) TryAcquire() (func(), bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.active >= max(1, g.limit) || g.visible.Len() != 0 || g.background.Len() != 0 {
+		return nil, false
+	}
+	g.active++
+	return g.releaseFunc(), true
+}
+
 func (g *PriorityGate) Acquire(ctx context.Context, visible bool) (release func(), err error) {
 	g.mu.Lock()
 	if err := ctx.Err(); err != nil {

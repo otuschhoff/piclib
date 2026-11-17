@@ -225,6 +225,9 @@ func run() (result error) {
 		host.SetAI(localAI)
 		scanner.Bind(scheduler)
 		host.SetScanner(scanner)
+		if err := scanner.StartThumbnailWarming(ctx); err != nil {
+			return errors.Join(err, host.Close(), scheduler.Close(), catalogStore.Close())
+		}
 		go func() {
 			select {
 			case err := <-scheduler.Errors:

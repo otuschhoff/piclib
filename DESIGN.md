@@ -1180,8 +1180,22 @@ policy but only owners may change it. Desktop and browser listeners share the
 same generation gate. New revisions resize it live: raising wakes waiters,
 lowering drains already admitted work without aborting it, and older request
 snapshots cannot restore an obsolete limit. Cached derivatives bypass generation;
-same-key misses coalesce before acquiring a generation worker. Generate only
-demanded thumbnails/previews, not an unsolicited whole-library rebuild.
+same-key misses coalesce before acquiring a generation worker. An owned, cancellable
+background warmer walks eligible catalog observations in keyset pages of 256,
+comparing current source/recipe revisions without reading full extraction metadata.
+It fills missing grid thumbnails, including existing catalogs and newly imported
+files; viewer previews remain demand-only. Use the configured generation ceiling
+only after two seconds without interactive requests and while no catalog job runs.
+Polling/status reads and SSE streams do not count as foreground activity.
+Background renders acquire spare slots without queuing; visible waiters retain
+priority and can join an already admitted render. A foreground caller joining a
+deferred background flight retries internally. Do not cancel admitted renders on
+new demand. Background decoder-slot and pixel-memory acquisitions are nonblocking
+as well, preventing an inner RAW/memory queue from defeating foreground priority.
+Retry resource-deferred entries within the current page with a bounded delay.
+Repeat passes after 30 seconds, retry offline/failing sources, log
+failures, and cancel/join the warmer before closing the catalog. Cache publication
+does not emit whole-library UI invalidations.
 HTTP/1 browser connection limits may reduce actual network transfer concurrency.
 
 Raster pixels, orientation and scaling use a dimension-weighted, cancellable
@@ -1516,9 +1530,12 @@ fresh permission; Linux/Intel verification remains deferred.
 
 Sensor rendering uses file/profile calibration, as-shot white balance, zero EV,
 verified active crop and sRGB, preserving orientation until Piclib applies it
-once. Embedded previews use their own orientation; an unavailable preview
-transform keeps stored pixels unchanged and explicitly sets
-`orientationKnown: false`, never borrowing main/sensor EXIF. A missing
+once. Embedded previews use their own orientation, never borrowing main/sensor
+EXIF to transform embedded pixels. When preview orientation is unavailable and
+the sensor needs a nonidentity transform, prefer calibrated sensor rendering
+where supported, recording the fallback and applying the sensor transform once.
+Otherwise retain stored preview pixels and explicitly set `orientationKnown: false`.
+Version the derivative recipe so existing cached renders are replaced. A missing
 calibration or unavailable renderer is an error, not an estimated-white or
 JPEG substitute for sensor decoding. Decoder limits are 512 MiB input, 64 MP,
 32768 dimension, 16 MiB metadata, 64 MiB preview and 256 MiB per-operation

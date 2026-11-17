@@ -20,6 +20,12 @@ import (
 // Extractor must support concurrent calls with independently opened files.
 type Extractor func(context.Context, *os.File) (catalog.Extraction, error)
 type Service struct {
+	warmMu          sync.Mutex
+	warmCancel      context.CancelFunc
+	warmDone        chan struct{}
+	warmClosed      bool
+	foreground      int
+	lastForeground  time.Time
 	notifyMu        sync.RWMutex
 	cacheMu         sync.Mutex
 	flights         map[string]*thumbnailFlight

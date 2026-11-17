@@ -982,8 +982,13 @@ Owners can separately configure **Settings -> Performance -> Thumbnail performan
   simultaneous network transfers below the number of admitted fetch tasks.
 - **Concurrent thumbnail generation workers:** default **16**, range **1-128**,
   shared across desktop/browser users and viewer previews. Missing, currently
-  requested derivatives are generated concurrently; this does not launch a
-  catalog-wide thumbnail rebuild. Cache hits bypass the generation pool, and
+  requested derivatives are generated concurrently. An adaptive background pass
+  also fills missing 320-pixel thumbnails throughout the existing library and for
+  new scans/imports. It uses spare configured generation capacity after two
+  seconds without interactive requests, pauses new work during requests or running
+  jobs, and lets admitted renders finish. Status polling and event streams do not
+  prevent warming. Passes repeat after 30 seconds; offline/error sources retry on
+  later passes. Larger viewer previews remain on demand. Cache hits bypass the generation pool, and
   concurrent requests for the same derivative share one render.
 - Changes are revision-checked, persist across restarts/full backups, and apply
   live without restarting or aborting active work. A lower limit drains active
@@ -2381,8 +2386,11 @@ before release.
 - Go applies orientations 1-8 once. Sensor rendering preserves orientation
   inside libraw-go, then Piclib applies the reported sensor transform.
   Embedded previews use only their own verified orientation, never an
-  assumed sensor transform. When unavailable, stored JPEG pixels are kept
-  unchanged with `orientationKnown: false` and an explicit basis/diagnostic.
+  assumed sensor transform. If the preview transform is unknown but the sensor
+  needs rotation/mirroring and supports calibrated rendering, Piclib decodes the
+  sensor and applies its verified transform once. Otherwise stored JPEG pixels
+  remain unchanged with `orientationKnown: false` and an explicit basis/diagnostic.
+  The updated cache recipe replaces older thumbnails/previews as sources become available.
   Raster inputs still use go-exif's main-image orientation. Provenance records
   decoder/version, separate capabilities, calibration origins, diagnostics,
   sensor/active/derivative dimensions, recipe and aspect discrepancy.

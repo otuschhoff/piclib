@@ -80,6 +80,106 @@ func thumbnailObservation(t *testing.T, s *Store, file FileInstance) ObservedFil
 	return observed
 }
 
+func TestThumbnailCandidatesAdvanceCachedPagesAndFindOldRecipes(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := t.Context()
+	_, _, representation, root, first := testGraph(t, s)
+	if err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO authorized_roots(root_id,device,inode) VALUES(?,'1','2')", root.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var tail ObservedFile
+	for i := range 258 {
+		file := first
+		if i != 0 {
+			rep, err := s.Representation(ctx, representation.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err = s.AddFile(ctx, rep.ID, rep.Revision, FileInstance{
+				RootID: root.ID, RelativePath: fmt.Sprintf("candidate-%03d.jpg", i), Status: "present", SizeBytes: 1234,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		observed := thumbnailObservation(t, s, file)
+		revision := ThumbnailSourceRevision(observed)
+		if i == 257 {
+			tail = observed
+			continue
+		}
+		key := ThumbnailCacheKey(file.ID, revision, ThumbnailDerivative)
+		if err := s.CacheFileThumbnail(ctx, observed, revision, ThumbnailDerivative, key, []byte("cached JPEG"), `{}`); err != nil {
+			t.Fatal(err)
+		}
+		if i == 256 {
+			if err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, "UPDATE thumbnail_cache_files SET source_revision=? WHERE file_id=?", fmt.Sprintf("%064x", 123), file.ID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	files, next, err := s.ThumbnailCandidates(ctx, "")
+	if err != nil || len(files) != 0 || next == "" {
+		t.Fatal("fully cached page lost its continuation", len(files), next, err)
+	}
+	files, next, err = s.ThumbnailCandidates(ctx, next)
+	if err != nil || len(files) != 2 || next != tail.ID || files[1].Revision != ThumbnailSourceRevision(tail) {
+		t.Fatal("old recipe or uncached tail was skipped", files, next, err)
+	}
+	files, next, err = s.ThumbnailCandidates(ctx, next)
+	if err != nil || len(files) != 0 || next != "" {
+		t.Fatal("pagination did not terminate", files, next, err)
+	}
+	if err := s.RevokeRoot(ctx, root.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	files, next, err = s.ThumbnailCandidates(ctx, "")
+	if err != nil || len(files) != 0 || next != "" {
+		t.Fatal("revoked source was offered for background reading", files, next, err)
+	}
+}
+
+func TestThumbnailBackgroundBusy(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := t.Context()
+	_, _, _, root, _ := testGraph(t, s)
+	if busy, err := s.ThumbnailBackgroundBusy(ctx); err != nil || busy {
+		t.Fatal("empty catalog was busy", busy, err)
+	}
+	if err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO authorized_roots(root_id,device,inode) VALUES(?,'1','2')", root.ID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO jobs(request_key,intent,kind,pool,root_id,root_revision,state,created_ns,updated_ns)
+			VALUES('warming-busy','fixture','fixture','metadata',?,1,'queued',1,1)`, root.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		state string
+		busy  bool
+	}{{"queued", false}, {"running", true}, {"cancel_requested", true}, {"completed", false}} {
+		t.Run(tc.state, func(t *testing.T) {
+			if err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, "UPDATE jobs SET state=? WHERE request_key='warming-busy'", tc.state)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if busy, err := s.ThumbnailBackgroundBusy(ctx); err != nil || busy != tc.busy {
+				t.Fatal("incorrect job pressure", busy, err)
+			}
+		})
+	}
+}
+
 func TestFileThumbnailsPersistBeyondPreviewLimitAndReopen(t *testing.T) {
 	s, library := testStore(t)
 	ctx := t.Context()

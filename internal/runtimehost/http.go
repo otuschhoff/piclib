@@ -202,6 +202,9 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if l.host.scanner != nil && interactiveThumbnailRequest(r) {
+		defer l.host.scanner.BeginForeground()()
+	}
 	if r.URL.Path == "/api/v1/settings/thumbnails" && r.Method == http.MethodGet {
 		l.thumbnailSettingsRequest(w, r)
 		return

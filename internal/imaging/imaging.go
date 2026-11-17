@@ -46,6 +46,7 @@ type RawInfo struct {
 	Bits              int                  `json:"bits"`
 	Orientation       int                  `json:"orientation"`
 	OrientationSource string               `json:"orientationSource"`
+	SensorOrientation int                  `json:"sensorOrientation"`
 	Width             int                  `json:"width"`
 	Height            int                  `json:"height"`
 	Kind              string               `json:"kind"`
@@ -113,8 +114,17 @@ func (t *Tools) acquirePixels(ctx context.Context, width, height int) (func(), e
 	}
 	// Reserve decoded pixels, orientation/scale intermediates and fixed scratch.
 	bytes := int64(width)*int64(height)*16 + 32<<20
-	if err := t.pixels.Acquire(ctx, bytes); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if backgroundRendering(ctx) {
+		if !t.pixels.TryAcquire(bytes) {
+			return nil, ErrBackgroundBusy
+		}
+	} else {
+		if err := t.pixels.Acquire(ctx, bytes); err != nil {
+			return nil, err
+		}
 	}
 	return func() { t.pixels.Release(bytes) }, nil
 }
@@ -132,18 +142,31 @@ func (t *Tools) acquireSlot(ctx context.Context, metadata bool) (context.Context
 		slot = t.metadataSlots
 	}
 	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
-	select {
-	case slot <- struct{}{}:
-		if err := ctx.Err(); err != nil {
-			<-slot
-			cancel()
-			return nil, nil, err
-		}
-		return ctx, func() { <-slot; cancel() }, nil
-	case <-ctx.Done():
+	if err := ctx.Err(); err != nil {
 		cancel()
-		return nil, nil, ctx.Err()
+		return nil, nil, err
 	}
+	if backgroundRendering(ctx) && !metadata {
+		select {
+		case slot <- struct{}{}:
+		default:
+			cancel()
+			return nil, nil, ErrBackgroundBusy
+		}
+	} else {
+		select {
+		case slot <- struct{}{}:
+		case <-ctx.Done():
+			cancel()
+			return nil, nil, ctx.Err()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		<-slot
+		cancel()
+		return nil, nil, err
+	}
+	return ctx, func() { <-slot; cancel() }, nil
 }
 
 func (t *Tools) Identify(ctx context.Context, path string) (RawInfo, error) {
@@ -420,8 +443,9 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 			}
 		}()
 		pixels = rawOutput.Pixels
-		if operation == "thumb" && max(pixels.Bounds().Dx(), pixels.Bounds().Dy()) < edge {
-			provenance.Fallback = "embedded preview smaller than requested edge"
+		fallback := rawPreviewFallback(rawOutput.Info, pixels.Bounds(), edge)
+		if operation == "thumb" && fallback != "" {
+			provenance.Fallback = fallback
 			operation = "decode"
 			pixels = nil
 			if err := rawOutput.Close(); err != nil {
@@ -435,10 +459,10 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 		}
 		raw := rawOutput.Info
 		provenance.Raw, provenance.Method = raw, "embedded"
-		provenance.Recipe = "libraw-go-" + RawVersion + "-inprocess-embedded-preview-orientation-v3"
+		provenance.Recipe = "libraw-go-" + RawVersion + "-inprocess-embedded-preview-orientation-v4"
 		if operation == "decode" {
 			provenance.Method, provenance.CropMappingKnown = "decoded", true
-			provenance.Recipe = "libraw-go-" + RawVersion + "-inprocess-calibrated-bayer-srgb-zero-ev-v3"
+			provenance.Recipe = "libraw-go-" + RawVersion + "-inprocess-calibrated-bayer-srgb-zero-ev-v4"
 		}
 		if raw.Orientation != 0 {
 			provenance.OrientationBasis = raw.OrientationSource
@@ -482,6 +506,18 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 	}
 	provenance.Width, provenance.Height = width, height
 	return Preview{JPEG: output.Bytes(), Metadata: meta, Provenance: provenance}, nil
+}
+
+func rawPreviewFallback(raw RawInfo, bounds image.Rectangle, edge int) string {
+	if max(bounds.Dx(), bounds.Dy()) < edge {
+		return "embedded preview smaller than requested edge"
+	}
+	// Sensor EXIF is not evidence about embedded JPEG pixels. Decode the sensor
+	// instead when it needs a transform and calibrated rendering is available.
+	if raw.Orientation == 0 && raw.SensorOrientation > 1 && raw.Capabilities.Render.Available {
+		return "embedded preview orientation unverified; using verified sensor orientation"
+	}
+	return ""
 }
 
 func validDimensions(width, height int) bool {

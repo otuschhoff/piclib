@@ -25,6 +25,43 @@ func waitGateQueue(t *testing.T, gate *PriorityGate, visible, background int) {
 	}
 }
 
+func TestPriorityGateTryAcquire(t *testing.T) {
+	var gate PriorityGate
+	release, ok := gate.TryAcquire()
+	if !ok {
+		t.Fatal("idle gate refused background work")
+	}
+	if _, ok := gate.TryAcquire(); ok {
+		t.Fatal("background work exceeded the limit")
+	}
+	release()
+	release()
+	if err := gate.SetLimit(2); err != nil {
+		t.Fatal(err)
+	}
+	first, ok := gate.TryAcquire()
+	if !ok {
+		t.Fatal("live increase lost spare capacity")
+	}
+	second, ok := gate.TryAcquire()
+	if !ok {
+		t.Fatal("live increase did not admit second worker")
+	}
+	if err := gate.SetLimit(1); err != nil {
+		t.Fatal(err)
+	}
+	first()
+	if _, ok := gate.TryAcquire(); ok {
+		t.Fatal("live decrease admitted work before draining")
+	}
+	second()
+	last, ok := gate.TryAcquire()
+	if !ok {
+		t.Fatal("gate did not recover")
+	}
+	last()
+}
+
 func TestPriorityGateVisiblePrecedesBackground(t *testing.T) {
 	var gate PriorityGate
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

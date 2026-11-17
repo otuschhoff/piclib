@@ -71,12 +71,20 @@ func (t *Tools) rawOperation(ctx context.Context, file *os.File, operation strin
 	}
 	var releaseNative func()
 	if operation != "identify" {
-		select {
-		case t.rawSlot <- struct{}{}:
-			releaseNative = func() { <-t.rawSlot }
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if backgroundRendering(ctx) {
+			select {
+			case t.rawSlot <- struct{}{}:
+			default:
+				return nil, ErrBackgroundBusy
+			}
+		} else {
+			select {
+			case t.rawSlot <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
+		releaseNative = func() { <-t.rawSlot }
 		defer func() {
 			if releaseNative != nil {
 				releaseNative()
@@ -117,6 +125,7 @@ func (t *Tools) rawOperation(ctx context.Context, file *os.File, operation strin
 	}
 	if m.Orientation.Present() {
 		info.Orientation = int(m.Orientation.Value)
+		info.SensorOrientation = info.Orientation
 		info.OrientationSource = "libraw-go " + m.Orientation.Source
 	}
 	result = &rawResult{}
