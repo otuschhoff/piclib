@@ -8,9 +8,10 @@ import {checkTaskReview} from './review.mjs';
 import {checkSettings,checkSignIn,checkUnreadSettings} from './settings.mjs';
 import {checkAnonymousAccess,checkRevokedAccess} from './access.mjs';
 import {checkProductionScale} from './scale.mjs';
+import {checkThumbnailCongestion} from './congestion.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','intake','review','access','scale'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','intake','review','access','scale','congestion'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 const port=(await readFile(process.argv[3]+'/DevToolsActivePort','utf8')).split('\n')[0];
@@ -121,6 +122,10 @@ try{
         username.closest('form').requestSubmit();
       })()`);
       await until('!!document.querySelector(".production-library")','production photo browsing');
+      if(fixture.scenario==='congestion'){
+        await checkThumbnailCongestion({call,evaluate,until,sessionId,role:account.role,fixture});
+        continue;
+      }
       if(fixture.scenario==='scale'){
         await checkProductionScale({call,evaluate,until,sessionId,fixture,loginMilliseconds:Date.now()-loginStart});
         continue;

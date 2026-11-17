@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"piclib/internal/catalog"
 	"piclib/internal/source"
@@ -192,6 +193,7 @@ func TestThumbnailCoalescingWaiterCancellationDoesNotCancelGeneration(t *testing
 			if err != nil || string(result.JPEG) != "JPEG" {
 				t.Error("waiter cancellation interrupted leader", err)
 			}
+
 		})
 		<-entered
 		ctx, cancel := context.WithCancel(t.Context())
@@ -210,4 +212,68 @@ func TestThumbnailCoalescingWaiterCancellationDoesNotCancelGeneration(t *testing
 		close(release)
 		work.Wait()
 	})
+}
+
+func TestThumbnailCoalescingReplacementDoesNotInheritInterruptedLeader(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		failure   error
+		interrupt bool
+	}{
+		{"canceled leader", context.Canceled, true},
+		{"expired leader", context.DeadlineExceeded, true},
+		{"nested cancellation remains a failure", context.Canceled, false},
+		{"nested deadline remains a failure", context.DeadlineExceeded, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var s Service
+				ctx, cancel := context.WithCancel(t.Context())
+				if test.interrupt && errors.Is(test.failure, context.DeadlineExceeded) {
+					cancel()
+					ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+				}
+				defer cancel()
+				entered, release := make(chan struct{}), make(chan struct{})
+				var work sync.WaitGroup
+				work.Go(func() {
+					_, err := s.coalesceThumbnail(ctx, "source", func() (Thumbnail, error) {
+						close(entered)
+						<-release
+						return Thumbnail{}, test.failure
+					})
+					if !errors.Is(err, test.failure) {
+						t.Error("leader lost its failure", err)
+					}
+				})
+				<-entered
+				work.Go(func() {
+					result, err := s.coalesceThumbnail(t.Context(), "source", func() (Thumbnail, error) {
+						if !test.interrupt {
+							t.Error("nested render failure was retried")
+						}
+						return Thumbnail{JPEG: []byte("replacement JPEG")}, nil
+					})
+					if test.interrupt {
+						if err != nil || string(result.JPEG) != "replacement JPEG" {
+							t.Error("replacement inherited an interrupted request", result, err)
+						}
+					} else if !errors.Is(err, test.failure) {
+						t.Error("live leader failure was hidden", err)
+					}
+				})
+				synctest.Wait()
+				if test.interrupt {
+					if errors.Is(test.failure, context.DeadlineExceeded) {
+						time.Sleep(time.Second)
+					} else {
+						cancel()
+					}
+					synctest.Wait()
+				}
+				close(release)
+				work.Wait()
+			})
+		})
+	}
 }

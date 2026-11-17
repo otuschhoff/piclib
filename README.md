@@ -2073,8 +2073,12 @@ thumbnail fetch concurrency (default 64) and 240 cached object URLs in tested
 viewports. Thumbnail readahead extends one viewport beyond the mounted overscan
 on either side, fetching nearest neighbors first with a bias toward the scroll
 direction. Required catalog pages and visible images precede speculative work,
-including across 200-record page boundaries. Prefetches wait for required image
-requests to settle and use at most a quarter of
+including across 200-record page boundaries. While catalog pages are loading or
+refreshing, thumbnail transfers pause and release their HTTP connections so slow
+images cannot keep library requests queued behind the browser's connection limit.
+Cached images remain visible, and wanted thumbnail transfers resume automatically
+after page requests settle, at the configured concurrency. Prefetches wait for
+required image requests to settle and use at most a quarter of
 the configured fetch slots (at least one), can be canceled for visible work, and
 share the existing URL cache budget rather than enlarging the DOM or cache.
 An in-flight prefetch is reused when its photo becomes visible; failed prefetches
@@ -2089,6 +2093,9 @@ Scroll-canceled requests stay canceled even if their rejection arrives after
 the original deadline; returning to those photos starts fresh requests instead
 of caching false timeout errors. Actual page and thumbnail deadlines still
 report explicit timeout messages and allow retrying.
+If a resumed thumbnail request joins a render whose previous requester was
+canceled, it retries under its own live request after that render settles;
+genuine decoder failures and internal operation timeouts remain explicit.
 
 Session cookie names are stable per library state directory and listener role;
 signing/encryption keys and session authority remain independent per listener.

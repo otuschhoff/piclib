@@ -92,6 +92,7 @@ export class ImagePool {
   private wanted = new Set<string>();
   private foreground = new Set<string>();
   private stopped = false;
+  private paused = false;
   maxActive = 0;
   maxCached = 0;
   cancelled = 0;
@@ -115,6 +116,15 @@ export class ImagePool {
     this.concurrency=value;
     this.pump();
   }
+  setPaused(value:boolean):void {
+    if(this.paused===value)return;
+    this.paused=value;
+    if(value){
+      for(const controller of this.active.values()){
+        if(!controller.signal.aborted){controller.abort();this.cancelled++}
+      }
+    }else this.pump();
+  }
   want(keys: string[], prefetch: string[] = []): void {
     const previousForeground=this.foreground;
     this.foreground=new Set(keys);
@@ -137,7 +147,7 @@ export class ImagePool {
     this.pump();
   }
   private pump(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.paused) return;
     const queued=[...this.foreground].filter(key=>!this.entries.has(key)&&!this.active.has(key));
     const visibleWork=queued.length>0||[...this.active.keys()].some(key=>this.foreground.has(key));
     for(const [key,controller]of this.active){

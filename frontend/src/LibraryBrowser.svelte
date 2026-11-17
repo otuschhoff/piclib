@@ -137,6 +137,7 @@
       const controller=new AbortController(),epoch=generation;
       let timeout=false;
       const timer=setTimeout(()=>{if(!controller.signal.aborted){timeout=true;controller.abort()}},15000);
+      pool.setPaused(true);
       active.set(offset,controller);
       void fetch('/api/v1/library/browse?'+parameters(offset),{signal:controller.signal,credentials:'same-origin',priority:required.includes(offset)?'auto':'low'})
         .then(async response=>{
@@ -184,6 +185,7 @@
         })
         .finally(()=>{clearTimeout(timer);if(active.get(offset)===controller)active.delete(offset);updatePages()});
     }
+    pool.setPaused(active.size>0);
   }
   function reset(toStart:boolean,retain=false):void{
     generation++;catalogRevision='';

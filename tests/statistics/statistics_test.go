@@ -232,6 +232,7 @@ func testRealBrowser(t *testing.T, scenario string) {
 	}
 	fixture := struct {
 		ControlToken       string           `json:"controlToken,omitempty"`
+		ThumbnailControl   string           `json:"thumbnailControl,omitempty"`
 		URL                string           `json:"url"`
 		Accounts           []browserAccount `json:"accounts"`
 		NavigationAccounts []browserAccount `json:"navigationAccounts"`
@@ -248,6 +249,9 @@ func testRealBrowser(t *testing.T, scenario string) {
 	}{URL: client.URL, Accounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"statistics-viewer", viewerPassword, "viewer"}},
 		NavigationRoot: navigationRoot, Scenario: scenario, InitialRoot: initialRoot, ManagedRoot: managedRoot, SourceFile: filepath.Join(source, "one.jpg"), NavigationAccounts: []browserAccount{{"owner", ownerPassword, "owner"}, {"navigation-editor", editorPassword, "editor"}, {"statistics-viewer", viewerPassword, "viewer"}}}
 	fixture.Expected.Files, fixture.Expected.Photos, fixture.Expected.Bytes = "3", "3", strconv.FormatInt(expectedBytes, 10)
+	if scenario == "congestion" {
+		fixture.URL, fixture.ThumbnailControl = thumbnailCongestionProxy(t, client.URL)
+	}
 	if scenario == "access" {
 		response = client.Request(t, "GET", "/api/v1/users", "", 200)
 		var users runtimehost.PrincipalList

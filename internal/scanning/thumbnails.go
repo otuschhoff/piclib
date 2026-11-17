@@ -23,36 +23,46 @@ type Thumbnail struct {
 }
 
 type thumbnailFlight struct {
-	done   chan struct{}
-	result Thumbnail
-	err    error
+	done        chan struct{}
+	result      Thumbnail
+	err         error
+	interrupted bool
 }
 
 func (s *Service) coalesceThumbnail(ctx context.Context, key string, run func() (Thumbnail, error)) (result Thumbnail, err error) {
-	s.cacheMu.Lock()
-	if s.flights == nil {
-		s.flights = make(map[string]*thumbnailFlight)
-	}
-	if flight, ok := s.flights[key]; ok {
-		s.cacheMu.Unlock()
-		select {
-		case <-ctx.Done():
-			return Thumbnail{}, ctx.Err()
-		case <-flight.done:
-			return flight.result, flight.err
+	for {
+		if err := ctx.Err(); err != nil {
+			return Thumbnail{}, err
 		}
-	}
-	flight := &thumbnailFlight{done: make(chan struct{})}
-	s.flights[key] = flight
-	s.cacheMu.Unlock()
-	defer func() {
 		s.cacheMu.Lock()
-		flight.result, flight.err = result, err
-		close(flight.done)
-		delete(s.flights, key)
+		if s.flights == nil {
+			s.flights = make(map[string]*thumbnailFlight)
+		}
+		if flight, ok := s.flights[key]; ok {
+			s.cacheMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return Thumbnail{}, ctx.Err()
+			case <-flight.done:
+				if flight.interrupted {
+					continue
+				}
+				return flight.result, flight.err
+			}
+		}
+		flight := &thumbnailFlight{done: make(chan struct{})}
+		s.flights[key] = flight
 		s.cacheMu.Unlock()
-	}()
-	return run()
+		defer func() {
+			s.cacheMu.Lock()
+			flight.result, flight.err = result, err
+			flight.interrupted = ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+			close(flight.done)
+			delete(s.flights, key)
+			s.cacheMu.Unlock()
+		}()
+		return run()
+	}
 }
 
 func (s *Service) ConfigureThumbnails(settings catalog.ThumbnailSettings) error {

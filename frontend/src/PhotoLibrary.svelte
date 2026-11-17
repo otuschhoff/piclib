@@ -83,6 +83,7 @@
       let timedOut = false;
       const timer = setTimeout(() => { if (!controller.signal.aborted) { timedOut = true; controller.abort(); } }, 10000);
       const epoch = generation;
+      pool.setPaused(true);
       inflight.set(at, controller);
       maxPages = Math.max(maxPages, inflight.size);
       const cursor = cursors.get(at);
@@ -115,6 +116,7 @@
         })
         .finally(() => { clearTimeout(timer); if (inflight.get(at) === controller) inflight.delete(at); if (initialized) updatePages(); });
     }
+    pool.setPaused(inflight.size>0);
   }
   async function refresh(reset = false): Promise<void> {
     generation++;

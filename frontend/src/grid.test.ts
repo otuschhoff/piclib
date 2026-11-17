@@ -95,6 +95,49 @@ describe('viewport thumbnail readahead',()=>{
 });
 
 describe('bounded derivative requests', () => {
+  it('pauses active thumbnail transfers for catalog pages without clearing cached images or starting queued work',async()=>{
+    const pending=new Map<string,{signal:AbortSignal;finish:()=>void}>();
+    const fetcher=vi.fn<typeof fetch>((input,init)=>new Promise<Response>((resolve,reject)=>{
+      const signal=init?.signal;
+      if(!signal)throw Error('Missing cancellation signal');
+      signal.addEventListener('abort',()=>reject(new DOMException('Fetch is aborted','AbortError')),{once:true});
+      pending.set(String(input),{signal,finish:()=>resolve(new Response(new Blob(['jpeg'],{type:'image/jpeg'})))});
+    }));
+    const pool=new ImagePool(()=>{},fetcher,key=>key,45000,2);
+    try{
+      pool.want(['cached','loading']);
+      pending.get('cached')!.finish();
+      await vi.waitFor(()=>expect(pool.get('cached')?.url).toMatch(/^blob:/));
+      const cached=pool.get('cached')!.url;
+      pool.setPaused(true);
+      pool.setPaused(true);
+      expect(pending.get('loading')!.signal.aborted).toBe(true);
+      await vi.waitFor(()=>expect(pool.cancelled).toBe(1));
+      pool.want(['cached','loading','next'],['adjacent']);
+      pool.setConcurrency(3);
+      await new Promise(resolve=>setTimeout(resolve,0));
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(pool.get('cached')?.url).toBe(cached);
+      expect(pool.get('loading')).toBeUndefined();
+      pool.setPaused(false);
+      await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(4));
+      expect(fetcher.mock.calls.slice(2).map(([url])=>url)).toEqual(['loading','next']);
+      expect(pending.get('loading')!.signal.aborted).toBe(false);
+      pending.get('loading')!.finish();pending.get('next')!.finish();
+      await vi.waitFor(()=>expect(pending.has('adjacent')).toBe(true));
+      expect(pool.maxActive).toBeLessThanOrEqual(3);
+    }finally{pool.dispose()}
+  });
+  it('defers admission before the first page and never resumes a disposed thumbnail pool',async()=>{
+    const fetcher=vi.fn<typeof fetch>(async()=>new Response(new Blob(['jpeg'],{type:'image/jpeg'})));
+    const pool=new ImagePool(()=>{},fetcher,key=>key);
+    pool.setPaused(true);
+    pool.want(['visible'],['adjacent']);
+    expect(fetcher).not.toHaveBeenCalled();
+    pool.dispose();
+    pool.setPaused(false);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
   it('does not turn a delayed scroll cancellation into a cached timeout when the photo returns',async()=>{
     vi.useFakeTimers();
     let rejectCancelled:(cause:unknown)=>void=()=>{};
