@@ -1,10 +1,64 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Client, request, sessionFrom, stateFrom } from './api';
+import { Client, request, sessionFrom, stateFrom, catalogEventRevision } from './api';
 import { parseLibraryInfo, parsePhotoPage } from './contracts';
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('typed API contract validation', () => {
+  const session={role:'browser' as const,csrf:'fixture',smoke:false,expiresAt:'1797163200'};
+  it('deduplicates only overlapping reads within a client, not future reads',async()=>{
+    let finish:((response:Response)=>void)|undefined;
+    const fetch=vi.fn().mockImplementation(()=>new Promise<Response>(resolve=>{finish=resolve}));
+    vi.stubGlobal('fetch',fetch);
+    const client=new Client(session);
+    const first=client.library.roots(),second=client.library.roots();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    finish?.(new Response(JSON.stringify({roots:[]})));
+    expect(await first).toEqual({roots:[]});
+    expect(await second).toEqual({roots:[]});
+    fetch.mockResolvedValue(new Response(JSON.stringify({roots:[]})));
+    await client.library.roots();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it('fences old reads on invalidation and isolates clients',async()=>{
+    const finishes:((response:Response)=>void)[]=[];
+    const fetch=vi.fn().mockImplementation(()=>new Promise<Response>(resolve=>{finishes.push(resolve)}));
+    vi.stubGlobal('fetch',fetch);
+    const client=new Client(session),other=new Client(session);
+    const stale=client.library.roots();
+    const invalidated=vi.fn(),unsubscribe=client.subscribeInvalidation(invalidated);
+    client.invalidate();
+    expect(invalidated).toHaveBeenCalledOnce();
+    const fresh=client.library.roots(),isolated=other.library.roots();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    finishes[0]?.(new Response(JSON.stringify({roots:[]})));
+    await stale;
+    const overlapping=client.library.roots();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    finishes[1]?.(new Response(JSON.stringify({roots:[]})));
+    finishes[2]?.(new Response(JSON.stringify({roots:[]})));
+    await Promise.all([fresh,isolated,overlapping]);
+    unsubscribe();client.invalidate();
+    expect(invalidated).toHaveBeenCalledOnce();
+  });
+  it('never coalesces writes and releases failed read admission',async()=>{
+    const state={revision:1,checks:0,closeRequested:false,browser:{running:false,url:'',listen:'',connections:0,error:'',accessFile:''}};
+    const fetch=vi.fn().mockImplementation(async()=>new Response(JSON.stringify(state)));
+    vi.stubGlobal('fetch',fetch);
+    const client=new Client(session);
+    await Promise.all([client.command('probe'),client.command('probe')]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockRejectedValueOnce(new Error('offline'));
+    await expect(client.library.roots()).rejects.toThrow('offline');
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify({roots:[]})));
+    await expect(client.library.roots()).resolves.toEqual({roots:[]});
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+  it('distinguishes catalog invalidations from runtime state and accepts older event envelopes',()=>{
+    expect(catalogEventRevision({revision:8,catalogRevision:3})).toBe(3);
+    expect(catalogEventRevision({revision:8})).toBe(8);
+    expect(()=>catalogEventRevision({revision:8,catalogRevision:'3'})).toThrow();
+  });
   it('keeps canonical catalog counters as strings, including beyond JavaScript precision', () => {
     const revision = '9223372036854775807';
     expect(parseLibraryInfo({ id: 'library', schemaVersion: 3, timezone: 'UTC', revision, privacyRevision:revision }).privacyRevision).toBe(revision);

@@ -75,6 +75,7 @@ func (s *Service) ConfigureThumbnails(settings catalog.ThumbnailSettings) error 
 		return err
 	}
 	s.renderRevision = settings.Revision
+	s.NotifyThumbnailIdle()
 	return nil
 }
 
@@ -235,8 +236,13 @@ func (s *Service) derivative(ctx context.Context, id catalog.ID, revision string
 				return Thumbnail{}, err
 			}
 		}
-		defer release()
 		var renderErr error
+		defer func() {
+			release()
+			if !errors.Is(renderErr, imaging.ErrBackgroundBusy) {
+				s.NotifyThumbnailIdle()
+			}
+		}()
 		err = s.previewVerifier.WithFile(ctx, root.Source, file.RelativePath, file.Signature, func(input *os.File) error {
 			data, provenance, renderErr = render(imaging.WithOrientation(ctx, file.Orientation), input)
 			return renderErr

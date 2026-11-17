@@ -7,10 +7,55 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"piclib/internal/catalog"
 )
+
+func TestMaintenanceWakeBatchesDirtyBurstsWithoutIdleTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		changes := make(chan struct{}, 1)
+		s := &Service{ctx: ctx, changes: changes, wake: make(chan struct{}, 1)}
+		done := make(chan bool, 1)
+		go func() { done <- s.waitForWork(false) }()
+		synctest.Wait()
+		time.Sleep(time.Hour)
+		select {
+		case <-done:
+			t.Fatal("idle worker woke without a mutation")
+		default:
+		}
+		for range 10 {
+			changes <- struct{}{}
+			synctest.Wait()
+			select {
+			case <-done:
+				t.Fatal("clock burst escaped one-second batching")
+			default:
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		synctest.Wait()
+		if !<-done {
+			t.Fatal("continuous changes postponed the bounded deadline")
+		}
+		go func() { done <- s.waitForWork(false) }()
+		s.wake <- struct{}{}
+		synctest.Wait()
+		if !<-done {
+			t.Fatal("explicit rebuild did not wake immediately")
+		}
+		go func() { done <- s.waitForWork(false) }()
+		synctest.Wait()
+		cancel()
+		if <-done {
+			t.Fatal("shutdown requested another pass")
+		}
+	})
+}
 
 func serviceStore(t *testing.T) (*catalog.Store, context.Context) {
 	t.Helper()
@@ -37,6 +82,7 @@ func waitSnapshot(t *testing.T, s *Service, predicate func(catalog.StatisticsSna
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		if predicate(out) {
 			return out
 		}
@@ -45,6 +91,29 @@ func waitSnapshot(t *testing.T, s *Service, predicate func(catalog.StatisticsSna
 	t.Fatal("statistics worker did not reach expected durable state")
 	return catalog.StatisticsSnapshot{}
 }
+func TestServiceCatalogQueuedRebuildWakesAndResumesAtStartup(t *testing.T) {
+	store, owner := serviceStore(t)
+	first, err := store.QueueStatisticsRebuild(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	waitSnapshot(t, s, func(out catalog.StatisticsSnapshot) bool {
+		return out.Ready && !out.Rebuilding && out.JobID == first
+	})
+	second, err := store.QueueStatisticsRebuild(owner)
+	if err != nil || second == first {
+		t.Fatal(second, err)
+	}
+	waitSnapshot(t, s, func(out catalog.StatisticsSnapshot) bool {
+		return out.Ready && !out.Rebuilding && out.JobID == second && out.Generation == 2
+	})
+}
+
 func TestServiceReadDoesNotObserveAndOwnerRebuildIsDurable(t *testing.T) {
 	store, owner := serviceStore(t)
 	var observed atomic.Int64

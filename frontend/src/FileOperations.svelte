@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onMount} from 'svelte';
   import {APIError,type Client} from './api';
+  import {createRefresh} from './refresh';
   import type {OperationRootDTO,OperationDTO,ImportCommand,ImportPreviewDTO,RecoveryDTO,OperationItemsDTO,JobDTO} from './contracts';
   import JobActions from './JobActions.svelte';
   import {fileSHA256,chunkSHA256,chunkBytes} from './uploads';
@@ -14,7 +15,9 @@
   let submitted=$state<OperationDTO|null>(null),job=$state<JobDTO|null>(null);
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function changed():void{prepared=null;approved=false;requestID=''}
-  async function refresh():Promise<void>{
+  const refreshTask=createRefresh(refreshSnapshot,fail);
+  function refresh():Promise<void>{return refreshTask.request()}
+  async function refreshSnapshot():Promise<void>{
     if(refreshing)return;refreshing=true;
     const active=client,tracked=submitted;
     try{const [r,o,current]=await Promise.all([active.library.operationRoots(),active.isOwner?active.library.operations():Promise.resolve(null),tracked?active.library.job(tracked.jobId):Promise.resolve(null)]);if(mounted&&client===active){roots=r.roots;operations=o?.operations??[];recovery=o?.recovery??null;if(submitted?.id===tracked?.id)job=current?.job??null}}catch(cause){fail(cause)}finally{refreshing=false}
@@ -63,7 +66,7 @@
     if(!undoApproved)return;busy=true;error='';
     try{await client.library.undoOperation({id:op.id,confirmed:true});undoApproved=false;await refresh()}catch(cause){fail(cause)}finally{busy=false}
   }
-  onMount(()=>{mounted=true;uploadId=localStorage.getItem('piclib-upload-id')??'';const timer=setInterval(()=>{if(opened)void refresh()},2000);return()=>{mounted=false;clearInterval(timer)}});
+  onMount(()=>{mounted=true;uploadId=localStorage.getItem('piclib-upload-id')??'';const unsubscribe=client.subscribeInvalidation(()=>{if(opened)void refresh()});return()=>{mounted=false;unsubscribe();refreshTask.dispose()}});
 </script>
 <details data-file-operations ontoggle={event=>{opened=event.currentTarget.open;if(opened)void refresh()}}>
   <summary>Files from your computer or an authorized folder</summary>

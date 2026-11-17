@@ -76,6 +76,8 @@ type Host struct {
 	jobs                *jobs.Engine
 	operations          *operations.Engine
 	store               *catalog.Store
+	catalogCancel       func()
+	catalogDone         <-chan struct{}
 	serverConfig        bootstrap.ServerConfig
 	cursorKey           []byte
 	authMu              sync.Mutex
@@ -95,6 +97,7 @@ type Host struct {
 	sharing             bool
 	browserErr          string
 	revision            int64
+	catalogRevision     int64
 	checks              int64
 	closeAsked          bool
 	actions             Actions
@@ -293,9 +296,17 @@ func (h *Host) Close() error {
 		return nil
 	}
 	h.closed = true
+	if h.catalogCancel != nil {
+		h.catalogCancel()
+		h.catalogCancel = nil
+	}
+	catalogDone := h.catalogDone
 	desktop := h.desktop
 	sharing := h.sharing
 	h.mu.Unlock()
+	if catalogDone != nil {
+		<-catalogDone
+	}
 	err := h.stopBrowserMode(sharing)
 	h.opMu.Unlock()
 	if desktop != nil {
@@ -320,6 +331,10 @@ func (h *Host) Close() error {
 func (h *Host) State(desktop bool) State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.stateLocked(desktop)
+}
+
+func (h *Host) stateLocked(desktop bool) State {
 	status := BrowserStatus{Listen: h.listen, Error: h.browserErr}
 	if h.browser != nil {
 		status.Running, status.URL = true, h.browser.url
@@ -353,6 +368,11 @@ func (h *Host) changedLocked() {
 		default:
 		}
 	}
+}
+
+func (h *Host) catalogChangedLocked() {
+	h.catalogRevision++
+	h.changedLocked()
 }
 
 func (h *Host) start(address string, desktop bool, config bootstrap.ServerConfig) (*listener, error) {

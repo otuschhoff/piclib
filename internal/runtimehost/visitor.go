@@ -58,6 +58,8 @@ type visitorRequest struct {
 	expires                                      time.Time
 	attempts                                     int
 	approver                                     catalog.Principal
+	subscribers                                  connectionSubscribers
+	deadline                                     *time.Timer
 }
 
 func visitorDTO(v *visitorRequest) VisitorConnectionDTO {
@@ -81,10 +83,13 @@ func validVisitorName(name string) bool {
 	}
 	return true
 }
-func (h *Host) expireVisitor(v *visitorRequest) {
+func (h *Host) expireVisitor(v *visitorRequest) bool {
 	if (v.status == "pending" || v.status == "approved") && !h.now().Before(v.expires) {
 		v.status, v.pin = "expired", ""
+		h.publishVisitor(v)
+		return true
 	}
+	return false
 }
 
 func (l *listener) visitorPublic(w http.ResponseWriter, r *http.Request) {
@@ -129,13 +134,20 @@ func (l *listener) visitorPublic(w http.ResponseWriter, r *http.Request) {
 	}
 	binding, _ := cookie.Values["binding"].(string)
 	h.enrollmentMu.Lock()
-	defer h.enrollmentMu.Unlock()
+	changed := false
+	defer func() {
+		h.enrollmentMu.Unlock()
+		if changed {
+			h.Invalidate()
+		}
+	}()
 	v := h.visitors[id]
 	if v == nil || v.listener != l || v.origin != r.Header.Get("Origin") || binding == "" || subtle.ConstantTimeCompare([]byte(v.binding), []byte(AccessVerifier(binding))) != 1 {
 		problem(w, 403, "Visitor request is unavailable for this browser")
 		return
 	}
-	h.expireVisitor(v)
+	before := visitorDTO(v)
+	changed = h.expireVisitor(v)
 	switch r.URL.Path {
 	case "/api/v1/visitor/cancel":
 		if v.status == "pending" || v.status == "approved" {
@@ -154,6 +166,10 @@ func (l *listener) visitorPublic(w http.ResponseWriter, r *http.Request) {
 				v.status, v.pin = "authenticated", ""
 			}
 		}
+	}
+	if before != visitorDTO(v) {
+		h.publishVisitor(v)
+		changed = true
 	}
 	reply(w, 200, visitorDTO(v))
 }
@@ -174,18 +190,27 @@ func (l *listener) startVisitor(w http.ResponseWriter, r *http.Request) {
 	previous, _ := l.cookies.Get(r, l.cookie+"-visitor")
 	oldBinding, _ := previous.Values["binding"].(string)
 	h.enrollmentMu.Lock()
-	defer h.enrollmentMu.Unlock()
+	changed := false
+	defer func() {
+		h.enrollmentMu.Unlock()
+		if changed {
+			h.Invalidate()
+		}
+	}()
 	if h.visitors == nil {
 		h.visitors = map[string]*visitorRequest{}
 	}
 	active := 0
 	for id, old := range h.visitors {
 		if !h.now().Before(old.expires) {
+			changed = h.expireVisitor(old) || changed
 			delete(h.visitors, id)
 			continue
 		}
-		if old.listener == l && oldBinding != "" && old.binding == AccessVerifier(oldBinding) {
+		if old.listener == l && oldBinding != "" && old.binding == AccessVerifier(oldBinding) && !connectionTerminal(old.status) {
 			old.status, old.pin = "cancelled", ""
+			h.publishVisitor(old)
+			changed = true
 		}
 		if old.status == "pending" || old.status == "approved" {
 			active++
@@ -203,6 +228,8 @@ func (l *listener) startVisitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.visitors[v.id] = v
+	h.visitorDeadline(v)
+	changed = true
 	reply(w, 200, visitorDTO(v))
 }
 
@@ -219,13 +246,17 @@ func (l *listener) visitorAdmin(w http.ResponseWriter, r *http.Request, session 
 	if r.URL.Path == "/api/v1/visitor/requests" && r.Method == "GET" {
 		out := VisitorRequestsDTO{Requests: []VisitorRequestDTO{}}
 		h.enrollmentMu.Lock()
+		changed := false
 		for _, v := range h.visitors {
-			h.expireVisitor(v)
+			changed = h.expireVisitor(v) || changed
 			if v.listener.ctx.Err() == nil && (v.status == "pending" || v.status == "approved") {
 				out.Requests = append(out.Requests, visitorAdminDTO(v))
 			}
 		}
 		h.enrollmentMu.Unlock()
+		if changed {
+			h.Invalidate()
+		}
 		sort.Slice(out.Requests, func(i, j int) bool { return out.Requests[i].ID < out.Requests[j].ID })
 		reply(w, 200, out)
 		return
@@ -246,10 +277,16 @@ func (l *listener) visitorAdmin(w http.ResponseWriter, r *http.Request, session 
 		return
 	}
 	h.enrollmentMu.Lock()
-	defer h.enrollmentMu.Unlock()
+	changed := false
+	defer func() {
+		h.enrollmentMu.Unlock()
+		if changed {
+			h.Invalidate()
+		}
+	}()
 	v := h.visitors[input.ID]
 	if v != nil {
-		h.expireVisitor(v)
+		changed = h.expireVisitor(v)
 	}
 	if v == nil || v.listener.ctx.Err() != nil || (v.status != "pending" && v.status != "approved") || input.Approve && v.status != "pending" {
 		problem(w, 409, "Visitor request is no longer pending")
@@ -265,6 +302,8 @@ func (l *listener) visitorAdmin(w http.ResponseWriter, r *http.Request, session 
 		}
 		v.pin, v.status, v.role, v.approver = fmt.Sprintf("%04d", n.Int64()), "approved", input.Role, session.principal
 	}
+	h.publishVisitor(v)
+	changed = true
 	reply(w, 200, visitorAdminDTO(v))
 }
 
@@ -304,10 +343,18 @@ func (l *listener) issueVisitor(w http.ResponseWriter, r *http.Request, v *visit
 
 func (h *Host) cancelVisitors() {
 	h.enrollmentMu.Lock()
-	defer h.enrollmentMu.Unlock()
+	changed := false
+	defer func() {
+		h.enrollmentMu.Unlock()
+		if changed {
+			h.Invalidate()
+		}
+	}()
 	for _, v := range h.visitors {
 		if v.status == "pending" || v.status == "approved" {
 			v.status, v.pin = "cancelled", ""
+			h.publishVisitor(v)
+			changed = true
 		}
 	}
 }

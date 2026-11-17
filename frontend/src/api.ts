@@ -60,6 +60,11 @@ export function stateFrom(value: unknown): State {
   };
 }
 
+export function catalogEventRevision(value: unknown): number {
+  const data = record(value);
+  return number(data.catalogRevision === undefined ? data.revision : data.catalogRevision);
+}
+
 export async function request(path: string, method = 'GET', body?: object, csrf?: string): Promise<unknown> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -81,12 +86,33 @@ export class Client {
   readonly library: LibraryClient;
   private role = 'owner';
   private principal = '';
+  private readonly reads = new Map<string, Promise<unknown>>();
+  private readonly invalidations = new Set<() => void>();
+  subscribeInvalidation(listener: () => void): () => void {
+    this.invalidations.add(listener);
+    return () => { this.invalidations.delete(listener); };
+  }
+  invalidateReads(): void { this.reads.clear(); }
+  invalidate(): void {
+    // Reads started before an invalidation must not satisfy a fresh snapshot.
+    this.invalidateReads();
+    for (const listener of this.invalidations) listener();
+  }
+  private read(path: string): Promise<unknown> {
+    const existing = this.reads.get(path);
+    if (existing) return existing;
+    const pending = request(path, 'GET', undefined, this.session.csrf).finally(() => {
+      if (this.reads.get(path) === pending) this.reads.delete(path);
+    });
+    this.reads.set(path, pending);
+    return pending;
+  }
   private roleChanged: (() => void) | undefined;
   private subscribeRole = createSubscriber(update => { this.roleChanged = update; return () => { this.roleChanged = undefined; }; });
   get accessRole(): string { this.subscribeRole(); return this.role; }
-  set accessRole(value: string) { if (this.role !== value) { this.role = value; this.roleChanged?.(); } }
+  set accessRole(value: string) { if (this.role !== value) { this.reads.clear(); this.role = value; this.roleChanged?.(); } }
   get principalId(): string { this.subscribeRole(); return this.principal; }
-  set principalId(value: string) { if (this.principal !== value) { this.principal = value; this.roleChanged?.(); } }
+  set principalId(value: string) { if (this.principal !== value) { this.reads.clear(); this.principal = value; this.roleChanged?.(); } }
   get canEdit(): boolean { return this.accessRole === 'owner' || this.accessRole === 'editor'; }
   get isOwner(): boolean { return this.accessRole === 'owner'; }
   setCapabilities(caps: Pick<Capabilities, 'accessRole' | 'principalId'>): void {
@@ -98,12 +124,14 @@ export class Client {
   }
   constructor(session: Session) {
     this.session = session;
-    this.library = new LibraryClient((path, method, body) => request(path, method, body, this.session.csrf));
+    this.library = new LibraryClient((path, method, body) => (method ?? 'GET') === 'GET'
+      ? this.read(path) : request(path, method, body, this.session.csrf));
   }
-  async state(): Promise<State> { return stateFrom(await request('state')); }
+  async state(): Promise<State> { return stateFrom(await this.read('state')); }
+  async currentSession(): Promise<Session> { return sessionFrom(await this.read('session')); }
   async prototype(): Promise<PrototypeInfo> {
     if (!this.isOwner) return { enabled: false, count: 0, album: 0, progress: 0, intent: '', smoke: false };
-    return prototypeInfo(await request('prototype'));
+    return prototypeInfo(await this.read('prototype'));
   }
   async uploadChunk(id:string,offset:string,chunk:Blob,hash:string):Promise<UploadDTO>{
     const response=await fetch('/api/v1/uploads/'+encodeURIComponent(id)+'/chunk',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream','X-Piclib-CSRF':this.session.csrf,'X-Piclib-Offset':offset,'X-Piclib-SHA256':hash},body:chunk});

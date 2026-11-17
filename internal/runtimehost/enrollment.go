@@ -24,6 +24,8 @@ type connectionRequest struct {
 	status                     string
 	answered                   bool
 	principal                  catalog.Principal
+	subscribers                connectionSubscribers
+	deadline                   *time.Timer
 }
 type enrollmentRate struct {
 	start time.Time
@@ -99,22 +101,30 @@ func (l *listener) enrollmentRequest(w http.ResponseWriter, r *http.Request) {
 	h := l.host
 	h.enrollmentMu.Lock()
 	request := h.enrollments[id]
-	if request == nil || request.listener != l || request.origin != l.url || binding == "" || subtle.ConstantTimeCompare([]byte(request.binding), []byte(AccessVerifier(binding))) != 1 {
+	if request == nil || request.listener != l || request.origin != r.Header.Get("Origin") || binding == "" || subtle.ConstantTimeCompare([]byte(request.binding), []byte(AccessVerifier(binding))) != 1 {
 		h.enrollmentMu.Unlock()
 		problem(w, 401, "Connection request is unavailable for this browser")
 		return
 	}
-	if !h.now().Before(request.expires) {
+	expired := !connectionTerminal(request.status) && !h.now().Before(request.expires)
+	if expired {
 		request.status = "expired"
+		h.publishConnection(request)
 	}
 	if r.URL.Path == "/api/v1/enrollment/status" {
 		out := connectionDTO(request)
 		h.enrollmentMu.Unlock()
+		if expired {
+			h.Invalidate()
+		}
 		reply(w, 200, out)
 		return
 	}
 	if request.status != "pending" && request.status != "approved" && request.status != "ready" {
 		h.enrollmentMu.Unlock()
+		if expired {
+			h.Invalidate()
+		}
 		problem(w, 409, "Connection request was consumed, rejected or expired")
 		return
 	}
@@ -127,7 +137,9 @@ func (l *listener) enrollmentRequest(w http.ResponseWriter, r *http.Request) {
 		request.answered = true
 		if answer != request.correct {
 			request.status = "wrong"
+			h.publishConnection(request)
 			h.enrollmentMu.Unlock()
+			h.Invalidate()
 			problem(w, 401, "Incorrect number; the request is consumed")
 			return
 		}
@@ -135,6 +147,7 @@ func (l *listener) enrollmentRequest(w http.ResponseWriter, r *http.Request) {
 			request.status = "ready"
 		}
 		out := connectionDTO(request)
+		h.publishConnection(request)
 		h.enrollmentMu.Unlock()
 		h.Invalidate()
 		reply(w, 200, out)
@@ -147,6 +160,7 @@ func (l *listener) enrollmentRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	principal, label := request.principal, request.label
 	request.status = "consumed"
+	h.publishConnection(request)
 	h.enrollmentMu.Unlock()
 	h.Invalidate()
 	http.SetCookie(w, &http.Cookie{Name: l.cookie + "-request", Value: "", Path: "/", MaxAge: -1,
@@ -254,7 +268,7 @@ func (l *listener) startConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	binding := secret()
-	request := &connectionRequest{id: uuid.NewString(), binding: AccessVerifier(binding), label: input.Label, origin: l.url,
+	request := &connectionRequest{id: uuid.NewString(), binding: AccessVerifier(binding), label: input.Label, origin: r.Header.Get("Origin"),
 		listener: l, choices: choices, correct: choices[index.Int64()], expires: h.now().Add(2 * time.Minute), status: "pending"}
 	h.enrollmentMu.Lock()
 	if h.enrollments == nil {
@@ -262,6 +276,10 @@ func (l *listener) startConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	for id, old := range h.enrollments {
 		if !h.now().Before(old.expires) {
+			if !connectionTerminal(old.status) {
+				old.status = "expired"
+				h.publishConnection(old)
+			}
 			delete(h.enrollments, id)
 		}
 	}
@@ -279,6 +297,7 @@ func (l *listener) startConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.enrollments[request.id] = request
+	h.connectionDeadline(request)
 	h.enrollmentMu.Unlock()
 	h.Invalidate()
 	if show != nil {
@@ -348,6 +367,7 @@ func (l *listener) desktopConnections(w http.ResponseWriter, r *http.Request) {
 			request.status = "ready"
 		}
 	}
+	h.publishConnection(request)
 	h.enrollmentMu.Unlock()
 	h.Invalidate()
 	reply(w, 200, OK{true})
@@ -355,14 +375,22 @@ func (l *listener) desktopConnections(w http.ResponseWriter, r *http.Request) {
 
 func (h *Host) cancelConnections(l *listener) {
 	h.enrollmentMu.Lock()
-	defer h.enrollmentMu.Unlock()
+	defer func() { h.enrollmentMu.Unlock(); h.Invalidate() }()
 	for id, request := range h.visitors {
 		if request.listener == l || l.desktop {
+			if !connectionTerminal(request.status) {
+				request.status, request.pin = "cancelled", ""
+				h.publishVisitor(request)
+			}
 			delete(h.visitors, id)
 		}
 	}
 	for id, request := range h.enrollments {
 		if request.listener == l || l.desktop {
+			if !connectionTerminal(request.status) {
+				request.status = "cancelled"
+				h.publishConnection(request)
+			}
 			delete(h.enrollments, id)
 		}
 	}

@@ -8,11 +8,14 @@
   let requests=$state<DesktopConnectionDTO[]>([]),users=$state<PrincipalDTO[]>([]);
   let selections=$state<Record<string,{principalId:string;role:string}>>({});
   let error=$state(''),busy=$state(false),stopped=false;
-  let timer:ReturnType<typeof setTimeout>|undefined;
+  let reading=false,dirty=false;
   let generation=0;
   const allowed=$derived(nativeApprovalAllowed(client));
-  async function poll(){
+  async function refresh(){
     if(stopped||!nativeApprovalAllowed(client))return;
+    dirty=true;
+    if(reading||busy)return;
+    reading=true;dirty=false;
     const current=++generation;
     try{
       const [pending,roster]=await Promise.all([client.library.desktopConnections(),client.library.users()]);
@@ -21,31 +24,31 @@
       const next:typeof selections={};
       for(const item of requests)next[item.id]=selections[item.id]??{principalId:'',role:''};
       selections=next;
-      timer=setTimeout(()=>void poll(),2000);
-    }catch(cause){if(!stopped&&current===generation&&nativeApprovalAllowed(client)){requests=[];error='Desktop connection polling failed. Review the error and explicitly retry; no requests were approved.';onfailure(cause)}}
+    }catch(cause){if(!stopped&&current===generation&&nativeApprovalAllowed(client)){requests=[];error='Desktop connection refresh failed. Review the error and explicitly retry; no requests were approved.';onfailure(cause)}}
+    finally{reading=false;if(dirty&&!stopped&&!busy)void refresh()}
   }
   async function decide(item:DesktopConnectionDTO,approve:boolean){
     if(stopped||!nativeApprovalAllowed(client)||busy)return;
     if(Number(item.expiresAt)*1000<=Date.now()){requests=requests.filter(value=>value.id!==item.id);return}
     const decision=connectionDecision(client,item,approve,selections[item.id],users);
     if(!decision)return;
-    busy=true;error='';clearTimeout(timer);generation++;
+    busy=true;error='';generation++;dirty=true;
     try{
       await client.library.decideConnection(decision);
       if(stopped||!nativeApprovalAllowed(client))return;
       requests=approve?requests.map(value=>value.id===item.id?{...value,status:value.answered?'ready':'approved'}:value):requests.filter(value=>value.id!==item.id);
-      await poll();
     }catch(cause){if(!stopped){error='Connection decision failed. Refresh pending requests before retrying.';onfailure(cause)}}
-    finally{busy=false}
+    finally{if(!stopped){busy=false;void refresh()}}
   }
   onMount(()=>{
-    if(nativeApprovalAllowed(client))void poll();
-    return ()=>{stopped=true;clearTimeout(timer)};
+    const unsubscribe=client.subscribeInvalidation(()=>void refresh());
+    if(nativeApprovalAllowed(client))void refresh();
+    return ()=>{stopped=true;generation++;unsubscribe()};
   });
 </script>
 {#if allowed}
 <aside aria-label="Trusted desktop connection approvals">
-  {#if error}<p role="alert">{error}</p><button disabled={busy} onclick={()=>{clearTimeout(timer);void poll()}}>Retry desktop connection polling</button>{/if}
+  {#if error}<p role="alert">{error}</p><button disabled={busy} onclick={()=>void refresh()}>Retry desktop connection requests</button>{/if}
   {#each requests as item(item.id)}
     <section aria-label="Pending browser connection">
       <h2>{item.status==='pending'?'Approve this browser connection?':'Browser connection awaiting completion'}</h2>

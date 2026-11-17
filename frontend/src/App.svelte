@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { APIError, Client, request, sessionFrom, stateFrom } from './api';
+  import { APIError, Client, request, sessionFrom, stateFrom, catalogEventRevision } from './api';
+  import { createRefresh } from './refresh';
   import type { Session, State, Capabilities, LibraryInfo } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
   import JobCenter from './JobCenter.svelte';
@@ -33,7 +34,9 @@
   let smokeStarted = false;
   let smokeFinishing = false;
   let readySent = false;
-  let eventWork = Promise.resolve();
+  let eventRefresh: ReturnType<typeof createRefresh> | null = null;
+  let eventFailure = $state('');
+  let catalogRevision = $state(0);
   let runtimeSettingsOpen = $state(true);
   let runtimeTab=$state('activity');
   let activityOpener:HTMLElement|null=null;
@@ -84,20 +87,24 @@
     await command('desktop/close');
   }
 
-  async function acceptState(value: unknown, active: Client): Promise<void> {
+  async function acceptState(value: unknown, active: Client, catalogChanged: boolean): Promise<void> {
     if (client !== active) return;
-    // Events are invalidations; always requery the authoritative snapshot.
-    stateFrom(value);
-    const [state, caps] = await Promise.all([active.state(), active.library.capabilities()]);
-    if (client !== active) return;
-    active.setCapabilities(caps);
-    const info = await active.prototype();
-    if (client !== active) return;
-    snapshot = state;
-    capabilities = caps;
-    if (capabilities.catalogAvailable) await refreshCatalog();
-    if (client !== active) return;
-    prototype = info;
+    const incoming = stateFrom(value);
+    if (catalogChanged) {
+      active.invalidateReads();
+      const [state, caps] = await Promise.all([active.state(), active.library.capabilities()]);
+      if (client !== active) return;
+      active.setCapabilities(caps);
+      const info = await active.prototype();
+      if (client !== active) return;
+      snapshot = state;
+      capabilities = caps;
+      if (capabilities.catalogAvailable) await refreshCatalog();
+      if (client !== active) return;
+      prototype = info;
+      catalogRevision++;
+      active.invalidate();
+    } else if (!snapshot || incoming.revision >= snapshot.revision) snapshot = incoming;
     if (session?.role === 'desktop' && !readySent) {
       readySent = true;
       await command('desktop/ready');
@@ -117,6 +124,8 @@
 
   async function connect(): Promise<void> {
     events?.close();
+    eventRefresh?.dispose();
+    eventFailure = '';
     capabilities = null;
     session = sessionFrom(await request('session'));
     client = new Client(session);
@@ -137,17 +146,38 @@
     events?.close();
     const source = new EventSource('/api/v1/events');
     events = source;
+    let latest: unknown;
+    let acceptedRevision = -1;
+    let opened = 0, acceptedOpen = -1, connectionFailure = '';
+    source.onopen = () => { opened++; };
+    const refresh = createRefresh(async () => {
+      const value = latest;
+      const revision = catalogEventRevision(value);
+      const currentOpen = opened;
+      await acceptState(value, active, revision !== acceptedRevision || currentOpen !== acceptedOpen || !!prototype?.enabled || !!session?.smoke);
+      if (client === active) {
+        acceptedRevision = revision; acceptedOpen = currentOpen;
+        if (eventFailure && error === eventFailure) error = '';
+        eventFailure = '';
+      }
+    }, cause => {
+      if (client !== active) return;
+      showFailure(cause);
+      if (client === active) eventFailure = error;
+    }, 50);
+    eventRefresh = refresh;
     source.addEventListener('state', (event: MessageEvent<string>) => {
       if (events !== source || client !== active) return;
       connection = 'Connected';
-      eventWork = eventWork.then(() => acceptState(JSON.parse(event.data), active)).catch((cause: unknown) => {
-        if (client === active) showFailure(cause);
-      });
+      if (connectionFailure && error === connectionFailure) error = '';
+      connectionFailure = '';
+      try { latest = JSON.parse(event.data); void refresh.request(); }
+      catch (cause) { showFailure(cause); }
     });
     source.onerror = () => {
       if (events !== source || client !== active) return;
       connection = 'Disconnected; reconnecting';
-      void request('session').catch((cause: unknown) => {
+      void active.currentSession().catch((cause: unknown) => {
         if (events !== source || client !== active) return;
         if (cause instanceof APIError && cause.status === 401) {
           events?.close();
@@ -157,10 +187,19 @@
           connection = signedOut ? 'Session ended; sign in again' : 'Desktop session ended';
           error = signedOut ? '' : cause.message;
         } else {
-          error = `Connection lost: ${String(cause)}`;
+          connectionFailure = `Connection lost: ${String(cause)}`;
+          error = connectionFailure;
         }
       });
     };
+  }
+
+  async function retryEvents(): Promise<void> {
+    const refresh = eventRefresh;
+    if (!refresh) return;
+    busy = true;
+    try { await refresh.request(); }
+    finally { busy = false; }
   }
 
   function openDialog(node: HTMLDialogElement): void { node.showModal(); }
@@ -174,6 +213,9 @@
 
   function endBrowserSession(message: string): void {
     events?.close();
+    eventRefresh?.dispose();
+    eventRefresh = null;
+    eventFailure = '';
     events = null;
     client = null; session = null; snapshot = null; prototype = null;
     capabilities = null; library = null;
@@ -248,7 +290,7 @@
       connection = 'Not connected';
       error = signedOut ? '' : `Startup failed: ${String(cause)}`;
     });
-    return () => events?.close();
+    return () => { events?.close(); eventRefresh?.dispose(); };
   });
 </script>
 <svelte:window onkeydown={event=>{if(productionBrowsing&&event.key==='Escape'&&event.target instanceof Element&&event.target.closest('[data-library-settings]')){event.preventDefault();void closeActivity()}}}/>
@@ -278,20 +320,20 @@
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
   {#key visibilityScope}
-  <LibraryBrowser {client} revision={snapshot.revision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile}/>
+  <LibraryBrowser {client} revision={catalogRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile}/>
   {/key}
 {/if}
 
 {#if productionBrowsing&&error}
-  <div class="production-notice" role="alert"><span>{error}</span><button class="icon-button" aria-label="Dismiss notification" title="Dismiss notification" onclick={()=>{error=''}}><Icon name="close"/></button></div>
+  <div class="production-notice" role="alert"><span>{error}</span>{#if eventFailure===error}<button data-event-retry onclick={()=>void retryEvents()} disabled={busy}>Retry updates</button>{/if}<button class="icon-button" aria-label="Dismiss notification" title="Dismiss notification" onclick={()=>{error=''}}><Icon name="close"/></button></div>
 {/if}
 <main class:production-runtime={productionBrowsing} class:preferences-open={productionBrowsing&&settingsOpen} class:authentication={!productionBrowsing&&!prototype?.enabled}>
   {#if client&&snapshot&&capabilities?.catalogAvailable}
     {#key client}
     {#key visibilityScope}
-    <LibrarySettings {client} bind:open={settingsOpen} revision={snapshot.revision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure}>
+    <LibrarySettings {client} bind:open={settingsOpen} revision={catalogRevision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure}>
       {#snippet statistics(storage:boolean,active:boolean)}
-        {#if client&&snapshot}<StatisticsOverview {client} revision={snapshot.revision} {storage} {active} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
+        {#if client&&snapshot}<StatisticsOverview {client} revision={catalogRevision} {storage} {active} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
       {/snippet}
       {#snippet server(active:boolean)}
         {#if client?.isOwner&&snapshot&&session}
@@ -320,13 +362,13 @@
       <header class="sheet-header"><h2>Activity</h2><button class="quiet icon-button" data-close-activity onclick={()=>void closeActivity()} aria-label="Close Activity" title="Close Activity"><Icon name="close"/></button></header>
       <nav aria-label="Activity and connection"><button data-activity-tab aria-pressed={runtimeTab==='activity'} onclick={()=>runtimeTab='activity'}><Icon name="activity"/>Activity</button><button data-connection-tab aria-pressed={runtimeTab==='account'} onclick={()=>runtimeTab='account'}><Icon name="user"/>Account &amp; connection</button></nav>
     {/if}
-    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&runtimeTab!=='activity'}>{#key client}<JobCenter {client} revision={snapshot.revision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}</div>{/if}
+    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&runtimeTab!=='activity'}>{#key client}<JobCenter {client} revision={catalogRevision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}</div>{/if}
     <div hidden={productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable&&runtimeTab==='activity'}>
     <p class="eyebrow">Your photo library</p>
     <h2 id="bootstrap-heading">{productionBrowsing?'Account & connection':'Welcome to Piclib'}</h2>
     <p>{prototype?.enabled ? 'Only explicitly selected licensed fixtures are shown. Your photos have not been scanned or changed.' : signedOut?'Sign in to browse and organize your photo library.':'Scanning adds photos without moving originals. Importing copies, metadata writes and browser access require their separate permissions and approvals.'}</p>
     <p role="status">{signedOut?'Sign-in required':connection}{session ? ` · ${session.role} host` : ''}{session && capabilities ? ` · ${capabilities.username} (${capabilities.accessRole})` : ''}</p>
-    {#if error&&!productionBrowsing}<p role="alert">{error}</p>{/if}
+    {#if error&&!productionBrowsing}<p role="alert">{error}{#if eventFailure===error}<button data-event-retry onclick={()=>void retryEvents()} disabled={busy}>Retry updates</button>{/if}</p>{/if}
     {#if session && snapshot}
       {#if session.role === 'browser'}
         <p>Browser session expires at <time datetime={exactTime(session.expiresAt)}>{exactTime(session.expiresAt)}</time> (absolute expiry; activity does not extend it).</p>

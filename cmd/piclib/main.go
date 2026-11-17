@@ -135,11 +135,15 @@ func run() (result error) {
 			return errors.Join(fmt.Errorf("configure source roots: %w", err), catalogStore.Close())
 		}
 		var toolsOnce sync.Once
+		var scanner *scanning.Service
 		var tools *imaging.Tools
 		var toolsErr error
 		getTools := func() (*imaging.Tools, error) {
 			toolsOnce.Do(func() {
 				tools, toolsErr = imaging.New()
+				if toolsErr == nil {
+					tools.ResourceReleased = scanner.NotifyThumbnailIdle
+				}
 			})
 			return tools, toolsErr
 		}
@@ -175,7 +179,7 @@ func run() (result error) {
 			}{info.Metadata, info.Raw})
 			return catalog.Extraction{Format: strings.ToLower(info.Format), Width: info.Width, Height: info.Height, Metadata: data, Warnings: info.Metadata.Warnings}, err
 		}
-		scanner := scanning.New(catalogStore, inspect)
+		scanner = scanning.New(catalogStore, inspect)
 		render := func(edge int) scanning.Renderer {
 			return func(ctx context.Context, file *os.File) ([]byte, string, error) {
 				tools, err := getTools()

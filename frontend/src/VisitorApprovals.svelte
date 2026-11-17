@@ -5,9 +5,12 @@
   let {client}:{client:Client}=$props();
   let requests=$state<VisitorRequestDTO[]>([]),roles=$state<Record<string,string>>({});
   let error=$state(''),busy=$state(false),dialog=$state<HTMLDialogElement>();
-  let stopped=false,generation=0,timer:ReturnType<typeof setTimeout>|undefined;
-  async function poll():Promise<void>{
+  let stopped=false,generation=0,reading=false,dirty=false;
+  async function refresh():Promise<void>{
     if(stopped||!client.isOwner)return;
+    dirty=true;
+    if(reading||busy)return;
+    reading=true;dirty=false;
     const epoch=++generation;
     try{
       const result=await client.library.visitorRequests();
@@ -15,19 +18,19 @@
       requests=result.requests;error='';
       const next:Record<string,string>={};
       for(const item of requests)next[item.id]=roles[item.id]??'viewer';
-      roles=next;timer=setTimeout(()=>void poll(),2000);
+      roles=next;
     }catch(cause){if(!stopped&&epoch===generation){error=cause instanceof Error?cause.message:String(cause)}}
+    finally{reading=false;if(dirty&&!stopped&&!busy)void refresh()}
   }
   async function decide(item:VisitorRequestDTO,approve:boolean):Promise<void>{
     if(busy||!client.isOwner)return;
-    busy=true;error='';clearTimeout(timer);generation++;
+    busy=true;error='';generation++;dirty=true;
     try{
       const result=await client.library.visitorDecision({id:item.id,approve,role:roles[item.id]??'viewer'});
       if(stopped)return;
       requests=approve?requests.map(value=>value.id===item.id?result:value):requests.filter(value=>value.id!==item.id);
-      await poll();
     }catch(cause){if(!stopped)error=cause instanceof Error?cause.message:String(cause)}
-    finally{if(!stopped)busy=false}
+    finally{if(!stopped){busy=false;void refresh()}}
   }
   $effect(()=>{
     if(dialog){
@@ -35,11 +38,11 @@
       untrack(()=>{if(!dialog)return;if(visible&&!dialog.open)dialog.showModal();else if(!visible&&dialog.open)dialog.close()});
     }
   });
-  onMount(()=>{void poll();return()=>{stopped=true;generation++;clearTimeout(timer)}});
+  onMount(()=>{const unsubscribe=client.subscribeInvalidation(()=>void refresh());void refresh();return()=>{stopped=true;generation++;unsubscribe()}});
 </script>
 {#if client.isOwner}
 <dialog class="visitor-approvals" data-visitor-approvals aria-label="Browser access requests" bind:this={dialog} oncancel={event=>{event.preventDefault()}}>
-  {#if error}<p role="alert">{error}</p><button disabled={busy} onclick={()=>{clearTimeout(timer);void poll()}}>Retry requests</button>{/if}
+  {#if error}<p role="alert">{error}</p><button disabled={busy} onclick={()=>void refresh()}>Retry requests</button>{/if}
   {#each requests as item(item.id)}
     <section data-visitor-request={item.id}>
       <h2>{item.name} {item.status==='approved'?'is ready to connect':'is requesting access'}</h2>

@@ -173,7 +173,18 @@ const scanColumns = `job_id,root_id,root_revision,force_hash,epoch,state,invento
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='failed'),
 (SELECT count(*) FROM scan_entries e WHERE e.job_id=s.job_id AND e.epoch=s.epoch AND e.state='ignored')`
 
-const visibleDiscovery = `NOT EXISTS(SELECT 1 FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id LEFT JOIN file_observations o ON o.file_id=f.id WHERE p.private=1 AND (f.id=e.file_id OR (f.root_id=(SELECT root_id FROM scan_runs WHERE job_id=e.job_id) AND f.path_key=e.path_key) OR (e.sha256!='' AND o.sha256=e.sha256)))`
+const privateDiscoveryFiles = ` FROM file_instances f
+JOIN representations r ON r.id=f.representation_id
+JOIN photo_versions v ON v.id=r.version_id
+JOIN photos p ON p.id=v.photo_id
+LEFT JOIN file_observations o ON o.file_id=f.id WHERE p.private=1`
+
+// Uncorrelated membership sets avoid rescanning the file catalog for every entry.
+// The numeric root prefix keeps path keys distinct across roots.
+const visibleDiscovery = `(e.file_id IS NULL OR e.file_id NOT IN (SELECT f.id` + privateDiscoveryFiles + `))
+AND ((SELECT root_id FROM scan_runs WHERE job_id=e.job_id)||':'||e.path_key)
+NOT IN (SELECT f.root_id||':'||f.path_key` + privateDiscoveryFiles + `)
+AND (e.sha256='' OR e.sha256 NOT IN (SELECT o.sha256` + privateDiscoveryFiles + ` AND o.sha256 IS NOT NULL))`
 
 func scopedScanColumns(ctx context.Context) string {
 	if privateAccess(ctx) {

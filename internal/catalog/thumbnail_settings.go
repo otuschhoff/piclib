@@ -36,6 +36,7 @@ func (s *Store) SetThumbnailSettings(ctx context.Context, expected int64, fetchW
 			return err
 		}
 		settings = ThumbnailSettings{fetchWorkers, generateWorkers, expected + 1}
+		noteChange(ctx, ChangeThumbnailIdle)
 		return nil
 	})
 	return

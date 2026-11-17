@@ -513,7 +513,7 @@ app now opens with photos, not a stack of administrative forms.
   **Account & connection** tab. Errors remain
   visible even when that panel is collapsed; moving controls grants no new role
   permissions or filesystem authority.
-  Its compact Activity summary reuses existing job polling and describes only
+  Its compact Activity summary reuses event-driven job snapshots and describes only
   the latest bounded page, not all jobs. Observation failures show unavailable/
   retry rather than false zero counts. Viewers do not receive job controls or
   editor/owner summary state.
@@ -877,6 +877,10 @@ direct thumbnail, preview and original URLs, rather than only hidden in the UI.
 Non-owner browsing, related records and photo statistics exclude private
 pictures. Owner-only auxiliary storage measurements are omitted from non-owner
 statistics with an explanatory note, rather than exposing private storage totals.
+Scan history and activity counts also exclude discoveries matching private file
+identities, root-scoped paths or known content hashes. These checks use per-query
+membership sets rather than a full file-catalog scan for every discovery, so
+large inventories do not monopolize the shared catalog connection.
 Changing privacy does not modify EXIF, move files, or encrypt originals. It
 cannot revoke copies already downloaded or protect files from people who have
 independent filesystem access. Non-owner views clear loaded pictures and image
@@ -1110,7 +1114,7 @@ space or reclaimed bytes; the later Settings/year statistics phase is separate.
   Active scan progress shows **files/s (smoothed)** from newly completed
   inventory entries, including exclusions and failures. A time-based
   exponential average samples at least one second apart, uses a five-second
-  smoothing constant and decays on zero-progress polls. Discovery alone and
+  smoothing constant and decays on zero-progress updates. Discovery alone and
   later catalog publication do not count as additional completed files. Each
   progress view measures from its
   first observation, not the job's lifetime total; a new view or retry
@@ -1133,9 +1137,10 @@ Owners can separately configure **Settings -> Performance -> Thumbnail performan
   also fills missing 320-pixel thumbnails throughout the existing library and for
   new scans/imports. It uses spare configured generation capacity after two
   seconds without interactive requests, pauses new work during requests or running
-  jobs, and lets admitted renders finish. Status polling and event streams do not
-  prevent warming. Passes repeat after 30 seconds; offline/error sources retry on
-  later passes. Larger viewer previews remain on demand. Cache hits bypass the generation pool, and
+  jobs, and lets admitted renders finish. Status reads and event streams do not
+  prevent warming. Catalog changes and foreground/render-capacity transitions
+  wake the warmer; offline/error sources use scheduled retries rather than idle
+  readiness polling. Larger viewer previews remain on demand. Cache hits bypass the generation pool, and
   concurrent requests for the same derivative share one render.
 - Changes are revision-checked, persist across restarts/full backups, and apply
   live without restarting or aborting active work. A lower limit drains active
@@ -1877,9 +1882,40 @@ limits. The authenticated API provides `GET /api/v1/roots`, `GET /api/v1/jobs?be
 Existing Origin/CSRF/session protections apply. IDs, revisions, and byte counts
 remain strings; only bounded counts/ordinals are numbers. History pages contain
 50 jobs and item pages 100 items; summary/items share one read snapshot.
-The job center requeries authoritative state on events, reconnect, and a
-one-second polling fallback. Progress invalidations are coalesced to at most 4 Hz.
+The job center requeries authoritative state on mount, explicit actions and
+catalog invalidations, including reconnect snapshots; there is no polling
+fallback. Progress invalidations are coalesced to at most 4 Hz.
 No endpoint exposes absolute source paths or original file contents.
+
+### Event-driven refresh and background work
+
+The authenticated SSE stream distinguishes catalog invalidations from runtime-only
+changes such as listener connection counts. Its 15-second heartbeat is an SSE
+comment, not a catalog refresh. Each connection/reconnect sends current state;
+the frontend revalidates capabilities and authoritative catalog state on reconnect.
+Refresh queues retain at most one running pass and one dirty follow-up, reading
+the latest state rather than accumulating stale promise chains. A short on-demand
+batching delay absorbs event bursts without any idle refresh timer. Identical
+overlapping GETs share transport work within one authenticated client; completed
+results are not cached and writes are never coalesced.
+Failed event refreshes display an explicit retry action; they do not start a
+polling retry loop. A successful retry or later invalidation clears that failure.
+
+Activity, scan/discovery progress, source/pair details, rotation-file completion,
+library settings and owner approvals refresh from state transitions rather than
+one- or two-second intervals. Visitor and legacy enrollment waiting screens use
+separate request-scoped SSE streams bound to their existing cookies and origins;
+those streams carry public connection state, never owner PINs or authentication
+tickets. Explicit POST approval/answer/completion checks remain authoritative.
+
+Catalog commit notifications wake statistics maintenance and thumbnail candidate
+work only after the relevant durable clocks change. Job workers wake on queued
+work and state changes; all workers reconcile durable state at startup.
+Foreground renderer resource releases also wake idle thumbnail work; speculative
+background attempts do not wake themselves. Expiry
+deadlines, request timeouts, retry backoff, SSE keepalives and the external AI
+process's memory watchdog remain timers intentionally: they are scheduling or
+safety mechanisms, not repeated catalog-read loops.
 
 ## Durable catalog foundation
 

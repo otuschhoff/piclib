@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { APIError, type Client } from './api';
+  import { createRefresh } from './refresh';
   import type { RootDTO, JobDTO, JobDetail, ScanDTO } from './contracts';
   import JobActions from './JobActions.svelte';
   import ScanProgress from './ScanProgress.svelte';
@@ -32,7 +33,9 @@
     onactivity?.(jobActivity([],false,true));
     if (cause instanceof APIError && cause.status === 401 && cause.code === 'unauthenticated') onfailure(cause);
   }
-  async function load(): Promise<void> {
+  const refresh = createRefresh(loadSnapshot, cause => failure(cause, true));
+  function load(): Promise<void> { return refresh.request(); }
+  async function loadSnapshot(): Promise<void> {
     if (!mounted || loading) return;
     loading = true;
     const active = client;
@@ -84,8 +87,7 @@
   $effect(() => { revision; void load(); });
   onMount(() => {
     mounted = true; void load();
-    const timer = setInterval(() => { void load(); }, 1000);
-    return () => { mounted = false; clearInterval(timer); };
+    return () => { mounted = false; refresh.dispose(); };
   });
 </script>
 

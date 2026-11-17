@@ -593,6 +593,7 @@ func (s *Store) QueueStatisticsRebuild(ctx context.Context) (job string, err err
 			actor, revision = a.Principal.ID, a.Principal.Revision
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE statistics_rebuild SET generation=?,job_id=?,state='queued',actor_id=?,actor_revision=?,error='' WHERE singleton=1", generation, job, actor, revision)
+		noteChange(ctx, ChangeStatistics)
 		return err
 	})
 	return

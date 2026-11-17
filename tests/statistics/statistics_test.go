@@ -62,6 +62,10 @@ func TestRealBrowserRevokedAccess(t *testing.T) {
 	testRealBrowser(t, "access")
 }
 
+func TestRealBrowserEventRefresh(t *testing.T) {
+	testRealBrowser(t, "events")
+}
+
 func testRealBrowser(t *testing.T, scenario string) {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "photos")
@@ -139,7 +143,12 @@ func testRealBrowser(t *testing.T, scenario string) {
 		}
 		args = append(args, "--authorize-root="+destination)
 	}
-	server := testutil.StartRuntime(t, args...)
+	var server *testutil.RuntimeProcess
+	if scenario == "events" {
+		server = testutil.StartRuntimeFor(t, 120*time.Second, args...)
+	} else {
+		server = testutil.StartRuntime(t, args...)
+	}
 	client := testutil.PairRuntime(t, server.Access(t))
 	ownerPassword, viewerPassword, editorPassword := "Owned-phase23-"+rand.Text(), "Viewer-phase23-"+rand.Text(), "Editor-shell-"+rand.Text()
 	body, err := json.Marshal(runtimehost.PasswordSetup{Password: ownerPassword})
@@ -258,6 +267,7 @@ func testRealBrowser(t *testing.T, scenario string) {
 	fixture := struct {
 		ControlToken       string           `json:"controlToken,omitempty"`
 		ThumbnailControl   string           `json:"thumbnailControl,omitempty"`
+		EventControl       string           `json:"eventControl,omitempty"`
 		URL                string           `json:"url"`
 		Accounts           []browserAccount `json:"accounts"`
 		NavigationAccounts []browserAccount `json:"navigationAccounts"`
@@ -276,6 +286,9 @@ func testRealBrowser(t *testing.T, scenario string) {
 	fixture.Expected.Files, fixture.Expected.Photos, fixture.Expected.Bytes = "3", "3", strconv.FormatInt(expectedBytes, 10)
 	if scenario == "congestion" {
 		fixture.URL, fixture.ThumbnailControl = thumbnailCongestionProxy(t, client.URL)
+	}
+	if scenario == "events" {
+		fixture.URL, fixture.EventControl = eventReconnectProxy(t, client.URL)
 	}
 	if scenario == "access" {
 		response = client.Request(t, "GET", "/api/v1/users", "", 200)
@@ -350,7 +363,11 @@ func runBrowser(t *testing.T, scenario, config string) {
 	if !filepath.IsAbs(chrome) {
 		t.Fatal("PICLIB_TEST_BROWSER must be an absolute installed Chrome executable")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	budget := 55 * time.Second
+	if scenario == "events" {
+		budget = 100 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	command := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--disable-default-apps", "--disable-extensions", "--no-first-run", "--no-default-browser-check", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir="+profile, "about:blank")
 	chromeLogPath := filepath.Join(t.TempDir(), "chrome.log")

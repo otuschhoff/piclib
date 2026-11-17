@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { APIError, type Client } from './api';
+  import { createRefresh } from './refresh';
   import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type ImportIntent,type MapProviderDTO,type MetadataResult,type RotationDTO } from './contracts';
   import { ImagePool, layout, anchoredTop, thumbnailWindow } from './grid';
   import SourceDetails from './SourceDetails.svelte';
@@ -197,7 +198,10 @@
             failures={...failures,[offset]:String(failure)};fail(failure);
           }
         })
-        .finally(()=>{clearTimeout(timer);if(active.get(offset)===controller)active.delete(offset);updatePages()});
+        .finally(()=>{
+          clearTimeout(timer);if(active.get(offset)===controller)active.delete(offset);updatePages();
+          if(mounted&&dirty&&!refreshPages){dirty=false;void catalogRefresh.request()}
+        });
     }
     pool.setPaused(active.size>0);
   }
@@ -449,6 +453,9 @@
     try{const next=await client.library.importIntent();if(mounted&&next.revision&&next.revision!==seenIntent){seenIntent=next.revision;intent=next}}
     catch(cause){fail(cause)}
   }
+  const catalogRefresh=createRefresh(async()=>{
+    if(mounted)await Promise.all([refreshRoots(),refreshThumbnailSettings(),loadIntent()]);
+  },fail,100);
   async function refreshRoots():Promise<void>{
     if(refreshingRoots)return;
     refreshingRoots=true;
@@ -504,7 +511,7 @@
       thumbnailSettingsReady?available(readAhead.prefetch):[],
     );
   });
-  $effect(()=>{revision;if(mounted){dirty=true;void loadIntent()}});
+  $effect(()=>{revision;if(mounted)void catalogRefresh.request()});
   $effect(()=>{const request=requestedFile;if(mounted&&request)void openPair(request.photoId,request.fileId)});
   $effect(()=>{const value=query;clearTimeout(debounce);debounce=setTimeout(()=>{if(search!==value){search=value;reset(true)}},180)});
   $effect(()=>{if(viewer&&dialog&&!dialog.open)dialog.showModal()});
@@ -513,15 +520,12 @@
     mounted=true;
     const observer=new ResizeObserver(entries=>{const box=entries[0]?.contentRect;if(box)void resize(box.width,box.height)});
     observer.observe(viewport);
-    void refreshRoots();
-    void refreshThumbnailSettings();
-    void loadIntent();reset(true);
+    void catalogRefresh.request();reset(true);
     if(desktop&&client.session.smoke)void checkProductionLibrary(client).catch(cause=>{
       fail(cause);
       void client.command('desktop/library-check-failure',{error:String(cause).slice(0,600)}).catch(fail);
     });
-    const timer=setInterval(()=>{if(dirty&&!refreshingRoots){dirty=false;void refreshRoots();void refreshThumbnailSettings()}},1500);
-    return()=>{mounted=false;observer.disconnect();clearInterval(timer);clearTimeout(debounce);for(const c of active.values())c.abort();pool.dispose()};
+    return()=>{mounted=false;observer.disconnect();catalogRefresh.dispose();clearTimeout(debounce);for(const c of active.values())c.abort();pool.dispose()};
   });
 </script>
 

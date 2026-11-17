@@ -192,6 +192,9 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if l.connectionEvents(w, r) {
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/enrollment/") {
 		l.enrollmentRequest(w, r)
 		return
@@ -871,20 +874,31 @@ func (l *listener) events(w http.ResponseWriter, r *http.Request, session ownerS
 	defer ticker.Stop()
 	expiry := time.NewTimer(session.expires.Sub(h.now()))
 	defer expiry.Stop()
+	sendState := true
 	for {
 		if !l.active(session) || l.ctx.Err() != nil || r.Context().Err() != nil {
-			return
-		}
-		state, err := json.Marshal(h.State(l.desktop))
-		if err != nil {
-			slog.Error("encode event snapshot", "error", err)
 			return
 		}
 		if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			slog.Error("set event write deadline", "error", err)
 			return
 		}
-		if _, err := fmt.Fprintf(w, "event: state\ndata: %s\n\n", state); err != nil {
+		frame := ": heartbeat\n\n"
+		if sendState {
+			h.mu.Lock()
+			snapshot := struct {
+				State
+				CatalogRevision int64 `json:"catalogRevision"`
+			}{h.stateLocked(l.desktop), h.catalogRevision}
+			h.mu.Unlock()
+			state, err := json.Marshal(snapshot)
+			if err != nil {
+				slog.Error("encode event snapshot", "error", err)
+				return
+			}
+			frame = fmt.Sprintf("event: state\ndata: %s\n\n", state)
+		}
+		if _, err := fmt.Fprint(w, frame); err != nil {
 			slog.Debug("event client disconnected", "error", err)
 			return
 		}
@@ -894,7 +908,9 @@ func (l *listener) events(w http.ResponseWriter, r *http.Request, session ownerS
 		}
 		select {
 		case <-notify:
+			sendState = true
 		case <-ticker.C:
+			sendState = false
 		case <-l.ctx.Done():
 			return
 		case <-r.Context().Done():

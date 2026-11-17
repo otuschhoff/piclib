@@ -8,6 +8,7 @@
   import ScanProgress from './ScanProgress.svelte';
   import Icon from './Icon.svelte';
   import {APIError,type Client} from './api';
+  import {createRefresh} from './refresh';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,JobDTO,ScanDTO} from './contracts';
   let {client,revision,desktop,photos,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{}}:{client:Client;revision:number;desktop:boolean;photos:string[];flow?:'scan'|'copy'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>}=$props();
   let roots=$state<RootDTO[]>([]),files=$state<{photo:string;file:FileDTO}[]>([]);
@@ -41,12 +42,8 @@
     const submitted=job?.kind==='scan-reference-v1'&&job.rootId===root.id&&['queued','running','interrupted','cancel_requested'].includes(job.state);
     return observed||submitted;
   }
-  let loadTask:Promise<void>|null=null;
-  async function load(afterCurrent=false):Promise<void>{
-    if(loadTask){await loadTask;if(afterCurrent)await load();return}
-    loadTask=refresh();
-    try{await loadTask}finally{loadTask=null}
-  }
+  const refreshTask=createRefresh(refresh,cause=>{if(mounted)fail(cause)});
+  function load():Promise<void>{return refreshTask.request()}
   async function refresh():Promise<void>{
     if(!mounted||loading||!open)return;loading=true;
     const active=client,stamp=photos.join(','),epoch=generation;
@@ -75,7 +72,7 @@
   }
   async function act(work:()=>Promise<void>):Promise<void>{
     if(busy)return;busy=true;error='';
-    try{await work();await load(true)}catch(cause){if(cause instanceof APIError&&cause.status===409){const hadPlan=!!plan;invalidate();status=hadPlan?'The source, destination or approval changed. Review the current inputs and generate a fresh preview.':'State changed. Refresh the source or job before retrying.'}fail(cause)}finally{busy=false}
+    try{await work();await load()}catch(cause){if(cause instanceof APIError&&cause.status===409){const hadPlan=!!plan;invalidate();status=hadPlan?'The source, destination or approval changed. Review the current inputs and generate a fresh preview.':'State changed. Refresh the source or job before retrying.'}fail(cause)}finally{busy=false}
   }
   async function scan(root:RootDTO,repair=false):Promise<void>{
     if(pendingScan?.root!==root.id||pendingScan.repair!==repair)pendingScan={root:root.id,repair,key:crypto.randomUUID()};
@@ -125,7 +122,7 @@
   }
   $effect(()=>{revision;const stamp=photos.join(',');untrack(()=>{if(stamp!==selection){generation++;invalidate()}void load()})});
   $effect(()=>{if(workspace==='sources')managerOpen=true});
-  onMount(()=>{mounted=true;const timer=setInterval(()=>void load(),1500);return()=>{mounted=false;generation++;clearInterval(timer)}});
+  onMount(()=>{mounted=true;void load();return()=>{mounted=false;generation++;refreshTask.dispose()}});
 </script>
 
 {#if client.canEdit}

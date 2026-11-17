@@ -4,15 +4,134 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"piclib/internal/catalog"
 	"piclib/internal/source"
 )
+
+func TestEventsCoalesceBurstsWithoutIdleCallbacksAndStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var callbacks, unsubscribed int
+		e := &Engine{
+			ctx: ctx, dirty: make(chan struct{}, 1),
+			changed: func() { callbacks++ }, unsubscribe: func() { unsubscribed++ },
+		}
+		e.wg.Add(1)
+		go e.events()
+		synctest.Wait()
+		time.Sleep(time.Hour)
+		if callbacks != 0 {
+			t.Fatal("idle callback", callbacks)
+		}
+		for range 100 {
+			e.signal()
+		}
+		synctest.Wait()
+		time.Sleep(250 * time.Millisecond)
+		synctest.Wait()
+		if callbacks != 1 {
+			t.Fatal("burst not coalesced", callbacks)
+		}
+		time.Sleep(time.Hour)
+		if callbacks != 1 {
+			t.Fatal("idle callback after burst", callbacks)
+		}
+		e.signal()
+		synctest.Wait()
+		cancel()
+		e.wg.Wait()
+		time.Sleep(time.Second)
+		if callbacks != 1 || unsubscribed != 1 {
+			t.Fatal("shutdown left pending work", callbacks, unsubscribed)
+		}
+	})
+}
+
+func TestCatalogEnqueueWakesIdleEngineWithoutNotify(t *testing.T) {
+	e, store, root, _ := fixture(t)
+	ctx := context.Background()
+	first, err := e.Verify(ctx, root.ID, []string{"one.jpg"}, "settle-before-direct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal(t, store, first.ID)
+	sig, err := root.Source.Inspect("one.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		id, err := store.CreateJob(ctx, catalog.Job{Key: fmt.Sprintf("direct-%d", i), Intent: "direct", Kind: VerifyKind, Pool: "io", RootID: root.ID, RootRevision: root.Revision}, []catalog.JobItem{{Path: "one.jpg", Signature: sig}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := terminal(t, store, id); out.State != "completed" {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestCatalogEnqueueStartsAllWorkersBeforeCompletion(t *testing.T) {
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	handler := Handler{Kind: VerifyKind, Pool: "io", Run: func(ctx context.Context, _ source.Root, item catalog.JobItem, _ func(int64) error) (source.Result, error) {
+		started <- struct{}{}
+		select {
+		case <-ctx.Done():
+			return source.Result{}, ctx.Err()
+		case <-release:
+		}
+		hash := sha256.Sum256([]byte("fixture"))
+		return source.Result{SHA256: hex.EncodeToString(hash[:]), Bytes: item.Signature.Size}, nil
+	}}
+	_, store, root, _ := fixture(t, handler)
+	sig, err := root.Source.Inspect("one.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		_, err := store.CreateJob(t.Context(), catalog.Job{Key: fmt.Sprintf("parallel-direct-%d", i), Intent: "parallel", Kind: VerifyKind, Pool: "io", RootID: root.ID, RootRevision: root.Revision}, []catalog.JobItem{{Path: "one.jpg", Signature: sig}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("idle worker did not start while another worker remained blocked")
+		}
+	}
+	close(release)
+}
+
+func TestCatalogQueuedWorkResumesWithoutNotify(t *testing.T) {
+	e, store, root, _ := fixture(t)
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sig, err := root.Source.Inspect("one.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.CreateJob(t.Context(), catalog.Job{Key: "startup-direct", Intent: "startup", Kind: VerifyKind, Pool: "io", RootID: root.ID, RootRevision: root.Revision}, []catalog.JobItem{{Path: "one.jpg", Signature: sig}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(t.Context(), store, e.library, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	if out := terminal(t, store, id); out.State != "completed" {
+		t.Fatal(out)
+	}
+}
 
 func fixture(t *testing.T, handlers ...Handler) (*Engine, *catalog.Store, catalog.AuthorizedRoot, string) {
 	t.Helper()

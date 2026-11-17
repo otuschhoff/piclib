@@ -26,6 +26,7 @@ type Service struct {
 	warmClosed      bool
 	foreground      int
 	lastForeground  time.Time
+	warmChanged     chan struct{}
 	notifyMu        sync.RWMutex
 	cacheMu         sync.Mutex
 	flights         map[string]*thumbnailFlight

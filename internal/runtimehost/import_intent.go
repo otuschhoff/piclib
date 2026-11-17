@@ -33,7 +33,7 @@ func (h *Host) RecordImportIntent(paths []string, source string) error {
 	defer h.mu.Unlock()
 	h.intentRevision++
 	h.importIntent = ImportIntent{strconv.FormatInt(h.intentRevision, 10), names, source}
-	h.changedLocked()
+	h.catalogChangedLocked()
 	return nil
 }
 func (l *listener) importIntentRequest(w http.ResponseWriter, r *http.Request) {

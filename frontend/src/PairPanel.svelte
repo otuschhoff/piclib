@@ -1,13 +1,16 @@
 <script lang="ts">
   import {onMount} from 'svelte';
   import type {Client} from './api';
+  import {createRefresh} from './refresh';
   import type {BrowseItem,PairDTO} from './contracts';
   let {client,photo,revision,candidates,onopen,onfailure}:{client:Client;photo:string;revision:number;candidates:BrowseItem[];onopen:(photo:string,file:string)=>void;onfailure:(cause:unknown)=>void}=$props();
   let pairs=$state<PairDTO[]>([]),raw=$state(''),jpeg=$state(''),rawRevision=$state(''),jpegRevision=$state(''),error=$state(''),busy=$state(false);
   let mounted=false,loading=false;
   let observedPhoto='';
   let observedClient:Client|undefined;
-  async function load():Promise<void>{
+  const refresh=createRefresh(loadSnapshot,fail);
+  function load():Promise<void>{return refresh.request()}
+  async function loadSnapshot():Promise<void>{
     if(!mounted||loading)return;loading=true;
     const id=photo,active=client;
     try{const data=await active.library.pairs(id);if(mounted&&id===photo&&active===client)pairs=data.pairs}
@@ -29,7 +32,7 @@
   }
   $effect(()=>{photo;revision;void load()});
   $effect(()=>{const id=photo,active=client;if(observedPhoto!==id||observedClient!==active){observedPhoto=id;observedClient=active;pairs=[];error=''}});
-  onMount(()=>{mounted=true;void load();const timer=setInterval(()=>void load(),1500);return()=>{mounted=false;clearInterval(timer)}});
+  onMount(()=>{mounted=true;void load();return()=>{mounted=false;refresh.dispose()}});
 </script>
 <details>
   <summary>Expand RAW/JPEG pair and pairing controls ({pairs.length})</summary>

@@ -8,10 +8,70 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"piclib/internal/imaging"
 )
+
+func TestThumbnailCandidateWakesBatchWithoutIdlePolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		changes := make(chan struct{}, 1)
+		done := make(chan bool, 1)
+		go func() { done <- waitThumbnailCandidates(ctx, changes, false) }()
+		synctest.Wait()
+		time.Sleep(time.Hour)
+		select {
+		case <-done:
+			t.Fatal("idle warmer woke without candidates")
+		default:
+		}
+		for range 5 {
+			changes <- struct{}{}
+			synctest.Wait()
+			select {
+			case <-done:
+				t.Fatal("candidate burst was not coalesced")
+			default:
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		synctest.Wait()
+		if !<-done {
+			t.Fatal("candidate changes postponed the bounded deadline")
+		}
+		go func() { done <- waitThumbnailCandidates(ctx, changes, false) }()
+		synctest.Wait()
+		cancel()
+		if <-done {
+			t.Fatal("shutdown requested another pass")
+		}
+	})
+}
+
+func TestThumbnailWarmerDiscoversCatalogChangesAfterStartup(t *testing.T) {
+	s, _, _, root, directory := setup(t)
+	entered := make(chan struct{}, 1)
+	s.Render = func(context.Context, *os.File) ([]byte, string, error) {
+		entered <- struct{}{}
+		return []byte("thumbnail"), `{}`, nil
+	}
+	if err := s.StartThumbnailWarming(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Complete an empty pass, then introduce work without restarting the warmer.
+	time.Sleep(thumbnailQuietPeriod + 100*time.Millisecond)
+	photo(t, filepath.Join(directory, "later.jpg"))
+	complete(t, s, root.ID, "warm-after-startup")
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("catalog mutation did not wake the idle warmer")
+	}
+}
 
 func TestThumbnailWarmerUsesSpareCapacityYieldsAndCoalesces(t *testing.T) {
 	for _, workers := range []int{2, 128} {
@@ -226,6 +286,54 @@ func TestBackgroundThumbnailDefersWithoutBlockingVisibleRequest(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatal("deferred work consumed rendering capacity", calls.Load())
+	}
+}
+
+func TestThumbnailWarmerResumesAfterSharedRendererNotification(t *testing.T) {
+	s, store, _, root, directory := setup(t)
+	photo(t, filepath.Join(directory, "shared-busy.jpg"))
+	complete(t, s, root.ID, "warm-shared-notification")
+	settings, err := store.ThumbnailSettings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigureThumbnails(settings); err != nil {
+		t.Fatal(err)
+	}
+	var available atomic.Bool
+	attempted := make(chan struct{}, 2)
+	rendered := make(chan struct{}, 1)
+	s.Render = func(context.Context, *os.File) ([]byte, string, error) {
+		if !available.Load() {
+			select {
+			case attempted <- struct{}{}:
+			default:
+			}
+			return nil, "", imaging.ErrBackgroundBusy
+		}
+		rendered <- struct{}{}
+		return []byte("shared renderer JPEG"), `{}`, nil
+	}
+	if err := s.StartThumbnailWarming(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	select {
+	case <-attempted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background renderer was not attempted")
+	}
+	select {
+	case <-attempted:
+		t.Fatal("deferred renderer polled instead of awaiting availability")
+	case <-time.After(350 * time.Millisecond):
+	}
+	available.Store(true)
+	s.NotifyThumbnailIdle()
+	select {
+	case <-rendered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shared resource notification did not resume deferred rendering")
 	}
 }
 

@@ -29,6 +29,10 @@ const operationTimeout = 5 * time.Second
 const projectionMaintenanceTimeout = 2 * time.Minute
 
 type Store struct {
+	changesMu       sync.Mutex
+	subscribers     map[*changeSubscriber]struct{}
+	catalogClock    int64
+	statisticsClock int64
 	mu              sync.RWMutex
 	db              *sql.DB
 	lock            *storage.LibraryLock
@@ -196,6 +200,9 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.changesMu.Lock()
+	clear(s.subscribers)
+	s.changesMu.Unlock()
 	return errors.Join(s.db.Close(), s.thumbnailRoot.Close(), s.lock.Close())
 }
 
@@ -229,6 +236,8 @@ func (s *Store) tryWrite(ctx context.Context, fn func(context.Context, *sql.Tx) 
 }
 
 func (s *Store) writeWithAdmission(ctx context.Context, timeout time.Duration, wait bool, fn func(context.Context, *sql.Tx) error) (result error) {
+	var changes ChangeKind
+	ctx = context.WithValue(ctx, transactionChangesKey{}, &changes)
 	requestContext := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -290,9 +299,21 @@ func (s *Store) writeWithAdmission(ctx context.Context, timeout time.Duration, w
 	if err := ctx.Err(); err != nil {
 		return errors.Join(err, rollback(tx))
 	}
+	catalogClock, statisticsClock, err := readChangeClocks(ctx, tx)
+	if err != nil {
+		return catalogError(errors.Join(err, rollback(tx)))
+	}
 	if err := tx.Commit(); err != nil {
 		return catalogError(errors.Join(err, ctx.Err(), rollback(tx)))
 	}
+	if catalogClock != s.catalogClock {
+		changes |= ChangeCatalog
+	}
+	if statisticsClock != s.statisticsClock {
+		changes |= ChangeStatistics
+	}
+	s.catalogClock, s.statisticsClock = catalogClock, statisticsClock
+	s.publishChanges(changes)
 	if err := s.drainThumbnailDeletions(ctx); err != nil {
 		slog.Warn("thumbnail file cleanup deferred; durable queue retained for retry", "error", err)
 	}

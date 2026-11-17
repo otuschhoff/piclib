@@ -82,7 +82,36 @@ type OK struct {
 	OK bool `json:"ok"`
 }
 
-func (h *Host) SetCatalog(store *catalog.Store) { h.store = store }
+func (h *Host) SetCatalog(store *catalog.Store) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.catalogCancel != nil {
+		h.catalogCancel()
+		h.catalogCancel = nil
+	}
+	h.store = store
+	if store == nil || h.closed {
+		return
+	}
+	changes, unsubscribe := store.SubscribeChanges(catalog.ChangeCatalog)
+	stop, done := make(chan struct{}), make(chan struct{})
+	h.catalogCancel = func() { unsubscribe(); close(stop) }
+	h.catalogDone = done
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case _, ok := <-changes:
+				if !ok {
+					return
+				}
+				h.Invalidate()
+			case <-stop:
+				return
+			}
+		}
+	}()
+}
 
 func (l *listener) capabilities(w http.ResponseWriter, r *http.Request) {
 	configured := false
@@ -321,7 +350,7 @@ func (l *listener) catalogRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		l.host.mu.Lock()
-		l.host.changedLocked()
+		l.host.catalogChangedLocked()
 		l.host.mu.Unlock()
 		info, err := store.Info(r.Context())
 		if err != nil {

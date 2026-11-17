@@ -78,7 +78,13 @@ type AuthorizeCommand struct {
 }
 
 func (h *Host) SetJobs(engine *jobs.Engine) { h.jobs = engine }
-func (h *Host) Invalidate()                 { h.mu.Lock(); h.changedLocked(); h.mu.Unlock() }
+func (h *Host) Invalidate() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.closed {
+		h.catalogChangedLocked()
+	}
+}
 func jobDTO(job catalog.Job) JobDTO {
 	return JobDTO{string(job.ActorID), job.ActorName, string(job.ID), string(job.RootID), job.Kind, job.State, strconv.FormatInt(job.Revision, 10), int64(job.Total), int64(job.Completed), int64(job.Failed), int64(job.Cancelled), int64(job.Running)}
 }

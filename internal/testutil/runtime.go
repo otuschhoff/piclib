@@ -48,8 +48,19 @@ func StartRuntime(t testing.TB, args ...string) *RuntimeProcess {
 	return StartRuntimeAt(t, filepath.Join(t.TempDir(), "library"), args...)
 }
 
+// StartRuntimeFor gives long-running transport scenarios an explicit process budget.
+func StartRuntimeFor(t testing.TB, lifetime time.Duration, args ...string) *RuntimeProcess {
+	t.Helper()
+	return startRuntimeAt(t, filepath.Join(t.TempDir(), "library"), lifetime, args...)
+}
+
 // StartRuntimeAt runs the production executable against an isolated, preseeded catalog.
 func StartRuntimeAt(t testing.TB, library string, args ...string) *RuntimeProcess {
+	t.Helper()
+	return startRuntimeAt(t, library, 60*time.Second, args...)
+}
+
+func startRuntimeAt(t testing.TB, library string, lifetime time.Duration, args ...string) *RuntimeProcess {
 	t.Helper()
 	if !filepath.IsAbs(library) {
 		t.Fatal("runtime test library must be absolute")
@@ -58,7 +69,7 @@ func StartRuntimeAt(t testing.TB, library string, args ...string) *RuntimeProces
 	if !filepath.IsAbs(binary) {
 		t.Fatal("PICLIB_TEST_BINARY must identify the freshly built executable")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), lifetime)
 	p := &RuntimeProcess{Library: library, done: make(chan struct{})}
 	p.cmd = exec.CommandContext(ctx, binary, append([]string{"--library=" + p.Library, "--listen=127.0.0.1:0"}, args...)...)
 	p.cmd.Stdout, p.cmd.Stderr = &p.output, &p.output

@@ -28,6 +28,8 @@ type Service struct {
 	wake        chan struct{}
 	wg          sync.WaitGroup
 	maintaining atomic.Bool
+	changes     <-chan struct{}
+	unsubscribe func()
 }
 
 func New(cfg Config) (*Service, error) {
@@ -36,6 +38,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{cfg: cfg, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1)}
+	s.changes, s.unsubscribe = cfg.Store.SubscribeChanges(catalog.ChangeCatalog | catalog.ChangeStatistics)
 	s.wg.Add(1)
 	go s.work()
 	return s, nil
@@ -77,16 +80,45 @@ func (s *Service) Rebuild(ctx context.Context) (string, error) {
 }
 func (s *Service) work() {
 	defer s.wg.Done()
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	defer s.unsubscribe()
 	for {
-		s.run()
-		s.maintain()
+		retry := s.run()
+		retry = s.maintain() || retry
+		if !s.waitForWork(retry) {
+			return
+		}
+	}
+}
+
+func (s *Service) waitForWork(retry bool) bool {
+	var timer *time.Timer
+	var deadline <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	schedule := func() {
+		if timer == nil {
+			timer = time.NewTimer(time.Second)
+			deadline = timer.C
+		}
+	}
+	if retry {
+		schedule()
+	}
+	for {
 		select {
 		case <-s.ctx.Done():
-			return
+			return false
 		case <-s.wake:
-		case <-ticker.C:
+			return true
+		case <-s.changes:
+			// Bound publication frequency during thumbnail/scan bursts without
+			// resetting the deadline indefinitely under continuous activity.
+			schedule()
+		case <-deadline:
+			return true
 		}
 	}
 }
@@ -94,13 +126,13 @@ func (s *Service) work() {
 // Domain clocks are durable invalidation, not a trigger attached to GET.
 // Only an already-published cache is maintained automatically, and this path
 // never invokes the filesystem observer or grants source/provider authority.
-func (s *Service) maintain() {
+func (s *Service) maintain() bool {
 	out, err := s.cfg.Store.Statistics(s.ctx)
 	if err != nil || !out.Ready || out.Rebuilding {
-		return
+		return errors.Is(err, catalog.ErrBusy)
 	}
 	if out.CatalogRevision == out.CurrentRevision && out.SyncRevision == out.CurrentSyncRevision && out.Drive.Configured == s.cfg.DriveConfigured {
-		return
+		return false
 	}
 	s.maintaining.Store(true)
 	defer s.maintaining.Store(false)
@@ -123,11 +155,12 @@ func (s *Service) maintain() {
 	if err == nil && s.cfg.Changed != nil {
 		s.cfg.Changed()
 	}
+	return err != nil && s.ctx.Err() == nil
 }
-func (s *Service) run() {
+func (s *Service) run() bool {
 	job, actor, err := s.cfg.Store.ClaimStatisticsRebuild(s.ctx)
 	if err != nil || job == "" {
-		return
+		return errors.Is(err, catalog.ErrBusy)
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Minute)
 	defer cancel()
@@ -150,13 +183,13 @@ func (s *Service) run() {
 		}
 	}
 	if s.ctx.Err() != nil {
-		return
+		return false
 	} // running is durably resumed by the next worker
 	if err == nil {
 		if s.cfg.Changed != nil {
 			s.cfg.Changed()
 		}
-		return
+		return false
 	}
 	failure := ""
 	if err != nil {
@@ -179,11 +212,12 @@ func (s *Service) run() {
 		select {
 		case <-finishCtx.Done():
 			timer.Stop()
-			return
+			return false
 		case <-timer.C:
 		}
 	}
 	if s.cfg.Changed != nil {
 		s.cfg.Changed()
 	}
+	return false
 }

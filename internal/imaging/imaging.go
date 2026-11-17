@@ -92,13 +92,21 @@ type Info struct {
 }
 
 type Tools struct {
-	Budget        *libraw.Budget
-	Metadata      metadata.Reader
-	Timeout       time.Duration
-	slot          chan struct{}
-	metadataSlots chan struct{}
-	rawSlot       chan struct{}
-	pixels        *semaphore.Weighted
+	Budget   *libraw.Budget
+	Metadata metadata.Reader
+	Timeout  time.Duration
+	// ResourceReleased is configured before use and must not block.
+	ResourceReleased func()
+	slot             chan struct{}
+	metadataSlots    chan struct{}
+	rawSlot          chan struct{}
+	pixels           *semaphore.Weighted
+}
+
+func (t *Tools) resourceReleased(ctx context.Context) {
+	if !backgroundRendering(ctx) && t.ResourceReleased != nil {
+		t.ResourceReleased()
+	}
 }
 
 func New() (*Tools, error) {
@@ -127,7 +135,7 @@ func (t *Tools) acquirePixels(ctx context.Context, width, height int) (func(), e
 			return nil, err
 		}
 	}
-	return func() { t.pixels.Release(bytes) }, nil
+	return func() { t.pixels.Release(bytes); t.resourceReleased(ctx) }, nil
 }
 
 func (t *Tools) acquire(ctx context.Context) (context.Context, func(), error) {
@@ -165,9 +173,10 @@ func (t *Tools) acquireSlot(ctx context.Context, metadata bool) (context.Context
 	if err := ctx.Err(); err != nil {
 		<-slot
 		cancel()
+		t.resourceReleased(ctx)
 		return nil, nil, err
 	}
-	return ctx, func() { <-slot; cancel() }, nil
+	return ctx, func() { <-slot; cancel(); t.resourceReleased(ctx) }, nil
 }
 
 func (t *Tools) Identify(ctx context.Context, path string) (RawInfo, error) {

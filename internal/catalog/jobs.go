@@ -361,6 +361,7 @@ func createJob(ctx context.Context, tx *sql.Tx, job Job, items []JobItem) (ID, e
 				return err
 			}
 		}
+		noteChange(ctx, ChangeJobs)
 		return settle(ctx, tx, id)
 	}()
 	return id, err
@@ -406,7 +407,7 @@ func settle(ctx context.Context, tx *sql.Tx, id ID) error {
 		WHERE job_id=? AND state='pending' AND (SELECT state FROM jobs WHERE id=?)='cancel_requested'`, id, id); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE jobs SET state=CASE
+	result, err := tx.ExecContext(ctx, `UPDATE jobs SET state=CASE
 		WHEN state='cancel_requested' THEN 'cancelled'
 		WHEN NOT EXISTS(SELECT 1 FROM job_items WHERE job_id=jobs.id AND state!='completed') THEN 'completed'
 		WHEN EXISTS(SELECT 1 FROM job_items WHERE job_id=jobs.id AND state='completed') THEN 'completed_with_errors'
@@ -414,6 +415,11 @@ func settle(ctx context.Context, tx *sql.Tx, id ID) error {
 		WHERE id=? AND NOT EXISTS(SELECT 1 FROM job_items WHERE job_id=jobs.id AND state IN ('pending','running'))`, time.Now().UnixNano(), id)
 	if err != nil {
 		return err
+	}
+	if count, err := result.RowsAffected(); err != nil {
+		return err
+	} else if count > 0 {
+		noteChange(ctx, ChangeJobs|ChangeThumbnailIdle)
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE scan_runs SET state=(SELECT state FROM jobs WHERE id=?),error_code=coalesce((SELECT error_code FROM job_items WHERE job_id=? AND error_code!='' ORDER BY ordinal LIMIT 1),''),revision=revision+1
 WHERE job_id=? AND state IN('queued','inventory','processing','reconciling','interrupted') AND (SELECT state FROM jobs WHERE id=?) IN('failed','cancelled')`, id, id, id, id)
@@ -444,9 +450,15 @@ func settleAll(ctx context.Context, tx *sql.Tx) error {
 }
 func (s *Store) RecoverJobs(ctx context.Context) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE job_items SET state=CASE WHEN (SELECT state FROM jobs WHERE id=job_id)='cancel_requested' THEN 'cancelled' ELSE 'pending' END,
-			lease='',bytes_done=0,sha256='',attempts=max(0,attempts-1),error_code='interrupted' WHERE state='running'`); err != nil {
+		result, err := tx.ExecContext(ctx, `UPDATE job_items SET state=CASE WHEN (SELECT state FROM jobs WHERE id=job_id)='cancel_requested' THEN 'cancelled' ELSE 'pending' END,
+			lease='',bytes_done=0,sha256='',attempts=max(0,attempts-1),error_code='interrupted' WHERE state='running'`)
+		if err != nil {
 			return err
+		}
+		if count, err := result.RowsAffected(); err != nil {
+			return err
+		} else if count > 0 {
+			noteChange(ctx, ChangeJobs|ChangeThumbnailIdle)
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE jobs SET state='interrupted',revision=revision+1,updated_ns=? WHERE state='running'", time.Now().UnixNano()); err != nil {
 			return err
@@ -501,6 +513,7 @@ func (s *Store) JobProgress(ctx context.Context, item JobItem, bytes int64) erro
 }
 func (s *Store) FinishJobItem(ctx context.Context, item JobItem, result source.Result, failure *source.Failure, interrupted bool) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		noteChange(ctx, ChangeJobs|ChangeThumbnailIdle)
 		var state string
 		if err := tx.QueryRowContext(ctx, "SELECT state FROM jobs WHERE id=?", item.JobID).Scan(&state); err != nil {
 			return err
@@ -540,9 +553,11 @@ func (s *Store) FinishJobItem(ctx context.Context, item JobItem, result source.R
 }
 func (s *Store) ControlJob(ctx context.Context, id ID, revision int64, retry bool) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		noteChange(ctx, ChangeJobs|ChangeThumbnailIdle)
 		if err := resourceAccess(ctx, tx, "job", string(id)); err != nil {
 			return err
 		}
+
 		if retry {
 			var stale bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM job_actors a JOIN principals p ON p.id=a.actor_id WHERE a.job_id=? AND (p.disabled=1 OR p.revision!=a.principal_revision))`, id).Scan(&stale); err != nil {
@@ -571,4 +586,24 @@ func (s *Store) ControlJob(ctx context.Context, id ID, revision int64, retry boo
 		}
 		return settle(ctx, tx, id)
 	})
+}
+
+// NextJobRetry returns the next durable retry deadline, excluding items blocked
+// behind another running item belonging to the same principal and pool.
+func (s *Store) NextJobRetry(ctx context.Context, kind, pool string) (deadline time.Time, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		var ns sql.NullInt64
+		err := db.QueryRowContext(ctx, `SELECT min(i.retry_ns) FROM jobs j JOIN job_items i ON i.job_id=j.id
+			LEFT JOIN job_actors a ON a.job_id=j.id
+			WHERE j.kind=? AND j.pool=? AND j.state IN ('queued','running','interrupted') AND i.state='pending' AND i.retry_ns>0
+			AND (a.actor_id IS NULL OR NOT EXISTS(
+				SELECT 1 FROM job_items active JOIN jobs work ON work.id=active.job_id JOIN job_actors other ON other.job_id=work.id
+				WHERE other.actor_id=a.actor_id AND work.pool=j.pool AND active.state='running'))`,
+			kind, pool).Scan(&ns)
+		if ns.Valid {
+			deadline = time.Unix(0, ns.Int64)
+		}
+		return err
+	})
+	return
 }

@@ -155,6 +155,7 @@ func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {
 			l.jobProblem(w, err)
 			return
 		}
+		l.host.Invalidate()
 		reply(w, 200, OK{true})
 	case "/api/v1/operations":
 		if r.Method != "GET" {

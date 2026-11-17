@@ -143,7 +143,7 @@ func (h *Host) revokePrincipal(id catalog.ID) {
 	h.cancelVisitors()
 	h.mu.Lock()
 	listeners := []*listener{h.desktop, h.browser, h.browserHTTP}
-	h.changedLocked()
+	h.catalogChangedLocked()
 	h.mu.Unlock()
 	for _, l := range listeners {
 		if l == nil {

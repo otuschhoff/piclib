@@ -13,9 +13,10 @@ import {checkPhotoVariants} from './variants.mjs';
 import {checkPhotoPrivacy} from './privacy.mjs';
 import {checkDesktopSharing} from './sharing.mjs';
 import {checkVisitorLogin} from './visitor.mjs';
+import {checkEventRefresh} from './events.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion','sharing','visitor'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion','sharing','visitor','events'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 let entry=fixture.url;
@@ -135,6 +136,20 @@ try{
       if(fixture.scenario==='settings')await checkSignIn({call,evaluate,sessionId,role:account.role});
       await click('[data-password-sign-in]');
       await until('!!document.querySelector(\'input[autocomplete="username"]\')','explicit password login');
+      if(['events','intake'].includes(fixture.scenario))await evaluate(`(()=>{
+        const Native=window.EventSource;
+        window.__piclibEventStreams=[];window.__piclibEventOpens=0;
+        window.EventSource=class extends Native{
+          constructor(url,options){
+            super(url,options);
+            if(new URL(url,location.href).pathname==='/api/v1/events'){
+              window.__piclibEventStreams.push(this);
+              this.addEventListener('open',()=>window.__piclibEventOpens++);
+              this.addEventListener('state',event=>window.__piclibLastState=JSON.parse(event.data));
+            }
+          }
+        };
+      })()`);
       const loginStart=Date.now();
       await evaluate(`(()=>{
         const username=document.querySelector('input[autocomplete="username"]');
@@ -145,6 +160,10 @@ try{
         username.closest('form').requestSubmit();
       })()`);
       await until('!!document.querySelector(".production-library")','production photo browsing');
+      if(fixture.scenario==='events'){
+        await checkEventRefresh({evaluate,until,role:account.role,traffic,fixture});
+        continue;
+      }
       if(fixture.scenario==='congestion'){
         await checkThumbnailCongestion({call,evaluate,until,sessionId,role:account.role,fixture});
         continue;

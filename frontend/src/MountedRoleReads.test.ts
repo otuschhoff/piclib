@@ -11,6 +11,7 @@ import PairPanel from './PairPanel.svelte';
 import PeopleView from './PeopleView.svelte';
 import ViewNavigator from './ViewNavigator.svelte';
 import MapServices from './MapServices.svelte';
+import JobCenter from './JobCenter.svelte';
 
 const lifecycle=vi.hoisted(()=>({mounts:[] as (()=>unknown)[]}));
 vi.mock('svelte',async importOriginal=>{
@@ -64,7 +65,7 @@ describe('mounted non-owner browsing reads',()=>{
     expect(onfailure.mock.calls[0]?.[0]).toBeInstanceOf(Error);
     expect(onfailure.mock.calls[0]?.[0].message).toBe('Library request timed out');
   });
-  for(const role of ['viewer','editor'])it(`${role} mount callbacks start only authorized browsing reads`,()=>{
+  for(const role of ['viewer','editor'])it(`${role} mount callbacks start only authorized browsing reads`,async()=>{
     const client=clientFor(role);
     const body=mount(LibraryBrowser,{client,revision:1,desktop:false,onfailure,onsettings:()=>{}});
     for(const text of ['Optional local face AI','Portable migration','File operation recovery','Save map provider settings','metadata synchronization'])expect(body).not.toContain(text);
@@ -77,12 +78,29 @@ describe('mounted non-owner browsing reads',()=>{
     mount(ViewNavigator,{client,view:'Timeline',filters:'',revision:1,onbucket:()=>{},onbounds:()=>{},onfailure});
     const maps=mount(MapServices,{client,photo,ontiles:()=>{},onchanged:()=>{},onfailure});
     expect(maps).not.toContain('Save map provider settings');
+    await vi.advanceTimersByTimeAsync(100);
     const allowed=new Set([
       'GET albums','GET roots','GET library/browse','GET settings/thumbnails','GET annotations/photos/1',
       'GET editions/photos/1','GET library/photos/1/metadata','GET library/photos/1/pairs',
       'GET people/list','GET people/photos/1','POST people/context','GET maps/provider','GET tags',
     ]);
     expect(new Set(requests)).toEqual(allowed);
+    expect(onfailure).not.toHaveBeenCalled();
+  });
+  it('does not re-read mounted activity while idle',async()=>{
+    vi.mocked(fetch).mockImplementation(async input=>{
+      const path=String(input).replace('/api/v1/','');
+      requests.push(path);
+      if(path==='roots')return new Response(JSON.stringify({roots:[]}));
+      if(path==='jobs')return new Response(JSON.stringify({jobs:[],nextBefore:''}));
+      if(path==='scans')return new Response(JSON.stringify({scans:[]}));
+      throw new Error('Unexpected activity request: '+path);
+    });
+    mount(JobCenter,{client:clientFor('editor'),revision:1,desktop:false,onfailure});
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests.sort()).toEqual(['jobs','roots','scans']);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(requests).toHaveLength(3);
     expect(onfailure).not.toHaveBeenCalled();
   });
   it('does not request the owner-only prototype during non-owner state refreshes',async()=>{

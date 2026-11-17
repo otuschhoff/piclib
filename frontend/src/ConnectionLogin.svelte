@@ -5,7 +5,7 @@
   let {onauthenticated}:{onauthenticated:()=>Promise<void>}=$props();
   let revision=$state(0),label=$state('');
   const enrollment=new Enrollment(()=>revision++,()=>onauthenticated());
-  const view=$derived.by(()=>{void revision;return {connection:enrollment.connection,error:enrollment.error,busy:enrollment.busy,answered:enrollment.answered}});
+  const view=$derived.by(()=>{void revision;return {connection:enrollment.connection,error:enrollment.error,busy:enrollment.busy,answered:enrollment.answered,retryable:enrollment.retryable}});
   onMount(()=>()=>enrollment.stop());
 </script>
 <section aria-label="Connect with desktop">
@@ -16,6 +16,7 @@
     <button disabled={view.busy}>Start new connection request</button>
   </form>
   {#if view.error}<p role="alert">{view.error}</p>{/if}
+  {#if view.retryable}<button disabled={view.busy} onclick={()=>void enrollment.retry()}>Reconnect to connection updates</button>{/if}
   {#if view.connection}
     <p role="status">Connection {view.connection.status} · expires {exactTime(view.connection.expiresAt)}</p>
     {#if ['pending','approved'].includes(view.connection.status)}

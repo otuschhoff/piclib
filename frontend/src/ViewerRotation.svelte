@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onMount,untrack} from 'svelte';
   import type {Client} from './api';
+  import {createRefresh} from './refresh';
   import type {MetadataSyncDTO,OperationDTO,RotationDTO} from './contracts';
   import Icon from './Icon.svelte';
   let {client,file,sourceRevision,photoRevision,ready,disabled=false,onchanged,onfailure}:{
@@ -59,9 +60,11 @@
       const value=await client.library.metadataSyncApply({id:approved.id,token:approved.token,confirmed:true,conflictsConfirmed:true,jpegConsent:approved.jpeg,orientationConsent:true});
       if(mounted){operation=value.id;status='Saving file orientation with a recovery backup...';await outcome(value)}
     }catch(cause){fail(cause)}
-    finally{if(mounted)busy=false}
+    finally{if(mounted){busy=false;if(operation)void checkOperation()}}
   }
-  async function checkOperation():Promise<void>{
+  const operationRefresh=createRefresh(checkOperationSnapshot,fail);
+  function checkOperation():Promise<void>{return operationRefresh.request()}
+  async function checkOperationSnapshot():Promise<void>{
     if(!operation||checking||busy)return;
     checking=true;
     try{
@@ -75,8 +78,8 @@
   }
   onMount(()=>{
     mounted=true;void load();
-    const timer=setInterval(()=>void checkOperation(),1000);
-    return()=>{mounted=false;request++;clearInterval(timer)};
+    const unsubscribe=client.subscribeInvalidation(()=>{if(operation)void checkOperation()});
+    return()=>{mounted=false;request++;unsubscribe();operationRefresh.dispose()};
   });
 </script>
 

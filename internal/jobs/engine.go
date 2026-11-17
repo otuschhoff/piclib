@@ -58,6 +58,8 @@ type Engine struct {
 	dirty               chan struct{}
 	changed             func()
 	Errors              chan error
+	jobChanges          <-chan struct{}
+	unsubscribe         func()
 }
 
 func New(ctx context.Context, store *catalog.Store, library string, changed func(), handlers ...Handler) (*Engine, error) {
@@ -86,6 +88,7 @@ func New(ctx context.Context, store *catalog.Store, library string, changed func
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	e := &Engine{store: store, library: library, ctx: runCtx, cancel: cancel, active: make(map[string]running), handlers: handlers, wake: make(map[string]chan struct{}), dirty: make(chan struct{}, 1), changed: changed, Errors: make(chan error, 1)}
+	e.jobChanges, e.unsubscribe = store.SubscribeChanges(catalog.ChangeJobs)
 	for _, handler := range handlers {
 		if e.wake[handler.Pool] == nil {
 			e.wake[handler.Pool] = make(chan struct{}, 1)
@@ -104,19 +107,29 @@ func New(ctx context.Context, store *catalog.Store, library string, changed func
 }
 func (e *Engine) events() {
 	defer e.wg.Done()
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
+	defer e.unsubscribe()
+	var timer *time.Timer
+	var pending <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-e.ctx.Done():
 			return
-		case <-ticker.C:
-			select {
-			case <-e.dirty:
-				if e.changed != nil {
-					e.changed()
-				}
-			default:
+		case <-e.jobChanges:
+			e.signal()
+		case <-e.dirty:
+			if pending == nil {
+				timer = time.NewTimer(250 * time.Millisecond)
+				pending = timer.C
+			}
+		case <-pending:
+			pending = nil
+			if e.changed != nil {
+				e.changed()
 			}
 		}
 	}
@@ -311,8 +324,6 @@ func (e *Engine) Control(ctx context.Context, id catalog.ID, revision int64, ret
 }
 func (e *Engine) worker(pool string) {
 	defer e.wg.Done()
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
 	for {
 		if e.ctx.Err() != nil {
 			return
@@ -321,6 +332,7 @@ func (e *Engine) worker(pool string) {
 		paused := pool == "inference" && e.interactive
 		e.mu.Unlock()
 		found := false
+		var retryAt time.Time
 		if !paused {
 			for _, handler := range e.handlers {
 				if handler.Pool != pool {
@@ -328,6 +340,18 @@ func (e *Engine) worker(pool string) {
 				}
 				job, item, err := e.store.ClaimJobItem(e.ctx, handler.Kind, pool)
 				if errors.Is(err, catalog.ErrNotFound) {
+					deadline, retryErr := e.store.NextJobRetry(e.ctx, handler.Kind, pool)
+					if retryErr != nil && e.ctx.Err() == nil {
+						if errors.Is(retryErr, catalog.ErrBusy) {
+							retryAt = time.Now().Add(50 * time.Millisecond)
+							break
+						}
+						e.fatal(retryErr)
+						return
+					}
+					if !deadline.IsZero() && (retryAt.IsZero() || deadline.Before(retryAt)) {
+						retryAt = deadline
+					}
 					continue
 				}
 				if err != nil {
@@ -335,6 +359,7 @@ func (e *Engine) worker(pool string) {
 						return
 					}
 					if errors.Is(err, catalog.ErrBusy) {
+						retryAt = time.Now().Add(50 * time.Millisecond)
 						break
 					}
 					e.fatal(err)
@@ -348,11 +373,23 @@ func (e *Engine) worker(pool string) {
 		if found {
 			continue
 		}
+		var timer *time.Timer
+		var retry <-chan time.Time
+		if !retryAt.IsZero() {
+			timer = time.NewTimer(time.Until(retryAt))
+			retry = timer.C
+		}
 		select {
 		case <-e.ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
 			return
 		case <-e.wake[pool]:
-		case <-ticker.C:
+		case <-retry:
+		}
+		if timer != nil {
+			timer.Stop()
 		}
 	}
 }

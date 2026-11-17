@@ -191,7 +191,7 @@ func (h *Host) invalidateAccess(tokenID, deviceID string, all bool) {
 	h.cancelVisitors()
 	h.mu.Lock()
 	browsers := []*listener{h.browser, h.browserHTTP}
-	h.changedLocked()
+	h.catalogChangedLocked()
 	h.mu.Unlock()
 	for _, browser := range browsers {
 		if browser == nil {

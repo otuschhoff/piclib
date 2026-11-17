@@ -239,14 +239,22 @@ export async function checkGuidedIntake({call,evaluate,until,nextEvent,sessionId
         return Promise.resolve(Response.json({...history,scans:history.scans.map(run=>run.id===${JSON.stringify(scanId)}?
           {...run,state:'inventory',inventoryComplete:false,discovered:1000,pending:1000-completed,ready:completed,cataloged:0,unchanged:0,review:0,failed:0,ignored:0}:run)}));
       };
+      globalThis.__notifyScanSpeed=()=>{
+        const stream=window.__piclibEventStreams[0],state=window.__piclibLastState;
+        stream.dispatchEvent(new MessageEvent('state',{data:JSON.stringify({...state,catalogRevision:state.catalogRevision+1})}));
+      };
+      globalThis.__notifyScanSpeed();
     })()`);
     try{
+      await until(`document.querySelector('[data-intake-job] [data-scan-run]')?.dataset.scanPhase==='inventory'`,'event-driven scan speed baseline');
+      await new Promise(resolve=>setTimeout(resolve,1200));
+      await evaluate('globalThis.__notifyScanSpeed()');
       await until(`(()=>{
         const text=document.querySelector('[data-intake-job] [data-scan-speed]')?.textContent??'';
         const match=text.match(/Scan speed: ([0-9]+\\.[0-9]) files\\/s \\(smoothed\\)/);
         return !!match&&Number(match[1])>0;
       })()`,'active positive smoothed scan speed');
-    }finally{await evaluate('globalThis.__restoreScanSpeedFetch()')}
+    }finally{await evaluate('globalThis.__restoreScanSpeedFetch();globalThis.__notifyScanSpeed();delete globalThis.__notifyScanSpeed')}
     await until(`document.querySelector('[data-intake-job] [data-scan-run="${scanId}"]')?.dataset.scanPhase==="completed"&&!document.querySelector('[data-intake-job] [data-scan-speed]')`,'terminal scan hides live throughput');
     const currentHistory=await read('scans');
     if(currentHistory.scans.find(run=>run.id===scanId)?.review!==0)throw Error('Successful-scan repair fixture unexpectedly has review outcomes');

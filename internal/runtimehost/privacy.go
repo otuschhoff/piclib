@@ -49,7 +49,7 @@ func (l *listener) photoPrivacyRequest(w http.ResponseWriter, r *http.Request) {
 		out.Photos = append(out.Photos, summary(p))
 	}
 	l.host.mu.Lock()
-	l.host.changedLocked()
+	l.host.catalogChangedLocked()
 	l.host.mu.Unlock()
 	reply(w, 200, out)
 }

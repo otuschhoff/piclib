@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { Client } from './api';
+  import { createRefresh } from './refresh';
   import type { FileDTO } from './contracts';
   let {client,photo,revision,onfailure,activeFile='',onopen}:{client:Client;photo:string;revision:number;onfailure:(cause:unknown)=>void;activeFile?:string;onopen?:(photo:string,file:string)=>void}=$props();
   let files=$state<FileDTO[]>([]),error=$state(''),open=$state(false);
@@ -8,7 +9,9 @@
   let mounted=false,loading=$state(false);
   let observedPhoto='';
   let observedClient:Client|undefined;
-  async function load():Promise<void>{
+  const refresh=createRefresh(loadSnapshot,cause=>{if(mounted)onfailure(cause)});
+  function load():Promise<void>{return refresh.request()}
+  async function loadSnapshot():Promise<void>{
     if(!mounted||!open||loading)return;loading=true;
     const active=client,id=photo;
     try{const data=await active.library.files(id);if(mounted&&active===client&&id===photo){files=data.files;error=''}}
@@ -16,7 +19,7 @@
   }
   $effect(()=>{revision;open;untrack(()=>void load())});
   $effect(()=>{const id=photo,active=client;if(observedPhoto!==id||observedClient!==active){observedPhoto=id;observedClient=active;files=[];error='';thumbnailError='';untrack(()=>void load())}});
-  onMount(()=>{mounted=true;void load();const timer=setInterval(()=>{void load()},1000);return()=>{mounted=false;clearInterval(timer)}});
+  onMount(()=>{mounted=true;void load();return()=>{mounted=false;refresh.dispose()}});
 </script>
 <details bind:open data-source-details>
   <summary>Source details &amp; original files</summary>

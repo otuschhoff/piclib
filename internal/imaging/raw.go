@@ -84,7 +84,7 @@ func (t *Tools) rawOperation(ctx context.Context, file *os.File, operation strin
 				return nil, ctx.Err()
 			}
 		}
-		releaseNative = func() { <-t.rawSlot }
+		releaseNative = func() { <-t.rawSlot; t.resourceReleased(ctx) }
 		defer func() {
 			if releaseNative != nil {
 				releaseNative()

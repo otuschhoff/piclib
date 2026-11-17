@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Client } from './api';
+  import { createRefresh } from './refresh';
   import type { RootDTO, ScanDTO, DiscoveryPage, DiscoveryDTO } from './contracts';
   import ScanProgress from './ScanProgress.svelte';
   let {client,revision,onfailure}:{client:Client;revision:number;onfailure:(cause:unknown)=>void}=$props();
@@ -10,7 +11,9 @@
   let force=$state(false),busy=$state(false),error=$state('');
   let mounted=false,loading=false;
   let pending:{intent:string;key:string}|null=null;
-  async function load():Promise<void>{
+  const refresh=createRefresh(loadSnapshot,fail);
+  function load():Promise<void>{return refresh.request()}
+  async function loadSnapshot():Promise<void>{
     if(!mounted||loading)return;loading=true;
     const active=client,id=selected,cursor=after;
     try{
@@ -33,7 +36,7 @@
     void act(async()=>{await client.library.resolve(entry.id,{expectedRevision:entry.revision,targetFileId:asNew?'':targetFile,asNew})});
   }
   $effect(()=>{revision;void load()});
-  onMount(()=>{mounted=true;void load();const timer=setInterval(()=>void load(),1000);return()=>{mounted=false;clearInterval(timer)}});
+  onMount(()=>{mounted=true;void load();return()=>{mounted=false;refresh.dispose()}});
 </script>
 
 <section aria-labelledby="scan-center-heading">

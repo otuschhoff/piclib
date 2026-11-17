@@ -22,7 +22,7 @@ function mount(role:string,host:'browser'|'desktop'){
 }
 beforeEach(()=>vi.useFakeTimers());
 afterEach(()=>{for(const cleanup of cleanups.splice(0))cleanup();lifecycle.mounts.length=0;vi.clearAllTimers();vi.useRealTimers()});
-describe('trusted native connection polling',()=>{
+describe('trusted native connection invalidation',()=>{
   it('requires native request status in generated DTOs',()=>{
     const request={id:'request',label:'Unverified label',origin:'https://photos.example.test',correctNumber:'39',expiresAt:'1797163200',answered:true};
     for(const status of ['pending','approved','ready'])expect(parseDesktopConnectionDTO({...request,status}).status).toBe(status);
@@ -75,27 +75,37 @@ describe('trusted native connection polling',()=>{
       expect(pending).not.toHaveBeenCalled();expect(users).not.toHaveBeenCalled();expect(body).not.toContain('Trusted desktop connection approvals');
     }
   });
-  it('polls only for native owner while mounted and cleans pending polls on unmount',async()=>{
-    const {pending,users,body}=mount('owner','desktop');
+  it('reads only for native owner on mount and invalidation and unsubscribes on unmount',async()=>{
+    const {client,pending,users,body}=mount('owner','desktop');
     expect(body).toContain('Trusted desktop connection approvals');
     expect(pending).toHaveBeenCalledOnce();expect(users).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(2000);expect(pending).toHaveBeenCalledTimes(2);
-    cleanups.pop()!();await vi.advanceTimersByTimeAsync(10000);expect(pending).toHaveBeenCalledTimes(2);expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(20000);expect(pending).toHaveBeenCalledOnce();
+    client.invalidate();await vi.advanceTimersByTimeAsync(0);expect(pending).toHaveBeenCalledTimes(2);
+    cleanups.pop()!();client.invalidate();await vi.advanceTimersByTimeAsync(10000);expect(pending).toHaveBeenCalledTimes(2);expect(vi.getTimerCount()).toBe(0);
   });
   it('does not continue on a pending reply after unmount or access loss',async()=>{
     const {client,pending}=mount('owner','desktop');
     await vi.advanceTimersByTimeAsync(0);
     let resolve!:(value:{requests:[]})=>void;
     pending.mockReturnValue(new Promise(done=>resolve=done));
-    await vi.advanceTimersByTimeAsync(2000);client.accessRole='viewer';cleanups.pop()!();
+    client.invalidate();await vi.advanceTimersByTimeAsync(0);client.accessRole='viewer';cleanups.pop()!();
     resolve({requests:[]});await vi.advanceTimersByTimeAsync(10000);
     expect(pending).toHaveBeenCalledTimes(2);expect(vi.getTimerCount()).toBe(0);
   });
-  it('surfaces polling errors and stops instead of busy-looping or approving',async()=>{
+  it('surfaces read errors and stops instead of busy-looping or approving',async()=>{
     const {pending,onfailure,client}=mount('owner','desktop');
     const decide=vi.spyOn(client.library,'decideConnection');
-    pending.mockRejectedValue(new Error('offline'));
+    await vi.advanceTimersByTimeAsync(0);pending.mockRejectedValue(new Error('offline'));client.invalidate();
     await vi.advanceTimersByTimeAsync(10000);
     expect(pending).toHaveBeenCalledTimes(2);expect(onfailure).toHaveBeenCalledOnce();expect(decide).not.toHaveBeenCalled();expect(vi.getTimerCount()).toBe(0);
+  });
+  it('coalesces multiple invalidations during a read without losing the trailing refresh',async()=>{
+    const {client,pending}=mount('owner','desktop');await vi.advanceTimersByTimeAsync(0);
+    let resolve!:(value:{requests:[]})=>void;
+    pending.mockReturnValueOnce(new Promise(done=>resolve=done));
+    client.invalidate();client.invalidate();client.invalidate();
+    expect(pending).toHaveBeenCalledTimes(2);
+    resolve({requests:[]});await vi.advanceTimersByTimeAsync(0);
+    expect(pending).toHaveBeenCalledTimes(3);expect(vi.getTimerCount()).toBe(0);
   });
 });

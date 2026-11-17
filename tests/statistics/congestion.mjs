@@ -14,7 +14,7 @@ export async function checkThumbnailCongestion({call,evaluate,until,sessionId,ro
     do{
       const state=await command('');
       if(state.active>=4)return state;
-      if(Date.now()>deadline)throw Error('Did not start enough stalled thumbnail transfers: '+JSON.stringify(state));
+      if(Date.now()>deadline)throw Error('Did not start enough stalled thumbnail transfers: '+JSON.stringify({state,view:await evaluate(`({top:document.querySelector('.grid-viewport')?.scrollTop,titles:[...document.querySelectorAll('.photo-title')].slice(0,8).map(x=>x.textContent),images:document.querySelectorAll('.photo-button img').length,status:document.querySelector('.browse-status')?.textContent})`)}));
       await new Promise(resolve=>setTimeout(resolve,25));
     }while(true);
   }
@@ -27,14 +27,19 @@ export async function checkThumbnailCongestion({call,evaluate,until,sessionId,ro
     })()`);
     await until(`fetch('/api/v1/scans').then(response=>response.json()).then(data=>{const job=data.scans.find(job=>job.id===${JSON.stringify(job.id)});if(job&&['failed','completed_with_errors'].includes(job.state))throw Error('Congestion fixture scan failed');return job?.state==='completed'&&job.cataloged===240})`,'congestion fixture scan',60000);
   }
-  await input('header.application-bar input[type=search]','nav-');
-  await until('document.body.innerText.includes("240 matching photos")&&!document.querySelector(".browse-status")','congestion fixture browsing');
-  await select('.browse-options label:first-child select','name');
-  await select('.browse-options label:nth-of-type(2) select','asc');
-  await evaluate(`document.querySelector('[data-library-view="List"]').click()`);
-  await until(`document.querySelector('[data-library-view="List"]')?.getAttribute('aria-pressed')==='true'&&[...document.querySelectorAll('.photo-title')].some(element=>element.textContent==='nav-000')`,'initial congestion window');
   await command('/hold');
   try{
+    // Start with an empty in-memory image pool so read-ahead cannot satisfy the
+    // congestion window from thumbnails fetched before the gate was installed.
+    await evaluate('window.__congestionReloadPending=true');
+    await call('Page.reload',{},sessionId);
+    await until('!window.__congestionReloadPending&&!!document.querySelector(".production-library")','fresh authenticated congestion window');
+    await input('header.application-bar input[type=search]','nav-');
+    await until('document.body.innerText.includes("240 matching photos")&&!document.querySelector(".browse-status")','congestion fixture browsing');
+    await select('.browse-options label:first-child select','name');
+    await select('.browse-options label:nth-of-type(2) select','asc');
+    await evaluate(`document.querySelector('[data-library-view="List"]').click()`);
+    await until(`document.querySelector('[data-library-view="List"]')?.getAttribute('aria-pressed')==='true'&&[...document.querySelectorAll('.photo-title')].some(element=>element.textContent==='nav-000')`,'initial congestion window');
     await evaluate(`document.querySelector('.grid-viewport').scrollTop=100*96`);
     const beforeRefresh=await held();
     const start=Date.now();
