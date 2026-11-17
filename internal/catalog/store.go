@@ -221,6 +221,14 @@ func (s *Store) write(ctx context.Context, fn func(context.Context, *sql.Tx) err
 }
 
 func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func(context.Context, *sql.Tx) error) (result error) {
+	return s.writeWithAdmission(ctx, timeout, true, fn)
+}
+
+func (s *Store) tryWrite(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
+	return s.writeWithAdmission(ctx, operationTimeout, false, fn)
+}
+
+func (s *Store) writeWithAdmission(ctx context.Context, timeout time.Duration, wait bool, fn func(context.Context, *sql.Tx) error) (result error) {
 	requestContext := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -235,15 +243,26 @@ func (s *Store) writeTimeout(ctx context.Context, timeout time.Duration, fn func
 	default:
 		return ErrBusy
 	}
-	select {
-	case s.writers <- struct{}{}:
-		defer func() { <-s.writers }()
-	case <-ctx.Done():
-		if requestContext.Err() == nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if wait {
+		select {
+		case s.writers <- struct{}{}:
+		case <-ctx.Done():
+			if requestContext.Err() == nil {
+				return ErrBusy
+			}
+			return ctx.Err()
+		}
+	} else {
+		select {
+		case s.writers <- struct{}{}:
+		default:
 			return ErrBusy
 		}
-		return ctx.Err()
 	}
+	defer func() { <-s.writers }()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {

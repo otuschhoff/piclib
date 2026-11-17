@@ -954,6 +954,12 @@ and its browser devices. Revocation does the same without issuing a replacement.
 Enrollment tokens may enroll devices until expiry or revocation; they are not
 the single-use desktop challenge.
 
+Browser ticket validation uses a read-only catalog snapshot rather than the
+writer queue. Last-activity timestamps are updated at most once per minute;
+if the writer is busy, that timestamp update is deferred until a later request
+without denying an otherwise valid session. Expiry, origin binding, principal
+changes and revocation are still checked on every request.
+
 The normal browser login screen asks only for the name the visitor wants the
 owner to see. With an existing valid browser ticket, no prompt is shown.
 Without one, submit the name and wait for an owner to approve on the desktop

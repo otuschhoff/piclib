@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"piclib/internal/storage"
 )
@@ -83,6 +84,65 @@ func accessTestSession(t *testing.T, s *Store, p Principal, token AccessToken, n
 		t.Fatal(err)
 	}
 	return r
+}
+
+func TestRemoteSessionReadsDoNotEnterWriterQueue(t *testing.T) {
+	for _, name := range []string{"writer_occupied", "queue_full"} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := testStore(t)
+			ctx := context.Background()
+			p := testPrincipal(t, s, "alice", "viewer")
+			now := int64(1700000000)
+			device := accessTestSession(t, s, p, AccessToken{}, "reader", now)
+			s.writers <- struct{}{}
+			release := func() { <-s.writers }
+			defer func() { release() }()
+			if name == "queue_full" {
+				for i := 0; i < cap(s.queue); i++ {
+					s.queue <- struct{}{}
+					defer func() { <-s.queue }()
+				}
+			}
+			ctx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			got, principal, err := s.RemoteSession(ctx, accessTestVerifier("reader"), device.Origin, now+59)
+			if err != nil || got.ID != device.ID || principal.ID != p.ID {
+				t.Fatal("read-only ticket validation depended on writer capacity", err)
+			}
+			if err := s.TouchRemoteSession(ctx, device.ID, now+59); err != nil {
+				t.Fatal("recent activity unnecessarily entered writer queue", err)
+			}
+			if err := s.TouchRemoteSession(ctx, device.ID, now+60); !errors.Is(err, ErrBusy) || ctx.Err() != nil {
+				t.Fatal("overdue activity must defer immediately when writer capacity is full", err, ctx.Err())
+			}
+			if _, _, err := s.RemoteSession(ctx, accessTestVerifier("reader"), device.Origin, device.ExpiresAt); !errors.Is(err, ErrForbidden) {
+				t.Fatal("writer contention bypassed expiry", err)
+			}
+			if err := s.TouchRemoteSession(ctx, device.ID, device.ExpiresAt); !errors.Is(err, ErrForbidden) {
+				t.Fatal("activity fast path bypassed expiry", err)
+			}
+			if _, _, err := s.RemoteSession(ctx, accessTestVerifier("reader"), "https://wrong.example", now); !errors.Is(err, ErrNotFound) {
+				t.Fatal("writer contention bypassed origin binding", err)
+			}
+			if name == "writer_occupied" {
+				release()
+				release = func() {}
+				if err := s.TouchRemoteSession(ctx, device.ID, now+61); err != nil {
+					t.Fatal("activity did not recover when writer became available", err)
+				}
+				got, _, err := s.RemoteSession(ctx, accessTestVerifier("reader"), device.Origin, now+61)
+				if err != nil || got.LastSeen != now+61 || got.ExpiresAt != device.ExpiresAt {
+					t.Fatal("activity retry lost timestamp or slid ticket expiry", err)
+				}
+				if err := s.RevokeRemoteSession(ctx, device.ID); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := s.RemoteSession(ctx, accessTestVerifier("reader"), device.Origin, now+61); !errors.Is(err, ErrNotFound) {
+					t.Fatal("read-only validation ignored revocation", err)
+				}
+			}
+		})
+	}
 }
 
 func TestRemotePolicyAbsoluteBoundariesAndCAS(t *testing.T) {

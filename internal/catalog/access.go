@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"math"
 	"strings"
 	"unicode"
@@ -436,8 +437,17 @@ func (s *Store) RemoteSession(ctx context.Context, verifier, origin string, now 
 	if !accessVerifier(verifier) || !accessNow(now) || !accessText(origin, 512, false) {
 		return r, p, ErrInvariant
 	}
-	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		r, err = scanRemoteSession(tx.QueryRowContext(ctx, "SELECT "+remoteSessionColumns+" FROM remote_sessions s JOIN principals p ON p.id=s.principal_id WHERE s.verifier=? AND s.origin=?", verifier, origin))
+	return s.remoteSession(ctx, now, "s.verifier=? AND s.origin=?", verifier, origin)
+}
+
+func (s *Store) remoteSession(ctx context.Context, now int64, where string, args ...any) (r RemoteSession, p Principal, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, rollback(tx)) }()
+		r, err = scanRemoteSession(tx.QueryRowContext(ctx, "SELECT "+remoteSessionColumns+" FROM remote_sessions s JOIN principals p ON p.id=s.principal_id WHERE "+where, args...))
 		if err != nil {
 			return err
 		}
@@ -520,7 +530,15 @@ func (s *Store) TouchRemoteSession(ctx context.Context, id string, now int64) er
 	if !accessNow(now) {
 		return ErrInvariant
 	}
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	r, _, err := s.remoteSession(ctx, now, "s.id=?", id)
+	if err != nil {
+		return err
+	}
+	if now-r.LastSeen < 60 {
+		return nil
+	}
+	// Activity timestamps must not queue behind work needed to serve the library.
+	return s.tryWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		r, err := scanRemoteSession(tx.QueryRowContext(ctx, "SELECT "+remoteSessionColumns+" FROM remote_sessions s JOIN principals p ON p.id=s.principal_id WHERE s.id=?", id))
 		if err != nil {
 			return err

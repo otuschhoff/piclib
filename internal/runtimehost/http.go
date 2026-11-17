@@ -697,12 +697,16 @@ func (l *listener) authenticate(w http.ResponseWriter, r *http.Request) (ownerSe
 			return ownerSession{}, false
 		}
 		if err := l.host.store.TouchRemoteSession(r.Context(), s.deviceID, l.host.now().Unix()); err != nil {
-			if errors.Is(context.Cause(r.Context()), catalog.ErrForbidden) {
-				problem(w, 401, "Session revoked; sign in again")
+			if errors.Is(err, catalog.ErrBusy) && r.Context().Err() == nil {
+				slog.Debug("device activity timestamp deferred; session already validated", "request_id", w.Header().Get("X-Piclib-Request-ID"))
+			} else {
+				if principalChanged(err) || errors.Is(context.Cause(r.Context()), catalog.ErrForbidden) {
+					problem(w, 401, "Session revoked; sign in again")
+					return ownerSession{}, false
+				}
+				l.catalogProblem(w, err)
 				return ownerSession{}, false
 			}
-			l.catalogProblem(w, err)
-			return ownerSession{}, false
 		}
 		return s, true
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -144,6 +145,51 @@ func TestRemoteSessionsPersistAcrossOrdinaryRestartButNotExplicitStop(t *testing
 		t.Fatal(err)
 	}
 	browser.call("GET", "/api/v1/session", "", 401).Body.Close()
+}
+
+func TestRemoteSessionConcurrentReadsAndOverdueActivity(t *testing.T) {
+	h, store, owner := productionHost(t)
+	issued, advance := controlledClock(h)
+	setupOwner(t, owner)
+	if err := h.StartBrowser("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	browser := clientFor(t, h.browser.url)
+	passwordLogin(t, browser, testPassword)
+	expiry := browser.session.ExpiresAt
+	advance(time.Minute)
+	const count = 8
+	start, results := make(chan struct{}), make(chan error, count)
+	for range count {
+		go func() {
+			<-start
+			response, err := browser.client.Get(browser.base + "/api/v1/library")
+			if err == nil {
+				if response.StatusCode != http.StatusOK {
+					err = fmt.Errorf("library HTTP %d", response.StatusCode)
+				}
+				_, readErr := io.Copy(io.Discard, response.Body)
+				err = errors.Join(err, readErr, response.Body.Close())
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	owner.call("GET", "/api/v1/library", "", 200).Body.Close()
+	for range count {
+		if err := <-results; err != nil {
+			t.Error("parallel authenticated read failed", err)
+		}
+	}
+	devices, err := store.RemoteSessions(context.Background(), issued.Add(time.Minute).Unix())
+	if err != nil || len(devices) != 1 {
+		t.Fatal("reading concurrently changed device count", len(devices), err)
+	}
+	if devices[0].LastSeen != issued.Add(time.Minute).Unix() || strconv.FormatInt(devices[0].ExpiresAt, 10) != expiry {
+		t.Fatal("concurrent activity lost last-seen update or slid absolute expiry")
+	}
+	owner.call("POST", "/api/v1/access/devices/revoke", encoded(t, AccessRevokeCommand{ID: devices[0].ID}), 200).Body.Close()
+	browser.call("GET", "/api/v1/library", "", 401).Body.Close()
 }
 
 func TestRemoteSessionAbsoluteExpiryPolicyAndLogout(t *testing.T) {
