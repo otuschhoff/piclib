@@ -14,9 +14,10 @@ import {checkPhotoPrivacy} from './privacy.mjs';
 import {checkDesktopSharing} from './sharing.mjs';
 import {checkVisitorLogin} from './visitor.mjs';
 import {checkEventRefresh} from './events.mjs';
+import {checkUnifiedFilters} from './filters.mjs';
 
 const fixture=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion','sharing','visitor','events'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
+if(!['settings','navigation','viewer','variants','privacy','intake','review','access','scale','congestion','sharing','visitor','events','filters','tags'].includes(fixture.scenario))throw Error('Unknown isolated browser scenario');
 const target=new URL(fixture.url);
 if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password||target.search||target.hash)throw Error('Browser fixtures must target an isolated loopback runtime');
 let entry=fixture.url;
@@ -33,7 +34,7 @@ await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{onc
 let sequence=0;
 const pending=new Map();
 const requests=new Map();
-const mediaScenario=['navigation','viewer','variants','privacy'].includes(fixture.scenario);
+const mediaScenario=['navigation','viewer','variants','privacy','filters'].includes(fixture.scenario);
 socket.addEventListener('message',event=>{
   const message=JSON.parse(event.data);
   if(message.method==='Network.requestWillBeSent'){
@@ -92,6 +93,7 @@ function completedRequest(url,sessionId){
 }
 const reports=[];
 let privacyFixture;
+let filterFixture;
 try{
   for(const account of fixture.navigationAccounts){
     const {browserContextId}=await call('Target.createBrowserContext');
@@ -162,6 +164,14 @@ try{
       await until('!!document.querySelector(".production-library")','production photo browsing');
       if(fixture.scenario==='events'){
         await checkEventRefresh({evaluate,until,role:account.role,traffic,fixture});
+        continue;
+      }
+      if(fixture.scenario==='filters'){
+        filterFixture=await checkUnifiedFilters({call,evaluate,until,sessionId,role:account.role,fixture,known:filterFixture,traffic});
+        continue;
+      }
+      if(fixture.scenario==='tags'){
+        if(account.role!=='editor')await checkBrowserTags({evaluate,until,click,role:account.role});
         continue;
       }
       if(fixture.scenario==='congestion'){

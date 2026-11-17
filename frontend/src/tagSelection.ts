@@ -3,6 +3,11 @@ export interface TagChoice {id:string;label:string;revision:string}
 export type TagFilterMode='any'|'all'|'exclude';
 export type TagFilters=Record<TagFilterMode,TagChoice[]>;
 
+export function setTagMatch(filters:TagFilters,mode:'all'|'any'):TagFilters{
+  const selected=[...new Map([...filters.all,...filters.any].map(tag=>[tag.id,tag])).values()];
+  return {all:mode==='all'?selected:[],any:mode==='any'?selected:[],exclude:filters.exclude};
+}
+
 export function freezeTagSelection(photos:readonly TagTarget[]):TagTarget[]{
   const ids=new Set<string>();
   return photos.map(photo=>{

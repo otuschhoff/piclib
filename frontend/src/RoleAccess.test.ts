@@ -27,7 +27,8 @@ describe('named-user access surfaces',()=>{
   });
   it('retains viewer browsing, album filters, comparisons and read-only previews',()=>{
     const body=browse('viewer');
-    for(const text of ['Global search','>Timeline</button>','>Map</button>','>People</button>','All photos','Open selected','Refresh exact-copy groups','Generate organization preview','Inspect selected picture'])expect(body).toContain(text);
+    for(const text of ['Global search','Choose on world map','Manage people','Map services','All photos','Open selected','Refresh exact-copy groups','Generate organization preview','Inspect selected picture'])expect(body).toContain(text);
+    expect(body).not.toContain('data-library-view=');
     for(const text of ['Create or edit album/folder','Choose files for import intent','Verified imports','Private browser staging','Approve managed destination writes','Queue conditional undo','Migrations','Start / recheck similarity analysis','Group selected pictures'])expect(body).not.toContain(text);
   });
   it('allows editor imports and organization but hides root grants, recovery and administration',()=>{
@@ -45,7 +46,7 @@ describe('named-user access surfaces',()=>{
     const people=render(PeopleView,{props:{client,revision:1,selected:[],photo:undefined,onfilter:()=>{},onchanged:()=>{},onfailure}}).body;
     expect(people).toContain('All people');expect(people).not.toContain('Create person');expect(people).not.toContain('Local face AI');
     const maps=render(MapServices,{props:{client,photo:undefined,ontiles:()=>{},onchanged:()=>{},onfailure}}).body;
-    expect(maps).toContain('Load configured world tiles');expect(maps).not.toContain('Save map provider settings');expect(maps).not.toContain('Request selected coordinates');
+    expect(maps).toContain('Preview configured world tiles');expect(maps).not.toContain('Save map provider settings');expect(maps).not.toContain('Request selected coordinates');
   });
   it('shows owner user settings only and enforces password/username form constraints',()=>{
     for(const role of ['editor','viewer'])expect(render(Users,{props:{client:clientFor(role),onfailure}}).body).not.toContain('Save user');

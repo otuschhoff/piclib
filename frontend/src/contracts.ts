@@ -2544,6 +2544,53 @@ export function parseGeocodeDTO(value: unknown): GeocodeDTO {
   };
 }
 
+export interface PlaceSearchCommand {
+  query: string;
+  confirmed: boolean;
+  revision: string;
+}
+
+export function parsePlaceSearchCommand(value: unknown): PlaceSearchCommand {
+  const data = objectValue(value);
+  return {
+    query: stringValue(data.query),
+    confirmed: booleanValue(data.confirmed),
+    revision: stringValue(data.revision),
+  };
+}
+
+export interface PlaceResultDTO {
+  label: string;
+  latitude: number;
+  longitude: number;
+}
+
+export function parsePlaceResultDTO(value: unknown): PlaceResultDTO {
+  const data = objectValue(value);
+  return {
+    label: stringValue(data.label),
+    latitude: finiteValue(data.latitude),
+    longitude: finiteValue(data.longitude),
+  };
+}
+
+export interface PlaceSearchDTO {
+  results: PlaceResultDTO[];
+  attribution: string;
+  provider: string;
+  cached: boolean;
+}
+
+export function parsePlaceSearchDTO(value: unknown): PlaceSearchDTO {
+  const data = objectValue(value);
+  return {
+    results: arrayValue(data.results).map((item) => parsePlaceResultDTO(item)),
+    attribution: stringValue(data.attribution),
+    provider: stringValue(data.provider),
+    cached: booleanValue(data.cached),
+  };
+}
+
 export interface PersonDTO {
   id: string;
   name: string;
@@ -5047,6 +5094,8 @@ export class LibraryClient {
   async mapProvider():Promise<MapProviderDTO>{return parseMapProviderDTO(await this.transport('maps/provider'));}
   async configureMaps(input:MapProviderCommand):Promise<MapProviderDTO>{return parseMapProviderDTO(await this.transport('maps/provider','POST',input));}
   async reverseGeocode(input:GeocodeCommand):Promise<GeocodeDTO>{return parseGeocodeDTO(await this.transport('maps/reverse','POST',input));}
+  async geocodeSearch(input:PlaceSearchCommand):Promise<PlaceSearchDTO>{return parsePlaceSearchDTO(await this.transport('maps/search','POST',input));}
+  async searchPlaces(query:string):Promise<PlaceSearchDTO>{return parsePlaceSearchDTO(await this.transport('maps/places?q='+encodeURIComponent(query)));}
   async viewGroups(query:URLSearchParams):Promise<ViewGroupsDTO>{return parseViewGroupsDTO(await this.transport('library/browse?'+query));}
   async aiStatus():Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/status'));}
   async aiSettings(input:AICommand):Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/settings','POST',input));}

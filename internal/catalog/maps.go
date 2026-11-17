@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -11,6 +12,39 @@ type MapProvider struct {
 	Revision                      int64
 	Tiles, Geocoder, Attribution  string
 	TilesEnabled, GeocoderEnabled bool
+}
+
+type SavedPlace struct {
+	Label               string
+	Latitude, Longitude float64
+}
+
+func (s *Store) SavedPlaces(ctx context.Context, query string) (out []SavedPlace, err error) {
+	query = strings.TrimSpace(query)
+	if query == "" || !text(query, 256) {
+		return nil, fmt.Errorf("%w: place query requires 1-256 UTF-8 bytes", ErrInvariant)
+	}
+	out = []SavedPlace{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT DISTINCT pv.place,pv.latitude,pv.longitude
+FROM photo_views pv JOIN photos p ON p.id=pv.photo_id
+WHERE p.deleted=0 AND (p.private=0 OR ?) AND pv.location_state='located'
+AND trim(pv.place)!='' AND instr(lower(pv.place),lower(?))>0
+ORDER BY pv.place COLLATE NOCASE,pv.place,pv.latitude,pv.longitude LIMIT 20`, privateAccess(ctx), query)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var place SavedPlace
+			if err := rows.Scan(&place.Label, &place.Latitude, &place.Longitude); err != nil {
+				return err
+			}
+			out = append(out, place)
+		}
+		return rows.Err()
+	})
+	return
 }
 
 func (s *Store) MapProvider(ctx context.Context) (p MapProvider, err error) {

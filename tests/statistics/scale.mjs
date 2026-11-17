@@ -27,8 +27,9 @@ export async function checkProductionScale(context){
     samples.sort((a,b)=>a-b);return {samples:samples.length,p50:samples[9],p95:samples[18],p99:samples[19]};
   })()`);
   if(warm.p95>1000)throw Error('100 warm visible production thumbnails exceed 1s p95: '+JSON.stringify(warm));
-  await click('[data-library-view="Timeline"]');
-  await until('!!document.querySelector("[data-timeline]")||!!document.querySelector(".view-context button")','real timeline controls');
+  await click('[data-toggle-filters]');
+  await until('!!document.querySelector("[data-date-from]")&&!document.querySelector(".browse-filters").hidden','unified date filtering controls');
+  await click('[aria-label="Close filters"]');
   const session=await evaluate('fetch("/api/v1/session").then(response=>response.json())');
   const job=await evaluate(`fetch('/api/v1/scans/start',{method:'POST',headers:{'Content-Type':'application/json','X-Piclib-CSRF':${JSON.stringify(session.csrf)}},body:JSON.stringify({rootId:${JSON.stringify(fixture.initialRoot)},requestKey:'p257-scale-analysis',forceHash:true})}).then(async response=>{if(!response.ok)throw Error('Background scan was not accepted: '+response.status);return response.json()})`);
   let measurements;

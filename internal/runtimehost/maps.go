@@ -12,6 +12,7 @@ import (
 	_ "image/png"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -59,6 +60,87 @@ type GeocodeDTO struct {
 	Attribution string `json:"attribution"`
 	Provider    string `json:"provider"`
 	Cached      bool   `json:"cached"`
+}
+
+type PlaceSearchCommand struct {
+	Query     string `json:"query"`
+	Confirmed bool   `json:"confirmed"`
+	Revision  string `json:"revision"`
+}
+type PlaceResultDTO struct {
+	Label     string  `json:"label"`
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+type PlaceSearchDTO struct {
+	Results     []PlaceResultDTO `json:"results"`
+	Attribution string           `json:"attribution"`
+	Provider    string           `json:"provider"`
+	Cached      bool             `json:"cached"`
+}
+
+func validPlaceQuery(query string) bool {
+	return strings.TrimSpace(query) != "" && len(query) <= 256 && utf8.ValidString(query) && !strings.ContainsAny(query, "\x00\r\n")
+}
+
+func placeSearchAddress(template, query string) (string, error) {
+	if err := validProviderTemplate(template, []string{"lat", "lon"}); err != nil {
+		return "", fmt.Errorf("place search requires a configured Nominatim-compatible /reverse geocoder: %w", err)
+	}
+	// Only query-value coordinate placeholders can be removed safely.
+	u, err := url.Parse(strings.NewReplacer("{lat}", "PICLIBLAT", "{lon}", "PICLIBLON").Replace(template))
+	if err != nil || !strings.HasSuffix(u.EscapedPath(), "/reverse") || strings.Contains(u.Host+u.Path, "PICLIBLAT") || strings.Contains(u.Host+u.Path, "PICLIBLON") {
+		return "", fmt.Errorf("place search requires a configured Nominatim-compatible URL ending in /reverse with coordinate query parameters")
+	}
+	values, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "", fmt.Errorf("configured geocoder has invalid query parameters")
+	}
+	for key, entries := range values {
+		if strings.Contains(key, "PICLIBLAT") || strings.Contains(key, "PICLIBLON") {
+			return "", fmt.Errorf("place search requires coordinates in query values, not parameter names")
+		}
+		remove := key == "lat" || key == "lon" || key == "latitude" || key == "longitude"
+		for _, value := range entries {
+			remove = remove || strings.Contains(value, "PICLIBLAT") || strings.Contains(value, "PICLIBLON")
+		}
+		if remove {
+			values.Del(key)
+		}
+	}
+	searchPath := strings.TrimSuffix(u.EscapedPath(), "/reverse") + "/search"
+	u.Path = strings.TrimSuffix(u.Path, "/reverse") + "/search"
+	u.RawPath = searchPath
+	values.Set("q", query)
+	values.Set("format", "json")
+	values.Set("limit", "8")
+	u.RawQuery = values.Encode()
+	return u.String(), nil
+}
+
+func parsePlaceResults(data []byte) ([]PlaceResultDTO, error) {
+	if !utf8.Valid(data) {
+		return nil, fmt.Errorf("place provider must return valid UTF-8 JSON")
+	}
+	var raw []struct {
+		Label     string      `json:"display_name"`
+		Latitude  json.Number `json:"lat"`
+		Longitude json.Number `json:"lon"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil || len(raw) > 8 {
+		return nil, fmt.Errorf("place provider must return a JSON array of at most 8 results")
+	}
+	out := make([]PlaceResultDTO, 0, len(raw))
+	for _, entry := range raw {
+		latitude, latErr := strconv.ParseFloat(string(entry.Latitude), 64)
+		longitude, lonErr := strconv.ParseFloat(string(entry.Longitude), 64)
+		if !validPlaceQuery(entry.Label) || latErr != nil || lonErr != nil || math.IsNaN(latitude) || math.IsNaN(longitude) ||
+			(catalog.Bounds{South: latitude, North: latitude, West: longitude, East: longitude}).Validate() != nil {
+			return nil, fmt.Errorf("place provider returned an invalid label or coordinates")
+		}
+		out = append(out, PlaceResultDTO{Label: entry.Label, Latitude: latitude, Longitude: longitude})
+	}
+	return out, nil
 }
 
 func validProviderTemplate(template string, placeholders []string) error {
@@ -116,7 +198,7 @@ func (l *listener) mapFetch(r *http.Request, p catalog.MapProvider, kind, addres
 		return "", nil, false, fmt.Errorf("invalid configured provider request")
 	}
 	req.Header.Set("User-Agent", "Piclib/1 (explicit owner-configured map service)")
-	if kind == "geocode" {
+	if kind == "geocode" || kind == "search" {
 		req.Header.Set("Accept", "application/json")
 	} else {
 		req.Header.Set("Accept", "image/png,image/jpeg")
@@ -145,6 +227,20 @@ func (l *listener) mapFetch(r *http.Request, p catalog.MapProvider, kind, addres
 		if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
 			return "", nil, false, fmt.Errorf("provider tile pixels could not be decoded")
 		}
+	} else if kind == "search" {
+		if content != "application/json" && !(strings.HasPrefix(content, "application/") && strings.HasSuffix(content, "+json")) {
+			return "", nil, false, fmt.Errorf("place provider must return JSON content")
+		}
+		results, err := parsePlaceResults(data)
+		if err != nil {
+			return "", nil, false, err
+		}
+		// Retain only public results, never upstream identifiers or extra data.
+		data, err = json.Marshal(results)
+		if err != nil {
+			return "", nil, false, err
+		}
+		content = "application/json"
 	} else {
 		var result struct {
 			Label string `json:"display_name"`
@@ -158,7 +254,12 @@ func (l *listener) mapFetch(r *http.Request, p catalog.MapProvider, kind, addres
 			return "", nil, false, err
 		}
 	}
-	if err := l.host.store.CacheMap(r.Context(), p.Revision, key, kind, content, data); err != nil {
+	cacheKind := kind
+	if cacheKind == "search" {
+		// Share the bounded geocode cache bucket, but not its action-hashed keys.
+		cacheKind = "geocode"
+	}
+	if err := l.host.store.CacheMap(r.Context(), p.Revision, key, cacheKind, content, data); err != nil {
 		return "", nil, false, err
 	}
 	return content, data, false, nil
@@ -182,6 +283,71 @@ func (l *listener) mapsRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/maps/")
+	if r.Method == "GET" && path == "places" {
+		values, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || len(values) != 1 || len(values["q"]) != 1 || !validPlaceQuery(values.Get("q")) {
+			problem(w, 400, "Place lookup requires only q with 1-256 UTF-8 bytes")
+			return
+		}
+		places, err := l.host.store.SavedPlaces(r.Context(), values.Get("q"))
+		if err != nil {
+			l.organizationProblem(w, err)
+			return
+		}
+		out := PlaceSearchDTO{Results: []PlaceResultDTO{}, Provider: "catalog", Cached: true}
+		for _, place := range places {
+			out.Results = append(out.Results, PlaceResultDTO{place.Label, place.Latitude, place.Longitude})
+		}
+		reply(w, 200, out)
+		return
+	}
+	if r.Method == "POST" && path == "search" && r.URL.RawQuery == "" {
+		var in PlaceSearchCommand
+		if !decode(w, r, &in) {
+			return
+		}
+		in.Query = strings.TrimSpace(in.Query)
+		if !validPlaceQuery(in.Query) || !in.Confirmed {
+			problem(w, 400, "Place query and explicit query disclosure confirmation required")
+			return
+		}
+		if !p.GeocoderEnabled || in.Revision != strconv.FormatInt(p.Revision, 10) {
+			problem(w, 409, "Geocoding disabled or provider changed")
+			return
+		}
+		address, err := placeSearchAddress(p.Geocoder, in.Query)
+		if err != nil {
+			problem(w, 400, err.Error())
+			return
+		}
+		_, data, cached, err := l.mapFetch(r, p, "search", address)
+		if err != nil {
+			l.mapProblem(w, err)
+			return
+		}
+		current, err := l.host.store.MapProvider(r.Context())
+		if err != nil {
+			l.organizationProblem(w, err)
+			return
+		}
+		if current.Revision != p.Revision || !current.GeocoderEnabled {
+			problem(w, 409, "Provider changed")
+			return
+		}
+		out := PlaceSearchDTO{Attribution: p.Attribution, Cached: cached}
+		if err := json.Unmarshal(data, &out.Results); err != nil {
+			problem(w, 500, "Invalid cached place search")
+			return
+		}
+		u, err := url.Parse(address)
+		if err != nil {
+			problem(w, 500, "Invalid configured provider")
+			return
+		}
+		out.Provider = u.Hostname()
+		reply(w, 200, out)
+		return
+	}
 	if r.Method == "GET" && path == "provider" && r.URL.RawQuery == "" {
 		dto := l.providerDTO(p)
 		if a, ok := catalog.ContextAuthority(r.Context()); ok && a.Principal.Role != "owner" {

@@ -72,7 +72,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, values := range query {
 		switch key {
-		case "q", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude", "coalesce":
+		case "q", "name", "dateFrom", "dateTo", "near", "albumAll", "albumAny", "personAll", "personAny", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude", "coalesce":
 		default:
 			problem(w, 400, "Unsupported browse query")
 			return
@@ -88,6 +88,25 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	q.FaceState = query.Get("faceState")
 	q.Place = query.Get("place")
 	q.Cell = query.Get("cell")
+	q.Name, q.DateFrom, q.DateTo = query.Get("name"), query.Get("dateFrom"), query.Get("dateTo")
+	for _, key := range []string{"name", "dateFrom", "dateTo"} {
+		if query.Has(key) && query.Get(key) == "" {
+			problem(w, 400, "Empty "+key+" filter")
+			return
+		}
+	}
+	for _, filter := range []struct {
+		key string
+		ids *[]string
+	}{{"personAny", &q.PersonAny}, {"personAll", &q.PersonAll}} {
+		if query.Has(filter.key) {
+			if strings.Count(query.Get(filter.key), ",") >= 100 {
+				problem(w, 400, "Filter requires at most 100 person UUIDs")
+				return
+			}
+			*filter.ids = strings.Split(query.Get(filter.key), ",")
+		}
+	}
 	if query.Has("coalesce") {
 		if query.Get("coalesce") != "true" {
 			problem(w, 400, "Invalid variant coalescing option")
@@ -98,12 +117,16 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	for _, filter := range []struct {
 		key string
 		ids *[]catalog.ID
-	}{{"tagAny", &q.TagAny}, {"tagAll", &q.TagAll}, {"tagExclude", &q.TagExclude}} {
+	}{{"tagAny", &q.TagAny}, {"tagAll", &q.TagAll}, {"tagExclude", &q.TagExclude}, {"albumAny", &q.AlbumAny}, {"albumAll", &q.AlbumAll}} {
 		if query.Has(filter.key) {
+			if strings.Count(query.Get(filter.key), ",") >= 100 {
+				problem(w, 400, "Filter requires at most 100 stable IDs")
+				return
+			}
 			for _, value := range strings.Split(query.Get(filter.key), ",") {
 				id, err := catalog.ParseID(value)
 				if err != nil {
-					problem(w, 400, "Invalid stable tag ID")
+					problem(w, 400, "Invalid stable filter ID")
 					return
 				}
 				*filter.ids = append(*filter.ids, id)
@@ -132,6 +155,22 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		q.Bounds = &catalog.Bounds{South: values[0], West: values[1], North: values[2], East: values[3]}
+	}
+	if query.Has("near") {
+		parts := strings.Split(query.Get("near"), ",")
+		if len(parts) != 3 {
+			problem(w, 400, "Near requires latitude,longitude,radiusKm")
+			return
+		}
+		var values [3]float64
+		for i, part := range parts {
+			values[i], err = strconv.ParseFloat(part, 64)
+			if err != nil {
+				problem(w, 400, "Invalid radius coordinates")
+				return
+			}
+		}
+		q.Near = &catalog.Near{Latitude: values[0], Longitude: values[1], RadiusKm: values[2]}
 	}
 	if q.Sort == "" {
 		q.Sort = "added"

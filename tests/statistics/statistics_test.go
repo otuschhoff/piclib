@@ -66,6 +66,14 @@ func TestRealBrowserEventRefresh(t *testing.T) {
 	testRealBrowser(t, "events")
 }
 
+func TestRealBrowserUnifiedFilters(t *testing.T) {
+	testRealBrowser(t, "filters")
+}
+
+func TestRealBrowserTagFilters(t *testing.T) {
+	testRealBrowser(t, "tags")
+}
+
 func testRealBrowser(t *testing.T, scenario string) {
 	t.Helper()
 	source := filepath.Join(t.TempDir(), "photos")

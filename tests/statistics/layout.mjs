@@ -31,14 +31,14 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     await until('[...document.querySelectorAll(".thumbnail img")].length===3&&[...document.querySelectorAll(".thumbnail img")].every(image=>image.naturalWidth>0)','rendered generated-fixture photos');
     const metrics=await evaluate(`(()=>{
       const rect=selector=>{const r=document.querySelector(selector).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom}};
-      return {viewport:{width:innerWidth,height:innerHeight},grid:rect('.grid-viewport'),viewBar:rect('.library-views'),activity:rect('.production-runtime'),
+      return {viewport:{width:innerWidth,height:innerHeight},grid:rect('.grid-viewport'),header:rect('.application-bar'),activity:rect('.production-runtime'),
         pageWidth:document.documentElement.scrollWidth,pageHeight:document.documentElement.scrollHeight,
         toolsHidden:document.querySelector('.workflow-sheet').hidden,filtersHidden:document.querySelector('.browse-filters').hidden,
         viewCount:document.querySelectorAll('.library-views button').length,
         administrativeForms:document.querySelectorAll('.photo-workspace>form').length};
     })()`);
-    const ratio=metrics.grid.height/(height-metrics.viewBar.bottom);
-    if(metrics.pageWidth>width||metrics.pageHeight>height+1||!metrics.toolsHidden||!metrics.filtersHidden||metrics.viewCount!==7||metrics.administrativeForms)throw Error('Photo-first shell layout failed: '+JSON.stringify(metrics));
+    const ratio=metrics.grid.height/(height-metrics.header.bottom);
+    if(metrics.pageWidth>width||metrics.pageHeight>height+1||!metrics.toolsHidden||!metrics.filtersHidden||metrics.viewCount!==0||metrics.administrativeForms)throw Error('Photo-first shell layout failed: '+JSON.stringify(metrics));
     if(width>=1024&&ratio<.7)throw Error('Photo grid is less than 70% of remaining height: '+JSON.stringify(metrics));
     if(width===390&&metrics.grid.bottom>metrics.activity.y)throw Error('Compact Activity overlaps the narrow photo grid: '+JSON.stringify(metrics));
     report.screens.push({width,height,theme,gridRatio:ratio,...metrics});
@@ -66,7 +66,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...captionPoint,button:'left',clickCount:1},sessionId);
     await until('document.querySelector("[data-selection-count]")?.dataset.selectionCount==="1"','contextual selection actions');
     if(await evaluate('document.querySelector(".selection-actions").hidden'))throw Error('Selected-photo actions remain hidden');
-    const selectedRatio=await evaluate('(innerHeight-document.querySelector(".library-views").getBoundingClientRect().bottom)>0?document.querySelector(".grid-viewport").getBoundingClientRect().height/(innerHeight-document.querySelector(".library-views").getBoundingClientRect().bottom):0');
+    const selectedRatio=await evaluate('(innerHeight-document.querySelector(".application-bar").getBoundingClientRect().bottom)>0?document.querySelector(".grid-viewport").getBoundingClientRect().height/(innerHeight-document.querySelector(".application-bar").getBoundingClientRect().bottom):0');
     report.screens[report.screens.length-1].selectedGridRatio=selectedRatio;
     if(width>=1024&&selectedRatio<.7)throw Error('Selected-photo actions reduce desktop grid below 70%');
     if(width===390&&!await evaluate('(()=>{const top=document.querySelector(".production-runtime").getBoundingClientRect().top;return [...document.querySelectorAll(".selection-actions button")].every(button=>button.getBoundingClientRect().bottom<=top)})()'))throw Error('Compact Activity overlaps narrow selected-photo actions');

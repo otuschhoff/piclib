@@ -72,6 +72,7 @@ export async function checkBrowserTags({evaluate,until,click,role}){
   await until('document.body.innerText.includes("3 matching photos")','clear global search');
   await click('[data-close-tools]');
   await click('[data-toggle-filters]');
+  await click('[data-advanced-filters]');
   for(const [mode,label,count] of [['any',shared,2],['all',independent,1],['exclude',independent,1]]){
     await evaluate(`(()=>{const field=document.querySelector('[data-tag-filter-mode]');field.value=${JSON.stringify(mode)};field.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     await choose('[data-tag-filters]',label);

@@ -73,7 +73,8 @@ export async function checkPhotoVariants({call,evaluate,until,nextEvent,sessionI
   await until(ready(tile.fileId),'previous returns to JPEG tile, not a second RAW stop');
   await click('[data-close-viewer]');
   await click('[data-toggle-filters]');
-  await browserControls({call,evaluate,sessionId}).select('.browse-filters label:nth-of-type(2) select','orf');
+  await click('[data-advanced-filters]');
+  await browserControls({call,evaluate,sessionId}).select('[data-format-filter]','orf');
   await until(`document.body.innerText.includes('1 matching photos')&&!!document.querySelector('.photo-button[data-photo-id="${raw.id}"]')&&!document.querySelector('.browse-status')`,'RAW-only filtered standalone tile');
   if(!await evaluate(`document.querySelector('.photo-title').textContent==='one'&&document.querySelector('.photo-type').textContent==='ORF'`))throw Error('Format filter retained a combined caption');
   console.log('PHOTO_VARIANTS '+JSON.stringify({role,jpeg:tile.id,raw:raw.id,tiles:grouped.total,filmstrip:strip.length}));

@@ -1,3 +1,13 @@
+export const gridGeometry=`(()=>{
+  const grid=document.querySelector('.grid-viewport'),row=grid.querySelector('.photo-row');
+  if(!row)throw Error('Photo grid has no measured row');
+  return {columns:getComputedStyle(row).gridTemplateColumns.trim().split(/\\s+/).length,rowHeight:parseFloat(row.style.height),height:grid.clientHeight};
+})()`;
+
+export async function scrollGridTo(evaluate,index){
+  await evaluate(`(()=>{const geometry=${gridGeometry};document.querySelector('.grid-viewport').scrollTop=Math.floor(${index}/geometry.columns)*geometry.rowHeight})()`);
+}
+
 export function browserControls({call,evaluate,sessionId}){
   async function click(selector,count=1,modifiers=0){
     const point=await evaluate(`(()=>{

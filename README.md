@@ -41,7 +41,7 @@ manual review, real catalog queries, and protected on-demand cached thumbnails.
 JPEG, PNG, TIFF and Olympus ORF are supported; detected Apple packages are excluded.
 
 Phase 09 adds actual virtualized production browsing, global search, source/
-format/state filters, sorting, selection, grid/list/details/timeline navigation,
+format/state filters, sorting, selection, unified grid browsing,
 protected zoomable viewing and unchanged-original downloads. Durable manual and
 conservative automatic RAW/JPEG links can be expanded without merging identities.
 Desktop chooser/drop opens a named-files-only import intent; browser drop explains
@@ -342,18 +342,25 @@ prototype approval and change the working interface instead. The production
 app now opens with photos, not a stack of administrative forms.
 
 - Search is always at the top; **Cmd/Ctrl+K** focuses it, including in the viewer.
-- **Grid, Timeline, List, Map, People, Folders and Compare** are view modes.
-  Albums are scopes in the sidebar, not another rendering mode. On narrow
-  screens, **Menu** opens the sidebar and the view bar scrolls horizontally.
-  Album headings show their names and search scope; **Leave album** returns to
-  all photos. Album folders expand/collapse for every role. Switching views
-  retains compatible filters, selected photos and per-view sort/scroll anchors,
-  including after resize, without reusing offsets from unrelated searches.
+- There are only two browsing modes: the **photo grid** and **single-photo viewer**.
+  Time, location, people, source folders, tags and albums are combinable filters,
+  not separate rendering modes. On narrow screens, **Menu** opens the sidebar.
+  Albums remain manageable in the sidebar and support multiple selections in
+  Filters, including manual and smart albums. Album folders expand/collapse for
+  every role. Closing the viewer retains filters, selection and the grid anchor;
+  resizing preserves the logical photo position without reusing old searches.
   Background scan refreshes retain the visible photo window until its new
   pages are ready; slow or failed reads do not blank the grid. Failed refreshes
   report that retained photos may be out of date and offer retry. Source
   authorization changes still clear cached photos and selection.
-- **Filters** contains source, format, availability, place and tag conditions.
+- **Filters** combines filename, inclusive capture-date range, geographic
+  center/radius, source, multiple people, tags/labels and multiple albums.
+  Normal mode requires **all** selected values (AND), including every selected
+  person/album/tag. Advanced mode offers independent **all (AND) / any (OR)**
+  choices for people, albums and tags; different categories always combine with
+  AND. Returning to normal mode converts OR selections to ALL without dropping
+  them. Advanced filters also retain format, availability and tag exclusions.
+  Clear all filters also clears album scope, never the explicit photo selection.
   Active conditions remain visible; selection actions appear only when photos
   are selected. Sort, thumbnail size and fit stay in the compact toolbar.
   Browsing defaults to **Date taken**, **Newest** first; manually ordered albums
@@ -362,8 +369,7 @@ app now opens with photos, not a stack of administrative forms.
   Thumbnail tiles show their extensionless filename on the left and file type
   on the right of the same row, with details over the bottom of the picture
   on a translucent dark pane with opaque light text, without a separate caption
-  strip below. Long labels truncate; hovering shows the full title/path. List
-  view keeps its text beside the thumbnail.
+  strip below. Long labels truncate; hovering shows the full title/path.
   JPEG and Olympus ORF photos with exactly matching filename stems and resolved
   capture times **less than five seconds apart** share one **JPEG+ORF** tile,
   even across different folders or sources. Matching must be unique in both
@@ -1523,29 +1529,32 @@ batches. Split larger exports into stable-ID batches. Authentication,
 Origin/CSRF checks, bounded inspection and explicit write consent apply equally
 in desktop and server modes. Local acceptance is macOS ARM64 only.
 
-### Timeline, places and manual people
+### Time, location, people and album filters
 
-**Timeline** has year/month/day jump groups and the existing virtualized grid.
-Resolved instants group and sort in UTC, including offset-driven date/year
-boundaries and fractional seconds. Calendar-only year/month/day values retain
-their precision instead of becoming invented instants. When navigating finer
-groups, **year only** and **month only** groups select only those imprecise records,
-not more precisely dated photos in the same year/month. Unknown, conflicting,
-invalid and unresolved DST dates have explicit groups. The configured library
-timezone policy still applies to offset-less camera times; assumed UTC is
-labeled. Captions do not invent subsecond precision. Search, album/source/format/
-state and cross-view filters stay active; selection and each view's sorting and
-scroll position survive navigation, not application restarts.
+These are combinable conditions on one grid, not separate view modes.
+**Time** accepts inclusive From/Through capture dates. Resolved instants use UTC,
+including offset-driven date/year boundaries; stored partial precision, unknown
+dates and unresolved/conflicting metadata are never silently invented.
+Partial, unknown, conflicting and unresolved dates do not match a date range.
+Legacy timeline-group and geographic-bounds APIs remain compatible.
 
-**Map** is an offline Mercator coordinate atlas with selectable 10-degree
-clusters and a linked grid. Enter south/west/north/east bounds; west greater
-than east crosses the date line. Cluster boundaries are half-open, except the
-outermost pole/date-line edges, so counts match the linked grid exactly.
-Coordinates at the poles are clamped only for Mercator display, not in storage
-or queries. **No location / needs review** includes absent, invalid and competing
-source locations; no coordinates are guessed. Select a photo and expand its
-catalog metadata editor to place it manually or save a place name. Saved place
-and confirmed person names also participate in global search.
+**Location** opens a zoomable, pannable offline world map with keyboard pin
+placement, latitude/longitude entry and a 0.1–20,015 km radius. Counts and pages
+use exact great-circle distance, including date-line and polar cases.
+Search the bundled 1,251 major cities or saved, authorized photo locations;
+choose a result or place a pin, adjust the radius and apply. The offline index
+is intentionally not a complete street/town gazetteer. Land geometry and city
+data are public-domain [Natural Earth](https://www.naturalearthdata.com/):
+[110m land](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_land.geojson)
+and [50m populated places](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_50m_populated_places.geojson),
+projected to a compact equirectangular SVG path and searchable place records.
+The map asset loads only when opening the picker. Saved-place lookup excludes
+private photos for non-owners. No online provider is needed for normal filtering.
+
+Select multiple **People**, **Tags** and **Albums** in Filters. Normal matching
+requires every selection; advanced matching allows independent OR groups.
+Manual and smart albums can be combined. Sidebar album management, face
+annotations/AI review and version comparison remain accessible tools.
 
 Online services are **off by default**, require separate explicit consent, and
 are unnecessary for any core view. In **Optional tiles / geocoding**, configure
@@ -1553,15 +1562,19 @@ an XYZ PNG/JPEG URL containing literal `{z}`, `{x}`, `{y}` placeholders and/or
 a reverse-geocoder URL containing `{lat}`, `{lon}`. The geocoder must return
 JSON with a `display_name` string. Enter required provider attribution and
 confirm the disclosure before enabling either service. No request is made just
-by saving settings: **Load configured world tiles** loads four overview tiles;
+by saving settings: **Preview configured world tiles** loads four overview tiles;
 reverse geocoding additionally confirms disclosure of the selected coordinates.
 Review the returned label before applying it to the photo; coordinates are
 rechecked and provider/attribution are retained with the catalog metadata history.
-Use bounding boxes/clusters to refine the photo grid; this is a bounded overview
-atlas, not an unrestricted street-map pan/zoom client.
+Online location-name search uses a configured Nominatim-compatible `/reverse`
+provider's sibling `/search` endpoint on the same host and requires confirmation
+for the typed query. No public geocoder is selected automatically. It returns
+up to eight validated choices; choosing one fills the same offline pin/radius
+filter and never edits a photo's metadata.
 
 Tiles disclose requested areas and the server's IP; reverse geocoding discloses
-coordinates (to seven decimal places). No photos, face data, session cookies or
+coordinates (to seven decimal places); forward search discloses the typed query.
+No photos, face data, session cookies or
 application credentials are sent. Providers must use HTTPS, except explicitly
 configured HTTP loopback services. Redirects and ambient HTTP proxies are not
 used; TLS verification is never disabled. Provider URL query tokens, if needed,
@@ -1613,12 +1626,24 @@ Protected API additions:
   `level=year|month|day`, `after` return bounded group pages.
   Returned `partial:YYYY` and `partial:YYYY-MM` keys select exact imprecise
   groups; ordinary calendar keys select their complete year/month/day.
+- Unified filters add `name`, `dateFrom`, `dateTo` (`YYYY-MM-DD` inclusive UTC),
+  `near=latitude,longitude,radiusKm`, `albumAll`, `albumAny`, `personAll` and
+  `personAny`. Multi-value parameters contain comma-separated stable album IDs
+  or canonical person UUIDs. Each category permits at most 100 selected IDs;
+  at most eight selected albums may be smart. Categories and independently
+  supplied ALL/ANY groups combine with AND; totals and variant coalescing use
+  the same predicates as pages. Dates with no resolved UTC instant are excluded
+  from date ranges. Name filtering targets the filename, not its parent folders.
 - `GET /api/v1/people/list?after=…`, `GET /api/v1/people/photos/<id>`.
 - `POST /api/v1/people/context`, `/people/face`, `/people/edit` share the
   authenticated CSRF-protected transport and string ID/revision contracts.
 - `GET|POST /api/v1/maps/provider`, `GET /api/v1/maps/tile`,
   `POST /api/v1/maps/reverse`; old provider revisions and unapproved requests
   are rejected even when a cached result exists.
+- `GET /api/v1/maps/places?q=...` returns at most 20 distinct, authorized saved
+  place coordinates without an external request. `POST /api/v1/maps/search`
+  accepts `{query,confirmed,revision}` and returns bounded configured-provider
+  choices. Both return `{results:[{label,latitude,longitude}],attribution,provider,cached}`.
 
 ### Duplicate and related-edition review
 
@@ -2210,12 +2235,13 @@ backslash are literal search characters, not query syntax. SQLite LIKE supplies
 ASCII case-insensitivity, not Unicode case folding; comment/version/title FTS uses
 the existing literal-term tokenizer.
 
-Grid, List and Details share selection; Timeline initially selects UTC capture-date
-sorting and retains explicit source precision, policy assumptions and unknown dates.
-Folders currently scopes by authorized source root, not a nested folder tree.
-Map and manual People operate on real catalog records; Compare exposes edition/
-RAW-JPEG controls. Selection and per-view sort/scroll
-positions survive in-app navigation; they are not saved across app restarts.
+The photo grid and single-photo viewer share stable-ID selection and combinable
+filters. Time uses an inclusive capture-date range; locations use an exact
+great-circle radius rather than a rectangular approximation. The source dropdown
+scopes by authorized root, not a nested folder tree. People management, version
+comparison and optional map-service configuration remain tools, not grid modes.
+Closing the viewer preserves the filtered grid's scroll position; state is not
+saved across app restarts.
 Cmd/Ctrl-click toggles, Shift-click selects a loaded range of at most 200, and
 arrows/Space/Enter provide keyboard navigation. Selection is bounded to 1,000
 records. The viewer filmstrip contains at most 24 selected/currently loaded
@@ -2300,6 +2326,15 @@ Protected API:
   catalog `revision`. Offsets are 0-1,000,000; limits are 1-200; search is at
   most 256 UTF-8 bytes. Unknown/repeated parameters fail. A stale revision
   returns 409. Counts/offsets are bounded integers; IDs/revisions stay strings.
+  Unified grid filters also accept filename `name`, inclusive UTC `dateFrom`
+  and `dateTo`, `near=latitude,longitude,radiusKm`, and comma-separated
+  `albumAll`, `albumAny`, `personAll`, `personAny` IDs (100 per category,
+  at most eight smart albums). Categories combine with AND; each ANY group
+  requires at least one match, and each ALL group requires every selection.
+- `GET /api/v1/maps/places?q=...` searches authorized saved coordinates offline.
+  `POST /api/v1/maps/search` with `{query,confirmed,revision}` explicitly queries
+  the configured online geocoder. Both return
+  `{results:[{label,latitude,longitude}],attribution,provider,cached}`.
 - `GET /api/v1/media/files/{fileId}/preview?revision={sourceRevision}`
 - `GET /api/v1/media/files/{fileId}/original?revision={sourceRevision}`
 - `GET /api/v1/library/photos/{photoId}/pairs`

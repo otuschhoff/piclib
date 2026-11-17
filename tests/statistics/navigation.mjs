@@ -1,4 +1,4 @@
-import {browserControls,checkIconButtons,checkThumbnailCaptions} from './controls.mjs';
+import {browserControls,checkIconButtons,checkThumbnailCaptions,scrollGridTo,gridGeometry} from './controls.mjs';
 
 export async function checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role,root,traffic}){
   const {click,input,select,escape}=browserControls({call,evaluate,sessionId});
@@ -13,7 +13,6 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     })()`);
   }
   async function expectCount(count){await until(`document.body.innerText.includes("${count} matching photos")&&!document.querySelector(".browse-status")`,'navigation result count '+count)}
-  async function view(name){await click(`[data-library-view="${name}"]`);await until(`document.querySelector('[data-library-view="${name}"]')?.getAttribute("aria-pressed")==="true"&&!document.querySelector(".browse-status")`,'view '+name)}
   await until(`(()=>{
     const sort=document.querySelector('.browse-options label:first-child select');
     const order=document.querySelector('.browse-options label:nth-of-type(2) select');
@@ -22,7 +21,7 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   for(const width of [390,1440]){
     await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await checkIconButtons(evaluate,'.photo-app');
-    if(!await evaluate(`[...document.querySelectorAll('.library-views button')].every(button=>button.querySelector('svg[aria-hidden="true"]')&&button.textContent.trim()===button.dataset.libraryView)`))throw Error('View navigation lost its text labels or decorative icons');
+    if(await evaluate(`!!document.querySelector('[data-library-view],.library-views')`))throw Error('Separate browsing modes were reintroduced');
     if(!await evaluate('document.documentElement.scrollWidth<=innerWidth'))throw Error('Icon toolbar overflowed the page');
   }
   if(role==='owner'){
@@ -32,8 +31,9 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await input(search,'nav-');
   await expectCount(240);
   await click('[data-toggle-filters]');
-  await select('.browse-filters select',root);
-  await select('.browse-filters label:nth-of-type(2) select','jpeg');
+  await select('[data-source-filter]',root);
+  await click('[data-advanced-filters]');
+  await select('[data-format-filter]','jpeg');
   await escape();
   await expectCount(240);
   await select('.browse-options label:first-child select','name');
@@ -46,9 +46,8 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await click('.photo-button:not([data-photo-id="'+firstSelected+'"])',1,modifier);
   await until('document.querySelector("[data-selection-count]").dataset.selectionCount==="2"','stable explicit selection');
   const selection=await evaluate('[...document.querySelectorAll(".photo-cell[aria-selected=true] .photo-button")].map(button=>button.dataset.photoId).sort()');
-  await view('List');
   for(const index of [100,0,100,0]){
-    await evaluate(`document.querySelector('.grid-viewport').scrollTop=${index}*96`);
+    await scrollGridTo(evaluate,index);
     await until(`[...document.querySelectorAll('.photo-title')].some(element=>element.textContent===${JSON.stringify('nav-'+String(index).padStart(3,'0'))})`,'rapid scroll window '+index);
   }
   await until(`(()=>{
@@ -70,7 +69,8 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
       });
     };
     const grid=document.querySelector('.grid-viewport');
-    grid.scrollTop=(200-Math.ceil(grid.clientHeight/96)-3)*96;
+    const geometry=${gridGeometry};
+    grid.scrollTop=(Math.floor(200/geometry.columns)-Math.ceil(grid.clientHeight/geometry.rowHeight)-3)*geometry.rowHeight;
   })()`);
   try{
     await until(`window.thumbnailReadaheadCheck.pages.some(page=>page.offset===200&&page.data?.items?.some(item=>item.path.endsWith('nav-200.jpg')))`,'prefetched next catalog page before viewport reaches it');
@@ -86,7 +86,7 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
       await new Promise(resolve=>setTimeout(resolve,50));
     }
     const before=thumbnailRequests().length;
-    await evaluate('document.querySelector(".grid-viewport").scrollTop=200*96');
+    await scrollGridTo(evaluate,200);
     await until(`(()=>{
       const image=document.querySelector('[data-photo-id="${adjacent.id}"] img');
       return image?.complete&&image.naturalWidth>0&&image.src.startsWith('blob:');
@@ -96,16 +96,17 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   }finally{
     await evaluate('window.thumbnailReadaheadCheck.restore();delete window.thumbnailReadaheadCheck');
   }
-  await evaluate('document.querySelector(".grid-viewport").scrollTop=215*96');
+  await scrollGridTo(evaluate,215);
   await until('[...document.querySelectorAll(".photo-title")].some(element=>element.textContent==="nav-215")','actual second browse window beyond 200 records');
-  const listTop=await evaluate('document.querySelector(".grid-viewport").scrollTop');
   if(role==='owner'){
     await until('document.querySelectorAll(".photo-button img").length===document.querySelectorAll(".photo-button").length&&document.querySelectorAll(".photo-button img").length>0&&[...document.querySelectorAll(".photo-button img")].every(image=>image.complete&&image.naturalWidth>0)','decoded second-page photos before scan refresh');
     await evaluate(`(()=>{
       const grid=document.querySelector('.grid-viewport');
-      window.scanRefreshCheck={removed:0,top:grid.scrollTop,buttons:[...grid.querySelectorAll('.photo-button')],images:[...grid.querySelectorAll('img')].map(image=>image.src)};
+      const viewport=grid.getBoundingClientRect();
+      const buttons=[...grid.querySelectorAll('.photo-button')].filter(button=>{const box=button.getBoundingClientRect();return box.bottom>viewport.top&&box.top<viewport.bottom});
+      window.scanRefreshCheck={removed:0,top:grid.scrollTop,buttons,images:buttons.map(button=>button.querySelector('img').src),nodes:buttons.flatMap(button=>[button,button.querySelector('img')])};
       window.scanRefreshObserver=new MutationObserver(records=>{
-        for(const record of records)for(const node of record.removedNodes)if(node instanceof Element&&(node.matches('.photo-button,img')||node.querySelector('.photo-button,img')))window.scanRefreshCheck.removed++;
+        for(const record of records)for(const node of record.removedNodes)if(node instanceof Element&&window.scanRefreshCheck.nodes.some(original=>node===original||node.contains(original)))window.scanRefreshCheck.removed++;
       });
       window.scanRefreshObserver.observe(grid,{childList:true,subtree:true});
     })()`);
@@ -118,7 +119,7 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
       await evaluate('new Promise(resolve=>setTimeout(resolve,1850))');
       const stable=await evaluate(`(()=>{
         const check=window.scanRefreshCheck,grid=document.querySelector('.grid-viewport');
-        return {removed:check.removed,connected:check.buttons.every(button=>button.isConnected),top:grid.scrollTop,expectedTop:check.top,images:[...grid.querySelectorAll('img')].length,expectedImages:check.images.length,sameImages:JSON.stringify([...grid.querySelectorAll('img')].map(image=>image.src))===JSON.stringify(check.images),loading:!!document.querySelector('.browse-status'),message:document.querySelector('.photo-workspace [role=status]')?.textContent};
+        return {removed:check.removed,connected:check.buttons.every(button=>button.isConnected),top:grid.scrollTop,expectedTop:check.top,images:check.buttons.filter(button=>button.querySelector('img')).length,expectedImages:check.images.length,sameImages:JSON.stringify(check.buttons.map(button=>button.querySelector('img')?.src))===JSON.stringify(check.images),loading:!!document.querySelector('.browse-status'),message:document.querySelector('.photo-workspace [role=status]')?.textContent};
       })()`);
       if(stable.removed||!stable.connected||stable.top!==stable.expectedTop||!stable.sameImages||stable.loading)throw Error('Background scan refresh blanked or replaced the displayed second-page photos: '+JSON.stringify(stable));
       await call('Fetch.continueResponse',{requestId:interception.requestId},sessionId);interception=null;
@@ -147,16 +148,20 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
       await call('Network.setBlockedURLs',{urls:[]},sessionId);
     }
   }
-  for(const name of ['Grid','Timeline','Map','People','Folders','Compare','List']){
-    await view(name);
+  for(const size of [200,140,180]){
+    await evaluate(`(()=>{const field=document.querySelector('[aria-label="Thumbnail size"]');field.value=${JSON.stringify(String(size))};field.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     await expectCount(240);
-    await until('!!document.querySelector(".grid-viewport .photo-caption")','rendered thumbnail captions for '+name);
-    await checkThumbnailCaptions(evaluate,name!=='List');
-    if(!await evaluate(`document.querySelector(${JSON.stringify(search)}).value==="nav-"&&!!document.querySelector('[data-filter-chip="source"]')&&!!document.querySelector('[data-filter-chip="format"]')&&document.querySelector('[data-selection-count]').dataset.selectionCount==="2"`))throw Error('View change lost compatible search/source/format or selection');
+    await until('!!document.querySelector(".grid-viewport .photo-caption")','rendered thumbnail captions at size '+size);
+    await checkThumbnailCaptions(evaluate);
+    if(!await evaluate(`document.querySelector(${JSON.stringify(search)}).value==="nav-"&&!!document.querySelector('[data-filter-chip="source"]')&&!!document.querySelector('[data-filter-chip="format"]')&&document.querySelector('[data-selection-count]').dataset.selectionCount==="2"`))throw Error('Grid resize lost compatible search/source/format or selection');
   }
-  await until(`Math.abs(document.querySelector(".grid-viewport").scrollTop-${listTop})<1&&[...document.querySelectorAll(".photo-title")].some(element=>element.textContent==="nav-215")`,'logical scroll and decoded records restored beyond the first page');
-  await view('Grid');
-  await evaluate('document.querySelector(".grid-viewport").scrollTop=20*parseFloat(document.querySelector(".photo-row").style.height)');
+  await until(`[...document.querySelectorAll(".photo-title")].some(element=>element.textContent==="nav-215")`,'same second-page neighborhood after sequential column-count changes');
+  const viewerTop=await evaluate('document.querySelector(".grid-viewport").scrollTop');
+  await click('.selection-actions button');
+  await until('!!document.querySelector(".production-viewer[open]")','single-photo mode');
+  await escape();
+  await until(`!document.querySelector(".production-viewer[open]")&&Math.abs(document.querySelector(".grid-viewport").scrollTop-${viewerTop})<1`,'single-photo return retains grid position');
+  await scrollGridTo(evaluate,120);
   await until('[...document.querySelectorAll(".photo-title")].some(element=>element.textContent==="nav-120")','grid logical anchor before resize');
   const firstVisible=`(()=>{const viewport=document.querySelector('.grid-viewport').getBoundingClientRect();return [...document.querySelectorAll('.photo-button')].find(button=>button.getBoundingClientRect().bottom>viewport.top+1)?.dataset.photoId})()`;
   const anchor=await evaluate(firstVisible);
@@ -164,11 +169,10 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await until(`(${firstVisible})===${JSON.stringify(anchor)}`,'logical photo anchor after column-count resize');
   }
-  await evaluate(`for(const view of ['Map','Grid','List'])document.querySelector('[data-library-view="'+view+'"]').click()`);
-  await until(`document.querySelector('[data-library-view="List"]').getAttribute('aria-pressed')==='true'&&Math.abs(document.querySelector('.grid-viewport').scrollTop-${listTop})<1&&[...document.querySelectorAll('.photo-title')].some(element=>element.textContent==='nav-215')`,'rapid view switches cannot overwrite the final saved window');
+  await evaluate(`for(const size of [120,240,180]){const field=document.querySelector('[aria-label="Thumbnail size"]');field.value=String(size);field.dispatchEvent(new Event('input',{bubbles:true}))}`);
+  await until(`(${firstVisible})===${JSON.stringify(anchor)}`,'rapid size changes retain the final logical grid anchor');
   await input(search,'nav-00');
   await expectCount(10);
-  await view('Grid');await view('List');
   if(await evaluate('document.querySelector(".grid-viewport").scrollTop')!==0)throw Error('An old query resurrected an unrelated scroll position');
   await input(search,'nav-');
   await expectCount(240);
@@ -189,15 +193,13 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await until(`!!document.querySelector('[data-album-id="${album.id}"]')`,'album folder expands for '+role);
   await click(`[data-album-id="${album.id}"]`);
   await expectCount(2);
-  if(!await evaluate('document.querySelector("[data-browse-scope]").textContent==="Navigation album"&&document.querySelector(".search-scope").textContent.includes("this album")'))throw Error('Album search scope is ambiguous');
+  if(!await evaluate('document.querySelector("[data-browse-scope]").textContent==="Navigation album"&&document.querySelector(".search-scope").textContent.includes("Filtered by albums")'))throw Error('Album search scope is ambiguous');
   await input(search,'no-owned-match');
   await expectCount(0);
   if(await evaluate('!!document.querySelector(".empty-grid [data-add-photos]")||!!document.querySelector(".empty-grid button.primary:not([data-empty-clear-filters])")'))throw Error('No-match results incorrectly invite intake');
   await click('[data-empty-clear-filters]');
-  await expectCount(2);
-  if(!await evaluate('document.querySelector("[data-browse-scope]").textContent==="Navigation album"&&!document.querySelector("[data-filter-chip]")&&document.querySelector("[data-selection-count]").dataset.selectionCount==="2"'))throw Error('Filter recovery lost album scope or stable selection');
-  await view('Folders');await expectCount(2);await view('Grid');
-  await click('.scope-reset');await expectCount(243);
+  await expectCount(243);
+  if(!await evaluate('document.querySelector("[data-browse-scope]").textContent==="All photos"&&!document.querySelector("[data-filter-chip]")&&document.querySelector("[data-selection-count]").dataset.selectionCount==="2"'))throw Error('Clear all filters did not clear album scope or lost stable selection');
   if(role!=='viewer'){
     if(role==='owner'){
       const failed=await api('jobs/verify',{rootId:root,paths:['explicitly-missing-owned-fixture.jpg'],requestKey:'p252-owned-failure'});
@@ -213,5 +215,5 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     await escape();
     await until('!document.querySelector("[data-library-settings]").open','Escape closes activity');
   }else if(await evaluate('!!document.querySelector("[data-job-center]")||!!document.querySelector("[data-activity-status] small")'))throw Error('Viewer received editor activity controls or stale summary');
-  console.log('PASS production shell '+role+': 243 real generated files, second-page scroll restoration, seven views, retained selections/scopes, chips/no-match recovery and bounded activity');
+  console.log('PASS production shell '+role+': 243 real generated files, second-page grid/viewer return, responsive and rapid sizing, retained selections/scopes, chips/no-match recovery and bounded activity');
 }

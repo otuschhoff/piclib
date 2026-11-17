@@ -1949,11 +1949,9 @@ backups expire; keep face data out of logs and crash reports.
 +-----------------------------------------------------------------------+
 | Piclib [ Global search: photos, comments, versions... ] [Add] [Jobs] [Settings] |
 +-----------------------------------------------------------------------+
-| Views: [Grid] [Timeline] [List] [Map] [People] [Folders] [Compare]       |
-+------------+---------------------------------------------+------------+
 | Library    | All Photos                    [Sort] [Size] | Info       |
 | Albums     | [active filter chips and optional scope]    | preview    |
-| Smart      |   photo grid / timeline / list / map         | date/place |
+| Smart      |                  photo grid                 | date/place |
 | albums     |                                             | versions   |
 | Sources    |                                             | comments   |
 | Duplicates |                                             | metadata   |
@@ -1966,18 +1964,13 @@ backups expire; keep face data out of logs and crash reports.
 - Top application bar: persistent, prominently labeled **global search**.
   It stays available in every view, including the viewer, with a
   platform-appropriate Cmd/Ctrl+K shortcut that focuses the field.
-- View navigation bar: a dedicated visible horizontal row directly below
-  global search, with labeled Grid, Timeline, List, Map, People, Folders, and
-  Compare destinations. Highlight the active view and provide accessible
-  navigation semantics. Do not hide all view types inside a dropdown or rely
-  on the sidebar alone.
-- At narrow widths, the view bar scrolls horizontally while keeping the
-  active item visible; labels and keyboard access remain available.
-- Compare remains visible and explains the required selection when there are
-  not at least two comparable pictures/versions. Viewer is a contextual
-  drill-down opened from a view, not a disabled empty navigation destination.
+- There are exactly two browsing modes: the grid and a single-photo viewer.
+  Do not display a Grid/Timeline/List/Map/People/Folders/Compare mode bar.
+  Time, geography, people, source and album membership are filters over the
+  same grid; face management, source management and version comparison remain
+  contextual tools rather than alternative photo-browsing modes.
 - Sidebar: library scopes, sources, albums, duplicates, and recovery;
-  collapsible on small screens, separate from view selection.
+  collapsible on small screens.
 - Content toolbar: active scope, filter chips, sort, and thumbnail size.
 - Main area: photo-first content with sparse badges.
 - Inspector: collapsible details, metadata, versions, and comments panels.
@@ -1986,18 +1979,37 @@ backups expire; keep face data out of logs and crash reports.
 - Job center: progress, warnings, failures, retries, and cancellation.
 - Selection bar: explicit batch actions, separate from ordinary navigation.
 
-### 10.2 View types
+### 10.2 Unified browsing and combinable filters
 
-| View | Purpose |
+| Mode | Purpose |
 | --- | --- |
 | Grid | Default responsive square or aspect-preserving thumbnails |
-| Timeline | Date-grouped photo stream and temporal navigation |
-| List/details | Sortable filenames, formats, dates, dimensions, roots, status |
-| Map | Geographic clusters and linked photo strip |
-| People | Person cards, unknown clusters, review queue |
-| Compare | Side-by-side/overlay comparison and synchronized zoom |
 | Viewer | Large photo, filmstrip, zoom/pan, metadata, version picker, RAW/JPEG switch, comments |
-| Folder tree | Physical locations, disconnected roots, scan state |
+
+The grid's Filters panel combines filename text, capture-date range, geographic
+center/radius, a source-root dropdown, multiple people, multiple tags/labels and
+multiple albums (manual or smart). Different categories combine with AND.
+Normal mode requires ALL selected values within each multi-select filter:
+selecting Alice and Bob means both must be in the photo, not either one.
+Advanced mode exposes independent ALL/AND and ANY/OR choices for people, tags
+and albums, alongside format, file availability and tag exclusions. Switching
+back to normal retains selections and converts OR groups to ALL.
+
+The location filter opens a world map with bundled public-domain Natural Earth
+land geometry and a major-place index. It supports point placement, keyboard
+positioning, zoom/pan, editable coordinates, place-name lookup and radius in km.
+Filter by exact great-circle distance, including date-line and polar cases,
+not just the bounding rectangle. World-place search and privacy-scoped saved
+photo locations work offline. Optional online search requires owner-configured,
+enabled geocoding plus explicit confirmation for the particular search; it
+must never send photos, person data or application credentials upstream.
+Provider errors are explicit, not successful empty results.
+
+Active chips expose every applied condition and support independent removal.
+Clear all filters includes album scope but preserves explicit photo selection.
+Albums remain manageable in the sidebar with folder expansion, membership
+editing and manual ordering; selecting a sidebar album is a quick single-album
+filter, not another rendering mode.
 
 The single-photo viewer uses a bounded preview with drag-to-pan on mouse/touch
 when zoomed beyond the visible area. Persistent scrollbars show position on
@@ -2010,17 +2022,18 @@ dragging pointer and release on completion/cancellation; never start native
 image dragging or pan from scrollbar interactions. The overview reuses the same
 bounded derivative, not an original-image request.
 
-Keep filter and selection semantics consistent across views. Selection is by
+Keep filter and selection semantics consistent between grid and viewer. Selection is by
 stable photo ID, not visible row index. When a stack is collapsed, batch
 actions explain whether they affect the photo, all representations, or
 selected versions, or selected file copies. The version picker shows v1,
 v2, and later editions with labels and the preferred-version marker. Version
 expansion is separate from RAW/JPEG format expansion.
 
-Switching the view navigation bar preserves the current search, explicit
-scope, compatible filters, and stable-ID selection. Incompatible filters are
-explained rather than silently removed. Exiting viewer/compare restores the
-previous view, scroll position, and selection.
+Opening and closing the viewer preserves the current search, combined filters,
+grid scroll anchor and stable-ID selection. Responsive column changes and
+rapid thumbnail-size changes retain the same logical photo anchor. Earlier
+phase records that mention seven view destinations describe historical
+acceptance; this unified model supersedes that navigation.
 
 ### 10.3 Drag/drop behavior
 
@@ -2174,7 +2187,7 @@ screens or claim a human usability study.
 | Finding | As-recorded evidence | Required design response |
 | --- | --- | --- |
 | Administrative workflows compete with photos | [LibraryBrowser.svelte](frontend/src/LibraryBrowser.svelte) places discovery, organization, operations, migrations, preservation, duplicate review and grouping disclosures before the grid | Remove the permanent workflow stack from browsing; use dedicated destinations and contextual sheets |
-| Navigation mixes concepts | Details and Albums appear alongside Grid, Timeline, Map and other view modes | Make Details an inspector and Albums a sidebar scope; retain the seven specified visible view destinations |
+| Navigation mixes concepts | Details and Albums appear alongside Grid, Timeline, Map and other view modes | Use only grid/viewer browsing; make time, location, people and albums combinable filters and keep Details an inspector |
 | Technical terminology dominates | Reference-only library, catalog source state, stable IDs, revisions and precision states appear in ordinary browsing | Use task/status language; retain precise technical information in Advanced details |
 | Development copy is stale | [App.svelte](frontend/src/App.svelte) still describes imports/uploads as unimplemented | Audit visible capability claims against actual functionality; remove obsolete bootstrap messaging |
 | Viewer is a long administrative page | Technical paragraphs precede the image; several forms follow it vertically | Use an image-first canvas, filmstrip and collapsible inspector |
@@ -2188,7 +2201,6 @@ screens or claim a human usability study.
 ```text
 +-----------------------------------------------------------------------+
 | Piclib   [Search your photos........................] Add photos Settings|
-|          Grid  Timeline  List  Map  People  Folders  Compare             |
 +----------------+------------------------------------------------------+
 | LIBRARY        | All photos                       Filters  Newest first|
 | All photos     | [Travel x] [2024 x]                                  |
@@ -2205,12 +2217,12 @@ screens or claim a human usability study.
 +----------------+------------------------------------------------------+
 ```
 
-- Keep persistent global search and the visible seven-destination view bar
-  from section 10.1. Compare remains visible with its selection requirement
-  explained; it is not an unexplained disabled control.
+- Keep persistent global search and the unified grid/viewer model from
+  section 10.1. Comparison is a contextual tool with its selection requirement
+  explained, not another browsing mode.
 - Sidebar items select scopes or task destinations, not alternative rendering
   modes. Albums live here; Details becomes an inspector. Distinguish a source
-  management destination from the Folders view of physical locations.
+  management destination from the source dropdown used to filter photos.
 - Use a compact content toolbar with scope/title, Filters, sort and thumbnail
   size. Date taken, Date added and Filename replace implementation-oriented
   sort labels. Preserve UTC bucketing, partial precision and Unknown semantics;

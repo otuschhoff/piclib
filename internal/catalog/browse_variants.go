@@ -83,7 +83,8 @@ CASE side.value WHEN 0 THEN jpeg_id ELSE raw_id END AS other_id
 FROM variant_pairs CROSS JOIN json_each('[0,1]') side)`
 
 func browseRelation(ctx context.Context, tx *sql.Tx, q BrowseQuery) (projection, where string, args []any, err error) {
-	where, args, err = browseWhere(ctx, tx, q)
+	var fullProjection bool
+	where, args, fullProjection, err = browseWhere(ctx, tx, q)
 	if err != nil {
 		return
 	}
@@ -95,12 +96,12 @@ func browseRelation(ctx context.Context, tx *sql.Tx, q BrowseQuery) (projection,
 	}
 	projection, _ = scopedBrowseProjection(ctx, "", "all_browsing", browseSourceColumns+browseViewColumns)
 	projection += browseVariantProjection
-	if q.Root == "" && q.Search == "" && q.Album == "" {
+	if q.Root == "" && !fullProjection {
 		projection += ", scoped_browsing AS NOT MATERIALIZED (SELECT * FROM all_browsing) "
 	} else {
 		var scoped string
 		columns := browseSourceColumns + browseViewColumns
-		if q.Search != "" || q.Album != "" {
+		if fullProjection {
 			columns = browseProjectionColumns
 		}
 		scoped, rootArgs = scopedBrowseProjection(ctx, q.Root, "scoped_browsing", columns)

@@ -158,6 +158,21 @@ func refreshPhotoViews(ctx context.Context, tx *sql.Tx) error {
 
 type Bounds struct{ South, West, North, East float64 }
 
+// Near selects an inclusive great-circle radius on the mean-radius Earth.
+type Near struct{ Latitude, Longitude, RadiusKm float64 }
+
+const earthRadiusKm = 6371.0088
+
+func (n Near) Validate() error {
+	if err := (Bounds{South: n.Latitude, North: n.Latitude, West: n.Longitude, East: n.Longitude}).Validate(); err != nil {
+		return err
+	}
+	if math.IsNaN(n.RadiusKm) || math.IsInf(n.RadiusKm, 0) || n.RadiusKm <= 0 || n.RadiusKm > math.Pi*earthRadiusKm {
+		return fmt.Errorf("%w: radius must be positive and at most %.6f km", ErrInvariant, math.Pi*earthRadiusKm)
+	}
+	return nil
+}
+
 func mapCell(key string) (row, column int, err error) {
 	if _, err = fmt.Sscanf(key, "%d:%d", &row, &column); err != nil || row < 0 || row > 17 || column < 0 || column > 35 || key != fmt.Sprintf("%+04d:%+04d", row, column) {
 		return 0, 0, fmt.Errorf("%w: invalid map cell", ErrInvariant)
@@ -180,6 +195,52 @@ func (b Bounds) Validate() error {
 func viewWhere(q BrowseQuery) (string, []any) {
 	where := ""
 	args := []any{}
+	if q.DateFrom != "" || q.DateTo != "" {
+		// Partial dates deliberately do not invent an instant or an overlap.
+		where += " AND id IN (SELECT photo_id FROM photo_views WHERE date_state IN ('utc','assumed_utc')"
+		if q.DateFrom != "" {
+			where += " AND date_key>=?"
+			args = append(args, q.DateFrom+"T00:00:00.000000000Z")
+		}
+		if q.DateTo != "" {
+			where += " AND date_key<=?"
+			args = append(args, q.DateTo+"T23:59:59.999999999Z")
+		}
+		where += ")"
+	}
+	if q.Near != nil {
+		// Haversine is periodic across the dateline and remains stable near poles.
+		where += ` AND id IN (SELECT photo_id FROM photo_views WHERE location_state='located'
+AND 2*atan2(sqrt(min(1.0,max(0.0,
+pow(sin(radians(latitude-?)/2),2)+cos(radians(?))*cos(radians(latitude))*pow(sin(radians(longitude-?)/2),2)))),
+sqrt(max(0.0,1.0-min(1.0,max(0.0,
+pow(sin(radians(latitude-?)/2),2)+cos(radians(?))*cos(radians(latitude))*pow(sin(radians(longitude-?)/2),2))))))*?<=?)`
+		n := q.Near
+		args = append(args, n.Latitude, n.Latitude, n.Longitude, n.Latitude, n.Latitude, n.Longitude, earthRadiusKm, n.RadiusKm)
+	}
+	for _, filter := range []struct {
+		ids []string
+		all bool
+	}{{q.PersonAny, false}, {q.PersonAll, true}} {
+		if len(filter.ids) == 0 {
+			continue
+		}
+		where += ` AND id IN (SELECT v.photo_id FROM faces f JOIN people pe ON pe.id=f.person_id
+JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id
+WHERE f.deleted=0 AND pe.deleted=0 AND f.person_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(filter.ids)), ",") + ")"
+		for _, id := range filter.ids {
+			args = append(args, id)
+		}
+		if q.FaceState != "" {
+			where += " AND f.state=?"
+			args = append(args, q.FaceState)
+		}
+		if filter.all {
+			where += " GROUP BY v.photo_id HAVING count(DISTINCT f.person_id)=?"
+			args = append(args, len(filter.ids))
+		}
+		where += ")"
+	}
 	if q.Cell != "" {
 		row, column, _ := mapCell(q.Cell)
 		north, east := "<", "<"
@@ -236,9 +297,65 @@ func viewWhere(q BrowseQuery) (string, []any) {
 	return where, args
 }
 
-func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any, error) {
+func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any, bool, error) {
 	where := " WHERE 1=1"
 	args := []any{}
+	fullProjection := q.Search != "" || q.Album != ""
+	if q.Name != "" {
+		where += " AND instr(lower(substr(path,length(rtrim(path,replace(path,'/','')))+1)),lower(?))>0"
+		args = append(args, q.Name)
+	}
+	albumWhere := ""
+	albumArgs := []any{}
+	smartCount := 0
+	for _, filter := range []struct {
+		ids []ID
+		all bool
+	}{{q.AlbumAny, false}, {q.AlbumAll, true}} {
+		var conditions []string
+		var manualIDs []ID
+		var smartArgs []any
+		for _, id := range filter.ids {
+			album, err := scanAlbum(tx.QueryRowContext(ctx, "SELECT "+albumColumns+" FROM albums WHERE id=? AND deleted=0", id))
+			if err != nil {
+				return "", nil, false, err
+			}
+			switch album.Kind {
+			case "manual":
+				manualIDs = append(manualIDs, id)
+			case "smart":
+				smartCount++
+				if smartCount > 8 {
+					return "", nil, false, fmt.Errorf("%w: select at most 8 smart albums", ErrInvariant)
+				}
+				fullProjection = fullProjection || album.Rule.Search != "" || album.Rule.Year != ""
+				extra, values := smartWhere(album.Rule)
+				conditions = append(conditions, "(1=1"+extra+")")
+				smartArgs = append(smartArgs, values...)
+			default:
+				return "", nil, false, fmt.Errorf("%w: choose an album, not a folder", ErrInvariant)
+			}
+		}
+		if len(manualIDs) != 0 {
+			condition := "id IN (SELECT photo_id FROM album_photos WHERE album_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(manualIDs)), ",") + ")"
+			for _, id := range manualIDs {
+				albumArgs = append(albumArgs, id)
+			}
+			if filter.all {
+				condition += " GROUP BY photo_id HAVING count(DISTINCT album_id)=?"
+				albumArgs = append(albumArgs, len(manualIDs))
+			}
+			conditions = append([]string{condition + ")"}, conditions...)
+		}
+		albumArgs = append(albumArgs, smartArgs...)
+		if len(conditions) != 0 {
+			operator := " OR "
+			if filter.all {
+				operator = " AND "
+			}
+			albumWhere += " AND " + balancedConditions(conditions, operator)
+		}
+	}
 	for _, filter := range []struct {
 		ids  []ID
 		mode string
@@ -279,25 +396,37 @@ func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any,
 	if q.Album != "" {
 		album, err := scanAlbum(tx.QueryRowContext(ctx, "SELECT "+albumColumns+" FROM albums WHERE id=? AND deleted=0", q.Album))
 		if err != nil {
-			return "", nil, err
+			return "", nil, false, err
 		}
 		switch album.Kind {
 		case "manual":
 			where += " AND id IN (SELECT photo_id FROM album_photos WHERE album_id=?)"
 			args = append(args, q.Album)
 		case "smart":
+			if smartCount >= 8 {
+				return "", nil, false, fmt.Errorf("%w: select at most 8 smart albums", ErrInvariant)
+			}
 			if q.Sort == "album" {
-				return "", nil, fmt.Errorf("%w: custom order requires a manual album", ErrInvariant)
+				return "", nil, false, fmt.Errorf("%w: custom order requires a manual album", ErrInvariant)
 			}
 			extra, values := smartWhere(album.Rule)
 			where += extra
 			args = append(args, values...)
 		default:
-			return "", nil, fmt.Errorf("%w: choose an album, not a folder", ErrInvariant)
+			return "", nil, false, fmt.Errorf("%w: choose an album, not a folder", ErrInvariant)
 		}
 	}
 	extra, values := viewWhere(q)
-	return where + extra, append(args, values...), nil
+	return where + extra + albumWhere, append(append(args, values...), albumArgs...), fullProjection, nil
+}
+
+// Balance multi-album predicates instead of building left-deep SQL expressions.
+func balancedConditions(conditions []string, operator string) string {
+	if len(conditions) == 1 {
+		return conditions[0]
+	}
+	middle := len(conditions) / 2
+	return "(" + balancedConditions(conditions[:middle], operator) + operator + balancedConditions(conditions[middle:], operator) + ")"
 }
 
 type ViewGroup struct {

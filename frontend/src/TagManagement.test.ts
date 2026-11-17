@@ -14,9 +14,15 @@ describe('role-safe tag management and filter controls',()=>{
   });
   it('shows any/all/exclude stable tag filters without conflating labels',()=>{
     const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
-    const body=render(Filters,{props:{client,filters:{any:[{id:'1',label:'Café',revision:'1'}],all:[],exclude:[]},onchange:vi.fn(),onfailure:vi.fn()}}).body;
-    for(const text of ['Any of these tags','All of these tags','Exclude these tags','Café','Clear only tag filters'])expect(body).toContain(text);
+    const body=render(Filters,{props:{client,advanced:true,filters:{any:[{id:'1',label:'Café',revision:'1'}],all:[],exclude:[]},onchange:vi.fn(),onfailure:vi.fn()}}).body;
+    for(const text of ['Any selected (OR)','All selected (AND)','Exclude selected (NOT)','Café','Clear only tag filters'])expect(body).toContain(text);
     expect(body).not.toContain('Create tag');
+  });
+  it('defaults normal tag filtering to ALL and hides advanced matching controls',()=>{
+    const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
+    const body=render(Filters,{props:{client,filters:{any:[],all:[{id:'1',label:'Family',revision:'1'}],exclude:[]},onchange:vi.fn(),onfailure:vi.fn()}}).body;
+    expect(body).toContain('All selected:');
+    expect(body).not.toContain('data-tag-filter-mode');
   });
   it('hides labels, pickers and management when library read permission is absent',()=>{
     const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});client.accessRole='';

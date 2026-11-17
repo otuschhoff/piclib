@@ -7,15 +7,15 @@ import MetadataEditor from './MetadataEditor.svelte';
 import OrganizationPreview from './OrganizationPreview.svelte';
 describe('photo-first production browsing',()=>{
   const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
-  it('exposes working browsing affordances without importing or future face/map features',()=>{
+  it('offers one photo grid with combinable filters instead of separate browsing modes',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
-    for(const text of ['Global search','Timeline','List','Folders','Filename','Date taken','All formats','All states','Open selected','About browser upload'])expect(body).toContain(text);
+    for(const text of ['Global search','Filename','Date taken','Open selected','About browser upload','Name','Time · date taken','Choose on world map','Source folder','Advanced filters','Clear all filters'])expect(body).toContain(text);
     expect(body).toContain('role="grid"');expect(body).not.toContain('Choose files for import intent');
     expect(body).toContain('managed-file writes require separate review and approval');
     expect(body).not.toContain('Reference-only library');
-    const navigation=body.match(/<nav class="library-views"[\s\S]*?<\/nav>/)?.[0]??'';
-    expect(navigation.match(/aria-pressed=/g)).toHaveLength(7);
-    expect(navigation).not.toContain('>Details<');expect(navigation).not.toContain('>Albums<');
+    expect(body).not.toContain('data-library-view=');
+    expect(body).not.toContain('class="library-views"');
+    expect(body).toContain('Photos must match all selected people, albums and tags');
     expect(body.indexOf('id="photo-library-grid"')).toBeLessThan(body.indexOf('data-tool-section="sources"'));
     expect(body).toMatch(/class="workflow-sheet"[^>]*hidden/);
     expect(body).toMatch(/class="browse-filters"[^>]*hidden/);
@@ -28,7 +28,7 @@ describe('photo-first production browsing',()=>{
     expect(sort).not.toContain('UTC');
     expect(order).toMatch(/<option\b(?=[^>]*value="desc")(?=[^>]*\bselected\b)[^>]*>Newest<\/option>/);
   });
-  it('uses labeled symbols for familiar toolbar actions and keeps navigation text',()=>{
+  it('uses labeled symbols for familiar toolbar actions and keeps management tools',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
     for(const label of ['Settings','Refresh photos','Close filters','Close tools']){
       const button=body.match(new RegExp(`<button\\b[^>]*aria-label="${label}"[^>]*>[\\s\\S]*?</button>`))?.[0]??'';
@@ -36,11 +36,10 @@ describe('photo-first production browsing',()=>{
       expect(button).toContain('aria-hidden="true"');
       expect(button).toContain('focusable="false"');
     }
-    for(const view of ['Grid','Timeline','List','Map','People','Folders','Compare']){
-      const button=body.match(new RegExp(`<button\\b[^>]*data-library-view="${view}"[^>]*>[\\s\\S]*?</button>`))?.[0]??'';
-      expect(button).toContain('data-icon=');
-      expect(button).toContain(view+'</button>');
-    }
+    expect(body).toContain('Manage people');
+    expect(body).toContain('Map services');
+    expect(body).toContain('Compare versions');
+    expect(body).toContain('Album organization');
     const add=body.match(/<button\b[^>]*data-add-photos[^>]*>[\s\S]*?<\/button>/)?.[0]??'';
     expect(add).toContain('data-icon="add"');
     expect(add).toContain('Add photos</button>');

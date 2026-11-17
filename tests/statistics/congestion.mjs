@@ -1,4 +1,4 @@
-import {browserControls} from './controls.mjs';
+import {browserControls,scrollGridTo,gridGeometry} from './controls.mjs';
 
 export async function checkThumbnailCongestion({call,evaluate,until,sessionId,role,fixture}){
   const {input,select}=browserControls({call,evaluate,sessionId});
@@ -38,9 +38,8 @@ export async function checkThumbnailCongestion({call,evaluate,until,sessionId,ro
     await until('document.body.innerText.includes("240 matching photos")&&!document.querySelector(".browse-status")','congestion fixture browsing');
     await select('.browse-options label:first-child select','name');
     await select('.browse-options label:nth-of-type(2) select','asc');
-    await evaluate(`document.querySelector('[data-library-view="List"]').click()`);
-    await until(`document.querySelector('[data-library-view="List"]')?.getAttribute('aria-pressed')==='true'&&[...document.querySelectorAll('.photo-title')].some(element=>element.textContent==='nav-000')`,'initial congestion window');
-    await evaluate(`document.querySelector('.grid-viewport').scrollTop=100*96`);
+    await until(`[...document.querySelectorAll('.photo-title')].some(element=>element.textContent==='nav-000')`,'initial congestion window');
+    await scrollGridTo(evaluate,100);
     const beforeRefresh=await held();
     const start=Date.now();
     await evaluate(`(()=>{
@@ -65,10 +64,11 @@ export async function checkThumbnailCongestion({call,evaluate,until,sessionId,ro
     if(state.pages<=beforeRefresh.pages||state.canceled<=beforeRefresh.canceled)throw Error('Page priority did not release stalled thumbnail connections: '+JSON.stringify({beforeRefresh,state}));
     if(await evaluate(`!!document.querySelector('.production-notice[role=alert],.photo-workspace [role=alert]')`))throw Error('Congested scrolling displayed a browsing failure');
     console.log('PASS '+role+' library page under thumbnail congestion in '+(Date.now()-start)+'ms '+JSON.stringify(state));
-    const boundary=await evaluate(`198-2*Math.ceil(document.querySelector('.grid-viewport').clientHeight/96)`);
-    await evaluate(`document.querySelector('.grid-viewport').scrollTop=${boundary}*96`);
+    const geometry=await evaluate(gridGeometry);
+    const boundary=Math.floor(200/geometry.columns)-2*Math.ceil(geometry.height/geometry.rowHeight)-2;
+    await evaluate(`document.querySelector('.grid-viewport').scrollTop=${boundary}*${geometry.rowHeight}`);
     await held();
-    await evaluate(`window.thumbnailCongestionCheck.offsets.length=0;document.querySelector('.grid-viewport').scrollTop=${boundary+1}*96`);
+    await evaluate(`window.thumbnailCongestionCheck.offsets.length=0;document.querySelector('.grid-viewport').scrollTop=${boundary+1}*${geometry.rowHeight}`);
     await until(`window.thumbnailCongestionCheck.offsets.includes(200)`,'adjacent catalog page during one-row scrolling with stalled thumbnails',3000);
     if(await evaluate(`!!document.querySelector('.production-notice[role=alert],.photo-workspace [role=alert]')`))throw Error('Slow congested scrolling displayed a browsing failure');
     console.log('PASS '+role+' adjacent page during slow congested scrolling');

@@ -13,6 +13,7 @@ import (
 
 type BrowseQuery struct {
 	Search, Sort, Direction, Format, Status string
+	Name, DateFrom, DateTo                  string
 	Root                                    ID
 	Album                                   ID
 	Offset, Limit                           int
@@ -23,9 +24,61 @@ type BrowseQuery struct {
 	NoLocation                              bool
 	Coalesce                                bool
 	TagAny, TagAll, TagExclude              []ID
+	AlbumAny, AlbumAll                      []ID
+	PersonAny, PersonAll                    []string
+	Near                                    *Near
 }
 
 func (q BrowseQuery) Validate() error {
+	if !text(q.Name, 256) {
+		return fmt.Errorf("invalid filename filter")
+	}
+	for _, value := range []string{q.DateFrom, q.DateTo} {
+		if value == "" {
+			continue
+		}
+		if date, err := time.Parse("2006-01-02", value); err != nil || date.Year() < 1 || date.Format("2006-01-02") != value {
+			return fmt.Errorf("dates require YYYY-MM-DD calendar dates")
+		}
+	}
+	if q.DateFrom != "" && q.DateTo != "" && q.DateFrom > q.DateTo {
+		return fmt.Errorf("dateFrom must not follow dateTo")
+	}
+	if q.Near != nil {
+		if err := q.Near.Validate(); err != nil {
+			return err
+		}
+		if q.NoLocation {
+			return fmt.Errorf("near and no-location are mutually exclusive")
+		}
+	}
+	if len(q.AlbumAll)+len(q.AlbumAny) > 100 || len(q.PersonAll)+len(q.PersonAny) > 100 {
+		return fmt.Errorf("album and person filters require at most 100 IDs each")
+	}
+	for _, ids := range [][]ID{q.AlbumAll, q.AlbumAny} {
+		seen := map[ID]bool{}
+		for _, id := range ids {
+			if _, err := id.Int64(); err != nil {
+				return err
+			}
+			if seen[id] {
+				return fmt.Errorf("duplicate stable album ID")
+			}
+			seen[id] = true
+		}
+	}
+	for _, ids := range [][]string{q.PersonAll, q.PersonAny} {
+		seen := map[string]bool{}
+		for _, value := range ids {
+			if id, err := uuid.Parse(value); err != nil || id.String() != value {
+				return fmt.Errorf("invalid person UUID")
+			}
+			if seen[value] {
+				return fmt.Errorf("duplicate person UUID")
+			}
+			seen[value] = true
+		}
+	}
 	if len(q.TagAny)+len(q.TagAll)+len(q.TagExclude) > 100 {
 		return fmt.Errorf("tag filter requires at most 100 stable IDs")
 	}
@@ -240,8 +293,14 @@ func (s *Store) Browse(ctx context.Context, q BrowseQuery) (page BrowsePage, err
 		window := ", matched AS MATERIALIZED (SELECT id," + order + " AS sort_key FROM browsing" + where + "), page AS MATERIALIZED (SELECT id,sort_key FROM matched ORDER BY sort_key" + direction + ",id" + direction + " LIMIT ? OFFSET ?) "
 		query := projection + window + "SELECT (SELECT count(*) FROM matched),0,NULL," + browseColumns + " FROM browsing WHERE id IN (SELECT id FROM page) ORDER BY " + order + direction + ",id" + direction
 		if q.Coalesce {
-			window += ", page_variants AS MATERIALIZED (SELECT id,other_id FROM variant_links WHERE id IN (SELECT id FROM page)) "
-			query = projection + window + "SELECT (SELECT count(*) FROM matched),page.id IN (SELECT jpeg_id FROM display_pairs),page_variants.other_id,page.id FROM page LEFT JOIN page_variants ON page_variants.id=page.id ORDER BY page.sort_key" + direction + ",page.id" + direction
+			// Reference the filtered relation only once for count and page.
+			// Repeated CTE expansion otherwise exhausts SQLite's SELECT limit
+			// when several smart-album and people predicates are combined.
+			window = ", page AS MATERIALIZED (SELECT id," + order + " AS sort_key,count(*) OVER() AS total FROM browsing" + where + " ORDER BY sort_key" + direction + ",id" + direction + " LIMIT ? OFFSET ?) "
+			query = projection + window + `SELECT page.total,display_pairs.jpeg_id IS NOT NULL,variant_links.other_id,page.id
+FROM page LEFT JOIN variant_links ON variant_links.id=page.id
+LEFT JOIN display_pairs ON display_pairs.jpeg_id=page.id
+ORDER BY page.sort_key` + direction + ",page.id" + direction
 		}
 		rows, err := tx.QueryContext(ctx, query, append(args, q.Limit, q.Offset)...)
 		if err != nil {

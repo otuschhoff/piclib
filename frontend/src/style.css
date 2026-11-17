@@ -235,6 +235,13 @@ pre { max-width:100%;overflow:auto }
 .browse-filters { position:absolute;z-index:5;inset:100px 24px auto auto;width:min(480px,calc(100% - 24px));max-height:calc(100% - 140px);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 8px 32px #0002 }
 .browse-filters label { min-width:0;margin:0 0 12px;max-width:100% }
 .browse-filters section { padding:0;max-width:none }
+.browse-filters>.catalog-filter,.browse-filters>.location-filter,.date-filter { margin-bottom:16px }
+.filter-explanation { font-size:12px;color:var(--muted);margin:0 0 14px }
+.date-filter fieldset { border:1px solid var(--line);border-radius:8px;min-width:0;padding:12px }
+.date-filter legend { font-weight:600 }
+.date-filter-fields { display:flex;gap:12px }
+.date-filter-fields label { min-width:0;flex:1 }
+.date-filter-fields input { min-width:0;width:100%;box-sizing:border-box }
 .filter-heading { display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px }
 .filter-heading h3 { margin:0;font-size:16px }
 .filter-heading button { font-size:12px }
