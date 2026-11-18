@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -119,12 +120,18 @@ func (l *listener) peopleRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/people/")
 	if r.Method == "GET" && path == "list" {
-		q := r.URL.Query()
-		if len(q) > 1 || len(q["after"]) > 1 || (len(q) == 1 && !q.Has("after")) {
-			problem(w, 400, "Invalid people cursor")
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			problem(w, 400, "Invalid people query")
 			return
 		}
-		people, more, err := l.host.store.People(r.Context(), q.Get("after"))
+		for key, values := range q {
+			if (key != "after" && key != "q") || len(values) != 1 {
+				problem(w, 400, "Invalid people query")
+				return
+			}
+		}
+		people, more, err := l.host.store.People(r.Context(), q.Get("after"), q.Get("q"))
 		if err != nil {
 			l.organizationProblem(w, err)
 			return

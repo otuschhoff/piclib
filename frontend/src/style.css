@@ -232,7 +232,17 @@ pre { max-width:100%;overflow:auto }
 .browse-options .checkbox-label { align-self:center;align-items:center;color:var(--text) }
 .browse-options select { padding:6px 8px;font-size:12px }
 .browse-options>button { margin-left:auto }
-.browse-filters { position:absolute;z-index:5;inset:100px 24px auto auto;width:min(480px,calc(100% - 24px));max-height:calc(100% - 140px);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 8px 32px #0002 }
+.photo-workspace.filters-visible { padding-right:384px }
+.browse-filters { position:absolute;z-index:5;inset:0 0 0 auto;width:360px;display:flex;flex-direction:column;min-height:0;background:var(--surface);border-left:1px solid var(--line) }
+.browse-filters[hidden] { display:none }
+.filter-drawer-body { flex:1;min-height:0;overflow:auto;padding:16px }
+.filter-drawer-body>details { border-bottom:1px solid var(--line);padding:6px 0 }
+.filter-drawer-body>details>summary { font-size:14px;font-weight:600;cursor:pointer;margin-bottom:0 }
+.filter-drawer-body>details[open]>summary { margin-bottom:12px }
+.filter-drawer-body>details>summary span { float:right;border-radius:12px;background:var(--accent-soft);color:var(--accent);min-width:24px;text-align:center;padding:0 6px }
+.filter-drawer-footer { flex:none;border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:8px;flex-wrap:wrap }
+.filter-drawer-footer p { width:100%;margin:0;font-size:13px }
+.matching-options { padding-top:12px }
 .browse-filters label { min-width:0;margin:0 0 12px;max-width:100% }
 .browse-filters section { padding:0;max-width:none }
 .browse-filters>.catalog-filter,.browse-filters>.location-filter,.date-filter { margin-bottom:16px }
@@ -242,9 +252,15 @@ pre { max-width:100%;overflow:auto }
 .date-filter-fields { display:flex;gap:12px }
 .date-filter-fields label { min-width:0;flex:1 }
 .date-filter-fields input { min-width:0;width:100%;box-sizing:border-box }
-.filter-heading { display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px }
+.filter-heading { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);flex:none }
 .filter-heading h3 { margin:0;font-size:16px }
 .filter-heading button { font-size:12px }
+@media(max-width:1100px) {
+  .photo-workspace.filters-visible { padding-right:24px }
+  .browse-filters { inset:0;width:100%;border:0 }
+  .filters-visible>:not(.browse-filters) { visibility:hidden;pointer-events:none }
+  body:has(.filters-visible) .production-runtime:not(.preferences-open):not(:has(>details[open])) { visibility:hidden }
+}
 .active-filters>button { max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .active-filters { display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex-shrink:0 }
 .active-filters:empty { display:none }
@@ -365,7 +381,9 @@ pre { max-width:100%;overflow:auto }
   .browse-options label { max-width:150px }
   .browse-options .thumbnail-size { display:none }
   .browse-options .checkbox-label { font-size:11px }
-  .browse-filters { right:12px;top:110px }
+  .photo-workspace.filters-visible { padding-right:12px }
+  .browse-filters { inset:0;width:100%;border:0 }
+  .filters-visible>:not(.browse-filters) { visibility:hidden;pointer-events:none }
   .production-runtime { width:auto;left:auto;right:10px;bottom:8px;max-width:calc(100vw - 20px) }
   .production-runtime>details>summary { font-size:11px;padding:6px }
   .photo-app .grid-viewport { margin-bottom:40px }

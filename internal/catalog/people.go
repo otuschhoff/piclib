@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"piclib/internal/geometry"
@@ -97,11 +98,27 @@ func savePeopleHistory(ctx context.Context, tx *sql.Tx, action string, before Pe
 	_, err = tx.ExecContext(ctx, "INSERT INTO people_history(id,action,before_json,after_clock) SELECT ?,?,?,revision FROM catalog_clock", id, action, string(data))
 	return id, err
 }
-func (s *Store) People(ctx context.Context, after string) (out []Person, more bool, err error) {
+func (s *Store) People(ctx context.Context, after string, queries ...string) (out []Person, more bool, err error) {
+	if after != "" {
+		id, err := uuid.Parse(after)
+		if err != nil || id.String() != after {
+			return nil, false, fmt.Errorf("%w: invalid people cursor", ErrInvariant)
+		}
+	}
+	if len(queries) > 1 {
+		return nil, false, fmt.Errorf("%w: only one people query is allowed", ErrInvariant)
+	}
+	query := ""
+	if len(queries) == 1 {
+		if !text(queries[0], 256) || strings.ContainsFunc(queries[0], unicode.IsControl) {
+			return nil, false, fmt.Errorf("%w: people query requires at most 256 UTF-8 bytes without controls", ErrInvariant)
+		}
+		query = strings.TrimSpace(queries[0])
+	}
 	out = []Person{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		rows, err := db.QueryContext(ctx, `WITH visible AS (SELECT f.person_id,count(*) AS n FROM faces f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos ph ON ph.id=v.photo_id WHERE f.deleted=0 AND ph.deleted=0 AND (ph.private=0 OR ?) GROUP BY f.person_id)
-SELECT p.id,p.name,p.revision,p.deleted,coalesce(visible.n,0) FROM people p LEFT JOIN visible ON visible.person_id=p.id WHERE p.deleted=0 AND p.id>? AND (? OR visible.n>0 OR NOT EXISTS(SELECT 1 FROM faces f WHERE f.person_id=p.id)) ORDER BY p.id LIMIT 101`, privateAccess(ctx), after, privateAccess(ctx))
+SELECT p.id,p.name,p.revision,p.deleted,coalesce(visible.n,0) FROM people p LEFT JOIN visible ON visible.person_id=p.id WHERE p.deleted=0 AND p.id>? AND (? OR visible.n>0 OR NOT EXISTS(SELECT 1 FROM faces f WHERE f.person_id=p.id)) AND instr(lower(p.name),lower(?))>0 ORDER BY p.id LIMIT 101`, privateAccess(ctx), after, privateAccess(ctx), query)
 		if err != nil {
 			return err
 		}

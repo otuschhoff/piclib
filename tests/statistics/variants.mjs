@@ -74,6 +74,7 @@ export async function checkPhotoVariants({call,evaluate,until,nextEvent,sessionI
   await click('[data-close-viewer]');
   await click('[data-toggle-filters]');
   await click('[data-advanced-filters]');
+  await browserControls({call,evaluate,sessionId}).filterSection('files');
   await browserControls({call,evaluate,sessionId}).select('[data-format-filter]','orf');
   await until(`document.body.innerText.includes('1 matching photos')&&!!document.querySelector('.photo-button[data-photo-id="${raw.id}"]')&&!document.querySelector('.browse-status')`,'RAW-only filtered standalone tile');
   if(!await evaluate(`document.querySelector('.photo-title').textContent==='one'&&document.querySelector('.photo-type').textContent==='ORF'`))throw Error('Format filter retained a combined caption');

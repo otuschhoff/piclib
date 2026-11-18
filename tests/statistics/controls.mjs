@@ -37,7 +37,12 @@ export function browserControls({call,evaluate,sessionId}){
       field.value=${JSON.stringify(value)};field.dispatchEvent(new Event('change',{bubbles:true}));
     })()`);
   }
-  return {click,key,input,select,escape:()=>key('Escape','Escape',27)};
+  async function filterSection(name){
+    if(await evaluate('document.querySelector(".browse-filters").hidden'))await click('[data-toggle-filters]');
+    const selector='[data-filter-section="'+name+'"]';
+    if(!await evaluate(`document.querySelector(${JSON.stringify(selector)})?.open`))await click(selector+'>summary');
+  }
+  return {click,key,input,select,filterSection,escape:()=>key('Escape','Escape',27)};
 }
 
 export async function checkIconButtons(evaluate,scope='body'){

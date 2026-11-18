@@ -50,7 +50,12 @@
   let nameFilter=$state(''),dateFrom=$state(''),dateTo=$state(''),draftDateFrom=$state(''),draftDateTo=$state(''),dateError=$state('');
   let near=$state<NearbyLocation|null>(null),peopleFilters=$state<FilterChoice[]>([]),albumFilters=$state<FilterChoice[]>([]);
   let peopleMode=$state<MatchMode>('all'),albumMode=$state<MatchMode>('all'),advancedFilters=$state(false),faceState=$state('');
+  let filterPending=$state(false);
+  let filterSections=$state({name:true,dates:false,location:false,source:false,albums:false,people:false,tags:false,files:false});
+  let filterTimer:ReturnType<typeof setTimeout>;
   let album=$state(''),albumName=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
+  const chosenAlbums=$derived<FilterChoice[]>(album?[{id:album,label:albumName||'Selected album',smart:!manualAlbum}]:albumFilters);
+  const filterCount=$derived([query,nameFilter,root,format,status,dateFrom||dateTo,near,faceState].filter(Boolean).length+chosenAlbums.length+peopleFilters.length+Object.values(tagFilters).flat().length);
   const hasFilters=$derived(!!(query||nameFilter||root||format||status||dateFrom||dateTo||near||peopleFilters.length||albumFilters.length||album||faceState||Object.values(tagFilters).some(tags=>tags.length)));
   let width=$state(1000),height=$state(550),top=$state(0),total=$state(0);
   let scrollDirection=$state(0);
@@ -117,11 +122,12 @@
   }
   function choosePerson(value:string,state:string,label=''):void{peopleFilters=value?[{id:value,label}]:[];peopleMode='all';faceState=value?'':state;reset(true)}
   function chooseAlbums(choices:FilterChoice[]):void{
-    albumFilters=choices;album='';albumName='';manualAlbum=false;if(sort==='album')sort='date';reset(true);
+    if(choices.length===1){const choice=choices[0]!;selectAlbum(choice.id,!choice.smart,choice.label);return}
+    albumFilters=choices;album='';albumName='';manualAlbum=false;if(sort==='album'){sort='date';direction='desc'}reset(true);
   }
   function applyDates():void{
-    if(!validDateRange(draftDateFrom,draftDateTo)){dateError='Choose valid dates with From no later than Through.';return}
-    dateError='';dateFrom=draftDateFrom;dateTo=draftDateTo;reset(true);
+    if(!validDateRange(draftDateFrom,draftDateTo)){dateError='Choose valid dates with the end on or after the start. Your previous dates are still applied.';return}
+    dateError='';dateFrom=draftDateFrom;dateTo=draftDateTo;queueFilters();
   }
   function changeAdvanced(value:boolean):void{
     advancedFilters=value;
@@ -206,6 +212,7 @@
     pool.setPaused(active.size>0);
   }
   function reset(toStart:boolean,retain=false):void{
+    clearTimeout(filterTimer);filterPending=false;
     generation++;catalogRevision='';
     const keep=retain&&!toStart&&Object.keys(pages).length>0;
     refreshPages=keep?{}:null;awaiting=!keep;
@@ -304,12 +311,17 @@
   }
   function selectAlbum(id:string,manual:boolean,name=''){if(!leaveDraft())return;albumFilters=[];album=id;albumName=name;manualAlbum=manual;sort=manual?'album':'date';direction=manual?'asc':'desc';sidebarOpen=false;reset(true)}
   function clearFilters():void{
+    clearTimeout(filterTimer);filterPending=false;
     query='';search='';nameFilter='';root='';format='';status='';dateFrom='';dateTo='';draftDateFrom='';draftDateTo='';dateError='';near=null;peopleFilters=[];albumFilters=[];album='';albumName='';manualAlbum=false;faceState='';tagFilters={any:[],all:[],exclude:[]};peopleMode='all';albumMode='all';if(sort==='album')sort='date';reset(true);
   }
   async function toggleFilters():Promise<void>{
     filtersOpen=!filtersOpen;
     await tick();
-    if(filtersOpen)filtersPanel.querySelector<HTMLElement>('input,select')?.focus();else document.querySelector<HTMLButtonElement>('[data-toggle-filters]')?.focus();
+    if(filtersOpen)filtersPanel.querySelector<HTMLElement>('[aria-label="Close filters"]')?.focus();else document.querySelector<HTMLButtonElement>('[data-toggle-filters]')?.focus();
+  }
+  function queueFilters():void{
+    clearTimeout(filterTimer);filterPending=true;
+    filterTimer=setTimeout(()=>{filterPending=false;reset(true)},250);
   }
   function grouped(id:string){const retained=selected.get(id);selected=retained?new Map([[id,retained]]):new Map();reset(false)}
   function dragPicture(event:DragEvent,photo:BrowseItem){
@@ -352,6 +364,7 @@
   function closeTools():void{toolsOpen=false;if(toolsOpener?.isConnected&&toolsOpener.getClientRects().length)toolsOpener.focus();else searchInput?.focus()}
   function searchShortcut(event:KeyboardEvent):void{
     if(event.defaultPrevented)return;
+    if(document.querySelector('.location-picker[open]'))return;
     if(event.target instanceof Element&&event.target.closest('.location-picker'))return;
     if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
       const field=viewer?dialog?.querySelector<HTMLInputElement>('[data-viewer-search]'):searchInput;
@@ -513,11 +526,11 @@
       fail(cause);
       void client.command('desktop/library-check-failure',{error:String(cause).slice(0,600)}).catch(fail);
     });
-    return()=>{mounted=false;observer.disconnect();catalogRefresh.dispose();clearTimeout(debounce);for(const c of active.values())c.abort();pool.dispose()};
+    return()=>{mounted=false;observer.disconnect();catalogRefresh.dispose();clearTimeout(debounce);clearTimeout(filterTimer);for(const c of active.values())c.abort();pool.dispose()};
   });
 </script>
 
-<svelte:window onkeydown={searchShortcut} onbeforeunload={event=>{if(viewer&&viewerDirty){event.preventDefault();event.returnValue=''}}} onpointerdown={event=>{if(filtersOpen&&event.target instanceof Element&&!event.target.closest('.browse-filters,[data-toggle-filters]'))filtersOpen=false}} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
+<svelte:window onkeydown={searchShortcut} onbeforeunload={event=>{if(viewer&&viewerDirty){event.preventDefault();event.returnValue=''}}} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
 <div class="photo-app">
 <header class="application-bar">
   <button class="quiet icon-button sidebar-toggle" title="Toggle library sidebar" aria-label="Toggle library sidebar" aria-expanded={sidebarOpen} onclick={()=>sidebarOpen=!sidebarOpen}><Icon name="menu"/></button>
@@ -529,7 +542,7 @@
 <div class="production-library" class:sidebar-open={sidebarOpen}>
   <aside class="library-sidebar" aria-label="Library">
     <h2>Your library</h2>
-    <Albums {client} {revision} selected={[...selected.keys()]} active={album} onselect={selectAlbum} onname={name=>albumName=name} {onfailure}/>
+    <Albums {client} {revision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} {onfailure}/>
     <h2>Manage</h2>
     <button class="quiet" data-open-tools onclick={()=>void showTools('sources','sources')}><Icon name="folder"/>Sources</button>
     <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}><Icon name="copy"/>Duplicates</button>
@@ -543,9 +556,9 @@
     </details>
     <p class="sidebar-note">Your photos, in one place.<br/>Original files stay unchanged until you approve a file operation.</p>
   </aside>
-  <div class="photo-workspace">
+  <div class="photo-workspace" class:filters-visible={filtersOpen}>
     <div class="workspace-heading"><div><h2 data-browse-scope title={scopeName}>{scopeName}</h2><p>{total.toLocaleString()} matching photos<span class="search-scope"> · {album||albumFilters.length?'Filtered by albums':'All photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
-      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}><Icon name="filter"/>Filters{hasFilters?' •':''}</button><button class="quiet icon-button" onclick={()=>reset(false,true)} aria-label="Refresh photos" title="Refresh photos"><Icon name="refresh"/></button></div>
+      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}><Icon name="filter"/>Filters{filterCount?' · '+filterCount:''}</button><button class="quiet icon-button" onclick={()=>reset(false,true)} aria-label="Refresh photos" title="Refresh photos"><Icon name="refresh"/></button></div>
     </div>
     <div class="grid-toolbar browse-options">
       <label>Sort<select bind:value={sort} onchange={event=>{sort=event.currentTarget.value;changeFilters()}}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
@@ -556,25 +569,46 @@
     </div>
     <div id="photo-filters" class="browse-filters" bind:this={filtersPanel} hidden={!filtersOpen} role="region" aria-label="Photo filters">
     <div class="filter-heading"><h3>Filter photos</h3><button class="quiet icon-button" onclick={()=>void toggleFilters()} aria-label="Close filters" title="Close filters"><Icon name="close"/></button></div>
-    <p class="filter-explanation">Filters combine with AND. Photos must match all selected people, albums and tags unless you choose OR in advanced mode.</p>
-    <label>Name<input data-filter-name type="search" bind:value={nameFilter} maxlength="256" placeholder="Filename contains…" onchange={changeFilters}/></label>
-    <form class="date-filter" onsubmit={event=>{event.preventDefault();applyDates()}}>
-      <fieldset><legend>Time · date taken</legend><div class="date-filter-fields"><label>From<input data-date-from type="date" bind:value={draftDateFrom}/></label><label>Through<input data-date-to type="date" bind:value={draftDateTo}/></label></div><p class="filter-explanation">UTC capture dates, including both endpoints. Incomplete, unknown or unresolved dates are not included.</p><button data-apply-dates>Apply dates</button></fieldset>
+    <div class="filter-drawer-body">
+    <p class="filter-explanation">Results update as you choose. Photos must match each filter you use.</p>
+    <details data-filter-section="name" bind:open={filterSections.name}><summary>Name{#if nameFilter}<span>1</span>{/if}</summary>
+    <label>Filename contains<input data-filter-name type="search" bind:value={nameFilter} maxlength="256" placeholder="Part of a filename" oninput={queueFilters}/></label></details>
+    <details data-filter-section="dates" bind:open={filterSections.dates}><summary>Date taken{#if dateFrom||dateTo}<span>1</span>{/if}</summary>
+    <div class="date-filter">
+      <div class="date-filter-fields"><label>From<input data-date-from type="date" value={draftDateFrom} oninput={event=>{draftDateFrom=event.currentTarget.value;applyDates()}}/></label><label>Through<input data-date-to type="date" value={draftDateTo} oninput={event=>{draftDateTo=event.currentTarget.value;applyDates()}}/></label></div>
+      <p class="filter-explanation">Includes both dates. Photos without a complete, confirmed date are excluded.</p>
+      <details><summary>About dates</summary><p class="filter-explanation">Capture dates are compared in Universal Time (UTC), which may differ from your local calendar date.</p></details>
       {#if dateError}<p role="alert">{dateError}</p>{/if}
-    </form>
-    <LocationFilter {client} value={near} onchange={value=>{near=value;reset(true)}} onservices={()=>void showTools('maps')} {onfailure}/>
-    <label>Source folder<select data-source-filter bind:value={root} onchange={event=>{root=event.currentTarget.value;changeFilters()}}><option value="">All authorized sources</option>{#each roots as r(r.id)}<option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'unmanaged'}, {r.availability})</option>{/each}</select></label>
-    <label class="checkbox-label"><input data-advanced-filters type="checkbox" checked={advancedFilters} onchange={event=>changeAdvanced(event.currentTarget.checked)}/> Advanced filters · AND / OR</label>
+    </div></details>
+    <details data-filter-section="location" bind:open={filterSections.location}><summary>Location{#if near}<span>1</span>{/if}</summary>
+    {#if filtersOpen}<LocationFilter {client} value={near} onchange={value=>{near=value;queueFilters()}} onservices={()=>{filtersOpen=false;void showTools('maps')}} {onfailure}/>{/if}</details>
+    <details data-filter-section="source" bind:open={filterSections.source}><summary>Source folders{#if root}<span>1</span>{/if}</summary>
+    <label>Folder<select data-source-filter bind:value={root} onchange={event=>{root=event.currentTarget.value;changeFilters()}}><option value="">All source folders</option>{#each roots as r(r.id)}<option value={r.id}>{r.name}</option>{/each}</select></label></details>
+    <label class="checkbox-label matching-options"><input data-advanced-filters type="checkbox" checked={advancedFilters} onchange={event=>changeAdvanced(event.currentTarget.checked)}/> More matching options</label>
     {#if filtersOpen}
-      <CatalogFilter {client} {revision} kind="albums" selected={albumFilters} mode={albumMode} advanced={advancedFilters} onchange={chooseAlbums} onmode={mode=>{albumMode=mode;reset(true)}} {onfailure}/>
+      <details data-filter-section="albums" bind:open={filterSections.albums}><summary>Albums{#if chosenAlbums.length}<span>{chosenAlbums.length}</span>{/if}</summary>
+      <p class="filter-explanation">The sidebar uses this same selection. Choosing an album there replaces only your album choices.</p>
+      <CatalogFilter {client} {revision} kind="albums" selected={chosenAlbums} mode={albumMode} advanced={advancedFilters} onchange={chooseAlbums} onmode={mode=>{albumMode=mode;reset(true)}} {onfailure}/></details>
+      <details data-filter-section="people" bind:open={filterSections.people}><summary>People{#if peopleFilters.length}<span>{peopleFilters.length}</span>{/if}</summary>
       <CatalogFilter {client} {revision} kind="people" selected={peopleFilters} mode={peopleMode} advanced={advancedFilters} onchange={choices=>{peopleFilters=choices;faceState='';reset(true)}} onmode={mode=>{peopleMode=mode;reset(true)}} {onfailure}/>
+      </details>
+      <details data-filter-section="tags" bind:open={filterSections.tags}><summary>Tags{#if Object.values(tagFilters).some(tags=>tags.length)}<span>{Object.values(tagFilters).flat().length}</span>{/if}</summary>
+      <TagFiltersPanel {client} filters={tagFilters} active={filtersOpen} advanced={advancedFilters} onchange={filters=>{tagFilters=filters;reset(true)}} {onfailure}/>
+      </details>
     {/if}
-    <TagFiltersPanel {client} filters={tagFilters} active={filtersOpen} advanced={advancedFilters} onchange={filters=>{tagFilters=filters;reset(true)}} {onfailure}/>
     {#if advancedFilters}
+    <details data-filter-section="files" bind:open={filterSections.files}><summary>File details{#if format||status}<span>{Number(!!format)+Number(!!status)}</span>{/if}</summary>
     <label>Format<select data-format-filter bind:value={format} onchange={event=>{format=event.currentTarget.value;changeFilters()}}><option value="">All formats</option>{#each ['jpeg','orf','png','tiff'] as f}<option value={f}>{f.toUpperCase()}</option>{/each}</select></label>
     <label>File availability<select data-status-filter bind:value={status} onchange={event=>{status=event.currentTarget.value;changeFilters()}}><option value="">All states</option>{#each ['present','missing','revoked','unbacked'] as s}<option value={s}>{s}</option>{/each}</select></label>
+    </details>
     {/if}
+    </div>
+    <footer class="filter-drawer-footer">
+    {#if error}<p role="alert">Could not update photos: {error} <button data-retry-filter-results onclick={()=>{error='';reset(false,true)}}>Retry results</button></p>
+    {:else}<p role="status">{awaiting||filterPending?'Updating results…':`${total.toLocaleString()} matching photos`}</p>{/if}
     <button data-clear-browse-filters disabled={!hasFilters} onclick={clearFilters}>Clear all filters</button>
+    <button class="primary" data-show-filtered-photos onclick={()=>void toggleFilters()}>Show photos</button>
+    </footer>
     </div>
     <div class="active-filters" aria-label="Active photo filters">
       {#if query}<button data-filter-chip="search" aria-label={'Remove search filter: '+query} onclick={()=>{query='';search='';reset(true)}}>Search: {query} ×</button>{/if}
@@ -582,12 +616,12 @@
       {#if root}<button data-filter-chip="source" aria-label={'Remove source filter: '+(roots.find(r=>r.id===root)?.name??'selected source')} onclick={()=>{root='';reset(true)}}>Source: {roots.find(r=>r.id===root)?.name??root} ×</button>{/if}
       {#if format}<button data-filter-chip="format" aria-label={'Remove format filter: '+format.toUpperCase()} onclick={()=>{format='';reset(true)}}>{format.toUpperCase()} ×</button>{/if}
       {#if status}<button data-filter-chip="availability" aria-label={'Remove availability filter: '+status} onclick={()=>{status='';reset(true)}}>{status} ×</button>{/if}
-      {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button aria-label={'Remove '+mode+' tag filter '+tag.label} onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode}: {tag.label} ×</button>{/each}{/each}
+      {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button aria-label={'Remove '+mode+' tag filter '+tag.label} onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode==='exclude'?'Without tag':mode==='any'?'Any tag':'Tag'}: {tag.label} ×</button>{/each}{/each}
       {#if dateFrom||dateTo}<button data-filter-chip="date" aria-label="Remove date filter" onclick={()=>{dateFrom='';dateTo='';draftDateFrom='';draftDateTo='';dateError='';reset(true)}}>Time: {dateFrom||'Any start'} – {dateTo||'Any end'} ×</button>{/if}
       {#if near}<button data-filter-chip="location" aria-label="Remove location filter" onclick={()=>{near=null;reset(true)}}>Within {near.radiusKm} km of {near.label||`${near.latitude.toFixed(3)}, ${near.longitude.toFixed(3)}`} ×</button>{/if}
-      {#each albumFilters as choice(choice.id)}<button data-filter-chip="album" aria-label={'Remove album filter: '+choice.label} onclick={()=>{albumFilters=albumFilters.filter(item=>item.id!==choice.id);reset(true)}}>Album ({albumMode==='all'?'AND':'OR'}): {choice.label} ×</button>{/each}
+      {#each albumFilters as choice(choice.id)}<button data-filter-chip="album" aria-label={'Remove album filter: '+choice.label} onclick={()=>chooseAlbums(albumFilters.filter(item=>item.id!==choice.id))}>Album ({albumMode==='all'?'all selected':'any selected'}): {choice.label} ×</button>{/each}
       {#if album}<button data-filter-chip="album" aria-label={'Remove album filter: '+albumName} onclick={()=>selectAlbum('',false)}>Album: {albumName||'Selected album'} ×</button>{/if}
-      {#each peopleFilters as choice(choice.id)}<button data-filter-chip="people" aria-label={'Remove people filter: '+choice.label} onclick={()=>{peopleFilters=peopleFilters.filter(item=>item.id!==choice.id);reset(true)}}>Person ({peopleMode==='all'?'AND':'OR'}): {choice.label} ×</button>{/each}
+      {#each peopleFilters as choice(choice.id)}<button data-filter-chip="people" aria-label={'Remove people filter: '+choice.label} onclick={()=>{peopleFilters=peopleFilters.filter(item=>item.id!==choice.id);reset(true)}}>Person ({peopleMode==='all'?'all selected':'any selected'}): {choice.label} ×</button>{/each}
       {#if faceState}<button data-filter-chip="people" aria-label="Remove face review filter" onclick={()=>{faceState='';reset(true)}}>Face review: {faceState} ×</button>{/if}
       {#if hasFilters}<button class="quiet clear-filters" data-clear-filters onclick={clearFilters}>Clear filters</button>{/if}
     </div>

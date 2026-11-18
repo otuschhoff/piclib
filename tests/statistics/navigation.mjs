@@ -1,7 +1,7 @@
 import {browserControls,checkIconButtons,checkThumbnailCaptions,scrollGridTo,gridGeometry} from './controls.mjs';
 
 export async function checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role,root,traffic}){
-  const {click,input,select,escape}=browserControls({call,evaluate,sessionId});
+  const {click,input,select,escape,filterSection}=browserControls({call,evaluate,sessionId});
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
   const search='header.application-bar input[type=search]';
   async function api(path,body){
@@ -31,8 +31,10 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await input(search,'nav-');
   await expectCount(240);
   await click('[data-toggle-filters]');
+  await filterSection('source');
   await select('[data-source-filter]',root);
   await click('[data-advanced-filters]');
+  await filterSection('files');
   await select('[data-format-filter]','jpeg');
   await escape();
   await expectCount(240);

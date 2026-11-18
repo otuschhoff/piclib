@@ -8,8 +8,8 @@ export async function checkBrowserTags({evaluate,until,click,role}){
   }
   async function choose(scope,label){
     await input(scope+' [data-tag-search]',label);
-    await until(`[...document.querySelectorAll(${JSON.stringify(scope+' [data-tag-choice]')})].some(row=>row.textContent===${JSON.stringify(label)})`,'exact tag label suggestion');
-    await evaluate(`[...document.querySelectorAll(${JSON.stringify(scope+' [data-tag-choice]')})].find(row=>row.textContent===${JSON.stringify(label)}).click()`);
+    await until(`[...document.querySelectorAll(${JSON.stringify(scope+' [data-tag-choice]')})].some(row=>(row.textContent||row.parentElement.textContent)===${JSON.stringify(label)})`,'exact tag label suggestion');
+    await evaluate(`[...document.querySelectorAll(${JSON.stringify(scope+' [data-tag-choice]')})].find(row=>(row.textContent||row.parentElement.textContent)===${JSON.stringify(label)}).click()`);
     if(scope!=='[data-tag-filters]')await until(`(()=>{
       const scope=document.querySelector(${JSON.stringify(scope)});
       return scope?.querySelector('[data-tag-selected-id]')?.textContent.includes(${JSON.stringify(label)})&&!scope.querySelector('[data-tag-apply]')?.disabled&&!scope.querySelector('[data-tag-history]')?.disabled;
@@ -73,6 +73,7 @@ export async function checkBrowserTags({evaluate,until,click,role}){
   await click('[data-close-tools]');
   await click('[data-toggle-filters]');
   await click('[data-advanced-filters]');
+  await click('[data-filter-section="tags"]>summary');
   for(const [mode,label,count] of [['any',shared,2],['all',independent,1],['exclude',independent,1]]){
     await evaluate(`(()=>{const field=document.querySelector('[data-tag-filter-mode]');field.value=${JSON.stringify(mode)};field.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     await choose('[data-tag-filters]',label);

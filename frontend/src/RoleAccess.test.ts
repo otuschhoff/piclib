@@ -27,7 +27,7 @@ describe('named-user access surfaces',()=>{
   });
   it('retains viewer browsing, album filters, comparisons and read-only previews',()=>{
     const body=browse('viewer');
-    for(const text of ['Global search','Choose on world map','Manage people','Map services','All photos','Open selected','Refresh exact-copy groups','Generate organization preview','Inspect selected picture'])expect(body).toContain(text);
+    for(const text of ['Global search','data-filter-section="location"','Manage people','Map services','All photos','Open selected','Refresh exact-copy groups','Generate organization preview','Inspect selected picture'])expect(body).toContain(text);
     expect(body).not.toContain('data-library-view=');
     for(const text of ['Create or edit album/folder','Choose files for import intent','Verified imports','Private browser staging','Approve managed destination writes','Queue conditional undo','Migrations','Start / recheck similarity analysis','Group selected pictures'])expect(body).not.toContain(text);
   });

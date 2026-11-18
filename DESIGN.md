@@ -1994,8 +1994,20 @@ selecting Alice and Bob means both must be in the photo, not either one.
 Advanced mode exposes independent ALL/AND and ANY/OR choices for people, tags
 and albums, alongside format, file availability and tag exclusions. Switching
 back to normal retains selections and converts OR groups to ALL.
+Present these controls in a responsive drawer, not a floating form over the
+photos. On wide screens reserve space beside the grid; on narrow screens show
+the drawer with a persistent result count and Show photos action. Categories
+collapse and display selection counts. All valid changes apply live, with
+debounced typing and stale-response fencing, rather than category-specific
+Apply buttons. Invalid drafts retain the last valid filter with an explanation.
+People, tags and albums share searchable checkbox controls without nested
+scrolling lists. Search covers the entire authorized collection using bounded
+server pages. Use task language (All selected, Any selected, Exclude selected),
+not Boolean notation or database terminology.
 
-The location filter opens a world map with bundled public-domain Natural Earth
+The location filter starts with one automatic search across saved places and
+the offline major-place index, followed by a radius control. Keep the world map,
+coordinate entry and explicitly consented online lookup secondary. The map uses bundled public-domain Natural Earth
 land geometry and a major-place index. It supports point placement, keyboard
 positioning, zoom/pan, editable coordinates, place-name lookup and radius in km.
 Filter by exact great-circle distance, including date-line and polar cases,
@@ -2010,6 +2022,9 @@ Clear all filters includes album scope but preserves explicit photo selection.
 Albums remain manageable in the sidebar with folder expansion, membership
 editing and manual ordering; selecting a sidebar album is a quick single-album
 filter, not another rendering mode.
+The drawer reflects the same sidebar album choices, including multi-selection.
+Selecting an album in the sidebar replaces only the album choices, and selecting
+a single manual album from either entry point preserves manual ordering.
 
 The single-photo viewer uses a bounded preview with drag-to-pan on mouse/touch
 when zoomed beyond the visible area. Persistent scrollbars show position on

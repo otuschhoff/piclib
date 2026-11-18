@@ -3,7 +3,7 @@
   import type {Client} from './api';
   import type {AlbumDTO,AlbumCommand} from './contracts';
   import Icon from './Icon.svelte';
-  let {client,selected,active,revision=0,onselect,onfailure,onname}:{client:Client;selected:string[];active:string;revision?:number;onselect:(id:string,manual:boolean,name?:string)=>void;onfailure:(cause:unknown)=>void;onname?:(name:string)=>void}=$props();
+  let {client,selected,active,filterAlbums=[],revision=0,onselect,onfailure,onname}:{client:Client;selected:string[];active:string;filterAlbums?:string[];revision?:number;onselect:(id:string,manual:boolean,name?:string)=>void;onfailure:(cause:unknown)=>void;onname?:(name:string)=>void}=$props();
   let albums=$state<AlbumDTO[]>([]),editing=$state<AlbumDTO|null>(null);
   let name=$state(''),description=$state(''),parent=$state(''),kind=$state('manual'),position=$state(0);
   let search=$state(''),format=$state(''),year=$state(''),rating=$state('');
@@ -66,12 +66,12 @@
 </script>
 <section class="albums-panel" aria-label="Album organization">
   <h2>Albums</h2>
-  <button onclick={()=>{onselect('',false)}} aria-pressed={!active}><Icon name="image"/>All photos</button>
+  <button onclick={()=>{onselect('',false)}} aria-pressed={!active&&!filterAlbums.length}><Icon name="image"/>All photos</button>
   {#if error}<p role="alert">{error} Refresh current albums before explicitly retrying; form drafts are retained.</p>{/if}
   {#if message}<p role="status">{message}</p>{/if}
   <ul>{#each tree as a(a.id)}
     <li style:margin-left={`${depth(a)*10}px`}>
-      <button data-album-id={a.id} data-album-folder={a.kind==='folder'?a.id:undefined} aria-pressed={a.kind==='folder'?undefined:a.id===active} aria-expanded={a.kind==='folder'?!collapsed.has(a.id):undefined} onclick={()=>{if(a.kind==='folder'){const next=new Set(collapsed);if(next.has(a.id))next.delete(a.id);else next.add(a.id);collapsed=next}else onselect(a.id,a.kind==='manual',a.name)}} ondragover={event=>{if(a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}} ondrop={event=>drop(event,a)}><Icon name={a.kind==='folder'?'folder':a.kind==='smart'?'filter':'album'}/>{a.kind==='folder'?'Folder: ':a.kind==='smart'?'Smart: ':''}{a.name}</button>
+      <button data-album-id={a.id} data-album-folder={a.kind==='folder'?a.id:undefined} aria-pressed={a.kind==='folder'?undefined:a.id===active||filterAlbums.includes(a.id)} aria-expanded={a.kind==='folder'?!collapsed.has(a.id):undefined} onclick={()=>{if(a.kind==='folder'){const next=new Set(collapsed);if(next.has(a.id))next.delete(a.id);else next.add(a.id);collapsed=next}else onselect(a.id,a.kind==='manual',a.name)}} ondragover={event=>{if(a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}} ondrop={event=>drop(event,a)}><Icon name={a.kind==='folder'?'folder':a.kind==='smart'?'filter':'album'}/>{a.kind==='folder'?'Folder: ':a.kind==='smart'?'Smart: ':''}{a.name}</button>
       {#if client.canEdit}<details class="album-actions"><summary aria-label={'Actions for '+a.name}>Actions</summary><button aria-label={`Edit album ${a.name}`} onclick={()=>edit(a)}>Edit</button><button aria-label={`Remove album ${a.name}`} onclick={()=>void remove(a)}>Remove</button></details>{/if}
     </li>
   {/each}</ul>

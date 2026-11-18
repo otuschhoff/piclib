@@ -73,7 +73,7 @@ Phase 14 adds real UTC timeline groups/navigation, precision-aware unknown and
 review groups, indexed location queries and a linked offline coordinate atlas,
 manual place names, opt-in cached map tiles/reverse geocoding, and manual people
 with representation-scoped face rectangles and reversible identity merge/split.
-Search, filters, selection and per-view sort/scroll state survive navigation.
+Search, filters, selection and grid sort/scroll state survive navigation.
 
 Phase 15's **user-approved shared infrastructure scope** adds bounded normalized
 migration previews, verified copy/recovery, durable source mappings, missing-file
@@ -281,7 +281,8 @@ Already completed batches remain recorded if a later batch fails. Review
 conflicts, explicitly refresh counts/photo revisions, and retry only after
 review; the UI never silently retries against changed identities or revisions.
 
-The Tags sidebar has independent **any / all / exclude** stable-ID filters.
+The Tags filter offers **All selected**, **Any selected** and **Exclude selected**
+matching, using stable identities rather than label text.
 Choosing a tag in another mode moves that tag between modes rather than creating
 a contradictory duplicate. Tag labels also participate in global search.
 Clearing tag filters preserves source/date/location/people filters.
@@ -355,8 +356,16 @@ app now opens with photos, not a stack of administrative forms.
   authorization changes still clear cached photos and selection.
 - **Filters** combines filename, inclusive capture-date range, geographic
   center/radius, source, multiple people, tags/labels and multiple albums.
+  A responsive drawer keeps results visible beside it on wide screens and
+  provides a persistent result count and **Show photos** action on small ones.
+  Collapsible categories show selected counts. Name, dates, selection and
+  location changes update results live; there are no separate Apply steps.
+  Typing is debounced and stale searches cannot replace newer choices.
+  People, albums and tags use the same searchable checkbox picker; people
+  and tag searches cover the full collection, not just the loaded page.
   Normal mode requires **all** selected values (AND), including every selected
-  person/album/tag. Advanced mode offers independent **all (AND) / any (OR)**
+  person/album/tag. **More matching options** offers independent **All selected /
+  Any selected**
   choices for people, albums and tags; different categories always combine with
   AND. Returning to normal mode converts OR selections to ALL without dropping
   them. Advanced filters also retain format, availability and tag exclusions.
@@ -398,7 +407,7 @@ app now opens with photos, not a stack of administrative forms.
   lock badge in the overview and filmstrip. Save or discard unsaved inspector
   edits before changing privacy.
   Date/location/people and other chips can be removed independently. **Clear
-  filters** preserves the album scope and selected photos; a no-match result
+  filters** clears album choices too, but preserves selected photos; a no-match result
   offers filter recovery rather than incorrectly suggesting an import.
 - **Add photos** and **Sources & imports** offer two explicit choices:
   **Scan a folder** leaves originals in place and needs no managed storage;
@@ -1538,23 +1547,35 @@ dates and unresolved/conflicting metadata are never silently invented.
 Partial, unknown, conflicting and unresolved dates do not match a date range.
 Legacy timeline-group and geographic-bounds APIs remain compatible.
 
-**Location** opens a zoomable, pannable offline world map with keyboard pin
-placement, latitude/longitude entry and a 0.1–20,015 km radius. Counts and pages
+**Location** starts with one place search covering offline major cities and
+authorized saved photo locations automatically. Choose a result, then set the
+radius; the filter updates live. **Choose on world map** opens a zoomable,
+pannable offline map with keyboard pin placement, optional coordinate entry
+and a 0.1–20,015 km radius. Counts and pages
 use exact great-circle distance, including date-line and polar cases.
 Search the bundled 1,251 major cities or saved, authorized photo locations;
-choose a result or place a pin, adjust the radius and apply. The offline index
+choose a result or place a pin and adjust the radius. **Done** closes the map;
+it is not an approval step. Invalid coordinates/radii retain the last valid
+filter and show an explanation. The offline index
 is intentionally not a complete street/town gazetteer. Land geometry and city
 data are public-domain [Natural Earth](https://www.naturalearthdata.com/):
 [110m land](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_land.geojson)
 and [50m populated places](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_50m_populated_places.geojson),
 projected to a compact equirectangular SVG path and searchable place records.
-The map asset loads only when opening the picker. Saved-place lookup excludes
+The map asset loads only when searching locations or opening the map. Saved-place lookup excludes
 private photos for non-owners. No online provider is needed for normal filtering.
 
 Select multiple **People**, **Tags** and **Albums** in Filters. Normal matching
 requires every selection; advanced matching allows independent OR groups.
 Manual and smart albums can be combined. Sidebar album management, face
 annotations/AI review and version comparison remain accessible tools.
+The sidebar and drawer share album selections and checked state. Choosing one
+album in the sidebar replaces only the album choices; other filters remain.
+A single manual album retains its explicit photo order from either entry point.
+People search uses `GET /api/v1/people/list?q=...&after=...`: a literal
+case-insensitive substring, at most 256 UTF-8 bytes with no controls, and
+bounded 100-person cursor pages. Unknown/repeated parameters are rejected,
+and existing private-person visibility and scoped face counts are preserved.
 
 Online services are **off by default**, require separate explicit consent, and
 are unnecessary for any core view. In **Optional tiles / geocoding**, configure

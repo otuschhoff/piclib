@@ -5101,7 +5101,7 @@ export class LibraryClient {
   async aiSettings(input:AICommand):Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/settings','POST',input));}
   async aiQueue(input:AIQueueCommand):Promise<JobList>{return parseJobList(await this.transport('ai/queue','POST',input));}
   async aiReview(after=''):Promise<AIReviewDTO>{return parseAIReviewDTO(await this.transport('ai/review'+(after?'?after='+encodeURIComponent(after):'')));}
-  async people(after=''):Promise<PeopleDTO>{return parsePeopleDTO(await this.transport('people/list'+(after?'?after='+encodeURIComponent(after):'')));}
+  async people(after='',query=''):Promise<PeopleDTO>{const q=new URLSearchParams();if(after)q.set('after',after);if(query)q.set('q',query);return parsePeopleDTO(await this.transport('people/list'+(q.size?'?'+q:'')));}
   async faces(photo:string):Promise<FacesDTO>{return parseFacesDTO(await this.transport('people/photos/'+encodeURIComponent(photo)));}
   async editPerson(input:PeopleCommand):Promise<PeopleChangeDTO>{return parsePeopleChangeDTO(await this.transport('people/edit','POST',input));}
   async faceContext(input:FaceContextCommand):Promise<FaceContextDTO>{return parseFaceContextDTO(await this.transport('people/context','POST',input));}

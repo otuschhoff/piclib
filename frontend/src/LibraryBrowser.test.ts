@@ -9,13 +9,16 @@ describe('photo-first production browsing',()=>{
   const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
   it('offers one photo grid with combinable filters instead of separate browsing modes',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
-    for(const text of ['Global search','Filename','Date taken','Open selected','About browser upload','Name','Time · date taken','Choose on world map','Source folder','Advanced filters','Clear all filters'])expect(body).toContain(text);
+    for(const text of ['Global search','Filename','Date taken','Open selected','About browser upload','Name','Source folders','More matching options','Clear all filters','Show photos'])expect(body).toContain(text);
     expect(body).toContain('role="grid"');expect(body).not.toContain('Choose files for import intent');
     expect(body).toContain('managed-file writes require separate review and approval');
     expect(body).not.toContain('Reference-only library');
     expect(body).not.toContain('data-library-view=');
     expect(body).not.toContain('class="library-views"');
-    expect(body).toContain('Photos must match all selected people, albums and tags');
+    expect(body).toContain('Results update as you choose');
+    expect(body).toContain('data-filter-section="dates"');
+    expect(body).not.toContain('Apply dates');
+    expect(body).toContain('filter-drawer-footer');
     expect(body.indexOf('id="photo-library-grid"')).toBeLessThan(body.indexOf('data-tool-section="sources"'));
     expect(body).toMatch(/class="workflow-sheet"[^>]*hidden/);
     expect(body).toMatch(/class="browse-filters"[^>]*hidden/);
