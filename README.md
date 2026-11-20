@@ -2373,8 +2373,12 @@ upload endpoint. Dismiss/Escape closes the focus-trapped intent dialog.
 
 `make test-browsing` runs the packaged macOS ARM64 executable against an isolated
 real reference scan of two generated JPEGs and a licensed CC0 ORF, then checks
-the actual native WebKit UI: DOM file-drop intent, selection/list, pairing/
-expansion/unpair, RAW viewing/zoom/original access, search and invalidation state.
+the actual native WebKit UI: DOM file-drop intent, grid selection and viewer,
+pairing/expansion/unpair, RAW viewing/zoom/original access, search and invalidation
+state. The unified grid retains the 70% height and no-overflow gates, live UTC
+date filtering (including exclusion of the offset-shifted local day), combined
+date/place filters, offline saved-place lookup and world map, source choices,
+and contextual people management linked back to grid filters.
 It also exercises actual normalized migration UI preview, explicit approval,
 verified copy, immutable report display and idempotent no-copy reimport, while
 asserting that Apple adapters remain unsupported.

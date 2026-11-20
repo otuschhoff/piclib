@@ -27,7 +27,7 @@ describe('native managed-discovery checkpoint',()=>{
     };
     vi.stubGlobal('document',{
       body,
-      querySelector:(selector:string)=>selector==='[data-discovery]'?view:selector==='[data-clear-photo-selection]'?clear:selector==='[data-selection-count]'?{getAttribute:()=>String(selection)}:gridReady?{}:null,
+      querySelector:(selector:string)=>selector==='[data-discovery]'?view:selector==='[data-clear-photo-selection]'?clear:selector==='[data-selection-count]'?{getAttribute:()=>String(selection)}:gridReady&&['.photo-button[aria-label*="; JPEG;"]','.photo-button[aria-label*="; ORF;"]'].includes(selector)?{}:null,
       querySelectorAll:()=>[clear],
     });
     const until=async(predicate:()=>boolean)=>{

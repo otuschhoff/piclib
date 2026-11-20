@@ -52,7 +52,7 @@ export async function configureManagedDiscovery(client:Client,until:Until,click:
   await until(()=>view.textContent?.includes('Default managed destination')===true);
   const after=await client.library.roots();
   if(!after.roots.some(x=>x.name==='native-managed'&&x.kind==='managed'&&x.default))throw Error('Native managed root choice was not persisted');
-  await until(()=>!!document.querySelector('.photo-button[aria-label*="; jpeg;"]')&&!!document.querySelector('.photo-button[aria-label*="; orf;"]'));
+  await until(()=>!!document.querySelector('.photo-button[aria-label*="; JPEG;"]')&&!!document.querySelector('.photo-button[aria-label*="; ORF;"]'));
   const clear=document.querySelector<HTMLButtonElement>('[data-clear-photo-selection]');
   if(!clear)throw Error('Native discovery selection control missing');
   if(document.querySelector('[data-selection-count]')?.getAttribute('data-selection-count')!=='0')click(clear.textContent!.trim());

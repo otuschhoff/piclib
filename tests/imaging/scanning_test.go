@@ -181,8 +181,21 @@ func TestRealReferenceScannerMixedTreeAndRestart(t *testing.T) {
 		t.Fatalf("root authorization: %+v", roots)
 	}
 	run := referenceScan(t, client, roots.Roots[0].ID, "mixed-executable-initial")
-	if run.State != "completed" || run.Cataloged != 4 || run.Ignored != 4 || !run.InventoryComplete {
+	if run.State != "completed" || run.Discovered != 7 || run.Cataloged != 4 || run.Ignored != 3 || !run.InventoryComplete {
 		t.Fatalf("mixed inventory: %+v\n%s", run, process.Output())
+	}
+	collections := responseJSON[runtimehost.CollectionsDTO](t, client, "/api/v1/collections")
+	var packageFound bool
+	for _, collection := range collections.Collections {
+		if collection.RootID == roots.Roots[0].ID && collection.Path == "Archive.photoslibrary" {
+			packageFound = true
+			if collection.Type != "photos" || collection.State != "unsupported" || collection.Staged {
+				t.Fatalf("Apple package boundary: %+v", collection)
+			}
+		}
+	}
+	if !packageFound {
+		t.Fatalf("Apple package was not recorded as a collection boundary: %+v", collections)
 	}
 	photos := responseJSON[runtimehost.PhotoPage](t, client, "/api/v1/library/photos?limit=100")
 	if len(photos.Photos) != 4 {

@@ -25,7 +25,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
     throw Error('Production library check timed out after '+step+': '+document.body.innerText.slice(-4000));
   }
   function click(text:string):void{
-    const button=[...document.querySelectorAll('button')].find(x=>x.textContent?.trim()===text);
+    const button=[...document.querySelectorAll('button')].find(x=>x.textContent?.trim()===text||x.getAttribute('aria-label')===text);
     if(!button||button.disabled)throw Error('Production library check: unavailable '+text);
     for(let parent=button.parentElement;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
     step=text;button.click();
@@ -41,8 +41,9 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await checkNativeStatistics(client);
   await checkNativeTags(client);
   const gridBox=document.querySelector('.grid-viewport')?.getBoundingClientRect();
-  const barBottom=document.querySelector('.library-views')?.getBoundingClientRect().bottom;
-  if(!gridBox||barBottom===undefined||gridBox.height/(innerHeight-barBottom)<.7||document.documentElement.scrollWidth>innerWidth)throw Error('Native photo-first shell failed height/overflow gate');
+  const barBottom=document.querySelector('.application-bar')?.getBoundingClientRect().bottom;
+  if(!gridBox||barBottom===undefined||innerHeight<=barBottom||gridBox.height/(innerHeight-barBottom)<.7||document.documentElement.scrollWidth>innerWidth)throw Error('Native photo-first shell failed height/overflow gate: '+JSON.stringify({gridHeight:gridBox?.height,barBottom,width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth}));
+  if(document.querySelector('.library-views'))throw Error('Native shell restored obsolete browsing modes');
   document.querySelector<HTMLButtonElement>('[data-open-tools]')!.click();
   await until(()=>!document.querySelector<HTMLElement>('.workflow-sheet')?.hidden);
   await until(()=>document.body.innerText.includes('3 matching photos'));
@@ -55,13 +56,12 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   if(!document.body.innerText.includes('No bytes were read'))throw Error('Drop intent misrepresents execution');
   click('Dismiss without importing');
   await client.command('probe');
-  const jpeg=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; jpeg;"]');
-  const raw=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; orf;"]');
+  const jpeg=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; JPEG;"]');
+  const raw=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; ORF;"]');
   if(!jpeg||!raw)throw Error('Licensed RAW and JPEG fixtures not visible');
   jpeg.click();raw.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
   await until(()=>document.body.innerText.includes('Clear 2 selected'));
-  click('List');await until(()=>!!document.querySelector('.grid-viewport.list'));
-  click('Grid');click('Open selected');await until(()=>!!picture()?.naturalWidth);
+  click('Open selected');await until(()=>!!picture()?.naturalWidth);
   showViewerAdvanced();
   const details=[...document.querySelectorAll<HTMLDetailsElement>('dialog details')].find(x=>x.querySelector('summary')?.innerText.startsWith('Expand RAW/JPEG'));
   if(!details)throw Error('Pair expansion unavailable');
@@ -123,7 +123,7 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   click('Close viewer');
   await checkUnmanagedScan(client,until,click);
   await configureManagedDiscovery(client,until,click);
-  const restoredJPEG=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; jpeg;"]'),restoredRAW=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; orf;"]');
+  const restoredJPEG=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; JPEG;"]'),restoredRAW=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; ORF;"]');
   if(!restoredJPEG||!restoredRAW)throw Error('Original discovery selection unavailable after root configuration');
   restoredJPEG.click();restoredRAW.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
   await until(()=>document.body.innerText.includes('Clear 2 selected'));
@@ -151,10 +151,13 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await until(()=>document.body.innerText.includes('3 matching photos'));
   await client.command('probe');
   click('Open selected');await until(()=>!!picture()?.naturalWidth);click('Close viewer');await client.command('probe');
-  click('Timeline');await wait(30);await client.command('probe');
-  click('Folders');await wait(30);await client.command('probe');
-  click('Grid');await wait(30);
-  click('Manage sources and scans');
+  document.querySelector<HTMLButtonElement>('[data-toggle-filters]')!.click();
+  await until(()=>document.querySelector<HTMLElement>('.browse-filters')?.hidden===false);
+  const sourceFilter=document.querySelector<HTMLSelectElement>('[data-source-filter]');
+  if(!sourceFilter||sourceFilter.options.length<2)throw Error('Native grid source filter unavailable');
+  document.querySelector<HTMLButtonElement>('[data-show-filtered-photos]')!.click();
+  await until(()=>document.querySelector<HTMLElement>('.browse-filters')?.hidden===true);
+  document.querySelector<HTMLButtonElement>('[data-open-tools]')!.click();
   await until(()=>!!document.querySelector<HTMLDetailsElement>('[data-source-manager]')?.open);
   await client.command('probe');
   await wait(1800);
@@ -313,9 +316,9 @@ async function checkSimilarityReview(client:Client,photo:string,until:(test:()=>
   if(review.querySelector('[data-similarity-request-error]'))throw Error('Native analysis request failed: '+review.querySelector('[data-similarity-request-error]')?.textContent);
   const continuation=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Analyze next bounded page')!;
   while(!continuation.disabled){continuation.click();await until(()=>review.textContent?.includes('Reached the end')===true||review.textContent?.includes('Page analyzed')===true);await wait(30)}
-  click('Refresh');
+  click('Refresh photos');
   await until(()=>{
-    const button=document.querySelector<HTMLButtonElement>(`.photo-button[aria-label*="Native exact review copy"]`);
+    const button=document.querySelector<HTMLButtonElement>(`.photo-button[data-photo-id="${photo}"]`);
     if(!button)return false;
     if(button.closest('.photo-cell')?.getAttribute('aria-selected')==='true')return true;
     button.click();return false;
@@ -351,7 +354,7 @@ async function checkCatalogOrganization(client:Client,photo:string,until:(test:(
   // Open the RAW photo using the authoritative loaded grid, not a stale detached button.
   click('Close viewer');
   await client.command('probe');
-  const raw=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; orf;"]');
+  const raw=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; ORF;"]');
   if(!raw)throw Error('Native organization RAW unavailable');
   raw.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
   await until(()=>!!document.querySelector<HTMLDetailsElement>('dialog .comments-panel'));
@@ -409,8 +412,8 @@ async function checkCatalogOrganization(client:Client,photo:string,until:(test:(
   click('Close viewer');
   click('Undo last grouping');await until(()=>document.body.innerText.includes('3 matching photos'));
   const restored=await client.library.editions(photo);if(restored.editions.length!==1)throw Error('Native grouping undo changed editions');
-  const jpeg=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; jpeg;"]');
-  const rawAgain=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; orf;"]');
+  const jpeg=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; JPEG;"]');
+  const rawAgain=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; ORF;"]');
   if(!jpeg||!rawAgain)throw Error('Restored grouping selection unavailable');
   jpeg.click();rawAgain.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
   await until(()=>document.body.innerText.includes('Clear 2 selected'));
