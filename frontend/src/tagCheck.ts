@@ -36,16 +36,20 @@ export async function checkNativeTags(client:Client):Promise<void>{
   await until(()=>!!document.querySelector('[data-tag-bulk]'),'stable bulk selection');
   click(document.body,'[data-selection-tags]');
   await until(()=>document.querySelector<HTMLElement>('[data-tool-section="tags"]')?.hidden===false,'visible tag task');
-  const panel=document.querySelector<HTMLDetailsElement>('[data-tag-bulk]')!;
-  panel.open=true;
+  const panel=document.querySelector<HTMLElement>('[data-tag-bulk]')!;
+  if(document.activeElement!==panel.querySelector('[data-tag-search]'))throw Error('Native label editor did not focus search');
   input(panel,'[data-tag-search]',labels[0]!);
-  await until(()=>[...panel.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].some(row=>row.textContent===labels[0]&&!row.matches(':disabled')),'matching shared tag');
-  [...panel.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].find(row=>row.textContent===labels[0])!.click();
+  await until(()=>{
+    if(panel.querySelector('[aria-label="Pending label changes"]'))return true;
+    const list=panel.querySelector<HTMLElement>('[data-label-results-query]');
+    if(!list||list.dataset.labelResultsQuery!==labels[0])return false;
+    const choice=[...list.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].find(row=>row.dataset.labelName===labels[0]&&!row.matches(':disabled'));
+    if(!choice)return false;
+    choice.click();return false;
+  },'stage matching shared label');
   await until(()=>!!panel.querySelector<HTMLButtonElement>('[data-tag-apply]')&&!panel.querySelector<HTMLButtonElement>('[data-tag-apply]')!.matches(':disabled'),'chosen tag membership readiness');
   click(panel,'[data-tag-apply]');
   await until(()=>panel.querySelector('[data-tag-membership]')?.getAttribute('data-tag-membership')==='all','all-selected shared assignment');
-  const chosen=panel.querySelector<HTMLElement>('[data-tag-selected-id]')?.dataset.tagSelectedId;
-  if(!chosen)throw Error('Native stable tag identity missing');
   const selected=photos.slice(0,2).map(photo=>photo.dataset.photoId!);
   for(const id of selected){
     const data=await client.library.metadata(id);

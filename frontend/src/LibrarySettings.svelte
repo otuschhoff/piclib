@@ -11,9 +11,10 @@
   import Icon from './Icon.svelte';
   import type {IconName} from './icons';
   const tabIcons:Record<SettingsTab,IconName>={overview:'overview',storage:'storage',drive:'cloud',users:'people',tags:'tags',performance:'performance',server:'storage'};
-  let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure}:{
+  import type {TagChoice} from './tagSelection';
+  let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure,onlabel}:{
     client:Client;open?:boolean;revision:number;canManageUsers:boolean;
-    statistics:Snippet<[boolean,boolean]>;server:Snippet<[boolean]>;onfailure:(cause:unknown)=>void;
+    statistics:Snippet<[boolean,boolean]>;server:Snippet<[boolean]>;onfailure:(cause:unknown)=>void;onlabel?:(tag:TagChoice)=>void;
   }=$props();
   let tab=$state<SettingsTab>('overview');
   let activated=$state(false),visited=$state<SettingsTab[]>([]);
@@ -76,7 +77,7 @@
         {:else}<p class="settings-restricted">Only the owner can manage users, tokens, devices and session lifetime. You are signed in as {client.accessRole}.</p>{/if}
       </div>{/if}
       {#if visited.includes('tags')}<div hidden={tab!=='tags'}>
-        <TagManagement {client} {onfailure}/>
+        <TagManagement {client} {onfailure} {revision} active={open&&tab==='tags'} onshow={onlabel}/>
       </div>{/if}
       {#if visited.includes('performance')}<div hidden={tab!=='performance'}>
         <ThumbnailSettings {client} active={open&&tab==='performance'} {onfailure}/>

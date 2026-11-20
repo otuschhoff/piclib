@@ -250,20 +250,30 @@ p95 was 2.050 ms for 20,000 photos / 30,000 files and 1.607 ms for the
 100,000 / 150,000 stretch catalog, against a 300 ms limit, on darwin ARM64,
 Go 1.27.4 and 10 CPUs. These are measured thresholds, not a speedup comparison.
 
-### Photo tags and bulk labeling (Phase 24)
+### Photo labels
 
-Open **Settings → Tags** to search/create labels and inspect their stable IDs,
-revisions and assignment counts. Labels are flat: `/` and other punctuation do
+In the viewer, choose **Add labels** or **Edit labels** next to the photo's
+labels. In the grid, select photos and choose **Edit labels**. The editor opens
+directly to search, shows recently used labels first, and tells you how many
+selected photos already have each label. Use the arrow keys to reach results.
+Type a new name and choose **Create and apply**, or stage additions and removals
+of existing labels. Review the pending list and apply the changes together
+without opening Settings.
+
+Open **Settings → Labels** to search by name and see photo counts. Choose
+**Show photos** to filter the grid, **Rename** to keep assignments under a new
+name, or **Merge into another label** and choose the label you want to keep.
+Merge and delete require an impact preview. History and recovery are available
+separately. Labels are flat: `/` and other punctuation do
 not create a hierarchy. Lookup trims whitespace, applies Unicode NFC and full
 Unicode case folding, while preserving the chosen display spelling. Empty,
 control-character and display or normalized labels over **256 UTF-8 bytes** are rejected
 explicitly. A normalization collision preserves the draft and existing tag:
 find/select that existing identity, or explicitly review a merge.
 
-Tags belong to logical photos. One photo can retain many tags and one tag can
-label many managed or unmanaged photos. Inspector chips show assigned tags in
-bounded pages; the searchable picker adds/removes one label without replacing
-unrelated assignments. Existing representation/version keywords and their
+Labels belong to logical photos. One photo can retain many labels and one label
+can apply to many managed or unmanaged photos. The editor does not replace
+unrelated labels. Existing representation/version keywords and their
 provenance remain separate from explicit logical-photo overrides. The advanced
 metadata editor's full tag override/reset controls retain revision conflict
 review. A full replacement with an empty list explicitly masks source keywords;
@@ -271,17 +281,14 @@ resetting reveals existing scoped authority, not a union of every source's
 keywords. Neither action rewrites embedded keywords. Deleted tag identities and
 aliases remain reserved; extraction/rescan cannot silently resurrect them.
 
-Select photos in the grid/list, then open **Tag selected photos**. Membership
-shows **all / some / none** for the chosen tag. Add/remove freezes the explicit
-photo IDs and revisions, processes at most **100 photos per request**, and
-reports per-photo applied/unchanged/conflict/not-found outcomes. There is no
-small per-photo assignment cap and no hidden “all search results” target.
-Changing grid selection during a running operation does not retarget it.
-Already completed batches remain recorded if a later batch fails. Review
-conflicts, explicitly refresh counts/photo revisions, and retry only after
-review; the UI never silently retries against changed identities or revisions.
+Bulk changes process at most **100 selected photos per request**. Changing the
+selection does not retarget pending or in-progress edits. The result shows how
+many photos changed and which need review. Already completed changes remain
+recorded if a later request fails. **Undo last apply** reverses confirmed
+assignment changes only where the relevant revisions still match; a label
+created during the apply remains available in Settings.
 
-The Tags filter offers **All selected**, **Any selected** and **Exclude selected**
+**Filter by labels** offers **All selected**, **Any selected** and **Exclude selected**
 matching, using stable identities rather than label text.
 Choosing a tag in another mode moves that tag between modes rather than creating
 a contradictory duplicate. Tag labels also participate in global search.

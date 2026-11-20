@@ -27,13 +27,13 @@
   onMount(()=>{mounted=true;void search.load();return()=>{mounted=false;clearTimeout(timer);search.dispose()}});
 </script>
 {#if readable}<section data-tag-filters aria-label="Tag filters">
-  {#if advanced}<label>Tag matching<select data-tag-filter-mode value={mode} onchange={event=>{mode=event.currentTarget.value==='any'?'any':event.currentTarget.value==='exclude'?'exclude':'all';if(mode!=='exclude')onchange(setTagMatch(filters,mode))}}><option value="all">All selected</option><option value="any">Any selected</option><option value="exclude">Exclude selected</option></select></label>{/if}
-  <p class="filter-explanation">{mode==='exclude'?'Hide photos with any of these tags.':mode==='all'?'Photos with every selected tag.':'Photos with any selected tag.'}</p>
-  <FilterChoices title="Tags" {choices} {selected} {query} onsearch={find} onchoose={choose} more={page.more&&page.query===query} busy={page.loading||page.query!==query} onmore={more} tags/>
+  {#if advanced}<label>Label matching<select data-tag-filter-mode value={mode} onchange={event=>{mode=event.currentTarget.value==='any'?'any':event.currentTarget.value==='exclude'?'exclude':'all';if(mode!=='exclude')onchange(setTagMatch(filters,mode))}}><option value="all">All selected</option><option value="any">Any selected</option><option value="exclude">Exclude selected</option></select></label>{/if}
+  <p class="filter-explanation">{mode==='exclude'?'Hide photos with any of these labels.':mode==='all'?'Show photos with every selected label.':'Show photos with any selected label.'} Filtering does not edit photos.</p>
+  <FilterChoices title="Labels" {choices} {selected} {query} onsearch={find} onchoose={choose} more={page.more&&page.query===query} busy={page.loading||page.query!==query} onmore={more} tags/>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if page.error&&page.query===query}<p role="alert">{page.error} <button onclick={()=>void search.load()}>Retry tags</button></p>{/if}
   {#each modes as kind}
     {#if filters[kind].length}<p>{{all:'All selected',any:'Any selected',exclude:'Exclude'}[kind]}: {#each filters[kind] as tag(tag.id)}<button onclick={()=>onchange(removeTagFilter(filters,tag.id))} aria-label={'Remove '+kind+' tag filter '+tag.label}>{tag.label} ×</button>{/each}</p>{/if}
   {/each}
-  {#if Object.values(filters).some(tags=>tags.length)}<button data-clear-tag-filters onclick={()=>onchange({any:[],all:[],exclude:[]})}>Clear tags</button>{/if}
+  {#if Object.values(filters).some(tags=>tags.length)}<button data-clear-tag-filters onclick={()=>onchange({any:[],all:[],exclude:[]})}>Clear label filters</button>{/if}
 </section>{/if}

@@ -58,6 +58,7 @@
   let activity=$state<JobActivity|null>(null);
   $effect(()=>{client;activity=null});
   let settingsOpen=$state(false);
+  let requestedLabel=$state<{tag:import('./tagSelection').TagChoice;nonce:number}|null>(null);
   let requestedFile=$state<{photoId:string;fileId:string;nonce:number}|null>(null);
   let recordNonce=0;
   const productionBrowsing = $derived(!!capabilities?.canReadMedia && !prototype?.enabled);
@@ -219,7 +220,7 @@
     events = null;
     client = null; session = null; snapshot = null; prototype = null;
     capabilities = null; library = null;
-    settingsOpen=false;requestedFile=null;
+    settingsOpen=false;requestedFile=null;requestedLabel=null;
     ownerPassword = ''; currentPassword = '';
     signedOut = true; connection = message;
   }
@@ -320,7 +321,7 @@
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
   {#key visibilityScope}
-  <LibraryBrowser {client} revision={catalogRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile}/>
+  <LibraryBrowser {client} revision={catalogRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile} {requestedLabel}/>
   {/key}
 {/if}
 
@@ -331,7 +332,7 @@
   {#if client&&snapshot&&capabilities?.catalogAvailable}
     {#key client}
     {#key visibilityScope}
-    <LibrarySettings {client} bind:open={settingsOpen} revision={catalogRevision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure}>
+    <LibrarySettings {client} bind:open={settingsOpen} revision={catalogRevision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure} onlabel={tag=>{requestedLabel={tag,nonce:(requestedLabel?.nonce??0)+1};settingsOpen=false}}>
       {#snippet statistics(storage:boolean,active:boolean)}
         {#if client&&snapshot}<StatisticsOverview {client} revision={catalogRevision} {storage} {active} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
       {/snippet}

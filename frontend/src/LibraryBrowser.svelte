@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { APIError, type Client } from './api';
   import { createRefresh } from './refresh';
   import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type ImportIntent,type MetadataResult,type RotationDTO } from './contracts';
@@ -22,7 +22,7 @@
   import { checkProductionLibrary } from './libraryCheck';
   import PhotoTags from './PhotoTags.svelte';
   import TagFiltersPanel from './TagFilters.svelte';
-  import type {TagFilters} from './tagSelection';
+  import {chooseTagFilter,type TagChoice,type TagFilters} from './tagSelection';
   import {setTagMatch} from './tagSelection';
   import CatalogFilter from './CatalogFilter.svelte';
   import LocationFilter from './LocationFilter.svelte';
@@ -35,12 +35,15 @@
   import PhotoContextMenu from './PhotoContextMenu.svelte';
   import {privacySelection,privacyPhotos,privacyState,privacyLabel,refreshPrivacy} from './photoPrivacy';
 
-  let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null}:{
+  let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
+    requestedLabel?:{tag:TagChoice;nonce:number}|null;
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
   let query=$state(''),search=$state(''),sort=$state('date'),direction=$state('desc'),format=$state(''),status=$state(''),root=$state('');
   let size=$state(180),fit=$state(false);
+  function showLabel(tag:TagChoice){tagFilters=chooseTagFilter({any:[],all:[],exclude:[]},'all',tag);reset(true)}
+  $effect(()=>{if(requestedLabel)untrack(()=>{if(requestedLabel)showLabel(requestedLabel.tag)})});
   let sidebarOpen=$state(false),filtersOpen=$state(false),toolsOpen=$state(false),infoOpen=$state(true);
   let toolSection=$state('sources');
   let toolsPanel:HTMLElement,searchInput:HTMLInputElement,filtersPanel:HTMLDivElement;
@@ -343,7 +346,8 @@
     if(switcher)switcher.open=false;
     const target=toolsPanel?.querySelector<HTMLElement>(`[data-tool-section="${section}"]`);
     if(section==='sources'){const discovery=target?.querySelector<HTMLDetailsElement>('[data-discovery]');if(discovery)discovery.open=true}
-    target?.scrollIntoView({block:'start'});target?.focus();
+    target?.scrollIntoView({block:'start'});
+    (section==='tags'?target?.querySelector<HTMLInputElement>('[data-tag-search]')??target:target)?.focus();
   }
   async function manageSources():Promise<void>{
     await showTools('sources','sources');
@@ -592,7 +596,7 @@
       <details data-filter-section="people" bind:open={filterSections.people}><summary>People{#if peopleFilters.length}<span>{peopleFilters.length}</span>{/if}</summary>
       <CatalogFilter {client} {revision} kind="people" selected={peopleFilters} mode={peopleMode} advanced={advancedFilters} onchange={choices=>{peopleFilters=choices;faceState='';reset(true)}} onmode={mode=>{peopleMode=mode;reset(true)}} {onfailure}/>
       </details>
-      <details data-filter-section="tags" bind:open={filterSections.tags}><summary>Tags{#if Object.values(tagFilters).some(tags=>tags.length)}<span>{Object.values(tagFilters).flat().length}</span>{/if}</summary>
+      <details data-filter-section="tags" bind:open={filterSections.tags}><summary>Filter by labels{#if Object.values(tagFilters).some(tags=>tags.length)}<span>{Object.values(tagFilters).flat().length}</span>{/if}</summary>
       <TagFiltersPanel {client} filters={tagFilters} active={filtersOpen} advanced={advancedFilters} onchange={filters=>{tagFilters=filters;reset(true)}} {onfailure}/>
       </details>
     {/if}
@@ -616,7 +620,7 @@
       {#if root}<button data-filter-chip="source" aria-label={'Remove source filter: '+(roots.find(r=>r.id===root)?.name??'selected source')} onclick={()=>{root='';reset(true)}}>Source: {roots.find(r=>r.id===root)?.name??root} ×</button>{/if}
       {#if format}<button data-filter-chip="format" aria-label={'Remove format filter: '+format.toUpperCase()} onclick={()=>{format='';reset(true)}}>{format.toUpperCase()} ×</button>{/if}
       {#if status}<button data-filter-chip="availability" aria-label={'Remove availability filter: '+status} onclick={()=>{status='';reset(true)}}>{status} ×</button>{/if}
-      {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button aria-label={'Remove '+mode+' tag filter '+tag.label} onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode==='exclude'?'Without tag':mode==='any'?'Any tag':'Tag'}: {tag.label} ×</button>{/each}{/each}
+      {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button aria-label={'Remove '+mode+' label filter '+tag.label} onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode==='exclude'?'Without label':mode==='any'?'Any label':'Label'}: {tag.label} ×</button>{/each}{/each}
       {#if dateFrom||dateTo}<button data-filter-chip="date" aria-label="Remove date filter" onclick={()=>{dateFrom='';dateTo='';draftDateFrom='';draftDateTo='';dateError='';reset(true)}}>Time: {dateFrom||'Any start'} – {dateTo||'Any end'} ×</button>{/if}
       {#if near}<button data-filter-chip="location" aria-label="Remove location filter" onclick={()=>{near=null;reset(true)}}>Within {near.radiusKm} km of {near.label||`${near.latitude.toFixed(3)}, ${near.longitude.toFixed(3)}`} ×</button>{/if}
       {#each albumFilters as choice(choice.id)}<button data-filter-chip="album" aria-label={'Remove album filter: '+choice.label} onclick={()=>chooseAlbums(albumFilters.filter(item=>item.id!==choice.id))}>Album ({albumMode==='all'?'all selected':'any selected'}): {choice.label} ×</button>{/each}
@@ -661,7 +665,7 @@
       <strong>{selected.size} selected</strong>
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}><Icon name="image"/>Open selected</button>
       {#if client.isOwner}<button class="quiet privacy-action-private" data-selection-privacy="private" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],true)}><Icon name="lock"/>Make private</button><button class="quiet privacy-action-public" data-selection-privacy="public" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],false)}><Icon name="unlock"/>Make public</button>{/if}
-      <button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}><Icon name="tags"/>Tags</button>
+      {#if client.canEdit}<button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}><Icon name="tags"/>Edit labels</button>{/if}
       <button class="quiet" onclick={()=>void showTools('organize')}><Icon name="organize"/>Organize</button>
       <button class="quiet" onclick={()=>void showTools('versions')}><Icon name="compare"/>Compare versions</button>
       <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
@@ -672,9 +676,9 @@
 {#if contextMenu&&!viewer&&client.isOwner}<PhotoContextMenu {...contextMenu} disabled={privacyBusy} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photos,value)}} onclose={closeContext}/>{/if}
 <div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
   <div class="sheet-chrome">
-  <header class="sheet-header"><div><p class="eyebrow">piclib · {toolSection==='sources'?'Sources & photos':'Library tools'}</p><h2 id="workflow-title">{{sources:sourceWorkspace==='repair'?'Repair a source':sourceWorkspace==='sources'?'Sources':'Add photos',tags:'Photo tags',organize:'Organize selected photos',duplicates:'Duplicates & related photos',people:'Manage people',maps:'Map services',versions:'Compare versions',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet icon-button" data-close-tools onclick={closeTools} aria-label="Close tools" title="Close tools"><Icon name="close"/></button></header>
+  <header class="sheet-header"><div><p class="eyebrow">piclib · {toolSection==='sources'?'Sources & photos':'Library tools'}</p><h2 id="workflow-title">{{sources:sourceWorkspace==='repair'?'Repair a source':sourceWorkspace==='sources'?'Sources':'Add photos',tags:'Edit labels',organize:'Organize selected photos',duplicates:'Duplicates & related photos',people:'Manage people',maps:'Map services',versions:'Compare versions',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet icon-button" data-close-tools onclick={closeTools} aria-label="Close tools" title="Close tools"><Icon name="close"/></button></header>
   {#if toolSection==='sources'&&sourceWorkspace!=='add'}<button class="quiet" data-back-source-workspace onclick={()=>void showTools('sources',sourceWorkspace==='repair'?'sources':'add')}>{sourceWorkspace==='repair'?'Back to Sources':'Add photos'}</button>{/if}
-  <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Tags'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'people',label:'People'},{id:'maps',label:'Map services'},{id:'versions',label:'Compare versions'},{id:'advanced',label:'Advanced'}] as task}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/each}</nav></details>
+  <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Edit labels'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'people',label:'People'},{id:'maps',label:'Map services'},{id:'versions',label:'Compare versions'},{id:'advanced',label:'Advanced'}] as task}{#if task.id!=='tags'||client.canEdit}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/if}{/each}</nav></details>
   </div>
   <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1">
     {#if client.canEdit}<Discovery {client} {revision} {desktop} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
@@ -682,7 +686,7 @@
     {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Files from your computer</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
     {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
-  <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><h3>Tags</h3>{#if selected.size}<PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision}))} {revision} bulk={true} {onfailure} onchanged={()=>reset(false)}/>{:else}<p>Select photos in the grid to add or remove tags. Manage tag names in Settings.</p>{/if}</section>
+  <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision,label:photoFilename(photo)}))} {revision} bulk={true} active={toolsOpen&&toolSection==='tags'} onchanged={()=>reset(false,true)}/>{#if !selected.size}<p>Select photos in the grid to add or remove labels. Manage label names in Settings.</p>{/if}</section>
   <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} selected={[...selected.values()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
   </section>
@@ -746,7 +750,7 @@
     </dl>
     {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer"><Icon name="download"/>Download unchanged original</a>{/if}
     <p class="grid-hint">Catalog edits leave originals unchanged. Save to file separately previews a recoverable JPEG / ORF orientation write.{#if viewer.format==='orf'} Catalog-rotated RAW uses supported sensor rendering so preview orientation is not guessed.{/if}</p>
-    {#key viewer.id}<PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision}]} {revision} {onfailure} onchanged={()=>reset(false)}/>{/key}
+    {#key viewer.id}<PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision,label:photoFilename(viewer)}]} {revision} onchanged={()=>reset(false,true)} onfilter={tag=>{void closeViewer().then(()=>{if(!viewer)showLabel({id:tag.tagId,label:tag.label,revision:tag.revision})})}}/>{/key}
     {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/>{/key}
     <details class="inspector-advanced" data-viewer-advanced><summary>More details &amp; editing</summary>
     <p>Versions, catalog corrections, source evidence and format links. Catalog edits do not write originals; file synchronization requires its own preview and approval.</p>
