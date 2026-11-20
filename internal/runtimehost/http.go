@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -25,8 +26,16 @@ func reply(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(value); err != nil {
-		slog.Error("write API response", "error", err)
+		logResponseWriteError("write API response", err)
 	}
+}
+
+func logResponseWriteError(message string, err error) {
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+		slog.Debug(message, "error", err)
+		return
+	}
+	slog.Error(message, "error", err)
 }
 
 func problem(w http.ResponseWriter, status int, message string) {

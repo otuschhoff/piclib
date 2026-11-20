@@ -112,7 +112,7 @@ func (l *listener) prototypeRequest(w http.ResponseWriter, r *http.Request, sess
 			w.Header().Set("Content-Type", "image/jpeg")
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 			if _, err := w.Write(data); err != nil {
-				slog.Error("write prototype thumbnail", "error", err)
+				logResponseWriteError("write prototype thumbnail", err)
 			}
 		default:
 			http.NotFound(w, r)

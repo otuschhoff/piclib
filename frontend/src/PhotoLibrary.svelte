@@ -346,7 +346,12 @@
         const start = performance.now();
         warmWall = true; await tick();
         const images = Array.from(document.querySelectorAll<HTMLImageElement>('.warm-wall img'));
-        if (images.length !== 100 || images.some((img) => { const r = img.getBoundingClientRect(); return r.width <= 0 || r.height <= 0 || r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth; })) throw new Error('Warm sample must contain 100 actually visible images');
+        const bounds = images.map(img => img.getBoundingClientRect());
+        const clipped = bounds.find(r => r.width <= 0 || r.height <= 0 || r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth);
+        if (images.length !== 100 || clipped) {
+          const wall = document.querySelector('.warm-wall')?.getBoundingClientRect();
+          throw new Error(`Warm sample must contain 100 actually visible images: ${JSON.stringify({mounted: images.length, viewport: `${innerWidth}x${innerHeight}`, wall, clipped})}`);
+        }
         await bounded(Promise.all(images.map((img) => img.decode())), 'Cached image decode');
         await nextFrame(); await nextFrame();
         warm.push(performance.now()-start);

@@ -182,15 +182,23 @@ async function checkVerifiedImport(client:Client,until:(test:()=>boolean)=>Promi
   const panel=document.querySelector<HTMLDetailsElement>('[data-file-operations]');
   if(!panel)throw Error('Verified import/recovery panel missing');
   panel.open=true;
-  const writeConsent=panel.querySelector<HTMLDetailsElement>('[data-write-consent]');if(writeConsent)writeConsent.open=true;
+  const writeConsent=panel.querySelector<HTMLDetailsElement>('[data-write-consent]');
+  if(!writeConsent)throw Error('Native managed write consent controls missing');
+  writeConsent.open=true;
   const recoveryDetails=panel.querySelector<HTMLDetailsElement>('[data-import-recovery]');if(recoveryDetails)recoveryDetails.open=true;
   await until(()=>[...panel.querySelectorAll('label')].some(x=>x.textContent?.includes('native-managed')));
   const roots=await client.library.operationRoots(),destination=roots.roots.find(x=>x.root.name==='native-managed');
   if(!destination)throw Error('Synthetic native managed root missing');
-  const consent=[...panel.querySelectorAll('label')].find(x=>x.textContent?.includes('Allow verified publications')&&x.textContent.includes('native-managed'))?.querySelector<HTMLInputElement>('input');
-  if(!consent||consent.checked)throw Error('Write authority must start unapproved');
+  const consent=[...writeConsent.querySelectorAll('label')].find(x=>x.textContent?.includes(`(${destination.root.id},`))?.querySelector<HTMLInputElement>('input');
+  if(!consent||consent.checked||destination.writeApproved)throw Error('Write authority must start unapproved');
+  if(!consent.matches(':enabled'))throw Error('Native managed write consent is unavailable');
   consent.click();
-  await until(()=>!panel.querySelector<HTMLFieldSetElement>('fieldset')?.disabled);
+  await until(()=>{
+    const error=panel.querySelector(':scope > [role=alert]');
+    if(error)throw Error('Native write consent failed: '+error.textContent);
+    // The enabled fieldset alone can still be the pre-click DOM before Svelte flushes.
+    return panel.querySelector(':scope > [role=status]')?.textContent?.startsWith('Destination consent updated.')===true&&consent.checked&&consent.matches(':enabled');
+  });
   if(!(await client.library.operationRoots()).roots.find(x=>x.root.id===destination.root.id)?.writeApproved)throw Error('Native explicit write consent not saved');
   const jpeg=(await client.library.browse(new URLSearchParams({format:'jpeg'}))).items.find(x=>x.format==='jpeg');
   if(!jpeg)throw Error('Synthetic JPEG unavailable');

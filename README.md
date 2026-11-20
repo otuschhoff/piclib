@@ -2757,7 +2757,9 @@ the libraw-go/colour-chart fixture switch, on
 | VS Code browser Chromium 150 / 1280x900 | 100,000 | 30.3 ms | 9.1 ms | 64 / 72 |
 
 Each gate samples five actual 100-image mounts through JPEG decode and two
-animation frames, plus 200 scrolling frames with 13-14 simulated progress
+animation frames. The native smoke window is 1100×640 to exercise short
+viewports; all 100 thumbnails must fit inside the viewport in every sample.
+The gate also samples 200 scrolling frames with 13-14 simulated progress
 updates and 14 catalog invalidations received. It checks row continuity, resize anchor, query/scope/
 view state, cross-page range selection, keyboard viewer/focus, version stacks,
 DOM drag/drop intents, cancellations and resource bounds. Native final gates
