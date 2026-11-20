@@ -4,6 +4,7 @@
   import { createRefresh } from './refresh';
   import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type ImportIntent,type MetadataResult,type RotationDTO } from './contracts';
   import { ImagePool, layout, anchoredTop, thumbnailWindow } from './grid';
+  import {browsePageSize,resolveGridSelection,selectionChanged} from './gridSelection';
   import SourceDetails from './SourceDetails.svelte';
   import Discovery from './Discovery.svelte';
   import PairPanel from './PairPanel.svelte';
@@ -64,6 +65,8 @@
   let scrollDirection=$state(0);
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
   let selected=$state(new Map<string,BrowseItem>()),focus=$state(-1);
+  let selectionRequest:AbortController|null=null;
+  let selectionProgress=$state<{count:number;total:number}|null>(null);
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
   const scopeName=$derived(album?albumName||'Album':albumFilters.length===1?albumFilters[0]!.label:albumFilters.length?`${albumFilters.length} albums`:root?roots.find(r=>r.id===root)?.name??'Folder':'All photos');
   let viewer=$state<BrowseItem|null>(null),previewError=$state(''),zoom=$state(1);
@@ -86,16 +89,19 @@
   let awaiting=$state(true),previewNonce=$state(0);
   const previewIdentity=$derived(viewer?viewerSourceKey(viewer,previewNonce):'');
   const active=new Map<number,AbortController>();
-  let refreshPages:Record<number,BrowseResult>|null=null;
+  let refreshPages=$state.raw<Record<number,BrowseResult>|null>(null);
   const retainedRefreshMessage='Photo refresh failed. Previously loaded photos remain visible and may be out of date.';
   const pool=new ImagePool(()=>{poolRevision++},fetch,key=>{
     const [file,revision]=key.split('/');
     return `/api/v1/media/files/${encodeURIComponent(file!)}/thumbnail?revision=${encodeURIComponent(revision!)}`;
   },45000);
-  let mounted=false,generation=0,catalogRevision='',dirty=false,seenIntent='',anchor=-1;
+  let catalogRevision=$state('');
+  let mounted=false,generation=0,dirty=false,seenIntent='',anchor=-1;
   let refreshingRoots=false,grantStamp='';
   let refreshingThumbnailSettings=false;
   let thumbnailSettingsReady=$state(false);
+  const selectionReady=$derived(!!total&&!awaiting&&!refreshPages&&!filterPending&&query===search&&
+    !!catalogRevision&&Object.values(pages)[0]?.revision===catalogRevision);
   let debounce:ReturnType<typeof setTimeout>;
   let layoutEpoch=0,layoutAnchor:{index:number;fraction:number}|null=null;
   const geometry=$derived(layout(total,width,height,size,top,false,true));
@@ -109,13 +115,13 @@
   const viewerNavigation=$derived(viewer&&viewerTile&&viewer.id===viewerTile.id?photoVariant(viewerTile,viewer):viewerTile);
   const filmstrip=$derived(viewerFilmstrip([],viewerPhotos,viewerNavigation));
   const viewerIndex=$derived(filmstrip.findIndex(photo=>photo.id===viewerTile?.id));
-  function at(index:number):BrowseItem|undefined{return pages[Math.floor(index/200)*200]?.items[index%200]}
+  function at(index:number):BrowseItem|undefined{return pages[Math.floor(index/browsePageSize)*browsePageSize]?.items[index%browsePageSize]}
   function key(photo:BrowseItem):string{return `${photo.fileId}/${photo.sourceRevision}`}
   function image(photo:BrowseItem){void poolRevision;return photo.status==='missing'?{url:'',error:'Source file is missing'}:pool.get(key(photo))}
   function media(photo:BrowseItem,kind:'preview'|'original'):string{return `/api/v1/media/files/${encodeURIComponent(photo.fileId)}/${kind}?revision=${encodeURIComponent(photo.sourceRevision)}`}
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function parameters(offset:number):URLSearchParams{
-    const p=new URLSearchParams({q:search,sort,direction,format,status,root,at:String(offset),limit:'200',coalesce:'true'});
+    const p=new URLSearchParams({q:search,sort,direction,format,status,root,at:String(offset),limit:String(browsePageSize),coalesce:'true'});
     if(catalogRevision)p.set('revision',catalogRevision);
     if(album)p.set('album',album);
     appendPhotoFilters(p,{name:nameFilter,dateFrom,dateTo,near,people:peopleFilters,peopleMode,albums:albumFilters,albumMode});
@@ -164,7 +170,7 @@
           if(response.status===409){message='Library changed; refreshing the current window without clearing selection.';reset(false,refreshPages!==null||!readAhead.requiredPages.includes(offset));return}
           if(!response.ok)throw new APIError(`Library HTTP ${response.status}: ${JSON.stringify(value)}`,response.status,response.headers.get('X-Piclib-Host')??'',response.status===401?'unauthenticated':'');
           const page=parseBrowseResult(value);
-          if(page.offset!==offset||page.items.length>200||page.total<0)throw Error('Invalid browse window');
+          if(page.offset!==offset||page.items.length>browsePageSize||page.total<0)throw Error('Invalid browse window');
           if(refreshPages&&catalogRevision&&catalogRevision!==page.revision){reset(false,true);return}
           catalogRevision=page.revision;
           if(refreshPages){
@@ -172,7 +178,8 @@
             const offsets=readAhead.requiredPages;
             if(!offsets.every(at=>refreshPages?.[at]))return;
           }
-          const next=refreshPages??{...pages,[offset]:page};
+          const refreshed=refreshPages;
+          const next=refreshed??{...pages,[offset]:page};
           refreshPages=null;total=page.total;awaiting=false;
           const offsets=Object.keys(next).map(Number).sort((a,b)=>Math.abs(a-geometry.start)-Math.abs(b-geometry.start));
           for(const stale of offsets.slice(6))delete next[stale];
@@ -192,8 +199,12 @@
               viewerPhotos=viewerFilmstrip(viewerPhotos,[],viewerTile);
             }
           }
-          for(const p of Object.values(next).flatMap(result=>result.items))if(selected.has(p.id))selected.set(p.id,p);
-          selected=new Map(selected);
+          let updatedSelection:Map<string,BrowseItem>|undefined;
+          for(const p of refreshed?Object.values(refreshed).flatMap(window=>window.items):page.items){
+            const previous=selected.get(p.id);
+            if(previous&&previous!==p)(updatedSelection??=new Map(selected)).set(p.id,p);
+          }
+          if(updatedSelection)selected=updatedSelection;
           if(top>Math.max(0,geometry.height-height)){top=Math.max(0,geometry.height-height);viewport.scrollTop=top}
         })
         .catch((cause:unknown)=>{
@@ -215,6 +226,8 @@
     pool.setPaused(active.size>0);
   }
   function reset(toStart:boolean,retain=false):void{
+    cancelSelection(selectionChanged);
+    anchor=-1;
     clearTimeout(filterTimer);filterPending=false;
     generation++;catalogRevision='';
     const keep=retain&&!toStart&&Object.keys(pages).length>0;
@@ -222,7 +235,7 @@
     for(const controller of active.values())controller.abort();
     if(!keep)pages={};
     failures={};
-    if(toStart){layoutEpoch++;layoutAnchor=null;top=0;scrollDirection=0;focus=-1;anchor=-1;if(viewport)viewport.scrollTop=0}
+    if(toStart){layoutEpoch++;layoutAnchor=null;top=0;scrollDirection=0;focus=-1;if(viewport)viewport.scrollTop=0}
     updatePages();
   }
   function changeFilters():void{reset(true)}
@@ -235,17 +248,56 @@
     top=anchoredTop(origin.index,origin.fraction,geometry.columns,geometry.rowHeight);viewport.scrollTop=top;layoutAnchor=null;
   }
   function changeSize(value:number):Promise<void>{return resize(width,height,value)}
+  function cancelSelection(notice=''):void{
+    if(!selectionRequest)return;
+    selectionRequest.abort();selectionRequest=null;selectionProgress=null;
+    if(notice)message=notice;
+  }
+  async function selectRange(first:number,last:number,replace:boolean):Promise<void>{
+    if(!selectionReady||!catalogRevision)return;
+    cancelSelection();
+    closeContext(false);
+    const controller=new AbortController(),snapshot={revision:catalogRevision,total};
+    const scope=parameters(0);
+    selectionRequest=controller;
+    selectionProgress={count:0,total:Math.abs(last-first)+1};
+    try{
+      const range=await resolveGridSelection(first,last,snapshot,async offset=>{
+        const cached=pages[offset];
+        if(cached?.revision===snapshot.revision)return cached;
+        const p=new URLSearchParams(scope);p.set('at',String(offset));
+        const response=await fetch('/api/v1/library/browse?'+p,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),credentials:'same-origin',priority:'low'});
+        if(response.status===409){
+          if(!controller.signal.aborted)reset(false,true);
+          controller.signal.throwIfAborted();
+        }
+        if(!response.ok)throw new APIError(`Unable to load photo selection (HTTP ${response.status}).`,response.status,response.headers.get('X-Piclib-Host')??'',response.status===401?'unauthenticated':'');
+        return parseBrowseResult(await response.json());
+      },controller.signal,count=>{if(selectionProgress)selectionProgress.count=count});
+      if(controller.signal.aborted)return;
+      if(!selectionReady||snapshot.revision!==catalogRevision||snapshot.total!==total)throw Error(selectionChanged);
+      if(replace){selected=range;anchor=-1}
+      else selected=new Map([...selected,...range]);
+      message='';
+    }catch(cause){
+      if(controller.signal.aborted)return;
+      if(cause instanceof APIError&&cause.status===401)onfailure(cause);
+      message=cause instanceof DOMException&&cause.name==='TimeoutError'?'Loading the photo selection timed out. Your previous selection was kept.':cause instanceof Error?cause.message:String(cause);
+    }finally{
+      if(selectionRequest===controller){selectionRequest=null;selectionProgress=null}
+    }
+  }
+  function selectAll():void{if(selectionReady)void selectRange(0,total-1,true)}
   function select(index:number,event:{shiftKey:boolean;metaKey:boolean;ctrlKey:boolean}):void{
-    const photo=at(index);if(!photo)return;
-    const next=event.metaKey||event.ctrlKey||event.shiftKey?new Map(selected):new Map<string,BrowseItem>();
     if(event.shiftKey&&anchor>=0){
-      if(Math.abs(index-anchor)>199){message='Range selection is limited to 200 loaded records; select a smaller range.';return}
-      const range:BrowseItem[]=[];
-      for(let i=Math.min(anchor,index);i<=Math.max(anchor,index);i++){const p=at(i);if(!p){message='Load this range before shift-selecting it.';return}range.push(p)}
-      for(const p of range)next.set(p.id,p);
-    }else if((event.metaKey||event.ctrlKey)&&next.has(photo.id))next.delete(photo.id);
+      if(selectionReady){focus=index;void selectRange(anchor,index,false)}
+      return;
+    }
+    const photo=at(index);if(!photo)return;
+    cancelSelection();
+    const next=event.metaKey||event.ctrlKey||event.shiftKey?new Map(selected):new Map<string,BrowseItem>();
+    if((event.metaKey||event.ctrlKey)&&next.has(photo.id))next.delete(photo.id);
     else next.set(photo.id,photo);
-    if(next.size>1000){message='Selection is limited to 1,000 records.';return}
     selected=next;focus=index;if(!event.shiftKey)anchor=index;
   }
   function leaveDraft():boolean{
@@ -273,6 +325,7 @@
   }
   async function changePrivacy(photos:BrowseItem[],value:boolean):Promise<void>{
     if(!client.isOwner||privacyBusy||viewerDirty)return;
+    if(photos.length>200){message='Change privacy for up to 200 selected photos at a time. Narrow your selection and try again.';closeContext(true);return}
     closeContext(true);privacyBusy=true;privacyError='';privacyMessage='';
     try{
       const result=await client.library.setPhotoPrivacy(privacyPhotos(photos),value);
@@ -323,6 +376,7 @@
     if(filtersOpen)filtersPanel.querySelector<HTMLElement>('[aria-label="Close filters"]')?.focus();else document.querySelector<HTMLButtonElement>('[data-toggle-filters]')?.focus();
   }
   function queueFilters():void{
+    cancelSelection(selectionChanged);
     clearTimeout(filterTimer);filterPending=true;
     filterTimer=setTimeout(()=>{filterPending=false;reset(true)},250);
   }
@@ -436,6 +490,10 @@
   }
   function keyboard(event:KeyboardEvent):void{
     if(event.defaultPrevented)return;
+    if(event.key==='Escape'&&selectionRequest){event.preventDefault();cancelSelection('Selection canceled.');return}
+    if((event.metaKey||event.ctrlKey)&&!event.altKey&&event.key.toLowerCase()==='a'){
+      event.preventDefault();if(!event.repeat)selectAll();return;
+    }
     if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){
       const photo=at(focus),opener=photo?viewport.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(photo.id)}"]`):null;
       if(photo&&opener)contextKeyboard(event,photo,opener);
@@ -451,7 +509,7 @@
     focus=Math.min(total-1,Math.max(0,(focus<0?0:focus)+delta));
     const target=Math.floor(focus/geometry.columns)*geometry.rowHeight;
     if(target<top||target+geometry.rowHeight>top+height){top=target;viewport.scrollTop=top}
-    if(at(focus))select(focus,{shiftKey:event.shiftKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey});
+    if(at(focus)||event.shiftKey&&anchor>=0)select(focus,{shiftKey:event.shiftKey,ctrlKey:event.ctrlKey,metaKey:event.metaKey});
   }
   async function loadIntent():Promise<void>{
     if(!desktop||!client.canEdit||!mounted)return;
@@ -518,7 +576,7 @@
   });
   $effect(()=>{revision;if(mounted)void catalogRefresh.request()});
   $effect(()=>{const request=requestedFile;if(mounted&&request)void openPair(request.photoId,request.fileId)});
-  $effect(()=>{const value=query;clearTimeout(debounce);debounce=setTimeout(()=>{if(search!==value){search=value;reset(true)}},180)});
+  $effect(()=>{const value=query;untrack(()=>{if(search!==value)cancelSelection(selectionChanged)});clearTimeout(debounce);debounce=setTimeout(()=>{if(search!==value){search=value;reset(true)}},180)});
   $effect(()=>{if(viewer&&dialog&&!dialog.open)dialog.showModal()});
   $effect(()=>{if((intent||browserIntent)&&importDialog&&!importDialog.open)importDialog.showModal()});
   onMount(()=>{
@@ -530,7 +588,7 @@
       fail(cause);
       void client.command('desktop/library-check-failure',{error:String(cause).slice(0,600)}).catch(fail);
     });
-    return()=>{mounted=false;observer.disconnect();catalogRefresh.dispose();clearTimeout(debounce);clearTimeout(filterTimer);for(const c of active.values())c.abort();pool.dispose()};
+    return()=>{mounted=false;cancelSelection();observer.disconnect();catalogRefresh.dispose();clearTimeout(debounce);clearTimeout(filterTimer);for(const c of active.values())c.abort();pool.dispose()};
   });
 </script>
 
@@ -569,6 +627,11 @@
       <label>Order<select bind:value={direction} onchange={event=>{direction=event.currentTarget.value;changeFilters()}}><option value="asc">{sort==='name'?'A-Z first':'Oldest'}</option><option value="desc">{sort==='name'?'Z-A first':'Newest'}</option></select></label>
       <label class="thumbnail-size">Size<input aria-label="Thumbnail size" type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
       <label class="checkbox-label"><input type="checkbox" bind:checked={fit}/> Fit photos</label>
+      {#if selectionProgress}
+        <button class="quiet" data-cancel-selection onclick={()=>{cancelSelection('Selection canceled.');viewport.focus()}}>Cancel selection</button>
+      {:else}
+        <button class="quiet" data-select-all-matching disabled={!selectionReady} onclick={()=>{selectAll();viewport.focus()}}>Select all matching photos</button>
+      {/if}
       <button class="quiet icon-button" onclick={()=>void showTools('help')} aria-label="Browsing help" title="Browsing help"><Icon name="help"/></button>
     </div>
     <div id="photo-filters" class="browse-filters" bind:this={filtersPanel} hidden={!filtersOpen} role="region" aria-label="Photo filters">
@@ -631,11 +694,12 @@
     </div>
     {#if awaiting}<p class="browse-status" role="status">Loading photos…</p>{/if}
     <div class="library-grid-stage">
-    <div class="library-feedback" hidden={!error&&!message}>
+    <div class="library-feedback" hidden={!error&&!message&&!selectionProgress}>
       {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true);void refreshThumbnailSettings()}}>Retry library</button></p>{/if}
       {#if message}<p role="status">{message} <button class="quiet" aria-label="Dismiss library status" onclick={()=>{message=''}}>Dismiss</button></p>{/if}
+      {#if selectionProgress}<p role="status">Selecting photos… {selectionProgress.count.toLocaleString()} of {selectionProgress.total.toLocaleString()}</p>{/if}
     </div>
-    <div id="photo-library-grid" class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={scroll}>
+    <div id="photo-library-grid" class="grid-viewport" bind:this={viewport} tabindex="0" role="grid" aria-label="Photo library" aria-multiselectable="true" aria-keyshortcuts="Control+A Meta+A" aria-rowcount={Math.ceil(total/geometry.columns)} onkeydown={keyboard} onscroll={scroll}>
       <div class="grid-space" style:height={`${geometry.height}px`}>
         {#if total===0&&!awaiting}<div class="empty-grid"><h3>{hasFilters||album?'No matching photos':'Welcome to your photo library'}</h3><p>{hasFilters||album?'Try another search or remove a filter.':'Add a folder to find your photos. Scanning leaves files where they are.'}</p>{#if hasFilters}<button class="primary" data-empty-clear-filters onclick={clearFilters}>Clear filters</button>{:else if album}<button onclick={()=>selectAlbum('',false)}>Browse all photos</button>{:else if client.canEdit}<button class="primary" onclick={()=>void showTools('sources')}>Add photos</button>{/if}</div>{/if}
         {#each rows as row(row)}
@@ -653,7 +717,7 @@
                     <span class="photo-caption"><span class="photo-caption-row"><span class="photo-title">{photoFilename(photo)}</span><span class="photo-type">{photoType(photo)}</span></span>{#if photo.status!=='present'}<small>{photo.status}</small>{/if}</span>
                   </button>
                   {#if thumbnail?.error&&photo.status!=='missing'}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
-                {:else}<span class="loading">{failures[Math.floor(index/200)*200]||'Loading library window…'}</span>{/if}
+                {:else}<span class="loading">{failures[Math.floor(index/browsePageSize)*browsePageSize]||'Loading library window…'}</span>{/if}
               </div>
             {/each}
           </div>
@@ -662,13 +726,13 @@
     </div>
     </div>
     <div class="selection-actions" hidden={!selected.size} data-selection-count={selected.size}>
-      <strong>{selected.size} selected</strong>
+      <strong role="status">{selected.size.toLocaleString()} selected</strong>
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}><Icon name="image"/>Open selected</button>
       {#if client.isOwner}<button class="quiet privacy-action-private" data-selection-privacy="private" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],true)}><Icon name="lock"/>Make private</button><button class="quiet privacy-action-public" data-selection-privacy="public" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],false)}><Icon name="unlock"/>Make public</button>{/if}
       {#if client.canEdit}<button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}><Icon name="tags"/>Edit labels</button>{/if}
       <button class="quiet" onclick={()=>void showTools('organize')}><Icon name="organize"/>Organize</button>
       <button class="quiet" onclick={()=>void showTools('versions')}><Icon name="compare"/>Compare versions</button>
-      <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){selected=new Map();anchor=-1}}}>Clear {selected.size} selected</button>
+      <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){cancelSelection();selected=new Map();anchor=-1}}}>Clear {selected.size.toLocaleString()} selected</button>
     </div>
   </div>
 </div>
@@ -702,7 +766,7 @@
     {#if client.isOwner}<Migrations {client} {onfailure}/><Preservation {client} photos={[...selected.keys()]} {onfailure}/>{/if}
     {#if client.isOwner && selected.size}{@const syncPhoto=selected.values().next().value}{#if syncPhoto}{#key syncPhoto.id}<MetadataSync {client} photo={syncPhoto.id} initialFile={syncPhoto.fileId} {onfailure}/>{/key}{/if}{/if}
   </section>
-  <section data-tool-section="help" hidden={toolSection!=='help'} tabindex="-1"><h3>Browsing help</h3><p>Browse one photo grid or open a single photo. Combine name, time, location radius, source, people, tags and albums in Filters. Normal filters require all selected values; advanced mode also offers OR groups. Date ranges use UTC for resolved capture dates; partial and unresolved dates retain their catalog precision. Click selects; Cmd/Ctrl-click toggles; Shift-click selects a loaded range. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Closing the viewer preserves your grid position, selection and filters.</p><p>File availability reflects the last scan. Originals and ORF files are never rewritten by catalog edits; managed-file writes require separate review and approval.</p></section>
+  <section data-tool-section="help" hidden={toolSection!=='help'} tabindex="-1"><h3>Browsing help</h3><p>Browse one photo grid or open a single photo. Combine name, time, location radius, source, people, tags and albums in Filters. Normal filters require all selected values; advanced mode also offers OR groups. Date ranges use UTC for resolved capture dates; partial and unresolved dates retain their catalog precision. Click selects; Cmd/Ctrl-click toggles; Shift-click selects a range, even across unloaded pages. Use Select all matching photos or Cmd/Ctrl+A in the grid to replace your selection with all current results. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Closing the viewer preserves your grid position, selection and filters.</p><p>File availability reflects the last scan. Originals and ORF files are never rewritten by catalog edits; managed-file writes require separate review and approval.</p></section>
 </div>
 {#if viewer}
   <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null;viewerTile=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>

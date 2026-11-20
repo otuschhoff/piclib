@@ -2270,10 +2270,14 @@ scopes by authorized root, not a nested folder tree. People management, version
 comparison and optional map-service configuration remain tools, not grid modes.
 Closing the viewer preserves the filtered grid's scroll position; state is not
 saved across app restarts.
-Cmd/Ctrl-click toggles, Shift-click selects a loaded range of at most 200, and
-arrows/Space/Enter provide keyboard navigation. Selection is bounded to 1,000
-records. The viewer filmstrip contains at most 24 selected/currently loaded
-pictures, not an unbounded copy of the library.
+Cmd/Ctrl-click toggles individual photos. Shift-click adds a range, even if
+some of its pages have not loaded yet. **Select all matching photos** (or
+Cmd/Ctrl+A with the grid focused) replaces your selection with all results
+for the current search and filters; without filters it selects the whole
+browsable library. Large selections show progress and can be canceled without
+changing the previous selection. Some actions, such as changing privacy or
+grouping versions, still have their own limits. Arrows/Space/Enter provide
+keyboard navigation. The viewer filmstrip contains at most 24 photos.
 
 Production windows contain at most 200 records. The virtualizer uses fixed
 overscan, two concurrent window requests, six cached windows, configurable

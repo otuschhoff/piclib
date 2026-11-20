@@ -34,7 +34,9 @@
     }catch(cause){fail(cause)}finally{busy=false}
   }
   async function members(a:AlbumDTO,action:'add'|'remove',ids=selected){
-    if(!ids.length)return;busy=true;
+    if(!ids.length)return;
+    if(ids.length>1000){fail(Error('Change album membership for up to 1,000 selected photos at a time.'));return}
+    busy=true;
     try{await client.library.albumAction(command(a,action,ids));message=`Album membership ${action==='add'?'added':'removed'}; files unchanged.`;await load();onselect(a.id,true,a.name)}catch(cause){fail(cause)}finally{busy=false}
   }
   async function remove(a:AlbumDTO){

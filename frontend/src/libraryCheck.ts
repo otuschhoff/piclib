@@ -59,6 +59,11 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   const jpeg=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; JPEG;"]');
   const raw=document.querySelector<HTMLButtonElement>('.photo-button[aria-label*="; ORF;"]');
   if(!jpeg||!raw)throw Error('Licensed RAW and JPEG fixtures not visible');
+  document.querySelector<HTMLButtonElement>('[data-select-all-matching]')!.click();
+  await until(()=>document.querySelector('[data-selection-count="3"]')!==null);
+  click('Clear 3 selected');
+  document.querySelector('#photo-library-grid')!.dispatchEvent(new KeyboardEvent('keydown',{key:'a',metaKey:true,bubbles:true,cancelable:true}));
+  await until(()=>document.querySelectorAll('.photo-cell[aria-selected="true"]').length===3);
   jpeg.click();raw.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
   await until(()=>document.body.innerText.includes('Clear 2 selected'));
   click('Open selected');await until(()=>!!picture()?.naturalWidth);
