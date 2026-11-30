@@ -40,8 +40,44 @@ func TestChangeHistoryHTTPAcrossEditorSessions(t *testing.T) {
 	apply.Action, apply.ExpectedTagRevision, apply.Photos[0].ExpectedRevision = "remove", m.Tag.Revision, m.Outcomes[0].Revision
 	editor.call("POST", "/api/v1/tags/mutate", jsonCommand(t, apply), 200).Body.Close()
 	const path = "/api/v1/library/changes"
+	const stackPath = path + "/stack"
 	viewer.call("GET", path, "", 403).Body.Close()
 	viewer.call("POST", path, "{}", 403).Body.Close()
+	viewer.call("GET", stackPath, "", 403).Body.Close()
+	timelineURL := "/api/v1/library/photos/" + photo + "/history"
+	page := decodeResponse[catalog.PhotoHistory](t, viewer.call("GET", timelineURL, "", 200))
+	if len(page.Events) != 2 || page.Events[0].Actor != "editorhistory" || page.Events[0].Before != "Assigned" || page.Events[0].After != "Not assigned" {
+		t.Fatalf("unexpected photo history: %+v", page)
+	}
+	viewer.call("POST", timelineURL, "{}", 403).Body.Close()
+	type stackStatus struct {
+		Version string `json:"version"`
+		Undo    string `json:"undo"`
+		Redo    string `json:"redo"`
+	}
+	readStack := func() stackStatus {
+		return decodeResponse[stackStatus](t, reopened.call("GET", stackPath, "", 200))
+	}
+	stack := readStack()
+	if stack.Version == "" || stack.Undo == "" || stack.Redo != "" {
+		t.Fatalf("unexpected undo stack: %+v", stack)
+	}
+	for _, step := range []struct {
+		direction string
+		count     int
+	}{{"undo", 1}, {"redo", 0}} {
+		cmd := jsonCommand(t, map[string]string{"version": stack.Version, "direction": step.direction})
+		receipt := decodeResponse[catalog.CatalogReplay](t, reopened.call("POST", stackPath, cmd, 200))
+		if receipt.Changed != 1 || receipt.Skipped != 0 || len(read().Tags) != step.count {
+			t.Fatalf("unexpected stack %s: %+v", step.direction, receipt)
+		}
+		reopened.call("POST", stackPath, cmd, 409).Body.Close()
+		stack = readStack()
+	}
+	page = decodeResponse[catalog.PhotoHistory](t, viewer.call("GET", timelineURL, "", 200))
+	if len(page.Events) != 4 || page.Events[0].Direction != "redo" || page.Events[1].Direction != "undo" {
+		t.Fatalf("missing replay events: %+v", page)
+	}
 	for _, step := range []struct {
 		direction string
 		count     int

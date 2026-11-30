@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import { APIError, type Client } from './api';
+  import { APIError, type Client, type ChangeStack, type ChangeDirection } from './api';
   import { createRefresh } from './refresh';
+  import { changeShortcut, changeFailure, changeOutcome } from './changeHistory';
+  import PhotoHistory from './PhotoHistory.svelte';
   import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type ImportIntent,type MetadataResult,type RotationDTO } from './contracts';
   import { ImagePool, layout, anchoredTop, thumbnailWindow } from './grid';
   import {browsePageSize,resolveGridSelection,selectionChanged} from './gridSelection';
@@ -36,8 +38,9 @@
   import PhotoContextMenu from './PhotoContextMenu.svelte';
   import {privacySelection,privacyPhotos,privacyState,privacyLabel,refreshPrivacy} from './photoPrivacy';
 
-  let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null}:{
+  let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null,settingsOpen=false}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
+    settingsOpen?:boolean;
     requestedLabel?:{tag:TagChoice;nonce:number}|null;
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
@@ -80,6 +83,61 @@
   let viewerMetadata=$state<MetadataResult|null>(null),viewerMetadataError=$state(false);
   let viewerEditsRevision=$state(0);
   const viewerDirty=$derived(commentDirty||metadataDirty||versionsDirty);
+  let viewLabelsDirty=$state(false), bulkLabelsDirty=$state(false);
+  let stack=$state<ChangeStack>(), stackLoading=$state(false), replayBusy=$state(false), restoreBusy=$state(false);
+  let stackError=$state(''), stackReadError=$state(''), stackNotice=$state(''), historyRevision=$state(0);
+  let stackRequest=0;
+  const historyBlocked=$derived(viewerDirty || viewLabelsDirty || bulkLabelsDirty);
+  const changingHistory=$derived(replayBusy || restoreBusy);
+
+  $effect(() => {
+    void revision; void historyRevision; void client.principalId;
+    if (client.canEdit) void loadStack();
+    else { stack=undefined; stackError=''; stackReadError=''; stackNotice=''; }
+    return () => { stackRequest++; };
+  });
+
+  async function loadStack() {
+    const request=++stackRequest;
+    stackLoading=true; stackReadError='';
+    try {
+      const current=await client.changeStack();
+      if(request===stackRequest)stack=current;
+    }catch(cause){
+      if(request===stackRequest){stack=undefined;stackReadError=changeFailure(cause)}
+    }finally{
+      if(request===stackRequest)stackLoading=false;
+    }
+  }
+  function canReplay(direction:ChangeDirection) {
+    return client.canEdit && !settingsOpen && !historyBlocked && !changingHistory && !stackLoading && !!stack?.[direction];
+  }
+  function refreshHistory() {
+    stackRequest++;
+    stackLoading=client.canEdit;
+    client.invalidateReads();
+    historyRevision++;
+  }
+  function historyApplied() {
+    refreshHistory();
+    reset(false,true);
+  }
+  async function replay(direction:ChangeDirection) {
+    if(!canReplay(direction) || !stack)return;
+    const version=stack.version, actor=client.principalId;
+    stackRequest++;
+    replayBusy=true;stackError='';stackNotice='';
+    try{
+      const receipt=await client.replayStack(version,direction);
+      if(!mounted || client.principalId!==actor)return;
+      stackNotice=changeOutcome(direction==='undo'?'Undo':'Redo',receipt);
+      historyApplied();
+    }catch(cause){
+      if(!mounted || client.principalId!==actor)return;
+      stackError=changeFailure(cause);
+      refreshHistory();
+    }finally{replayBusy=false}
+  }
   let intent=$state<ImportIntent|null>(null),browserIntent=$state(false);
   let addFlow=$state<'scan'|'copy'|null>(null);
   let sourceWorkspace=$state<'add'|'sources'|'repair'>('add');
@@ -424,6 +482,12 @@
     if(event.defaultPrevented)return;
     if(document.querySelector('.location-picker[open]'))return;
     if(event.target instanceof Element&&event.target.closest('.location-picker'))return;
+    const action=changeShortcut(event);
+    if(action&&canReplay(action)){
+      event.preventDefault();
+      void replay(action);
+      return;
+    }
     if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
       const field=viewer?dialog?.querySelector<HTMLInputElement>('[data-viewer-search]'):searchInput;
       if(field){event.preventDefault();field.focus()}
@@ -593,14 +657,39 @@
 </script>
 
 <svelte:window onkeydown={searchShortcut} onbeforeunload={event=>{if(viewer&&viewerDirty){event.preventDefault();event.returnValue=''}}} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
+
+{#snippet historyControls()}
+  {#if client.canEdit}
+    <div class="catalog-history-controls" role="group" aria-label="Catalog undo and redo">
+      {#each (['undo','redo'] as const) as action}
+        {@const label=action==='undo'?'Undo':'Redo'}
+        <button class="quiet" data-catalog-change={action} disabled={!canReplay(action)}
+          aria-keyshortcuts={action==='undo'?'Meta+Z Control+Z':'Meta+Shift+Z Control+Shift+Z Control+Y'}
+          title={historyBlocked?'Save or discard your draft first':stack?.[action]?`${label}: ${stack[action]}`:`Nothing to ${action}`}
+          onclick={()=>void replay(action)}>{label}</button>
+      {/each}
+      {#if stackReadError}<button class="quiet" disabled={changingHistory} onclick={()=>void loadStack()}>Reload undo history</button>{/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet historyFeedback()}
+  {#if client.canEdit}
+    {#if stackError || stackReadError}<p class="catalog-history-feedback" data-catalog-change-error role="alert">{stackError || stackReadError}</p>{/if}
+    {#if stackNotice}<p class="catalog-history-feedback" data-catalog-change-result role="status">{stackNotice}</p>{/if}
+  {/if}
+{/snippet}
+
 <div class="photo-app">
 <header class="application-bar">
   <button class="quiet icon-button sidebar-toggle" title="Toggle library sidebar" aria-label="Toggle library sidebar" aria-expanded={sidebarOpen} onclick={()=>sidebarOpen=!sidebarOpen}><Icon name="menu"/></button>
   <h1 class="wordmark">piclib<span>.</span></h1>
   <label class="global-search search-field"><Icon name="search"/><span class="sr-only">Global search</span><input bind:this={searchInput} type="search" bind:value={query} maxlength="256" placeholder="Search photos, tags, filenames..." aria-keyshortcuts="Control+K Meta+K"/></label>
   {#if client.canEdit}<button class="primary" data-add-photos onclick={()=>void showTools('sources')}><Icon name="add"/>Add photos</button>{/if}
+  {#if !viewer}{@render historyControls()}{/if}
   <button class="quiet icon-button" onclick={onsettings} data-open-settings aria-label="Settings" title="Settings"><Icon name="settings"/></button>
 </header>
+{#if !viewer}{@render historyFeedback()}{/if}
 <div class="production-library" class:sidebar-open={sidebarOpen}>
   <aside class="library-sidebar" aria-label="Library">
     <h2>Your library</h2>
@@ -750,7 +839,7 @@
     {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Files from your computer</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
     {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
-  <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision,label:photoFilename(photo)}))} {revision} bulk={true} active={toolsOpen&&toolSection==='tags'} onchanged={()=>reset(false,true)}/>{#if !selected.size}<p>Select photos in the grid to add or remove labels. Manage label names in Settings.</p>{/if}</section>
+  <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision,label:photoFilename(photo)}))} revision={revision+historyRevision} bulk={true} active={toolsOpen&&toolSection==='tags'} blocked={changingHistory} ondirty={value=>bulkLabelsDirty=value} onchanged={historyApplied}/>{#if !selected.size}<p>Select photos in the grid to add or remove labels. Manage label names in Settings.</p>{/if}</section>
   <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} selected={[...selected.values()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
   </section>
@@ -776,8 +865,10 @@
       {#if privacyState(viewerTile??viewer)!=='public'}<span class="viewer-privacy-state" title={privacyLabel(viewerTile??viewer)}><Icon name="lock"/><span class="sr-only">{privacyLabel(viewerTile??viewer)}</span></span>{/if}
       {#if client.isOwner}<button data-viewer-privacy class:privacy-action-private={privacyState(viewerTile??viewer)!=='private'} class:privacy-action-public={privacyState(viewerTile??viewer)==='private'} disabled={privacyBusy||viewerDirty} title={viewerDirty?'Save or discard photo edits before changing privacy':'Changes privacy for this picture and both available JPEG/ORF variants; use the selection actions to change multiple pictures'} onclick={()=>{if(viewer)void changePrivacy([viewerTile??viewer],privacyState(viewerTile??viewer)!=='private')}}><Icon name={privacyState(viewerTile??viewer)==='private'?'unlock':'lock'}/>{privacyState(viewerTile??viewer)==='private'?'Make public':'Make private'}</button>{/if}
       <label class="viewer-search search-field"><Icon name="search"/><span class="sr-only">Global search</span><input data-viewer-search type="search" bind:value={query} maxlength="256" placeholder="Search photos..."/></label>
+      {@render historyControls()}
       <button class="quiet icon-button" title="Toggle photo information (I)" aria-label="Toggle photo information" aria-keyshortcuts="I" aria-expanded={infoOpen} aria-controls="photo-inspector" data-viewer-info onclick={()=>infoOpen=!infoOpen}><Icon name="info"/></button>
     </header>
+    {@render historyFeedback()}
     <div class="viewer-body" class:inspector-open={infoOpen}>
     <div class="viewer-visual">
     {#if viewerTile&&viewerTile.variants.length>1}<div class="viewer-variants" role="group" aria-label="Picture variants">{#each viewerTile.variants as variant(variant.fileId)}<button data-viewer-variant={variant.format} title={variant.path} aria-pressed={viewer.fileId===variant.fileId} onclick={()=>switchVariant(variant)}>{variant.format.toUpperCase()}</button>{/each}<small>Edits and downloads apply only to the selected variant.</small></div>{/if}
@@ -814,13 +905,17 @@
     </dl>
     {#if viewer.fileId}<a href={media(viewer,'original')} download target="_blank" rel="noreferrer"><Icon name="download"/>Download unchanged original</a>{/if}
     <p class="grid-hint">Catalog edits leave originals unchanged. Save to file separately previews a recoverable JPEG / ORF orientation write.{#if viewer.format==='orf'} Catalog-rotated RAW uses supported sensor rendering so preview orientation is not guessed.{/if}</p>
-    {#key viewer.id}<PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision,label:photoFilename(viewer)}]} {revision} onchanged={()=>reset(false,true)} onfilter={tag=>{void closeViewer().then(()=>{if(!viewer)showLabel({id:tag.tagId,label:tag.label,revision:tag.revision})})}}/>{/key}
+    {#key viewer.id}
+      <PhotoTags {client} photos={[{id:viewer.id,revision:viewer.revision,label:photoFilename(viewer)}]} revision={revision+historyRevision} blocked={changingHistory} ondirty={value=>viewLabelsDirty=value} onchanged={historyApplied} onfilter={tag=>{void closeViewer().then(()=>{if(!viewer)showLabel({id:tag.tagId,label:tag.label,revision:tag.revision})})}}/>
+      <PhotoHistory {client} photo={viewer.id} photoRevision={viewer.revision} revision={revision+historyRevision}
+        blocked={historyBlocked || changingHistory} onbusy={value=>restoreBusy=value} onrestore={historyApplied}/>
+    {/key}
     {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/>{/key}
     <details class="inspector-advanced" data-viewer-advanced><summary>More details &amp; editing</summary>
     <p>Versions, catalog corrections, source evidence and format links. Catalog edits do not write originals; file synchronization requires its own preview and approval.</p>
     <p>Viewer keyboard: left/right arrows navigate, +/− zoom, 0 fits the preview, I toggles Info, and Escape closes. Focus the zoomed preview and use Shift+arrow keys to pan; click the overview to move its viewport. Typing in inspector fields never navigates photos. The filmstrip keeps the opening selection and nearby photos until you close; global search updates the library behind the viewer.{#if client.isOwner} Right-click a photo or filmstrip thumbnail (or press Shift+F10) to change privacy. Both available JPEG/ORF variants change together; private photos show a lock and are visible only to the owner.{/if}</p>
     {#key viewer.id}
-      <Versions {client} photo={viewer.id} {onfailure} onchanged={()=>reset(false)} ondirty={value=>versionsDirty=value}/>
+      <Versions {client} photo={viewer.id} {onfailure} revision={revision+historyRevision} onchanged={historyApplied} ondirty={value=>versionsDirty=value}/>
       {#key viewerEditsRevision}<MetadataEditor {client} photo={viewer.id} {onfailure} ondirty={value=>metadataDirty=value} onmetadata={viewerMetadataLoaded} onmetadataerror={()=>viewerMetadataError=true}/>{/key}
       <SourceDetails {client} photo={viewer.id} {revision} activeFile={viewer.fileId} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>
       <PairPanel {client} photo={viewer.id} {revision} candidates={[viewer,...selected.values()]} onopen={(id,file)=>void openPair(id,file)} onfailure={onfailure}/>

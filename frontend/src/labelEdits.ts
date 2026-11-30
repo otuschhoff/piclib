@@ -3,6 +3,7 @@ import type {TagMembershipDTO, TagOutcomeDTO} from './contracts';
 import {freezeTagSelection, type TagChoice, type TagTarget} from './tagSelection';
 
 type Action = 'add' | 'remove';
+type GroupedMutation = (input: Parameters<Client['library']['mutateTags']>[0], group: string) => ReturnType<Client['library']['mutateTags']>;
 export type LabelEdit = {action: Action; label: string; tag?: TagChoice; count: number};
 type SavedEdit = {action: Action; tag: TagChoice; photos: string[]};
 export type LabelUndo = {edits: SavedEdit[]; revisions: Map<string, string>};
@@ -10,6 +11,15 @@ export type LabelResult = {edit: LabelEdit; changed: number; issues: TagOutcomeD
 
 function* batches<T>(items: readonly T[], size = 100) {
   for (let i = 0; i < items.length; i += size) yield items.slice(i, i + size);
+}
+
+function changeGroup(): string {
+  // getRandomValues also works when the browser listener is on plain HTTP.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 
 export async function labelMembership(api: Client['library'], ids: string[], tags: TagChoice[]) {
@@ -43,8 +53,9 @@ export async function labelMembership(api: Client['library'], ids: string[], tag
 
 export async function saveLabelEdits(
   api: Client['library'], edits: readonly LabelEdit[], targets: readonly TagTarget[],
-  active: () => boolean, undo?: LabelUndo,
+  active: () => boolean, undo?: LabelUndo, mutate: GroupedMutation = input => api.mutateTags(input),
 ) {
+  const group = changeGroup();
   const revisions = new Map(undo?.revisions ?? freezeTagSelection(targets).map(photo => [photo.id, photo.revision]));
   const saved: LabelUndo = {edits: [], revisions};
   const blocked = new Set<string>();
@@ -71,7 +82,7 @@ export async function saveLabelEdits(
         const photos = batch.map(photoId => ({photoId, expectedRevision: revisions.get(photoId)!}));
         let receipt;
         try {
-          receipt = await api.mutateTags({tagId:tag.id, expectedTagRevision:tag.revision, action:edit.action, photos});
+          receipt = await mutate({tagId:tag.id, expectedTagRevision:tag.revision, action:edit.action, photos}, group);
           if (receipt.tag.id !== tag.id || receipt.outcomes.length !== batch.length ||
               new Set(receipt.outcomes.map(row => row.photoId)).size !== batch.length ||
               receipt.outcomes.some(row => !batch.includes(row.photoId) || !['applied','unchanged','conflict','not_found'].includes(row.status) ||

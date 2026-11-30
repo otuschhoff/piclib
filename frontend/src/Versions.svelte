@@ -1,17 +1,29 @@
 <script lang="ts">
-  import {onMount} from 'svelte';
+  import {onMount,untrack} from 'svelte';
   import type {Client} from './api';
   import type {EditionDTO,EditionList,GroupResultDTO} from './contracts';
   import Icon from './Icon.svelte';
-  let {client,photo,onfailure,onchanged=()=>{},ondirty=()=>{}}:{client:Client;photo:string;onfailure:(cause:unknown)=>void;onchanged?:(id:string)=>void;ondirty?:(dirty:boolean)=>void}=$props();
+  let {client,photo,onfailure,onchanged=()=>{},ondirty=()=>{},revision=0}:{client:Client;photo:string;onfailure:(cause:unknown)=>void;onchanged?:(id:string)=>void;ondirty?:(dirty:boolean)=>void;revision?:number}=$props();
   let view=$state<EditionList|null>(null),titles=$state<Record<string,string>>({}),compare=$state<string[]>([]);
   let error=$state(''),message=$state(''),busy=$state(false),undo=$state<GroupResultDTO|null>(null);
   let detaching=$state<EditionDTO|null>(null);
-  let mounted=false,request=0;
+  let mounted=false,request=0,loadedRevision:number|undefined;
   const dirty=$derived(!!view?.editions.some(v=>(titles[v.id]??v.title)!==v.title));
   const comparisons=$derived(view?.editions.filter(v=>compare.includes(v.id))??[]);
   function fail(cause:unknown){error=String(cause);onfailure(cause)}
-  async function load(){const epoch=++request;try{const result=await client.library.editions(photo);if(!mounted||epoch!==request)return null;view=result;for(const v of result.editions)if(titles[v.id]===undefined)titles[v.id]=v.title;error='';return result}catch(cause){if(mounted&&epoch===request)fail(cause);return null}}
+  async function load(){
+    const epoch=++request;
+    try{
+      const result=await client.library.editions(photo);
+      if(!mounted||epoch!==request)return null;
+      const previous=new Map(view?.editions.map(v=>[v.id,v.title]));
+      titles=Object.fromEntries(result.editions.map(v=>{
+        const draft=titles[v.id];
+        return [v.id,draft!==undefined&&draft!==previous.get(v.id)?draft:v.title];
+      }));
+      view=result;error='';return result;
+    }catch(cause){if(mounted&&epoch===request)fail(cause);return null}
+  }
   async function save(v:EditionDTO,preferred=false,offset=0){
     if(!view)return;busy=true;error='';
     const order=view.editions.map(v=>v.id),index=order.indexOf(v.id);
@@ -25,8 +37,13 @@
   async function reverse(){if(!undo)return;busy=true;try{await client.library.undoGroup(undo.id);undo=null;message='Detach undone.';await load();onchanged(photo)}catch(cause){fail(cause)}finally{busy=false}}
   async function undoHistory(id:string){busy=true;try{await client.library.undoGroup(id);message='Original identity and annotations restored.';await load();onchanged(photo)}catch(cause){fail(cause)}finally{busy=false}}
   function toggle(id:string){if(compare.includes(id))compare=compare.filter(v=>v!==id);else if(compare.length<2)compare=[...compare,id];else message='Choose at most two versions to compare.'}
-  $effect(()=>ondirty(dirty));
-  onMount(()=>{mounted=true;void load();return()=>{mounted=false;request++;ondirty(false)}});
+  $effect(()=>ondirty(dirty||busy));
+  $effect(()=>{
+    if(busy||revision===loadedRevision)return;
+    loadedRevision=revision;
+    if(mounted)untrack(()=>void load());
+  });
+  onMount(()=>{mounted=true;loadedRevision=revision;void load();return()=>{mounted=false;request++;ondirty(false)}});
 </script>
 <details class="versions-panel">
   <summary><Icon name="compare"/>Versions, preferred edition and compare</summary>

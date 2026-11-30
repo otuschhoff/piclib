@@ -326,7 +326,17 @@ func (l *listener) tagsRequest(w http.ResponseWriter, r *http.Request) {
 			}
 			photos = append(photos, catalog.TagPhotoInput{Photo: photo, ExpectedRevision: revision})
 		}
-		result, err := l.host.store.MutateTags(r.Context(), id, expected, input.Action, photos)
+		ctx := r.Context()
+		if group := r.Header.Get("X-Piclib-Change-Group"); group != "" {
+			if len(group) > 64 || strings.IndexFunc(group, func(r rune) bool {
+				return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-')
+			}) >= 0 {
+				problem(w, 400, "Invalid edit group")
+				return
+			}
+			ctx = catalog.WithChangeGroup(ctx, group)
+		}
+		result, err := l.host.store.MutateTags(ctx, id, expected, input.Action, photos)
 		if err != nil {
 			l.organizationProblem(w, err)
 			return

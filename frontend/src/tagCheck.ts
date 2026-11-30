@@ -57,6 +57,23 @@ export async function checkNativeTags(client:Client):Promise<void>{
   }
   click(document.body,'[data-clear-photo-selection]');
   click(document.body,'[data-close-tools]');
+  for(const direction of ['undo','redo']){
+    const selector=`[data-catalog-change="${direction}"]:enabled`;
+    await until(()=>!!document.querySelector(selector),`global ${direction} available`);
+    click(document.body,selector);
+    await until(()=>document.querySelector('[data-catalog-change-result]')?.textContent?.includes('2 changed')===true,`global ${direction} outcome`);
+    for(const id of selected){
+      if((await client.library.metadata(id)).tags.includes(labels[0]!)!==(direction==='redo'))throw Error(`Global ${direction} did not update authoritative labels`);
+    }
+  }
+  const historyPhoto=document.querySelector<HTMLButtonElement>(`[data-photo-id="${CSS.escape(selected[0]!)}"]`);
+  if(!historyPhoto)throw Error('Native photo history fixture unavailable');
+  historyPhoto.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+  await until(()=>!!document.querySelector('dialog[open] [data-photo-history-toggle]'),'photo history control');
+  const history=document.querySelector<HTMLDetailsElement>('dialog[open] [data-photo-history]')!;
+  history.open=true;
+  await until(()=>history.textContent?.includes(labels[0]!)===true&&history.querySelectorAll('[data-history-kind="label"]').length===3,'per-photo edit, undo and redo history');
+  click(document.body,'[data-close-viewer]');
   click(document.body,'[data-open-activity]');
   await until(()=>[...document.querySelectorAll<HTMLButtonElement>('button')].some(button=>button.textContent?.trim()==='My changes'),'activity history tab');
   [...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()==='My changes')!.click();

@@ -9,7 +9,7 @@
   import type {TagTarget} from './tagSelection';
   import {labelMembership,saveLabelEdits,type LabelEdit,type LabelResult,type LabelUndo} from './labelEdits';
 
-  let {client,photos,revision,onchanged,bulk=false,active=true,onfilter}:{client:Client;photos:(TagTarget&{label?:string})[];revision:number;onchanged:()=>void;bulk?:boolean;active?:boolean;onfilter?:(tag:TagMembershipDTO)=>void}=$props();
+  let {client,photos,revision,onchanged,bulk=false,active=true,onfilter,ondirty=()=>{},blocked=false}:{client:Client;photos:(TagTarget&{label?:string})[];revision:number;onchanged:()=>void;bulk?:boolean;active?:boolean;onfilter?:(tag:TagMembershipDTO)=>void;ondirty?:(dirty:boolean)=>void;blocked?:boolean}=$props();
   let expanded=$state(false), query=$state(''), cursor=$state(''), next=$state(''), resolvedQuery=$state('');
   let rows=$state<TagDTO[]>([]), assigned=$state(new Map<string,TagMembershipDTO>()), chips=$state<TagMembershipDTO[]>([]), chipCursor=$state(''), chipNext=$state('');
   let targets=$state<TagTarget[]>([]), draft=$state<LabelEdit[]>([]), results=$state<LabelResult[]>([]), undo=$state<LabelUndo>();
@@ -27,6 +27,8 @@
   const readable=$derived(['owner','editor','viewer'].includes(client.accessRole));
 
   $effect(()=>()=>{alive=false});
+  $effect(()=>{ondirty(busy || draft.length>0)});
+  $effect(()=>()=>ondirty(false));
   $effect(()=>{
     void scope;void revision;void chipCursor;void epoch;
     if(bulk||!readable||!photos[0])return;
@@ -89,14 +91,14 @@
     if(to<0||to>=buttons.length)field?.focus();else buttons[to]?.focus();
   }
   async function save(reverse=false){
-    if(busy||!client.canEdit||(!reverse&&(scopeChanged||loading||!draft.length)))return;
+    if(busy||blocked||!client.canEdit||(!reverse&&(scopeChanged||loading||!draft.length)))return;
     const receipt=reverse?undo:undefined;
     if(reverse&&!receipt)return;
     if(!reverse)resultNames=new Map(photos.map(photo=>[photo.id,photo.label??'Selected photo']));
     busy=true;reviewed=false;undone=reverse;
     const role=client.accessRole;
     try{
-      const {results:outcomes,undo:nextUndo}=await saveLabelEdits(client.library,$state.snapshot(draft),$state.snapshot(targets),()=>alive&&client.accessRole===role,receipt);
+      const {results:outcomes,undo:nextUndo}=await saveLabelEdits(client.library,$state.snapshot(draft),$state.snapshot(targets),()=>alive&&client.accessRole===role,receipt,(input,group)=>client.mutateGroupedTags(input,group));
       if(!alive||client.accessRole!==role)return;
       results=outcomes;undo=nextUndo;
       if(!reverse){
@@ -166,8 +168,8 @@
           {/each}</ul>
           <button onclick={()=>{draft=[];epoch++}} disabled={busy}>Discard changes</button>
         {/if}
-        <button class="primary" data-tag-apply disabled={busy||loading||scopeChanged||!draft.length} onclick={()=>void save()}>Apply {draft.length||''} {draft.length===1?'change':'changes'}</button>
-        {#if undo}<button data-tag-undo disabled={busy||!!draft.length} onclick={()=>void save(true)}>Undo last apply</button>{/if}
+        <button class="primary" data-tag-apply disabled={busy||blocked||loading||scopeChanged||!draft.length} onclick={()=>void save()}>Apply {draft.length||''} {draft.length===1?'change':'changes'}</button>
+        {#if undo}<button data-tag-undo disabled={busy||blocked||!!draft.length} onclick={()=>void save(true)}>Undo last apply</button>{/if}
         {#if busy}<p role="status">Saving label changes…</p>{/if}
         {#if results.length}
           <div role="status" data-label-result>

@@ -172,7 +172,13 @@ var (
 // Unknown route shapes are owner-only, including new actions on existing resources.
 func routeCapability(method, path string) catalog.Capability {
 	p := strings.TrimPrefix(path, "/api/v1/")
-	if p == "library/changes" {
+	if p == "library/changes" || p == "library/changes/stack" {
+		return catalog.EditLibrary
+	}
+	if photoHistoryRoute(path) {
+		if method == "GET" {
+			return catalog.ReadLibrary
+		}
 		return catalog.EditLibrary
 	}
 	if regexp.MustCompile(`^library/files/[^/]+/rotation$`).MatchString(p) {

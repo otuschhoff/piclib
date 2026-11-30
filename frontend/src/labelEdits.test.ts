@@ -28,6 +28,24 @@ function fixture(){
 }
 
 describe('staged label changes',()=>{
+  it('uses one UUID for every label and bounded request in a save, and a new UUID on the next save',async()=>{
+    const {api}=fixture();
+    const many=Array.from({length:205},(_,i)=>({id:String(i+1),revision:'1'}));
+    const mutate=vi.fn(async (input:Parameters<typeof api.mutateTags>[0],_group:string)=>({
+      tag:input.tagId===beach.id?beach:family,id:'history',historyId:'history',
+      outcomes:input.photos.map(row=>({photoId:row.photoId,revision:'2',status:'applied',message:''})),
+      total:String(input.photos.length),completed:String(input.photos.length),
+    }));
+    const edits=[{action:'add' as const,label:beach.label,tag:beach,count:many.length},
+      {action:'add' as const,label:family.label,tag:family,count:many.length}];
+    await saveLabelEdits(api,edits,many,()=>true,undefined,mutate);
+    const groups=mutate.mock.calls.map(([,group])=>group);
+    expect(mutate.mock.calls.map(([input])=>input.photos.length)).toEqual([100,100,5,100,100,5]);
+    expect(new Set(groups).size).toBe(1);
+    expect(groups[0]).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    await saveLabelEdits(api,edits.slice(0,1),many,()=>true,undefined,mutate);
+    expect(mutate.mock.calls[6]?.[1]).not.toBe(groups[0]);
+  });
   it('applies an existing and a new label to 12 photos and undoes only confirmed changes',async()=>{
     const {api,labels,revisions,mutate,create}=fixture();
     const saved=await saveLabelEdits(api,[

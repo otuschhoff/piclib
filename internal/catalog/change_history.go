@@ -25,24 +25,36 @@ type changeItem struct {
 }
 
 type changePayload struct {
-	BaseRevision   int64
-	TargetRevision int64
-	TagKey         string
-	Items          []changeItem
+	BaseRevision        int64
+	TargetRevision      int64
+	TagIdentityRevision int64 `json:",omitempty"`
+	TagKey              string
+	Items               []changeItem
 }
+
+const catalogChangeTagIdentity = `coalesce((SELECT revision FROM catalog_stack_tag_identity WHERE tag_id=tags.id),0)`
 
 func recordCatalogChange(ctx context.Context, tx *sql.Tx, kind string, target ID, summary string, payload changePayload) error {
 	a, ok := ContextAuthority(ctx)
 	if !ok || len(payload.Items) == 0 {
 		return nil
 	}
-	return insertCatalogChange(ctx, tx, a.Principal.ID, kind, target, summary, "edit", nil, nil, payload)
+	if kind == "label" {
+		if err := tx.QueryRowContext(ctx, "SELECT "+catalogChangeTagIdentity+" FROM tags WHERE id=?", target).Scan(&payload.TagIdentityRevision); err != nil {
+			return fmt.Errorf("read label identity revision: %w", err)
+		}
+	}
+	id, err := insertCatalogChange(ctx, tx, a.Principal.ID, kind, target, summary, "edit", nil, nil, payload)
+	if err != nil {
+		return err
+	}
+	return pushChangeStack(ctx, tx, a.Principal.ID, id, kind, len(payload.Items))
 }
 
-func insertCatalogChange(ctx context.Context, tx *sql.Tx, actor ID, kind string, target ID, summary, direction string, original, previous *int64, payload changePayload) error {
+func insertCatalogChange(ctx context.Context, tx *sql.Tx, actor ID, kind string, target ID, summary, direction string, original, previous *int64, payload changePayload) (int64, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("encode catalog change: %w", err)
+		return 0, fmt.Errorf("encode catalog change: %w", err)
 	}
 	var targetID *ID
 	if target != "" {
@@ -51,16 +63,16 @@ func insertCatalogChange(ctx context.Context, tx *sql.Tx, actor ID, kind string,
 	var id int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO catalog_changes(actor_id,kind,target_id,target_revision,summary,direction,original_id,previous_id,created_ns,payload)
 		VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id`, actor, kind, targetID, payload.TargetRevision, summary, direction, original, previous, time.Now().UnixNano(), string(data)).Scan(&id); err != nil {
-		return fmt.Errorf("record catalog change: %w", err)
+		return 0, fmt.Errorf("record catalog change: %w", err)
 	}
 	if original == nil {
 		for _, item := range payload.Items {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO catalog_change_photos(change_id,photo_id) VALUES(?,?)`, id, item.Photo); err != nil {
-				return fmt.Errorf("index catalog change photo: %w", err)
+				return 0, fmt.Errorf("index catalog change photo: %w", err)
 			}
 		}
 	}
-	return nil
+	return id, nil
 }
 
 type CatalogChange struct {
@@ -196,14 +208,17 @@ func (s *Store) ReplayCatalogChange(ctx context.Context, id, version int64, dire
 		if err := json.Unmarshal([]byte(data), &payload); err != nil {
 			return fmt.Errorf("decode catalog change: %w", err)
 		}
-		receipt, err := replayChangeItems(ctx, tx, kind, target, payload)
+		receipt, err := replayChangeItems(ctx, tx, a.Principal.ID, kind, target, payload, false)
 		if err != nil {
 			return err
 		}
 		if len(receipt.Items) == 0 {
 			return ErrConflict
 		}
-		if err := insertCatalogChange(ctx, tx, a.Principal.ID, kind, target, summary, direction, &id, &latestID, receipt); err != nil {
+		if _, err := insertCatalogChange(ctx, tx, a.Principal.ID, kind, target, summary, direction, &id, &latestID, receipt); err != nil {
+			return err
+		}
+		if err := invalidateChangeStack(ctx, tx, a.Principal.ID, id); err != nil {
 			return err
 		}
 		out = CatalogReplay{Changed: len(receipt.Items), Skipped: len(payload.Items) - len(receipt.Items)}
@@ -212,12 +227,13 @@ func (s *Store) ReplayCatalogChange(ctx context.Context, id, version int64, dire
 	return
 }
 
-func replayChangeItems(ctx context.Context, tx *sql.Tx, kind string, target ID, payload changePayload) (changePayload, error) {
-	receipt := changePayload{TargetRevision: payload.TargetRevision, TagKey: payload.TagKey}
+func replayChangeItems(ctx context.Context, tx *sql.Tx, actor ID, kind string, target ID, payload changePayload, strict bool) (changePayload, error) {
+	receipt := changePayload{TargetRevision: payload.TargetRevision, TagIdentityRevision: payload.TagIdentityRevision, TagKey: payload.TagKey}
 	if kind == "label" {
 		var key string
-		err := tx.QueryRowContext(ctx, "SELECT normalized FROM tags WHERE id=? AND deleted=0", target).Scan(&key)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && key != payload.TagKey {
+		var revision int64
+		err := tx.QueryRowContext(ctx, "SELECT normalized,"+catalogChangeTagIdentity+" FROM tags WHERE id=? AND deleted=0", target).Scan(&key, &revision)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (key != payload.TagKey || strict && revision != payload.TagIdentityRevision) {
 			return receipt, ErrConflict
 		}
 		if err != nil {
@@ -233,7 +249,14 @@ func replayChangeItems(ctx context.Context, tx *sql.Tx, kind string, target ID, 
 		if err != nil {
 			return receipt, err
 		}
-		if revision != payload.TargetRevision {
+		matches, err := sameChangeRevision(ctx, tx, actor, "album", target, revision, payload.TargetRevision)
+		if err != nil {
+			return receipt, err
+		}
+		if !matches {
+			if strict {
+				return receipt, ErrConflict
+			}
 			affected, err := laterAlbumMembers(ctx, tx, target, payload.TargetRevision, revision)
 			if err != nil {
 				return receipt, err
@@ -253,13 +276,25 @@ func replayChangeItems(ctx context.Context, tx *sql.Tx, kind string, target ID, 
 		var revision int64
 		err := tx.QueryRowContext(ctx, "SELECT revision FROM photos WHERE id=? AND deleted=0", item.Photo).Scan(&revision)
 		if errors.Is(err, sql.ErrNoRows) {
+			if strict {
+				return receipt, ErrConflict
+			}
 			continue
 		}
 		if err != nil {
 			return receipt, err
 		}
-		if kind != "album" && revision != item.Revision {
-			continue
+		if kind != "album" {
+			matches, err := sameChangeRevision(ctx, tx, actor, "photo", item.Photo, revision, item.Revision)
+			if err != nil {
+				return receipt, err
+			}
+			if !matches {
+				if strict {
+					return receipt, ErrConflict
+				}
+				continue
+			}
 		}
 		switch kind {
 		case "label":
@@ -280,6 +315,9 @@ func replayChangeItems(ctx context.Context, tx *sql.Tx, kind string, target ID, 
 			return receipt, ErrInvariant
 		}
 		if errors.Is(err, ErrConflict) {
+			if strict {
+				return receipt, err
+			}
 			continue
 		}
 		if err != nil {

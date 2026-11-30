@@ -252,6 +252,18 @@ Go 1.27.4 and 10 CPUs. These are measured thresholds, not a speedup comparison.
 
 ### Undo and redo catalog changes
 
+Use the app-wide **Undo** and **Redo** controls, or **Cmd/Ctrl+Z** and
+**Cmd/Ctrl+Shift+Z**, outside text editors. The stack belongs to the signed-in
+account and follows it between desktop and browser. A new edit clears the redo
+branch. A conflicting stack step stays in place without applying a partial undo
+or redo. Label batches sent by a single Apply are grouped when they commit
+consecutively.
+
+Open **History** in the photo viewer to see what changed, who changed it, and
+when. This is separate from **Versions**, which lists image editions. Restoring a
+description or version title from History creates a new catalog edit; it does not
+revert other fields or modify the original image.
+
 Open **Activity → My changes** in the desktop app or browser. Owners and
 editors can undo a specific change they made and redo what its undo restored.
 The history survives restarts and is available from other sessions for the

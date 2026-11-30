@@ -326,7 +326,7 @@
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
   {#key visibilityScope}
-  <LibraryBrowser {client} revision={catalogRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile} {requestedLabel}/>
+  <LibraryBrowser {client} revision={catalogRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile} {requestedLabel} settingsOpen={settingsOpen||runtimeSettingsOpen}/>
   {/key}
 {/if}
 

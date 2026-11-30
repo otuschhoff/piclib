@@ -1,5 +1,5 @@
 import type { Capabilities, JobDTO, Session, State } from './contracts';
-import { LibraryClient,parseUploadDTO,type UploadDTO,parseArchiveDTO,type ArchiveDTO } from './contracts';
+import { LibraryClient,parseUploadDTO,type UploadDTO,parseArchiveDTO,type ArchiveDTO,parseTagMutationDTO,type TagMutationCommand } from './contracts';
 import { createSubscriber } from 'svelte/reactivity';
 import { prototypeInfo, type PrototypeInfo } from './grid';
 
@@ -79,7 +79,18 @@ export type LibraryChange = {
 };
 export type ChangesPage = { changes: LibraryChange[]; next: string };
 type ChangeReplay = { id: string; direction: ChangeDirection; version: string };
-type ChangeReceipt = { changed: number; skipped: number };
+export type ChangeReceipt = { changed: number; skipped: number };
+export type ChangeStack = {version: string; undo: string; redo: string};
+export type PhotoHistoryEvent = {
+  id: string; actor: string; createdAt: string; kind: string; direction: string;
+  summary: string; before: string; after: string; canRestore: boolean;
+};
+export type HistorySide = 'before' | 'after';
+
+function changeReceipt(value: unknown): ChangeReceipt {
+  const result = record(value);
+  return { changed: changeCount(result.changed), skipped: changeCount(result.skipped) };
+}
 
 function changeCount(value: unknown): number {
   const count = number(value);
@@ -109,10 +120,11 @@ function changesFrom(value: unknown): ChangesPage {
   return { changes, next };
 }
 
-export async function request(path: string, method = 'GET', body?: object, csrf?: string): Promise<unknown> {
+export async function request(path: string, method = 'GET', body?: object, csrf?: string, changeGroup?: string): Promise<unknown> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (csrf) headers['X-Piclib-CSRF'] = csrf;
+  if (changeGroup) headers['X-Piclib-Change-Group'] = changeGroup;
   const response = await fetch('/api/v1/' + path, {
     method, headers, credentials: 'same-origin',
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -183,8 +195,37 @@ export class Client {
     return changesFrom(await this.read(`library/changes${params ? `?${params}` : ''}`));
   }
   async replayChange({ id, direction, version }: ChangeReplay): Promise<ChangeReceipt> {
-    const result = record(await request('library/changes', 'POST', { id, direction, version }, this.session.csrf));
-    return { changed: changeCount(result.changed), skipped: changeCount(result.skipped) };
+    return changeReceipt(await request('library/changes', 'POST', { id, direction, version }, this.session.csrf));
+  }
+  async changeStack(): Promise<ChangeStack> {
+    const data = record(await this.read('library/changes/stack'));
+    const version = text(data.version);
+    if (!version) throw Error('Invalid undo/redo stack version');
+    return {version, undo: text(data.undo), redo: text(data.redo)};
+  }
+  async replayStack(version: string, direction: ChangeDirection): Promise<ChangeReceipt> {
+    return changeReceipt(await request('library/changes/stack', 'POST', {version, direction}, this.session.csrf));
+  }
+  async photoHistory(photo: string, before = ''): Promise<{events: PhotoHistoryEvent[]; next: string}> {
+    const query = before ? `?${new URLSearchParams({before})}` : '';
+    const data = record(await this.read(`library/photos/${encodeURIComponent(photo)}/history${query}`));
+    if (!Array.isArray(data.events)) throw Error('Invalid photo history');
+    const events = data.events.map((value: unknown) => {
+      const event = record(value);
+      if (typeof event.canRestore !== 'boolean') throw Error('Invalid restore availability');
+      return {
+        id: text(event.id), actor: text(event.actor), createdAt: text(event.createdAt), kind: text(event.kind),
+        direction: text(event.direction), summary: text(event.summary), before: text(event.before),
+        after: text(event.after), canRestore: event.canRestore,
+      };
+    });
+    return {events, next: text(data.next)};
+  }
+  async restorePhotoHistory(photo: string, id: string, side: HistorySide, expectedRevision: string): Promise<ChangeReceipt> {
+    return changeReceipt(await request(`library/photos/${encodeURIComponent(photo)}/history`, 'POST', {id, side, expectedRevision}, this.session.csrf));
+  }
+  async mutateGroupedTags(input: TagMutationCommand, group: string) {
+    return parseTagMutationDTO(await request('tags/mutate', 'POST', input, this.session.csrf, group));
   }
   async prototype(): Promise<PrototypeInfo> {
     if (!this.isOwner) return { enabled: false, count: 0, album: 0, progress: 0, intent: '', smoke: false };

@@ -7,6 +7,17 @@ import MetadataEditor from './MetadataEditor.svelte';
 import OrganizationPreview from './OrganizationPreview.svelte';
 describe('photo-first production browsing',()=>{
   const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
+  it('exposes global catalog actions only to editors and waits for a version before enabling them',()=>{
+    const renderFor=(role:string)=>{
+      const active=new Client(client.session);
+      active.accessRole=role;
+      return render(LibraryBrowser,{props:{client:active,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}}).body;
+    };
+    const editor=renderFor('editor');
+    expect(editor).toMatch(/<button(?=[^>]+data-catalog-change="undo")(?=[^>]+\bdisabled\b)[^>]+>/);
+    expect(editor).toMatch(/<button(?=[^>]+data-catalog-change="redo")(?=[^>]+\bdisabled\b)[^>]+>/);
+    expect(renderFor('viewer')).not.toContain('data-catalog-change=');
+  });
   it('offers one photo grid with combinable filters instead of separate browsing modes',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
     for(const text of ['Global search','Filename','Date taken','Open selected','About browser upload','Name','Source folders','More matching options','Clear all filters','Show photos'])expect(body).toContain(text);
