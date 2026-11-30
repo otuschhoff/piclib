@@ -5,6 +5,7 @@
   import type { Session, State, Capabilities, LibraryInfo } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
   import JobCenter from './JobCenter.svelte';
+  import MyChanges from './MyChanges.svelte';
   import LibraryBrowser from './LibraryBrowser.svelte';
   import LibrarySettings from './LibrarySettings.svelte';
   import RemoteSharing from './RemoteSharing.svelte';
@@ -39,11 +40,12 @@
   let catalogRevision = $state(0);
   let runtimeSettingsOpen = $state(true);
   let runtimeTab=$state('activity');
+  let activitySection=$state<'jobs'|'changes'>('jobs');
   let activityOpener:HTMLElement|null=null;
   async function openActivity():Promise<void>{
     activityOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;
-    runtimeTab='activity';runtimeSettingsOpen=true;await tick();
-    document.querySelector<HTMLElement>('#job-center-heading')?.focus();
+    runtimeTab='activity';activitySection=capabilities?.jobsAvailable?'jobs':'changes';runtimeSettingsOpen=true;await tick();
+    document.querySelector<HTMLElement>(activitySection==='jobs'?'#job-center-heading':'#my-changes-heading')?.focus();
   }
   async function closeActivity():Promise<void>{
     runtimeSettingsOpen=false;await tick();
@@ -62,6 +64,9 @@
   let requestedFile=$state<{photoId:string;fileId:string;nonce:number}|null>(null);
   let recordNonce=0;
   const productionBrowsing = $derived(!!capabilities?.canReadMedia && !prototype?.enabled);
+  const myChangesAvailable = $derived(productionBrowsing && !!capabilities?.catalogAvailable && !!client?.canEdit);
+  const activityAvailable = $derived(productionBrowsing && !!client?.canEdit && (!!capabilities?.jobsAvailable || myChangesAvailable));
+  const showingChanges = $derived(myChangesAvailable && (!capabilities?.jobsAvailable || activitySection === 'changes'));
   const visibilityScope=$derived(`${capabilities?.accessRole??''}/${capabilities?.accessRole==='owner'?'':library?.privacyRevision??''}`);
   $effect(() => { if (productionBrowsing) runtimeSettingsOpen = false; });
 
@@ -359,12 +364,27 @@
   <details data-library-settings bind:open={runtimeSettingsOpen} ontoggle={event=>{const summary=event.currentTarget.querySelector('summary');if(event.currentTarget.open&&document.activeElement===summary)activityOpener=summary}}>
   <summary data-activity-status>{productionBrowsing?'Account & activity':signedOut?'Sign in':'Library status'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
   <section aria-label="Account and activity">
-    {#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}
+    {#if activityAvailable}
       <header class="sheet-header"><h2>Activity</h2><button class="quiet icon-button" data-close-activity onclick={()=>void closeActivity()} aria-label="Close Activity" title="Close Activity"><Icon name="close"/></button></header>
       <nav aria-label="Activity and connection"><button data-activity-tab aria-pressed={runtimeTab==='activity'} onclick={()=>runtimeTab='activity'}><Icon name="activity"/>Activity</button><button data-connection-tab aria-pressed={runtimeTab==='account'} onclick={()=>runtimeTab='account'}><Icon name="user"/>Account &amp; connection</button></nav>
     {/if}
-    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&runtimeTab!=='activity'}>{#key client}<JobCenter {client} revision={catalogRevision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}</div>{/if}
-    <div hidden={productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable&&runtimeTab==='activity'}>
+    {#if myChangesAvailable && capabilities?.jobsAvailable && runtimeTab==='activity'}
+      <nav aria-label="Activity views">
+        <button type="button" aria-pressed={!showingChanges} onclick={()=>activitySection='jobs'}>Background jobs</button>
+        <button type="button" aria-pressed={showingChanges} onclick={()=>activitySection='changes'}>My changes</button>
+      </nav>
+    {/if}
+    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&(runtimeTab!=='activity'||showingChanges)}>{#key client}<JobCenter {client} revision={catalogRevision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}</div>{/if}
+    {#if client && myChangesAvailable}
+      <div hidden={runtimeTab!=='activity'||!showingChanges}>
+        {#key client}
+          {#key client.principalId}
+            <MyChanges {client} revision={catalogRevision} active={runtimeSettingsOpen&&runtimeTab==='activity'&&showingChanges} onfailure={showFailure}/>
+          {/key}
+        {/key}
+      </div>
+    {/if}
+    <div hidden={activityAvailable&&runtimeTab==='activity'}>
     <p class="eyebrow">Your photo library</p>
     <h2 id="bootstrap-heading">{productionBrowsing?'Account & connection':'Welcome to Piclib'}</h2>
     <p>{prototype?.enabled ? 'Only explicitly selected licensed fixtures are shown. Your photos have not been scanned or changed.' : signedOut?'Sign in to browse and organize your photo library.':'Scanning adds photos without moving originals. Importing copies, metadata writes and browser access require their separate permissions and approvals.'}</p>

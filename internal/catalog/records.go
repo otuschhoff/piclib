@@ -152,7 +152,17 @@ func (s *Store) UpdatePhoto(ctx context.Context, id ID, expected int64, descript
 		if err := requirePhotoAccess(ctx, tx, id); err != nil {
 			return err
 		}
-		return changed(tx.ExecContext(ctx, "UPDATE photos SET description=?,revision=revision+1 WHERE id=? AND revision=? AND deleted=0", description, id, expected))
+		var prior string
+		if err := tx.QueryRowContext(ctx, "SELECT description FROM photos WHERE id=? AND revision=? AND deleted=0", id, expected).Scan(&prior); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrConflict
+			}
+			return err
+		}
+		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET description=?,revision=revision+1 WHERE id=? AND revision=? AND deleted=0", description, id, expected)); err != nil {
+			return err
+		}
+		return recordTitleChange(ctx, tx, id, "", expected+1, prior, description)
 	})
 }
 

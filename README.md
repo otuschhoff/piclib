@@ -250,6 +250,22 @@ p95 was 2.050 ms for 20,000 photos / 30,000 files and 1.607 ms for the
 100,000 / 150,000 stretch catalog, against a 300 ms limit, on darwin ARM64,
 Go 1.27.4 and 10 CPUs. These are measured thresholds, not a speedup comparison.
 
+### Undo and redo catalog changes
+
+Open **Activity → My changes** in the desktop app or browser. Owners and
+editors can undo a specific change they made and redo what its undo restored.
+The history survives restarts and is available from other sessions for the
+same account. Filter by action or by photo, label, or album ID.
+
+History covers label assignments made with **Edit labels**, additions and
+removals from manual albums, and edits to photo descriptions and version
+titles. Undo checks current access and skips conflicting photos. Album
+membership restores the previous position only when doing so won't disrupt
+later edits. Bulk label changes are recorded per server batch; redo applies
+only the subset that undo actually restored. Older edits without recorded
+history cannot be undone here. No original files are renamed or modified;
+use file-operation recovery for eligible filesystem changes.
+
 ### Photo labels
 
 In the viewer, choose **Add labels** or **Edit labels** next to the photo's
@@ -535,6 +551,10 @@ app now opens with photos, not a stack of administrative forms.
   **Account & connection** tab. Errors remain
   visible even when that panel is collapsed; moving controls grants no new role
   permissions or filesystem authority.
+  Desktop and browser editors can open **Activity → My changes** to review their
+  recorded label, album, and title changes. Filter by change type, photo ID, or
+  album or label ID, and use **Older changes** to page back. Undo and redo appear
+  only when available and report how many items changed or were skipped.
   Its compact Activity summary reuses event-driven job snapshots and describes only
   the latest bounded page, not all jobs. Observation failures show unavailable/
   retry rather than false zero counts. Viewers do not receive job controls or

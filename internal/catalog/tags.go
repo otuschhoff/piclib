@@ -882,7 +882,20 @@ func (s *Store) MutateTags(ctx context.Context, id ID, expected int64, action st
 		}
 		out.ID = out.HistoryID
 		out.Tag, err = tagAt(ctx, tx, id)
-		return err
+		if err != nil {
+			return err
+		}
+		history := changePayload{TagKey: out.Tag.Normalized}
+		for i, photo := range after.Photos {
+			history.Items = append(history.Items, changeItem{Photo: photo.Photo, Revision: photo.Revision,
+				Before: changeState{Overrides: before.Photos[i].Accepted, Assigned: action == "remove"},
+				After:  changeState{Overrides: photo.Accepted, Assigned: action == "add"}})
+		}
+		summary := "Applied label " + out.Tag.Label
+		if action == "remove" {
+			summary = "Removed label " + out.Tag.Label
+		}
+		return recordCatalogChange(ctx, tx, "label", id, summary, history)
 	})
 	return
 }

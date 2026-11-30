@@ -65,6 +65,50 @@ export function catalogEventRevision(value: unknown): number {
   return number(data.catalogRevision === undefined ? data.revision : data.catalogRevision);
 }
 
+export type ChangeKind = 'label' | 'album' | 'title';
+export type ChangeDirection = 'undo' | 'redo';
+export type ChangeFilters = { kind?: ChangeKind | ''; photo?: string; target?: string };
+export type LibraryChange = {
+  id: string;
+  kind: string;
+  summary: string;
+  createdAt: string;
+  count: number;
+  direction: ChangeDirection | '';
+  version: string;
+};
+export type ChangesPage = { changes: LibraryChange[]; next: string };
+type ChangeReplay = { id: string; direction: ChangeDirection; version: string };
+type ChangeReceipt = { changed: number; skipped: number };
+
+function changeCount(value: unknown): number {
+  const count = number(value);
+  if (count < 0) throw new Error('Invalid change count');
+  return count;
+}
+
+function changesFrom(value: unknown): ChangesPage {
+  const data = record(value);
+  const next = text(data.next);
+  if ((next && !/^[0-9]+$/.test(next)) || !Array.isArray(data.changes)) throw new Error('Invalid changes page');
+  const ids = new Set<string>();
+  const changes = data.changes.map((value: unknown): LibraryChange => {
+    const row = record(value);
+    const id = text(row.id);
+    const direction = text(row.direction);
+    const version = text(row.version);
+    if (!id || ids.has(id) || (direction !== '' && direction !== 'undo' && direction !== 'redo') || (direction && !version)) {
+      throw new Error('Invalid change entry');
+    }
+    ids.add(id);
+    return {
+      id, direction, version, kind: text(row.kind), summary: text(row.summary),
+      createdAt: text(row.createdAt), count: changeCount(row.count),
+    };
+  });
+  return { changes, next };
+}
+
 export async function request(path: string, method = 'GET', body?: object, csrf?: string): Promise<unknown> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -129,6 +173,19 @@ export class Client {
   }
   async state(): Promise<State> { return stateFrom(await this.read('state')); }
   async currentSession(): Promise<Session> { return sessionFrom(await this.read('session')); }
+  async changes(before = '', filters: ChangeFilters = {}): Promise<ChangesPage> {
+    const query = new URLSearchParams();
+    if (before) query.set('before', before);
+    if (filters.kind) query.set('kind', filters.kind);
+    if (filters.photo) query.set('photo', filters.photo);
+    if (filters.target) query.set('target', filters.target);
+    const params = query.toString();
+    return changesFrom(await this.read(`library/changes${params ? `?${params}` : ''}`));
+  }
+  async replayChange({ id, direction, version }: ChangeReplay): Promise<ChangeReceipt> {
+    const result = record(await request('library/changes', 'POST', { id, direction, version }, this.session.csrf));
+    return { changed: changeCount(result.changed), skipped: changeCount(result.skipped) };
+  }
   async prototype(): Promise<PrototypeInfo> {
     if (!this.isOwner) return { enabled: false, count: 0, album: 0, progress: 0, intent: '', smoke: false };
     return prototypeInfo(await this.read('prototype'));

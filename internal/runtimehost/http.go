@@ -254,6 +254,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if r.Method == "GET" && r.URL.Path == "/api/v1/library/changes" {
+		l.changeHistoryRequest(w, r)
+		return
+	}
 	if r.Method == "GET" && (r.URL.Path == "/api/v1/tags" || strings.HasPrefix(r.URL.Path, "/api/v1/tags/") || strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/tags")) {
 		l.tagsRequest(w, r)
 		return
@@ -432,6 +436,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/v1/settings/scanning" {
 		l.scanSettingsRequest(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/library/changes" {
+		l.changeHistoryRequest(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/tags" || strings.HasPrefix(r.URL.Path, "/api/v1/tags/") {

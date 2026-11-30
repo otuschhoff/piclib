@@ -128,6 +128,13 @@ func (s *Store) EditVersion(ctx context.Context, photo, version ID, expected int
 		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", photo, expected)); err != nil {
 			return err
 		}
+		var prior string
+		if err := tx.QueryRowContext(ctx, "SELECT title FROM migration_visible_versions WHERE id=? AND photo_id=?", version, photo).Scan(&prior); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrConflict
+			}
+			return err
+		}
 		if err := changed(tx.ExecContext(ctx, "UPDATE photo_versions SET title=?,revision=revision+1 WHERE id=? AND photo_id=? AND id IN (SELECT id FROM migration_visible_versions)", title, version, photo)); err != nil {
 			return err
 		}
@@ -150,7 +157,7 @@ func (s *Store) EditVersion(ctx context.Context, photo, version ID, expected int
 				}
 			}
 		}
-		return nil
+		return recordTitleChange(ctx, tx, photo, version, expected+1, prior, title)
 	})
 }
 

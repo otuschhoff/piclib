@@ -257,6 +257,7 @@ func (s *Store) EditAlbumMembers(ctx context.Context, id ID, expected int64, pho
 			}
 			pos = 0
 		}
+		history := changePayload{BaseRevision: expected}
 		for _, photo := range photos {
 			var active bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM photos WHERE id=? AND deleted=0)", photo).Scan(&active); err != nil {
@@ -266,22 +267,46 @@ func (s *Store) EditAlbumMembers(ctx context.Context, id ID, expected int64, pho
 				return ErrConflict
 			}
 			pos++
+			var prior *int64
+			if action != "order" {
+				var err error
+				prior, err = albumPosition(ctx, tx, id, photo)
+				if err != nil {
+					return err
+				}
+			}
 			switch action {
 			case "add":
 				if _, err := tx.ExecContext(ctx, "INSERT INTO album_photos VALUES(?,?,?) ON CONFLICT(album_id,photo_id) DO NOTHING", id, photo, pos); err != nil {
 					return err
 				}
+				if prior == nil {
+					added := pos
+					history.Items = append(history.Items, changeItem{Photo: photo, After: changeState{Position: &added}})
+				}
 			case "remove":
 				if err := changed(tx.ExecContext(ctx, "DELETE FROM album_photos WHERE album_id=? AND photo_id=?", id, photo)); err != nil {
 					return err
 				}
+				history.Items = append(history.Items, changeItem{Photo: photo, Before: changeState{Position: prior}})
 			case "order":
 				if err := changed(tx.ExecContext(ctx, "UPDATE album_photos SET position=? WHERE album_id=? AND photo_id=?", pos, id, photo)); err != nil {
 					return err
 				}
 			}
 		}
-		return nil
+		if len(history.Items) == 0 {
+			return nil
+		}
+		var name string
+		if err := tx.QueryRowContext(ctx, "SELECT name,revision FROM albums WHERE id=?", id).Scan(&name, &history.TargetRevision); err != nil {
+			return err
+		}
+		summary := "Added to album " + name
+		if action == "remove" {
+			summary = "Removed from album " + name
+		}
+		return recordCatalogChange(ctx, tx, "album", id, summary, history)
 	})
 }
 func smartWhere(rule SmartRule) (string, []any) {

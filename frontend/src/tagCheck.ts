@@ -57,15 +57,32 @@ export async function checkNativeTags(client:Client):Promise<void>{
   }
   click(document.body,'[data-clear-photo-selection]');
   click(document.body,'[data-close-tools]');
+  click(document.body,'[data-open-activity]');
+  await until(()=>[...document.querySelectorAll<HTMLButtonElement>('button')].some(button=>button.textContent?.trim()==='My changes'),'activity history tab');
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()==='My changes')!.click();
+  for(const direction of ['Undo','Redo']){
+    const selector=`[aria-label="${direction}: Applied label ${labels[0]}"]`;
+    await until(()=>document.querySelector(selector)?.getAttribute('aria-disabled')==='false',`${direction} history action`);
+    click(document.body,selector);
+    await until(()=>document.querySelector('[data-my-changes]')?.textContent?.includes(`${direction}: 2 changed, 0 skipped.`)===true,`${direction} history outcome`);
+    for(const id of selected){
+      if((await client.library.metadata(id)).tags.includes(labels[0]!)!==(direction==='Redo'))throw Error(`Native history ${direction} did not update authoritative labels`);
+    }
+  }
+  click(document.body,'[data-close-activity]');
   const cleanup=await openNativeSettings('tags');
   try{
     const scope=document.querySelector('[data-tag-manager]')!;
     for(const label of labels){
       input(scope,'[data-tag-search]',label);
-      await until(()=>[...scope.querySelectorAll('[data-tag-choice]')].some(row=>row.textContent===label),'cleanup tag lookup');
-      const choice=[...scope.querySelectorAll<HTMLButtonElement>('[data-tag-choice]')].find(row=>row.textContent===label)!;
-      choice.click();
-      await until(()=>scope.querySelector<HTMLElement>('[data-tag-selected-id]')?.dataset.tagSelectedId===choice.dataset.tagChoice&&!!scope.querySelector<HTMLButtonElement>('[data-tag-delete-preview]')&&!scope.querySelector<HTMLButtonElement>('[data-tag-delete-preview]')!.matches(':disabled'),'current cleanup tag identity and revision');
+      await until(()=>{
+        const choice=[...scope.querySelectorAll<HTMLButtonElement>('button[data-tag-choice]:enabled')].find(row=>row.textContent===label);
+        if(!choice)return false;
+        const selected=scope.querySelector<HTMLElement>('[data-tag-selected-id]')?.dataset.tagSelectedId;
+        if(selected===choice.dataset.tagChoice)return !!scope.querySelector('button[data-tag-delete-preview]:enabled');
+        choice.click();
+        return false;
+      },'current cleanup tag identity and revision');
       click(scope,'[data-tag-delete-preview]');
       await until(()=>!!scope.querySelector('[data-tag-impact]'),'explicit deletion impact');
       const confirm=scope.querySelector<HTMLInputElement>('[data-tag-confirm]');
