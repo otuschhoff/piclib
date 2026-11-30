@@ -71,6 +71,50 @@ func editTagLabelsForTest(t *testing.T, s *Store, id ID, labels []string) {
 	}
 }
 
+func TestSortedTagsAcrossPages(t *testing.T) {
+	s, _ := testStore(t)
+	f := newPairingFixture(t, s, "label-order")
+	a := f.observe(t, "a.jpg", pairingExtraction("jpeg"), nil)
+	b := f.observe(t, "b.jpg", pairingExtraction("jpeg"), nil)
+	editTagLabelsForTest(t, s, a.PhotoID, []string{"Trip 10", "Trip 2", "Trip 1", "Other"})
+	editTagLabelsForTest(t, s, b.PhotoID, []string{"Trip 10"})
+	ctx := t.Context()
+	for _, tc := range []struct {
+		order string
+		want  []string
+	}{
+		{"name", []string{"Trip 1", "Trip 2", "Trip 10"}},
+		{"count", []string{"Trip 10", "Trip 1", "Trip 2"}},
+	} {
+		t.Run(tc.order, func(t *testing.T) {
+			var got []string
+			cursor := ""
+			for range len(tc.want) {
+				page, err := s.SortedTags(ctx, "trip", cursor, 1, false, tc.order)
+				if err != nil || len(page.Tags) != 1 {
+					t.Fatalf("page %q: %+v, %v", cursor, page, err)
+				}
+				got = append(got, page.Tags[0].Label)
+				cursor = page.NextCursor
+			}
+			if cursor != "" || !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v with next %q, want %v", got, cursor, tc.want)
+			}
+		})
+	}
+	first, err := s.SortedTags(ctx, "trip", "", 1, false, "name")
+	if err != nil || first.NextCursor == "" {
+		t.Fatalf("first page: %+v, %v", first, err)
+	}
+	if _, err := s.SortedTags(ctx, "trip", first.NextCursor, 1, false, "count"); !errors.Is(err, ErrStaleCursor) {
+		t.Fatalf("switched order: %v", err)
+	}
+	editTagLabelsForTest(t, s, b.PhotoID, []string{"Trip 2"})
+	if _, err := s.SortedTags(ctx, "trip", first.NextCursor, 1, false, "name"); !errors.Is(err, ErrStaleCursor) {
+		t.Fatalf("changed catalog: %v", err)
+	}
+}
+
 func TestTagsMigrationPreservesNormalizationCollisionsAndScopedAuthority(t *testing.T) {
 	ctx := context.Background()
 	state := filepath.Join(t.TempDir(), "state")

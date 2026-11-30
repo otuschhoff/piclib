@@ -21,6 +21,7 @@
   import GroupVersions from './GroupVersions.svelte';
   import Albums from './Albums.svelte';
   import SidebarLabels from './SidebarLabels.svelte';
+  import type {LabelSort} from './tags';
   import PeopleView from './PeopleView.svelte';
   import MapServices from './MapServices.svelte';
   import { checkProductionLibrary } from './libraryCheck';
@@ -69,6 +70,7 @@
   let toolsOpener:HTMLElement|null=null,viewerOpener:HTMLElement|null=null;
   let viewerOriginPhoto='';
   let tagFilters=$state<TagFilters>({any:[],all:[],exclude:[]});
+  let labelSort=$state<LabelSort>('name');
   let nameFilter=$state(''),dateFrom=$state(''),dateTo=$state(''),draftDateFrom=$state(''),draftDateTo=$state(''),dateError=$state('');
   let near=$state<NearbyLocation|null>(null),peopleFilters=$state<FilterChoice[]>([]),albumFilters=$state<FilterChoice[]>([]);
   let peopleMode=$state<MatchMode>('all'),albumMode=$state<MatchMode>('all'),advancedFilters=$state(false),faceState=$state('');
@@ -732,7 +734,7 @@
   <aside class="library-sidebar" aria-label="Library">
     <h2>Your library</h2>
     <Albums bind:this={albumsPanel} {client} revision={revision+historyRevision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} onchanged={historyApplied} {onfailure}/>
-    <SidebarLabels {client} revision={revision+historyRevision} filters={tagFilters} onchoose={toggleSidebarLabel}/>
+    <SidebarLabels {client} revision={revision+historyRevision} filters={tagFilters} sort={labelSort} onsort={sort=>labelSort=sort} onchoose={toggleSidebarLabel}/>
     <h2>Manage</h2>
     <button class="quiet" data-open-tools onclick={()=>void showTools('sources','sources')}><Icon name="folder"/>Sources</button>
     <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}><Icon name="copy"/>Duplicates</button>
@@ -867,7 +869,7 @@
 </div>
 {#snippet photoContext()}
   {#if contextMenu&&client.canEdit}{#key contextMenu}
-    <PhotoContextMenu {client} {...contextMenu} revision={revision+historyRevision} disabled={privacyBusy||viewerDirty||contextLabelsBusy} labelsBlocked={contextLabelsBlocked} onlabel={changeContextLabel} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photos,value)}} onclose={closeContext}/>
+    <PhotoContextMenu {client} {...contextMenu} revision={revision+historyRevision} sort={labelSort} onsort={sort=>labelSort=sort} disabled={privacyBusy||viewerDirty||contextLabelsBusy} labelsBlocked={contextLabelsBlocked} onlabel={changeContextLabel} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photos,value)}} onclose={closeContext}/>
   {/key}{/if}
 {/snippet}
 {#if !viewer}{@render photoContext()}{/if}

@@ -210,7 +210,7 @@ func (l *listener) tagsRequest(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		query := r.URL.Query()
 		for key, values := range query {
-			if (key != "q" && key != "cursor" && key != "limit" && key != "includeDeleted") || len(values) != 1 {
+			if (key != "q" && key != "cursor" && key != "limit" && key != "includeDeleted" && !(key == "sort" && path == "")) || len(values) != 1 {
 				problem(w, 400, "Unsupported tag query")
 				return
 			}
@@ -225,7 +225,7 @@ func (l *listener) tagsRequest(w http.ResponseWriter, r *http.Request) {
 				problem(w, 400, "Invalid deleted tag choice")
 				return
 			}
-			page, err := l.host.store.Tags(r.Context(), query.Get("q"), query.Get("cursor"), limit, query.Get("includeDeleted") == "true")
+			page, err := l.host.store.SortedTags(r.Context(), query.Get("q"), query.Get("cursor"), limit, query.Get("includeDeleted") == "true", query.Get("sort"))
 			if err != nil {
 				l.organizationProblem(w, err)
 				return

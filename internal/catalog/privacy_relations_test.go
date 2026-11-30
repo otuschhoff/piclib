@@ -57,6 +57,10 @@ func TestPhotoPrivacyRelationalCountsAndEdits(t *testing.T) {
 	if err != nil || len(tags.Tags) != 1 || tags.Tags[0].Label != "SharedTag" || tags.Tags[0].Assigned != 1 {
 		t.Fatal("tag label/count leaked", tags, err)
 	}
+	ranked, err := s.SortedTags(read, "", "", 1, false, "count")
+	if err != nil || len(ranked.Tags) != 1 || ranked.Tags[0].Label != "SharedTag" || ranked.Tags[0].Assigned != 1 || ranked.NextCursor != "" {
+		t.Fatal("count sort exposed a private label or count", ranked, err)
+	}
 	if _, err := s.ManageTag(edit, tags.Tags[0].ID, tags.Tags[0].Revision, "rename", "Renamed", "", 0); !errors.Is(err, ErrNotFound) {
 		t.Fatal("shared management mutated private photo", err)
 	}

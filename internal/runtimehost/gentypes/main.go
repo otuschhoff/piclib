@@ -146,7 +146,7 @@ export class LibraryClient {
   async configureRemoteSharing(input:RemoteSharingCommand):Promise<RemoteSharingDTO>{return parseRemoteSharingDTO(await this.transport('desktop/browser/sharing','POST',input));}
   async driveStatus():Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/status'));}
   async tag(id:string):Promise<TagDTO>{return parseTagDTO(await this.transport('tags/'+encodeURIComponent(id)));}
-  async tags(q='',cursor='',limit='100',includeDeleted=false):Promise<TagPage>{const p=new URLSearchParams({q,cursor,limit,includeDeleted:String(includeDeleted)});return parseTagPage(await this.transport('tags?'+p));}
+  async tags(q='',cursor='',limit='100',includeDeleted=false,sort:''|'name'|'count'=''):Promise<TagPage>{const p=new URLSearchParams({q,cursor,limit,includeDeleted:String(includeDeleted)});if(sort)p.set('sort',sort);return parseTagPage(await this.transport('tags?'+p));}
   async photoTags(id:string,cursor='',limit='100'):Promise<TagSelectionDTO>{return parseTagSelectionDTO(await this.transport('library/photos/'+encodeURIComponent(id)+'/tags?'+new URLSearchParams({cursor,limit})));}
   async tagSelection(input:TagSelectionCommand):Promise<TagSelectionDTO>{return parseTagSelectionDTO(await this.transport('tags/selection','POST',input));}
   async createTag(input:TagCreateCommand):Promise<TagDTO>{return parseTagDTO(await this.transport('tags','POST',input));}

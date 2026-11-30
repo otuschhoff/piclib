@@ -54,6 +54,11 @@ func TestProtectedTagAPIRevisionedSelectionCollisionAndViewerDenial(t *testing.T
 	if m.Completed != "1" || len(m.Outcomes) != 1 || m.Outcomes[0].Status != "applied" || m.HistoryID == "" {
 		t.Fatal("mutation receipt", m)
 	}
+	ranked := decodeResponse[TagPage](t, v.call("GET", "/api/v1/tags?sort=count&limit=1", "", 200))
+	if len(ranked.Tags) != 1 || ranked.Tags[0].ID != tag.ID || ranked.Tags[0].Assigned != "1" || ranked.NextCursor == "" {
+		t.Fatal("photo count order", ranked)
+	}
+	v.call("GET", "/api/v1/tags?sort=unknown", "", 400).Body.Close()
 	v.call("POST", "/api/v1/tags/mutate", jsonCommand(t, apply), 403).Body.Close()
 	v.call("POST", "/api/v1/tags", jsonCommand(t, TagCreateCommand{Label: "forbidden"}), 403).Body.Close()
 	for _, action := range []string{"rename", "merge", "delete", "restore"} {

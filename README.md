@@ -282,7 +282,10 @@ use file-operation recovery for eligible filesystem changes.
 
 Right-click a grid thumbnail or a viewer-filmstrip thumbnail (or press
 **Shift+F10** on it) and choose **Labels** to search and toggle existing
-labels immediately. On a selected thumbnail, the action applies to the
+labels immediately. The label menu and sidebar share a sort choice:
+**Name (A–Z)** sorts numbers naturally (`Trip 2` before `Trip 10`),
+and **Most photos** ranks labels by the number of photos you can see.
+On a selected thumbnail, the action applies to the
 whole selection. A partially assigned label can be added to the remaining
 photos or removed from the selection. These changes support global Undo/Redo.
 

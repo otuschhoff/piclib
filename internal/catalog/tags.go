@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/cases"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -349,6 +352,20 @@ func makeTagCursor(id ID, revision int64) string {
 }
 
 func (s *Store) Tags(ctx context.Context, search, cursor string, limit int, includeDeleted bool) (out TagPage, err error) {
+	return s.SortedTags(ctx, search, cursor, limit, includeDeleted, "")
+}
+
+func (s *Store) SortedTags(ctx context.Context, search, cursor string, limit int, includeDeleted bool, order string) (out TagPage, err error) {
+	if order != "" && order != "name" && order != "count" {
+		return out, fmt.Errorf("%w: invalid label sort order", ErrInvariant)
+	}
+	if order != "" && cursor != "" {
+		raw, ok := strings.CutPrefix(cursor, order+":")
+		if !ok || raw == "" {
+			return out, ErrStaleCursor
+		}
+		cursor = raw
+	}
 	after, expected, err := tagCursor(cursor, limit)
 	if err != nil {
 		return out, err
@@ -373,7 +390,36 @@ func (s *Store) Tags(ctx context.Context, search, cursor string, limit int, incl
 		if expected != 0 && expected != out.Revision {
 			return ErrStaleCursor
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT "+visibleTagColumns(ctx)+" FROM tags t WHERE t.id>? AND (? OR t.deleted=0) AND (?='' OR instr(t.normalized,?)>0 OR EXISTS(SELECT 1 FROM tag_aliases a WHERE a.tag_id=t.id AND instr(a.normalized,?)>0))"+visibleTagWhere(ctx)+" ORDER BY t.id LIMIT ?", after, includeDeleted, key, key, key, limit+1)
+		query := "SELECT " + visibleTagColumns(ctx) + " FROM tags t WHERE t.id>? AND (? OR t.deleted=0) AND (?='' OR instr(t.normalized,?)>0 OR EXISTS(SELECT 1 FROM tag_aliases a WHERE a.tag_id=t.id AND instr(a.normalized,?)>0))" + visibleTagWhere(ctx)
+		args := []any{after, includeDeleted, key, key, key}
+		var anchor Tag
+		var compare func(Tag, Tag) int
+		if order == "" {
+			query += " ORDER BY t.id LIMIT ?"
+			args = append(args, limit+1)
+		} else {
+			args[0] = 0
+			if after != 0 {
+				anchor, err = tagAt(ctx, tx, ID(strings.SplitN(cursor, ":", 2)[0]))
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrStaleCursor
+				}
+				if err != nil {
+					return fmt.Errorf("read label cursor anchor: %w", err)
+				}
+			}
+			names := collate.New(language.Und, collate.Numeric)
+			compare = func(a, b Tag) int {
+				if order == "count" && a.Assigned != b.Assigned {
+					return cmp.Compare(b.Assigned, a.Assigned)
+				}
+				if n := names.CompareString(a.Normalized, b.Normalized); n != 0 {
+					return n
+				}
+				return cmp.Compare(a.ID, b.ID)
+			}
+		}
+		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -383,11 +429,28 @@ func (s *Store) Tags(ctx context.Context, search, cursor string, limit int, incl
 			if err != nil {
 				return err
 			}
-			out.Tags = append(out.Tags, t)
+			if compare == nil {
+				out.Tags = append(out.Tags, t)
+				continue
+			}
+			if after != 0 && compare(t, anchor) <= 0 {
+				continue
+			}
+			// Retain only the next page and one lookahead row.
+			at, _ := slices.BinarySearchFunc(out.Tags, t, compare)
+			if at <= limit {
+				if len(out.Tags) > limit {
+					out.Tags = out.Tags[:limit]
+				}
+				out.Tags = slices.Insert(out.Tags, at, t)
+			}
 		}
 		if len(out.Tags) > limit {
 			out.Tags = out.Tags[:limit]
 			out.NextCursor = makeTagCursor(out.Tags[limit-1].ID, out.Revision)
+			if order != "" {
+				out.NextCursor = order + ":" + out.NextCursor
+			}
 		}
 		return rows.Err()
 	})

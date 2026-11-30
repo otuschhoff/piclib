@@ -7,18 +7,21 @@ function validateTag(tag:TagDTO){
   if(!tag.id||!tag.label||statisticInteger(tag.revision)<1n)throw Error('Invalid stable tag');
   statisticInteger(tag.assigned);return tag;
 }
+export type LabelSort = 'name'|'count';
+
 export class TagSearch {
   tags:TagDTO[]=[];query='';page=0;next='';loading=false;error='';includeDeleted=false;
+  sort:''|LabelSort='';
   private cursors=[''];private epoch=0;private active=true;
   readonly client:Client;private changed:()=>void;private failure:(cause:unknown)=>void;
   constructor(client:Client,changed:()=>void,failure:(cause:unknown)=>void){this.client=client;this.changed=changed;this.failure=failure}
   dispose(){this.active=false;this.epoch++}
-  async load(query=this.query,page=0,cursor=''){
+  async load(query=this.query,page=0,cursor='',sort=this.sort){
     if(!this.active||!['owner','editor','viewer'].includes(this.client.accessRole))return;
     const epoch=++this.epoch,role=this.client.accessRole;
-    this.query=query;this.loading=true;this.error='';this.changed();
+    this.query=query;this.sort=sort;this.loading=true;this.error='';this.changed();
     try{
-      const result=await this.client.library.tags(query,cursor,'100',this.includeDeleted);
+      const result=await this.client.library.tags(query,cursor,'100',this.includeDeleted,sort);
       if(!this.active||epoch!==this.epoch||role!==this.client.accessRole)return;
       if(result.tags.length>100||new Set(result.tags.map(tag=>tag.id)).size!==result.tags.length||result.nextCursor&&result.nextCursor===cursor)throw Error('Invalid bounded tag page');
       this.tags=result.tags.map(validateTag);this.page=page;this.next=result.nextCursor;

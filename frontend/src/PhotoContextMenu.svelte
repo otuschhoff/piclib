@@ -3,37 +3,40 @@
   import type {Client} from './api';
   import type {BrowseItem,TagMembershipDTO} from './contracts';
   import {labelMembership,type LabelEdit} from './labelEdits';
+  import type {LabelSort} from './tags';
+  import LabelSortControl from './LabelSort.svelte';
   import type {TagTarget} from './tagSelection';
   import {privacyState} from './photoPrivacy';
   import Icon from './Icon.svelte';
 
-  let {client,photos,x,y,revision,disabled=false,labelsBlocked=false,onlabel,onprivate,onclose}:{
+  let {client,photos,x,y,revision,sort='name',onsort=()=>{},disabled=false,labelsBlocked=false,onlabel,onprivate,onclose}:{
     client:Client;photos:BrowseItem[];x:number;y:number;revision:number;disabled?:boolean;labelsBlocked?:boolean;
     onlabel:(edit:LabelEdit,targets:TagTarget[])=>Promise<string>;
+    sort?:LabelSort;onsort?:(sort:LabelSort)=>void;
     onprivate:(value:boolean)=>void;onclose:(restoreFocus:boolean)=>void;
   }=$props();
   let menu:HTMLDivElement;
   let left=$state(0),top=$state(0);
   let panel=$state<'actions'|'visibility'|'labels'>('actions');
   let query=$state(''),cursor=$state(''),previous=$state<string[]>([]),next=$state('');
-  let labels=$state<TagMembershipDTO[]>([]),targets=$state<TagTarget[]>([]);
+  let labels=$state<(TagMembershipDTO&{photoCount:string})[]>([]),targets=$state<TagTarget[]>([]);
   let loading=$state(false),saving=$state(false),readError=$state(''),writeError=$state(''),reload=$state(0);
   const visibility=$derived(photos.every(photo=>privacyState(photo)==='private')?'private':photos.every(photo=>privacyState(photo)==='public')?'public':'mixed');
 
   $effect(()=>{
     void revision;void reload;
     if(panel!=='labels')return;
-    const name=query.trim().normalize('NFC'),pageCursor=cursor,ids=photos.map(photo=>photo.id);
+    const name=query.trim().normalize('NFC'),pageCursor=cursor,ids=photos.map(photo=>photo.id),order=sort;
     let active=true;
     loading=true;readError='';
     const timer=setTimeout(async()=>{
       try{
         if(/\p{Cc}/u.test(name)||new TextEncoder().encode(name).length>256)throw Error('Use a shorter label name without control characters.');
-        const page=await client.library.tags(name,pageCursor,'24');
+        const page=await client.library.tags(name,pageCursor,'24',false,order);
         if(!active)return;
         const snapshot=await labelMembership(client.library,ids,page.tags);
         if(active){
-          labels=page.tags.map(tag=>snapshot.counts.get(tag.id)!);
+          labels=page.tags.map(tag=>({...snapshot.counts.get(tag.id)!,photoCount:tag.assigned}));
           targets=snapshot.photos;next=page.nextCursor;
         }
       }catch(cause){
@@ -49,7 +52,7 @@
     try{
       writeError=await onlabel({action,label:tag.label,tag:{id:tag.tagId,label:tag.label,revision:tag.revision},
         count:Number(action==='add'?BigInt(tag.total)-BigInt(tag.assigned):BigInt(tag.assigned))},$state.snapshot(targets));
-    }finally{loading=true;reload++;saving=false}
+    }finally{loading=true;cursor='';previous=[];reload++;saving=false}
   }
   async function show(nextPanel:typeof panel){
     const back=panel;
@@ -110,11 +113,12 @@
     <label>Find a label<input data-context-label-search type="search" value={query} oninput={event=>{
       loading=true;query=event.currentTarget.value;cursor='';previous=[];writeError='';
     }}/></label>
+    <LabelSortControl {sort} onchange={order=>{loading=true;cursor='';previous=[];onsort(order)}}/>
     {#if photos.length>1}<small>{photos.length} selected photos. Changes apply immediately.</small>{/if}
     {#if labelsBlocked}<small>Wait for the current change, or save/discard unsaved photo edits.</small>{/if}
     {#if saving||loading}<small role="status">{saving?'Updating label…':'Loading labels…'}</small>{/if}
     {#if writeError}<small role="alert">{writeError}</small>{/if}
-    {#if readError}<small role="alert">{readError}</small><button onclick={()=>{loading=true;reload++}}>Retry</button>{/if}
+    {#if readError}<small role="alert">{readError}</small><button onclick={()=>{loading=true;cursor='';previous=[];reload++}}>Retry</button>{/if}
     {#if !loading&&!readError&&!labels.length}<small>No matching labels.</small>{/if}
     <ul class="context-labels" aria-label="Available labels" aria-busy={loading||saving}>
       {#each labels as tag(tag.tagId)}
@@ -124,6 +128,7 @@
             onclick={()=>toggle(tag,state===true?'remove':'add')}>
             <span aria-hidden="true">{state===true?'✓':state==='mixed'?'−':'□'}</span>
             {tag.label}{#if state==='mixed'} ({tag.assigned}/{tag.total}){/if}
+            {#if sort==='count'}<small>{tag.photoCount} {tag.photoCount==='1'?'photo':'photos'}</small>{/if}
           </button>
           {#if state==='mixed'}<button aria-label={`Remove ${tag.label} from selection`} disabled={labelsBlocked||loading||saving} onclick={()=>toggle(tag,'remove')}>Remove from selection</button>{/if}
         </li>

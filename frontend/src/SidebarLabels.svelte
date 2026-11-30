@@ -2,24 +2,26 @@
   import {untrack} from 'svelte';
   import type {Client} from './api';
   import type {TagChoice,TagFilters} from './tagSelection';
-  import {TagSearch} from './tags';
+  import {TagSearch,type LabelSort} from './tags';
   import Icon from './Icon.svelte';
+  import LabelSortControl from './LabelSort.svelte';
 
-  let {client,revision,filters,onchoose}:{client:Client;revision:number;filters:TagFilters;onchoose:(tag:TagChoice)=>void}=$props();
+  let {client,revision,filters,sort,onsort,onchoose}:{client:Client;revision:number;filters:TagFilters;sort:LabelSort;onsort:(sort:LabelSort)=>void;onchoose:(tag:TagChoice)=>void}=$props();
   let open=$state(true),query=$state(''),stamp=$state(0);
   const search=untrack(()=>new TagSearch(client,()=>stamp++,()=>{}));
   const page=$derived.by(()=>{
     void stamp;
-    return {tags:search.query===query?search.tags:[],loading:search.loading||search.query!==query,
-      error:search.query===query?search.error:'',index:search.page,more:!!search.next};
+    const current=search.query===query&&search.sort===sort;
+    return {tags:current?search.tags:[],loading:search.loading||!current,
+      error:current?search.error:'',index:current?search.page:0,more:current&&!!search.next};
   });
   const included=$derived(new Set([...filters.all,...filters.any].map(tag=>tag.id)));
   const excluded=$derived(new Set(filters.exclude.map(tag=>tag.id)));
   $effect(()=>{
     void revision;void client.accessRole;
     if(!open)return;
-    const text=query;
-    const timer=setTimeout(()=>void search.load(text),text?180:0);
+    const text=query,order=sort;
+    const timer=setTimeout(()=>void search.load(text,0,'',order),text?180:0);
     return ()=>clearTimeout(timer);
   });
   $effect(()=>()=>search.dispose());
@@ -33,10 +35,11 @@
         <Icon name="search"/>
         <input type="search" aria-label="Find a label" placeholder="Find a label" bind:value={query} data-tag-search/>
       </label>
+      <LabelSortControl {sort} onchange={onsort}/>
       <p class="label-hint">Choose labels to filter photos.</p>
       {#if page.error}
         <p role="alert">{page.error}</p>
-        <button type="button" class="quiet" onclick={()=>void search.load(query)}>Retry</button>
+        <button type="button" class="quiet" onclick={()=>void search.load(query,0,'',sort)}>Retry</button>
       {:else if !page.loading&&!page.tags.length}
         <p class="label-hint">{query?'No matching labels.':'No labels yet.'}</p>
       {/if}
@@ -47,6 +50,7 @@
               disabled={page.loading} data-sidebar-label={tag.id} onclick={()=>onchoose(tag)}>
               <Icon name="tags"/><span>{tag.label}</span>
               {#if excluded.has(tag.id)}<small>Excluded</small>{/if}
+              {#if sort==='count'}<small aria-label={`${tag.assigned} photos`}>{tag.assigned}</small>{/if}
             </button>
           </li>
         {/each}
