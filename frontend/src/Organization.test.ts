@@ -18,8 +18,9 @@ describe('catalog organization surfaces',()=>{
     const group=render(GroupVersions,{props:{client,photos:['1','2'],onfailure,onchanged:()=>{}}}).body;
     expect(group).toContain('Group selected photos as versions');expect(group).toContain('no file');expect(group).not.toContain('Delete original');
   });
-  it('offers typed manual/smart/folder organization without accepting disk paths',()=>{
-    const body=render(Albums,{props:{client,selected:[],active:'',onselect:()=>{},onfailure}}).body;
-    for(const text of ['Manual album','Smart album','Parent folder','Album order','Disk file drops never grant paths'])expect(body).toContain(text);
+  it('offers a dedicated album creation control without exposing editing forms in navigation',()=>{
+    const body=render(Albums,{props:{client,selected:[],active:'',onselect:()=>{},onchanged:()=>{},onfailure}}).body;
+    for(const text of ['data-create-album','Create album or folder','Disk file drops never grant paths'])expect(body).toContain(text);
+    expect(body).not.toContain('data-album-name');
   });
 });

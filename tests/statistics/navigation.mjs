@@ -184,8 +184,17 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   let album=albums.albums.find(album=>album.name==='Navigation album');
   if(role==='owner'){
     const folder=await api('albums',{id:'',parentId:'',kind:'folder',name:'Navigation folder',description:'',rule:{search:'',format:'',year:'',minRating:null},position:0,expectedRevision:'',action:'save',photos:[]});
-    album=await api('albums',{id:'',parentId:folder.id,kind:'manual',name:'Navigation album',description:'Owned navigation acceptance',rule:{search:'',format:'',year:'',minRating:null},position:0,expectedRevision:'',action:'save',photos:[]});
+    await click('[data-create-album]');
+    await input('[data-album-name]','Navigation album');
+    await until(`!!document.querySelector('[data-album-parent] option[value="${folder.id}"]')`,'create dialog parent folder');
+    await select('[data-album-parent]',folder.id);
+    await click('[data-save-album]');
+    await until(`!document.querySelector('.album-dialog').open`,'create album using sidebar plus');
+    album=(await api('albums')).albums.find(a=>a.name==='Navigation album');
+    if(!album||album.parentId!==folder.id)throw Error('Created album was not saved to the chosen folder');
     await api('albums',{id:album.id,parentId:album.parentId,kind:album.kind,name:album.name,description:album.description,rule:album.rule,position:album.position,expectedRevision:album.revision,action:'add',photos:selection});
+    await api('tags',{label:'Sidebar acceptance label'});
+    await api('tags',{label:'Sidebar acceptance second label'});
   }
   if(!album)throw Error('Owned navigation album missing');
   await until(`!!document.querySelector('[data-album-id="${album.id}"]')`,'live album sidebar refresh');
@@ -195,6 +204,46 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await until(`!!document.querySelector('[data-album-id="${album.id}"]')`,'album folder expands for '+role);
   await click(`[data-album-id="${album.id}"]`);
   await expectCount(2);
+  await click(`[data-album-folder="${album.parentId}"]`);
+  await until(`!document.querySelector('[data-album-id="${album.id}"]')&&!!document.querySelector('[data-workspace-album-options]')`,'collapsing folder preserves active album options');
+  await call('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  await click('[data-workspace-album-options]');
+  await until(`!!document.querySelector('.album-dialog[open] [data-album-photo-count]')`,'album options reachable with sidebar hidden');
+  await until(`document.querySelector('[data-album-photo-count]')?.textContent==='2'`,'album information shows independent photo count');
+  await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  if(role==='viewer'){
+    if(await evaluate(`!!document.querySelector('[data-create-album],[data-edit-album]')`))throw Error('Viewer received album editing controls');
+  }else if(role==='owner'){
+    await click('[data-edit-album]');
+    await input('[data-album-description]','Edited from album options');
+    await click('[data-save-album]');
+    await until(`document.querySelector('.album-dialog dl')?.textContent.includes('Edited from album options')`,'updated album details');
+  }
+  await escape();
+  await until(`!document.querySelector('.album-dialog').open`,'album options close with Escape');
+  await click(`[data-album-folder="${album.parentId}"]`);
+  await until(`!!document.querySelector('[data-album-options="${album.id}"]')`,'expanded active album retains its sidebar gear');
+  await until(`!!document.querySelector('[data-sidebar-labels][open] [data-tag-search]')`,'sidebar label search opens');
+  await input('[data-sidebar-labels] [data-tag-search]','Sidebar acceptance label');
+  const labelRow='[data-sidebar-labels] [data-sidebar-label]';
+  await until(`document.querySelector('${labelRow}:enabled span')?.textContent==='Sidebar acceptance label'`,'sidebar label search');
+  const firstLabel=`${labelRow}[title="Sidebar acceptance label"]`,secondLabel=`${labelRow}[title="Sidebar acceptance second label"]`;
+  await input('[data-sidebar-labels] [data-tag-search]','Sidebar acceptance');
+  await until(`!!document.querySelector('${firstLabel}:enabled')&&!!document.querySelector('${secondLabel}:enabled')`,'sidebar label rows');
+  if(!await evaluate(`(()=>{
+    const first=document.querySelector('${firstLabel}'),second=document.querySelector('${secondLabel}');
+    const a=first.getBoundingClientRect(),b=second.getBoundingClientRect();
+    return !!first.querySelector('[data-icon="tags"]')&&a.x===b.x&&a.width===b.width&&a.bottom<=b.top;
+  })()`))throw Error('Labels must each occupy a full row with a tag pictogram');
+  await click(firstLabel);
+  await expectCount(0);
+  await click(secondLabel);
+  await until(`document.querySelector('${firstLabel}').getAttribute('aria-pressed')==='true'&&document.querySelector('${secondLabel}').getAttribute('aria-pressed')==='true'`,'adding a label preserves the existing sidebar filter');
+  await click(firstLabel);
+  await expectCount(0);
+  await click(secondLabel);
+  await expectCount(2);
+  if(await evaluate(`!!document.querySelector('${labelRow}[aria-pressed="true"]')`))throw Error('Label rows did not clear their active state');
   if(!await evaluate('document.querySelector("[data-browse-scope]").textContent==="Navigation album"&&document.querySelector(".search-scope").textContent.includes("Filtered by albums")'))throw Error('Album search scope is ambiguous');
   await input(search,'no-owned-match');
   await expectCount(0);

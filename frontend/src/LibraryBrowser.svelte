@@ -20,12 +20,13 @@
   import Versions from './Versions.svelte';
   import GroupVersions from './GroupVersions.svelte';
   import Albums from './Albums.svelte';
+  import SidebarLabels from './SidebarLabels.svelte';
   import PeopleView from './PeopleView.svelte';
   import MapServices from './MapServices.svelte';
   import { checkProductionLibrary } from './libraryCheck';
   import PhotoTags from './PhotoTags.svelte';
   import TagFiltersPanel from './TagFilters.svelte';
-  import {chooseTagFilter,type TagChoice,type TagFilters} from './tagSelection';
+  import {chooseTagFilter,removeTagFilter,type TagChoice,type TagFilters} from './tagSelection';
   import {setTagMatch} from './tagSelection';
   import CatalogFilter from './CatalogFilter.svelte';
   import LocationFilter from './LocationFilter.svelte';
@@ -49,6 +50,18 @@
   let query=$state(''),search=$state(''),sort=$state('date'),direction=$state('desc'),format=$state(''),status=$state(''),root=$state('');
   let size=$state(180),fit=$state(false);
   function showLabel(tag:TagChoice){tagFilters=chooseTagFilter({any:[],all:[],exclude:[]},'all',tag);reset(true)}
+  function toggleSidebarLabel(tag:TagChoice){
+    if([...tagFilters.all,...tagFilters.any].some(item=>item.id===tag.id)){
+      tagFilters=removeTagFilter(tagFilters,tag.id);
+    }else{
+      if(!tagFilters.exclude.some(item=>item.id===tag.id)&&Object.values(tagFilters).flat().length>=100){
+        message='Choose at most 100 label filters.';
+        return;
+      }
+      tagFilters=chooseTagFilter(tagFilters,tagFilters.any.length&&!tagFilters.all.length?'any':'all',tag);
+    }
+    reset(true);
+  }
   $effect(()=>{if(requestedLabel)untrack(()=>{if(requestedLabel)showLabel(requestedLabel.tag)})});
   let sidebarOpen=$state(false),filtersOpen=$state(false),toolsOpen=$state(false),infoOpen=$state(true);
   let toolSection=$state('sources');
@@ -74,6 +87,8 @@
   let selectionProgress=$state<{count:number;total:number}|null>(null);
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
   const scopeName=$derived(album?albumName||'Album':albumFilters.length===1?albumFilters[0]!.label:albumFilters.length?`${albumFilters.length} albums`:root?roots.find(r=>r.id===root)?.name??'Folder':'All photos');
+  const optionsAlbum=$derived(album||(albumFilters.length===1?albumFilters[0]!.id:''));
+  let albumsPanel:ReturnType<typeof Albums>;
   let viewer=$state<BrowseItem|null>(null),previewError=$state(''),zoom=$state(1);
   let viewerTile=$state<BrowseItem|null>(null);
   let viewerPhotos=$state<BrowseItem[]>([]);
@@ -503,7 +518,7 @@
   function closeTools():void{toolsOpen=false;if(toolsOpener?.isConnected&&toolsOpener.getClientRects().length)toolsOpener.focus();else searchInput?.focus()}
   function searchShortcut(event:KeyboardEvent):void{
     if(event.defaultPrevented)return;
-    if(document.querySelector('.location-picker[open]'))return;
+    if(document.querySelector('.location-picker[open],.album-dialog[open]'))return;
     if(event.target instanceof Element&&event.target.closest('.location-picker'))return;
     const action=changeShortcut(event);
     if(action&&canReplay(action)){
@@ -716,7 +731,8 @@
 <div class="production-library" class:sidebar-open={sidebarOpen}>
   <aside class="library-sidebar" aria-label="Library">
     <h2>Your library</h2>
-    <Albums {client} {revision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} {onfailure}/>
+    <Albums bind:this={albumsPanel} {client} revision={revision+historyRevision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} onchanged={historyApplied} {onfailure}/>
+    <SidebarLabels {client} revision={revision+historyRevision} filters={tagFilters} onchoose={toggleSidebarLabel}/>
     <h2>Manage</h2>
     <button class="quiet" data-open-tools onclick={()=>void showTools('sources','sources')}><Icon name="folder"/>Sources</button>
     <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}><Icon name="copy"/>Duplicates</button>
@@ -731,7 +747,7 @@
     <p class="sidebar-note">Your photos, in one place.<br/>Original files stay unchanged until you approve a file operation.</p>
   </aside>
   <div class="photo-workspace" class:filters-visible={filtersOpen}>
-    <div class="workspace-heading"><div><h2 data-browse-scope title={scopeName}>{scopeName}</h2><p>{total.toLocaleString()} matching photos<span class="search-scope"> · {album||albumFilters.length?'Filtered by albums':'All photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
+    <div class="workspace-heading"><div><div class="workspace-title"><h2 data-browse-scope title={scopeName}>{scopeName}</h2>{#if optionsAlbum}<button class="quiet icon-button" data-workspace-album-options aria-haspopup="dialog" aria-label="Album options" title="Album options" onclick={()=>albumsPanel.openOptions(optionsAlbum)}><Icon name="settings"/></button>{/if}</div><p>{total.toLocaleString()} matching photos<span class="search-scope"> · {album||albumFilters.length?'Filtered by albums':'All photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
       <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}><Icon name="filter"/>Filters{filterCount?' · '+filterCount:''}</button><button class="quiet icon-button" onclick={()=>reset(false,true)} aria-label="Refresh photos" title="Refresh photos"><Icon name="refresh"/></button></div>
     </div>
     <div class="grid-toolbar browse-options">

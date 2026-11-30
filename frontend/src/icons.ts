@@ -21,6 +21,7 @@ export const iconPaths = {
   close: 'M6 6l12 12M6 18 18 6',
   previous: 'm15 5-7 7 7 7',
   next: 'm9 5 7 7-7 7',
+  chevronRight: 'm9 6 6 6-6 6',
   first: 'M5 5v14M19 5l-7 7 7 7',
   rotateLeft: 'M3 3v6h6M3 9a9 9 0 1 1 1 9',
   rotateRight: 'M21 3v6h-6M21 9a9 9 0 1 0-1 9',

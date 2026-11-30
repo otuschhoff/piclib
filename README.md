@@ -1812,7 +1812,15 @@ Undo requires an unchanged **whole catalog**, so unrelated later edits can disab
 it rather than overwrite newer work. Entity revisions and version counters never
 roll back.
 
-Use the sidebar for manual albums, nested folders and smart albums. Smart search
+Use **+** beside **Albums** in the sidebar to create a manual album, smart
+album, or folder. Use a folder's chevron to expand or collapse it independently
+of its details. Select an album and open its gear in the sidebar or next to its
+title above the grid to see the description,
+parent, sort position, and photo count or saved rules. Editors can also change the
+details, manage and reorder selected photos in manual albums, or remove the album.
+The **Labels** section below **Albums** shows one searchable row per label.
+Choose a row to toggle its filter while keeping your other filters. This does
+not change any label assignments. Smart search
 uses the same literal search as global search, with optional format, source-local
 capture year and minimum explicit catalog-override rating. Only manual albums
 have custom membership order. Internal picture drops add membership only; OS file

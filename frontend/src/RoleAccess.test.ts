@@ -29,11 +29,12 @@ describe('named-user access surfaces',()=>{
     const body=browse('viewer');
     for(const text of ['Global search','data-filter-section="location"','Manage people','Map services','All photos','Open selected','Refresh exact-copy groups','Generate organization preview','Inspect selected picture'])expect(body).toContain(text);
     expect(body).not.toContain('data-library-view=');
-    for(const text of ['Create or edit album/folder','Choose files for import intent','Verified imports','Private browser staging','Approve managed destination writes','Queue conditional undo','Migrations','Start / recheck similarity analysis','Group selected pictures'])expect(body).not.toContain(text);
+    for(const text of ['data-create-album','Choose files for import intent','Verified imports','Private browser staging','Approve managed destination writes','Queue conditional undo','Migrations','Start / recheck similarity analysis','Group selected pictures'])expect(body).not.toContain(text);
+    expect(body).toContain('data-sidebar-labels');
   });
   it('allows editor imports and organization but hides root grants, recovery and administration',()=>{
     const body=browse('editor');
-    for(const text of ['Create or edit album/folder','Choose files for import intent','Import selected discoveries','Private browser staging','Inspect / prepare verified copy preview'])expect(body).toContain(text);
+    for(const text of ['data-create-album','data-sidebar-labels','Choose files for import intent','Import selected discoveries','Private browser staging','Inspect / prepare verified copy preview'])expect(body).toContain(text);
     for(const text of ['Explicit root write consent','Approve managed destination writes','Discover an unmanaged directory','directory role change or removal','Recent operations and recovery manifests','Queue conditional undo','Discard private staging','Export recovery manifest'])expect(body).not.toContain(text);
     const jobs=render(JobCenter,{props:{client:clientFor('editor'),revision:1,desktop:true,onfailure}}).body;
     expect(jobs).not.toContain('Authorize directory');expect(jobs).toContain('Verify explicit files');
