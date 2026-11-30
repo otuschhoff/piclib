@@ -280,6 +280,12 @@ use file-operation recovery for eligible filesystem changes.
 
 ### Photo labels
 
+Right-click a grid thumbnail or a viewer-filmstrip thumbnail (or press
+**Shift+F10** on it) and choose **Labels** to search and toggle existing
+labels immediately. On a selected thumbnail, the action applies to the
+whole selection. A partially assigned label can be added to the remaining
+photos or removed from the selection. These changes support global Undo/Redo.
+
 In the viewer, choose **Add labels** or **Edit labels** next to the photo's
 labels. In the grid, select photos and choose **Edit labels**. The editor opens
 directly to search, shows recently used labels first, and tells you how many
@@ -430,7 +436,8 @@ app now opens with photos, not a stack of administrative forms.
   (JPEG for a combined tile). Privacy is an explicit exception: **Make private**
   and **Make public** change both available JPEG/ORF variants together.
   Owners can right-click a thumbnail (including the viewer filmstrip), or press
-  **Shift+F10** on a focused photo, to open its privacy menu. Opening this menu
+  **Shift+F10** on a focused photo, then choose **Visibility** to make it
+  private or public. Opening this menu
   on a selected picture applies the action to the entire selection; an unselected
   picture changes only itself. Selection-bar privacy actions also update all
   selected pictures, including their available JPEG/ORF variants. Each atomic

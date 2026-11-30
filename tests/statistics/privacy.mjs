@@ -15,7 +15,9 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
     const point=await evaluate(`(()=>{
       const element=document.querySelector(${JSON.stringify(selector)});if(!element)throw Error('Missing context-menu target');
       element.scrollIntoView({block:'center'});
-      const rect=element.getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+      const rect=element.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+      if(!element.contains(document.elementFromPoint(x,y)))throw Error('Context-menu target is covered: '+${JSON.stringify(selector)});
+      return {x,y};
     })()`);
     for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,button:'right',clickCount:1},sessionId);
     await until('!!document.querySelector(\'[role="menu"][aria-label="Photo actions"]\')','photo context menu');
@@ -50,6 +52,7 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
     if(!tile||!raw||!publicPhoto)throw Error('Privacy fixture identities missing');
     const before=await api('library');
     await rightClick(`.photo-button[data-photo-id="${tile.id}"]`);
+    await click('[data-photo-menu-visibility]');
     await checkPrivacyIcons('.photo-context-menu');
     await click('[data-photo-privacy="private"]');
     await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"] [data-photo-private]')`,'overview lock badge');
@@ -69,6 +72,7 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
     await key('Escape','Escape',27);
     if(!await evaluate(`!!document.querySelector('.production-viewer')&&!document.querySelector('[role="menu"][aria-label="Photo actions"]')&&document.activeElement?.dataset.viewerThumbnail===${JSON.stringify(tile.id)}`))throw Error('Closing a filmstrip menu closed the viewer or lost focus');
     await rightClick(strip);
+    await click('[data-photo-menu-visibility]');
     await click('[data-photo-privacy="public"]');
     await until(`!document.querySelector('${strip} [data-photo-private]')`,'public filmstrip has no lock');
     for(const photo of [tile,raw])if((await api('library/photos/'+photo.id)).private)throw Error('Make public did not update both variants');
@@ -82,6 +86,7 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
     await until(`document.querySelector('[data-selection-count]')?.dataset.selectionCount==='2'`,'two-picture privacy selection');
     await checkPrivacyIcons('.selection-actions');
     await rightClick(`.photo-button[data-photo-id="${tile.id}"]`);
+    await click('[data-photo-menu-visibility]');
     if(!await evaluate(`document.querySelector('[data-photo-privacy="private"]').textContent.includes('2 selected')`))throw Error('Bulk privacy menu does not disclose its selection scope');
     await click('[data-photo-privacy="private"]');
     await until(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"] [data-photo-private]')`,'bulk privacy response');
@@ -89,6 +94,7 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
     await click('.selection-actions button');
     await until(`document.querySelector('.production-viewer')?.dataset.previewState==='ready'`,'selected pictures in filmstrip');
     await rightClick(strip);
+    await click('[data-photo-menu-visibility]');
     await click('[data-photo-privacy="public"]');
     await until(`!document.querySelector('${strip} [data-photo-private]')`,'bulk public response');
     for(const photo of [tile,raw,other])if((await api('library/photos/'+photo.id)).private)throw Error('Bulk Make public left a selected picture or variant private');
@@ -138,8 +144,8 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
       await peerUntil(`!!document.querySelector('.photo-button[data-photo-id="${tile.id}"] img')`);
       await peerEvaluate(`document.querySelector('.photo-button[data-photo-id="${tile.id}"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
       await peerUntil(`document.querySelector('.production-viewer')?.dataset.previewState==='ready'`);
-      await rightClick(`.photo-button[data-photo-id="${tile.id}"]`);
-      await click('[data-photo-privacy="private"]');
+      const current=await Promise.all([tile,raw].map(photo=>api('library/photos/'+photo.id)));
+      await api('library/photos/privacy',{photos:current.map(({id,revision})=>({id,revision})),private:true});
       await peerUntil(`!document.querySelector('.production-viewer')&&!document.querySelector('.photo-button[data-photo-id="${tile.id}"]')&&document.body.innerText.includes('242 matching photos')`);
     }finally{await call('Target.disposeBrowserContext',{browserContextId})}
     console.log('PHOTO_PRIVACY '+JSON.stringify({role,jpeg:tile.id,raw:raw.id,liveInvalidation:true}));
@@ -170,11 +176,27 @@ export async function checkPhotoPrivacy({call,evaluate,until,nextEvent,sessionId
   await input('.global-search input','two.jpg');
   const opener=`.photo-button[data-photo-id="${publicPhoto.id}"]`;
   await until(`!!document.querySelector('${opener}')`,'public picture remains available');
-  if(!await evaluate(`(()=>{
-    const event=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});
-    document.querySelector('${opener}').dispatchEvent(event);
-    return !event.defaultPrevented&&!document.querySelector('[role="menu"][aria-label="Photo actions"]');
-  })()`))throw Error('Non-owner received a privacy menu');
+  if(role==='editor'){
+    await rightClick(opener);
+    if(!await evaluate(`!!document.querySelector('[data-photo-menu-labels]')&&!document.querySelector('[data-photo-menu-visibility]')`))throw Error('Editor menu did not limit actions to labels');
+    const tag=await api('tags',{label:'Browser context label'});
+    await click('[data-photo-menu-labels]');
+    await input('[data-context-label-search]',tag.label);
+    const row=`[data-context-label="${tag.id}"][aria-disabled="false"]`;
+    for(const assigned of [false,true]){
+      await until(`!!document.querySelector('${row}[aria-checked="${assigned}"]')`,'context label membership');
+      await click(row);
+      await until(`!!document.querySelector('${row}[aria-checked="${!assigned}"]')`,'context label change');
+      const metadata=await api('library/photos/'+publicPhoto.id+'/metadata');
+      if(metadata.tags.includes(tag.label)===assigned)throw Error('Context label toggle was not persisted');
+    }
+    await key('Escape','Escape',27);
+    await key('Escape','Escape',27);
+  }else if(!await evaluate(`(()=>{
+      const event=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});
+      document.querySelector('${opener}').dispatchEvent(event);
+      return !event.defaultPrevented&&!document.querySelector('[role="menu"][aria-label="Photo actions"]');
+    })()`))throw Error('Viewer received photo editing actions');
   await click(opener,2);
   await until(`document.querySelector('.production-viewer')?.dataset.previewState==='ready'`,'public picture remains viewable');
   if(await evaluate(`!!document.querySelector('[data-viewer-privacy]')||!!document.querySelector('[data-photo-private]')`))throw Error('Non-owner received a privacy control or private filmstrip member');

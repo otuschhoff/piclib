@@ -37,6 +37,8 @@
   import Icon from './Icon.svelte';
   import PhotoContextMenu from './PhotoContextMenu.svelte';
   import {privacySelection,privacyPhotos,privacyState,privacyLabel,refreshPrivacy} from './photoPrivacy';
+  import {saveLabelEdits,type LabelEdit} from './labelEdits';
+  import type {TagTarget} from './tagSelection';
 
   let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null,settingsOpen=false}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
@@ -79,6 +81,7 @@
   let metadataDirty=$state(false),versionsDirty=$state(false);
   let contextMenu=$state<{photos:BrowseItem[];x:number;y:number}|null>(null);
   let contextOpener:HTMLElement|null=null;
+  let contextLabelsBusy=$state(false);
   let privacyBusy=$state(false),privacyError=$state(''),privacyMessage=$state('');
   let viewerMetadata=$state<MetadataResult|null>(null),viewerMetadataError=$state(false);
   let viewerEditsRevision=$state(0);
@@ -88,7 +91,8 @@
   let stackError=$state(''), stackReadError=$state(''), stackNotice=$state(''), historyRevision=$state(0);
   let stackRequest=0;
   const historyBlocked=$derived(viewerDirty || viewLabelsDirty || bulkLabelsDirty);
-  const changingHistory=$derived(replayBusy || restoreBusy);
+  const changingHistory=$derived(replayBusy || restoreBusy || contextLabelsBusy);
+  const contextLabelsBlocked=$derived(historyBlocked || changingHistory || privacyBusy);
 
   $effect(() => {
     void revision; void historyRevision; void client.principalId;
@@ -367,22 +371,41 @@
     if(restoreFocus&&contextOpener?.isConnected)contextOpener.focus();
   }
   function showContext(photo:BrowseItem,opener:HTMLElement,x:number,y:number):void{
-    if(!client.isOwner)return;
+    if(!client.canEdit)return;
     contextOpener=opener;contextMenu={photos:privacySelection(photo,selected),x,y};
   }
   function contextPointer(event:MouseEvent,photo:BrowseItem):void{
-    if(!client.isOwner||!(event.currentTarget instanceof HTMLElement))return;
+    if(!client.canEdit||!(event.currentTarget instanceof HTMLElement))return;
     event.preventDefault();
     showContext(photo,event.currentTarget,event.clientX,event.clientY);
   }
   function contextKeyboard(event:KeyboardEvent,photo:BrowseItem,opener:HTMLElement):void{
-    if(!client.isOwner||!(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'))return;
+    if(!client.canEdit||!(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'))return;
     event.preventDefault();event.stopPropagation();
     const rect=opener.getBoundingClientRect();
     showContext(photo,opener,rect.left,rect.bottom);
   }
+  async function changeContextLabel(edit:LabelEdit,targets:TagTarget[]):Promise<string>{
+    if(!client.canEdit||contextLabelsBlocked)return 'Finish the current edit or change before updating labels.';
+    const actor=client.principalId;
+    const active=()=>mounted&&client.canEdit&&client.principalId===actor;
+    contextLabelsBusy=true;
+    try{
+      const {results}=await saveLabelEdits(client.library,[edit],targets,active,undefined,(input,group)=>client.mutateGroupedTags(input,group));
+      if(!active())return '';
+      const result=results[0];
+      if(result?.changed||result?.issues.length||result?.error)historyApplied();
+      if(!result)return 'The label change was not confirmed.';
+      if(result.issues.length||result.error){
+        const detail=[result.error,result.issues[0]?.message].filter(Boolean).join(' ');
+        return `Label update incomplete: ${result.changed} changed, ${result.issues.length} not confirmed. ${detail}`.trim();
+      }
+      return '';
+    }catch(cause){return cause instanceof Error?cause.message:String(cause)}
+    finally{contextLabelsBusy=false}
+  }
   async function changePrivacy(photos:BrowseItem[],value:boolean):Promise<void>{
-    if(!client.isOwner||privacyBusy||viewerDirty)return;
+    if(!client.isOwner||privacyBusy||viewerDirty||contextLabelsBusy)return;
     if(photos.length>200){message='Change privacy for up to 200 selected photos at a time. Narrow your selection and try again.';closeContext(true);return}
     closeContext(true);privacyBusy=true;privacyError='';privacyMessage='';
     try{
@@ -798,7 +821,7 @@
               <div class="photo-cell" role="gridcell" aria-selected={photo?selected.has(photo.id):false}>
                 {#if photo}
                   {@const thumbnail=image(photo)}
-                  <button class="photo-button" data-photo-id={photo.id} title={(photo.description?`${photo.description}\n${photo.path}`:photo.path||'Photo '+photo.id)+'\n'+privacyLabel(photo)} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onfocus={()=>focus=index} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} aria-keyshortcuts={client.isOwner?'Shift+F10':undefined} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photoType(photo)}; ${photo.status}; ${privacyLabel(photo)}`}>
+                  <button class="photo-button" data-photo-id={photo.id} title={(photo.description?`${photo.description}\n${photo.path}`:photo.path||'Photo '+photo.id)+'\n'+privacyLabel(photo)} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onfocus={()=>focus=index} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} aria-keyshortcuts={client.canEdit?'Shift+F10':undefined} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photoType(photo)}; ${photo.status}; ${privacyLabel(photo)}`}>
                     <span class="thumbnail" style:height={`${size}px`}>
                       {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
                     </span>
@@ -826,7 +849,12 @@
   </div>
 </div>
 </div>
-{#if contextMenu&&!viewer&&client.isOwner}<PhotoContextMenu {...contextMenu} disabled={privacyBusy} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photos,value)}} onclose={closeContext}/>{/if}
+{#snippet photoContext()}
+  {#if contextMenu&&client.canEdit}{#key contextMenu}
+    <PhotoContextMenu {client} {...contextMenu} revision={revision+historyRevision} disabled={privacyBusy||viewerDirty||contextLabelsBusy} labelsBlocked={contextLabelsBlocked} onlabel={changeContextLabel} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photos,value)}} onclose={closeContext}/>
+  {/key}{/if}
+{/snippet}
+{#if !viewer}{@render photoContext()}{/if}
 <div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
   <div class="sheet-chrome">
   <header class="sheet-header"><div><p class="eyebrow">piclib · {toolSection==='sources'?'Sources & photos':'Library tools'}</p><h2 id="workflow-title">{{sources:sourceWorkspace==='repair'?'Repair a source':sourceWorkspace==='sources'?'Sources':'Add photos',tags:'Edit labels',organize:'Organize selected photos',duplicates:'Duplicates & related photos',people:'Manage people',maps:'Map services',versions:'Compare versions',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet icon-button" data-close-tools onclick={closeTools} aria-label="Close tools" title="Close tools"><Icon name="close"/></button></header>
@@ -891,7 +919,7 @@
     </div>
     {#if viewer.fileId}{#key viewer.fileId}<ViewerRotation {client} file={viewer.fileId} sourceRevision={viewer.sourceRevision} photoRevision={viewer.revision} ready={previewState==='ready'} disabled={viewerDirty} onchanged={rotated} {onfailure}/>{/key}{/if}
     <p class="preview-scale">Zoom {Math.round(zoom*100)}% of the fitted bounded 1280-pixel preview. {viewer.format==='orf'?'RAW preview, not original sensor pixels.':'Oriented preview.'}<br/>Drag to pan when zoomed in; scrollbars and the overview show your viewport.<br/>{viewerIndex+1} of {filmstrip.length} · Opening selection &amp; nearby photos (up to 24).</p>
-    <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')+'; '+privacyLabel(photo)} aria-pressed={viewerTile?.id===photo.id} aria-keyshortcuts={client.isOwner?'Shift+F10':undefined} onclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} onkeydown={event=>contextKeyboard(event,photo,event.currentTarget)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{#if privacyState(photo)!=='public'}<span class="photo-lock" data-photo-private={photo.id} title={privacyLabel(photo)} aria-hidden="true"><Icon name="lock"/></span>{/if}</button>{/each}</div>
+    <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')+'; '+privacyLabel(photo)} aria-pressed={viewerTile?.id===photo.id} aria-keyshortcuts={client.canEdit?'Shift+F10':undefined} onclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} onkeydown={event=>contextKeyboard(event,photo,event.currentTarget)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{#if privacyState(photo)!=='public'}<span class="photo-lock" data-photo-private={photo.id} title={privacyLabel(photo)} aria-hidden="true"><Icon name="lock"/></span>{/if}</button>{/each}</div>
     </div>
     <aside class="viewer-inspector" id="photo-inspector" aria-label="Photo inspector" hidden={!infoOpen}>
     <h3>About this photo</h3>
@@ -924,7 +952,7 @@
     </details>
     </aside>
     </div>
-    {#if contextMenu&&client.isOwner}<PhotoContextMenu {...contextMenu} disabled={privacyBusy||viewerDirty} onprivate={value=>{if(contextMenu)void changePrivacy(contextMenu.photos,value)}} onclose={closeContext}/>{/if}
+    {@render photoContext()}
   </dialog>
 {/if}
 {#if intent||browserIntent}

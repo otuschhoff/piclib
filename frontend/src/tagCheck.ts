@@ -87,6 +87,55 @@ export async function checkNativeTags(client:Client):Promise<void>{
     }
   }
   click(document.body,'[data-close-activity]');
+  const tile=(id:string)=>document.querySelector<HTMLButtonElement>(`.photo-button[data-photo-id="${CSS.escape(id)}"]`)!;
+  const context=()=>document.querySelector<HTMLElement>('.photo-context-menu');
+  const escape=()=>document.activeElement?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  function openContext(opener:HTMLElement){
+    opener.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:innerWidth-5,clientY:innerHeight-5}));
+  }
+  async function openLabels(opener:HTMLElement){
+    openContext(opener);
+    await until(()=>!!context()?.querySelector('[data-photo-menu-labels]'),'context label action');
+    click(context()!,'[data-photo-menu-labels]');
+    await until(()=>document.activeElement?.matches('[data-context-label-search]')===true,'context label search focus');
+    input(context()!,'[data-context-label-search]',labels[1]!);
+  }
+  async function toggleContextLabel(state:'false'|'true'|'mixed'){
+    const selector=`[data-context-label][aria-checked="${state}"][aria-disabled="false"]`;
+    await until(()=>!!context()?.querySelector(selector),'context label membership '+state);
+    click(context()!,selector);
+  }
+  const firstTile=tile(selected[0]!);
+  openContext(firstTile);
+  await until(()=>!!context()?.querySelector('[data-photo-menu-visibility]'),'visibility submenu');
+  if(context()!.querySelector('[data-photo-privacy]'))throw Error('Visibility actions appeared at the top level');
+  click(context()!,'[data-photo-menu-visibility]');
+  await until(()=>!!context()?.querySelector('[data-photo-privacy="private"]:enabled')&&!!context()?.querySelector('[data-photo-privacy="public"]:disabled'),'visibility actions reflect public state');
+  escape();
+  await until(()=>document.activeElement?.matches('[data-photo-menu-visibility]')===true,'visibility back focus');
+  escape();
+  await until(()=>!context()&&document.activeElement===firstTile,'visibility opener focus');
+
+  await openLabels(firstTile);
+  await toggleContextLabel('false');
+  await until(()=>!!context()?.querySelector('[data-context-label][aria-checked="true"][aria-disabled="false"]'),'right-click assignment confirmed');
+  if(!(await client.library.metadata(selected[0]!)).tags.includes(labels[1]!)||(await client.library.metadata(selected[1]!)).tags.includes(labels[1]!))throw Error('Single photo context changed the wrong scope');
+  escape();
+  await until(()=>!!context()?.querySelector('[data-photo-menu-labels]'),'labels back');
+  escape();
+  await until(()=>!context(),'labels closed');
+  tile(selected[0]!).click();tile(selected[1]!).dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true}));
+  await openLabels(tile(selected[0]!));
+  await toggleContextLabel('mixed');
+  await until(()=>!!context()?.querySelector('[data-context-label][aria-checked="true"][aria-disabled="false"]'),'mixed label applied to all');
+  await toggleContextLabel('true');
+  await until(()=>!!context()?.querySelector('[data-context-label][aria-checked="false"][aria-disabled="false"]'),'right-click removal confirmed');
+  for(const id of selected)if((await client.library.metadata(id)).tags.includes(labels[1]!))throw Error('Context removal left a selected photo labeled');
+  escape();
+  await until(()=>!!context()?.querySelector('[data-photo-menu-labels]'),'bulk labels back');
+  escape();
+  await until(()=>!context(),'bulk labels closed');
+  click(document.body,'[data-clear-photo-selection]');
   const cleanup=await openNativeSettings('tags');
   try{
     const scope=document.querySelector('[data-tag-manager]')!;
