@@ -78,6 +78,9 @@
         onload={event=>{if(event.currentTarget instanceof HTMLImageElement){natural={width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight};onready()}}} {onerror}/>
     </div>
   </div>
+  {#if ready&&zoom!==1}
+    <span class="viewer-zoom-level" aria-label={`Zoom ${Math.round(zoom*100)}% of fitted preview`}>{Math.round(zoom*100)}%</span>
+  {/if}
   {#if pannable}
     <button class="viewer-overview" type="button" aria-label="Zoom overview: click to move the viewport" title="Click to move the viewport; keyboard activation recenters"
       style:width={`${overview.width}px`} style:height={`${overview.height}px`} onclick={moveOverview}>
@@ -98,7 +101,8 @@
   .panning { cursor:grabbing }
   .viewer-surface { display:flex;align-items:center;justify-content:center }
   .viewer-surface .viewer-image { display:block;flex:none;margin:0;max-width:none;max-height:none;user-select:none }
-  .viewer-overview { position:absolute;right:24px;bottom:24px;overflow:hidden;padding:0;margin:0;min-height:0;border:1px solid #9aafc4;border-radius:3px;background:#141c25;box-shadow:0 2px 8px #0008;cursor:crosshair }
+  .viewer-overview { position:absolute;right:24px;bottom:calc(24px + var(--viewer-overview-inset, 0px));overflow:hidden;padding:0;margin:0;min-height:0;border:1px solid #9aafc4;border-radius:3px;background:#141c25;box-shadow:0 2px 8px #0008;cursor:crosshair }
   .viewer-overview img { display:block;width:100%;height:100%;max-width:none;max-height:none;margin:0;pointer-events:none;user-select:none }
   .viewer-overview-window { position:absolute;box-sizing:border-box;border:2px solid #fff;background:#a9c9ff26;box-shadow:0 0 0 200px #0006;pointer-events:none }
+  .viewer-zoom-level { position:absolute;z-index:1;right:28px;bottom:calc(28px + var(--viewer-overview-inset, 0px));padding:2px 6px;border-radius:4px;background:#141c25e8;color:#fff;font-size:12px;font-variant-numeric:tabular-nums;pointer-events:none }
 </style>

@@ -120,19 +120,69 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     await until('document.body.innerText.includes("2 matching photos")&&!document.querySelector(".browse-status")','removing active album returns to its unchanged photo library');
   }
   const opener='.photo-button[data-photo-id="'+photo.id+'"]';
+  const neighbor=current.items.find(item=>item.id!==photo.id);
   await until(`!!document.querySelector('${opener}')`,'target photo rendered after refreshing the grid');
   await click(opener);
   const before=await evaluate('({top:document.querySelector(".grid-viewport").scrollTop,selection:document.querySelector("[data-selection-count]").dataset.selectionCount})');
+  const openingTraffic=traffic.length;
   await click(opener,2);
   const ready='document.querySelector(".production-viewer")?.dataset.previewState==="ready"';
   await until(ready,'exact source preview');
   await checkIconButtons(evaluate,'.production-viewer');
+  const toolbarAligned=`(()=>{
+    const row=document.querySelector('.viewer-controls');
+    const buttons=[...row.querySelectorAll('button')];
+    return buttons.length===${role==='viewer'?5:8}&&buttons.every(button=>Math.abs(button.getBoundingClientRect().top-buttons[0].getBoundingClientRect().top)<1);
+  })()`;
+  if(!await evaluate(toolbarAligned))throw Error('Viewer controls did not share one row');
+  await call('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  if(!await evaluate(toolbarAligned))throw Error('Viewer controls wrapped on a narrow screen');
+  await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  const warmed=()=>traffic.slice(openingTraffic).some(entry=>entry.path===`/api/v1/media/files/${neighbor.fileId}/preview`&&entry.status===200);
+  for(let i=0;i<80&&!warmed();i++)await new Promise(resolve=>setTimeout(resolve,100));
+  if(!warmed()||traffic.slice(openingTraffic).some(entry=>entry.path.endsWith('/original')))throw Error('Viewer did not warm the neighbor preview without downloading originals');
   if(!await evaluate(`(()=>{
     const controls={'[data-close-viewer]':'Close viewer','[data-viewer-info]':'Toggle photo information','[data-viewer-previous]':'Previous photo','[data-viewer-next]':'Next photo','[data-viewer-zoom="out"]':'Zoom out','[data-viewer-zoom="in"]':'Zoom in','[data-viewer-zoom="fit"]':'Fit preview'};
     return Object.entries(controls).every(([selector,label])=>document.querySelector(selector)?.getAttribute('aria-label')===label);
   })()`))throw Error('Icon-only viewer controls lost their accessible names');
   const openingStrip=await evaluate('[...document.querySelectorAll("[data-viewer-thumbnail]")].map(button=>button.dataset.viewerThumbnail)');
   await until('document.querySelector("[data-photo-overview]").textContent.includes("Unknown capture date")','authoritative common photo information');
+  if(!await evaluate('!document.querySelector("[data-viewer-advanced]").open&&!document.querySelector(".viewer-inspector").innerText.split(/\\s+/).includes('+JSON.stringify(photo.id)+')'))throw Error('Default inspector exposes administrative identity instead of common information');
+  if(role==='viewer'){
+    if(await evaluate('!!document.querySelector("[data-photo-location-edit]")'))throw Error('Viewer role received a location edit control');
+  }else{
+    const metadataPath='library/photos/'+photo.id+'/metadata';
+    const oldLocation=(await api(metadataPath)).location;
+    const [city,latitude,longitude]=oldLocation?.place?.includes('Vienna')?['Paris',48.86,2.35]:['Vienna',48.2,16.4];
+    const placeResult=`[...document.querySelectorAll("[data-photo-location-result]")].find(b=>b.textContent.includes(${JSON.stringify(city)}))`;
+    await until('!!document.querySelector("[data-photo-location-edit]:enabled")','photo location edit available');
+    await click('[data-photo-location-edit]');
+    await until('!!document.querySelector("[data-photo-location][open]")','photo location map opens independently');
+    await input('[data-photo-location-search]',city);
+    await until(`!!(${placeResult})`,'offline place search result');
+    await evaluate(`(${placeResult}).click()`);
+    const map='[data-photo-location] svg[role="button"]';
+    const coordinates='[...document.querySelectorAll("[data-photo-location] input[type=number]")].map(input=>input.value).join(",")';
+    const selectedCoordinates=await evaluate(coordinates);
+    await evaluate(`document.querySelector(${JSON.stringify(map)}).focus()`);
+    await key('=','Equal',187);
+    await key('ArrowRight','ArrowRight',39);
+    await key('Enter','Enter',13);
+    await until(`${coordinates}!==${JSON.stringify(selectedCoordinates)}&&!!document.querySelector("[data-photo-location] svg circle")`,'map zoom, pan and center pin update the draft coordinates');
+    await escape();
+    await until('!document.querySelector("[data-photo-location][open]")&&!!document.querySelector(".production-viewer[open]")','closing the map does not close the viewer');
+    if(JSON.stringify((await api(metadataPath)).location)!==JSON.stringify(oldLocation))throw Error('Cancelling the map changed the saved photo location');
+    await click('[data-photo-location-edit]');
+    await input('[data-photo-location-search]',city);
+    await until(`!!(${placeResult})`,'offline place result after reopening map');
+    await evaluate(`(${placeResult}).click()`);
+    await until('!!document.querySelector("[data-photo-location-save]:enabled")','selected place ready to save');
+    await click('[data-photo-location-save]');
+    await until('!document.querySelector("[data-photo-location][open]")','successful save closes the location picker');
+    const location=(await api(metadataPath)).location;
+    if(!location?.place?.includes(city)||Math.abs(location.latitude-latitude)>.2||Math.abs(location.longitude-longitude)>.2)throw Error('Selected place and coordinates did not persist');
+    await evaluate('document.querySelector(".viewer-pan").focus()');
+  }
   const rotationPath='library/files/'+photo.fileId+'/rotation';
   const rotationBefore=await api(rotationPath);
   if(role==='viewer'){
@@ -153,12 +203,21 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     const restored=await api(rotationPath);
     if(restored.orientation!==rotationBefore.orientation)throw Error('Inverse rotation did not restore the catalog orientation');
   }
-  if(!await evaluate('!document.querySelector("[data-viewer-advanced]").open&&!document.querySelector(".viewer-inspector").innerText.includes('+JSON.stringify(photo.id)+')'))throw Error('Default inspector exposes administrative identity instead of common information');
-  const nextPhoto=current.items.find(item=>item.id!==photo.id);
+  const nextPhoto=neighbor;
+  const forward=openingStrip.indexOf(nextPhoto.id)>openingStrip.indexOf(photo.id);
+  const navigate=(towardsNeighbor)=>forward===towardsNeighbor?key('ArrowRight','ArrowRight',39):key('ArrowLeft','ArrowLeft',37);
+  const centeredThumb=`(()=>{
+    const strip=document.querySelector('.filmstrip'),thumb=strip.querySelector('[aria-pressed=true]');
+    const a=strip.getBoundingClientRect(),b=thumb.getBoundingClientRect();
+    return Math.abs(a.left+a.width/2-b.left-b.width/2)<=1;
+  })()`;
+  await until(centeredThumb,'active opening thumbnail centered in the filmstrip');
+  if(!await evaluate(`!document.querySelector('.preview-scale')&&!document.querySelector('.viewer-zoom-level')&&document.querySelector('.viewer-inspector').lastElementChild?.textContent.includes('History')&&!document.querySelector('.viewer-inspector').textContent.includes('Catalog edits leave originals unchanged.')`))throw Error('Viewer retained obsolete text or placed History above another inspector block');
   await evaluate('window.__p253OldImage=document.querySelector(".viewer-image")');
   await call('Network.setBlockedURLs',{urls:['*/api/v1/media/files/'+nextPhoto.fileId+'/preview*']},sessionId);
-  await key('ArrowRight','ArrowRight',39);
+  await navigate(true);
   await until('document.querySelector(".production-viewer").dataset.previewState==="error"','actual blocked source preview on first navigation');
+  await until(centeredThumb,'active thumbnail remains centered after keyboard navigation');
   if(!await evaluate('[...document.querySelectorAll("[data-viewer-zoom]")].every(button=>button.disabled)'))throw Error('Unavailable preview exposes nonfunctional zoom actions');
   await evaluate('window.__p253OldImage.dispatchEvent(new Event("load"));window.__p253FailedImage=document.querySelector(".viewer-image")');
   if(!await evaluate(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(nextPhoto.id)}&&document.querySelector(".production-viewer").dataset.previewState==="error"&&document.querySelector(".viewer-image").style.visibility==="hidden"`))throw Error('Late image completion substituted a stale preview');
@@ -169,14 +228,36 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await until(ready,'explicit preview retry');
   await evaluate('window.__p253FailedImage.dispatchEvent(new Event("error"));delete window.__p253OldImage;delete window.__p253FailedImage');
   if(!await evaluate(ready))throw Error('An obsolete retry event replaced the recovered preview');
-  if(!await evaluate('document.querySelector("[data-viewer-next]").disabled'))throw Error('Viewer boundary does not disable Next');
-  await key('ArrowLeft','ArrowLeft',37);
+  if(!await evaluate(`document.querySelector("[data-viewer-${forward?'next':'previous'}]").disabled`))throw Error('Viewer boundary did not disable the navigation control');
+  await navigate(false);
   await until(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(photo.id)}&&${ready}`,'keyboard previous photo');
+  await click(`[data-viewer-thumbnail="${nextPhoto.id}"]`);
+  await until(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(nextPhoto.id)}&&${ready}&&${centeredThumb}`,'clicking a thumbnail opens and centers that photo');
+  await click(`[data-viewer-thumbnail="${photo.id}"]`);
+  await until(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(photo.id)}&&${ready}&&${centeredThumb}`,'return to the opening thumbnail');
+  const fittedViewport=await evaluate(`(()=>{
+    const pan=document.querySelector('.viewer-pan').getBoundingClientRect();
+    const actions=document.querySelector('.viewer-actions').getBoundingClientRect();
+    const strip=document.querySelector('.filmstrip').getBoundingClientRect();
+    if(actions.bottom>pan.top+1||strip.top<pan.bottom-1)throw Error('Fit mode must keep the controls clear of the picture');
+    return {top:pan.top,bottom:pan.bottom};
+  })()`);
   await key('=','Equal',187);
-  await until('document.querySelector(".preview-scale").textContent.includes("Zoom 150%")','keyboard bounded-preview zoom');
+  await until('document.querySelector(".viewer-zoom-level")?.textContent==="150%"','keyboard zoom level over the preview');
   for(let i=0;i<8;i++)await key('=','Equal',187);
-  if(!await evaluate('document.querySelector(".preview-scale").textContent.includes("Zoom 800%")&&document.querySelector(\'[data-viewer-zoom="in"]\').disabled'))throw Error('Preview zoom exceeded its upper bound');
+  if(!await evaluate('document.querySelector(".viewer-zoom-level")?.textContent==="800%"&&document.querySelector(\'[data-viewer-zoom="in"]\').disabled'))throw Error('Preview zoom exceeded its upper bound');
   await until('!!document.querySelector(".viewer-overview")','zoom overview');
+  await until(`(()=>{
+    const stage=document.querySelector('.viewer-stage'),pan=document.querySelector('.viewer-pan');
+    const strip=stage.querySelector('.filmstrip'),toolbar=stage.querySelector('.viewer-controls');
+    const overview=stage.querySelector('.viewer-overview'),image=stage.querySelector('.viewer-image');
+    const [a,b,c,d,e,f]=[stage,pan,toolbar,strip,overview,image].map(el=>el.getBoundingClientRect());
+    const tint=toolbar.querySelector('button').ownerDocument.defaultView.getComputedStyle(toolbar.querySelector('button')).backgroundColor;
+    return Math.abs(a.top-b.top)<1&&Math.abs(a.bottom-b.bottom)<1&&b.top<${fittedViewport.top}&&b.bottom>${fittedViewport.bottom}
+      &&c.top>=b.top&&c.bottom<d.top&&d.bottom<=b.bottom&&e.bottom<d.top
+      &&f.top<c.bottom&&f.bottom>d.top&&tint==='rgba(24, 31, 41, 0.78)'
+      &&getComputedStyle(strip).backgroundImage.startsWith('linear-gradient')&&${centeredThumb};
+  })()`,'both translucent overlays sit inside the expanded zoom viewport with the image behind them');
   const panBefore=await evaluate(`(()=>{
     const pan=document.querySelector('.viewer-pan'),rect=pan.getBoundingClientRect();
     if(getComputedStyle(pan).overflowX!=='scroll'||getComputedStyle(pan).overflowY!=='scroll'||pan.offsetWidth-pan.clientWidth<10||pan.offsetHeight-pan.clientHeight<10)throw Error('Zoomed preview does not expose persistent scrollbars');
@@ -255,7 +336,7 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   for(let i=0;i<4;i++)await key('ArrowRight','ArrowRight',39);
   await until(`document.querySelector(".viewer-inspector").offsetWidth===${inspectorWidth}`,'restore photo inspector width');
   for(let i=0;i<12;i++)await key('-','Minus',189);
-  if(!await evaluate('document.querySelector(".preview-scale").textContent.includes("Zoom 25%")&&document.querySelector(\'[data-viewer-zoom="out"]\').disabled'))throw Error('Preview zoom exceeded its lower bound');
+  if(!await evaluate('document.querySelector(".viewer-zoom-level")?.textContent==="25%"&&document.querySelector(\'[data-viewer-zoom="out"]\').disabled'))throw Error('Preview zoom exceeded its lower bound');
   await key('0','Digit0',48);
   await until('!document.querySelector(".viewer-overview")&&document.querySelector(".viewer-pan").scrollLeft===0&&document.querySelector(".viewer-pan").scrollTop===0','Fit clears panning and overview');
   await key('i','KeyI',73);

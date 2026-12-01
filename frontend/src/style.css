@@ -352,6 +352,12 @@ pre { max-width:100%;overflow:auto }
 .inspector-resize { position:absolute;inset:0 calc(var(--inspector-width,340px) - 5px) 0 auto;width:10px;z-index:2 }
 .inspector-resize > [role=separator] { height:100% }
 .viewer-visual { display:flex;flex-direction:column;min-height:0;min-width:0;background:#171b20;color:#edf0f5;padding:16px 12px 0 }
+.viewer-stage { position:relative;display:flex;flex-direction:column;flex:1;min-width:0;min-height:0 }
+.viewer-actions { flex-shrink:0 }
+.viewer-stage.overlaid .viewer-actions { position:absolute;z-index:2;inset:0 12px auto;pointer-events:none }
+.viewer-stage.overlaid .viewer-controls { width:max-content;max-width:100%;margin-inline:auto;pointer-events:auto }
+.viewer-stage.overlaid .viewer-controls button { background:rgb(24 31 41 / 78%) }
+.viewer-stage.overlaid .viewer-controls button:hover:not(:disabled) { background:#3d4d62 }
 .viewer-pan { position:relative;flex:1;min-height:0;height:auto;display:flex;align-items:safe center;justify-content:safe center;overflow:auto;background:#171b20 }
 .viewer-placeholder { position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;color:#edf0f5 }
 .photo-overview { display:grid;grid-template-columns:65px minmax(0,1fr);gap:8px;font-size:12px }
@@ -359,19 +365,19 @@ pre { max-width:100%;overflow:auto }
 .photo-overview dd { margin:0;overflow-wrap:anywhere }
 .inspector-advanced>summary { font-weight:700 }
 .production-viewer .viewer-image { flex-shrink:0;display:block;margin:auto;max-width:none;max-height:none;object-fit:contain }
-.viewer-controls { display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;padding-top:8px }
+.viewer-controls { display:flex;align-items:center;justify-content:safe center;gap:4px;padding:8px 2px 2px;overflow-x:auto;flex-shrink:0 }
 .viewer-controls button { font-size:12px;min-height:30px;background:#2c3440;border-color:#556171;color:#f5f7fb }
-.viewer-controls .icon-button { min-width:36px;min-height:36px }
-.viewer-rotation .rotation-buttons button { background:#2c3440;border-color:#556171;color:#f5f7fb }
-.viewer-rotation .rotation-buttons button:hover:not(:disabled) { background:#3d4d62 }
-.viewer-rotation .rotation-buttons button:disabled { opacity:.45 }
+.viewer-controls .icon-button { flex:0 0 36px;min-width:36px;min-height:36px;margin:0 }
 .viewer-controls button:hover:not(:disabled) { background:#3d4d62 }
 .viewer-controls button:disabled { opacity:.45;cursor:default }
-.preview-scale { font-size:11px;text-align:center;color:#c0ccdb;margin:4px 0 8px }
-.production-viewer .filmstrip { flex-shrink:0;gap:6px;padding:6px 0 10px }
-.production-viewer .filmstrip button { min-width:70px;max-width:90px;padding:2px;background:#2c3440;border-color:transparent;margin:0 }
+.production-viewer .filmstrip { --thumbnail-width:76px;--thumbnail-gap:6px;flex-shrink:0;gap:var(--thumbnail-gap);padding:6px 0 10px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain }
+.production-viewer .filmstrip::before,.production-viewer .filmstrip::after { content:"";flex:0 0 max(0px,calc((100% - var(--thumbnail-width))/2 - var(--thumbnail-gap))) }
+.production-viewer .filmstrip button { box-sizing:border-box;flex:0 0 var(--thumbnail-width);min-width:0;min-height:56px;padding:2px;background:#2c3440;border-color:transparent;margin:0 }
 .production-viewer .filmstrip button[aria-pressed=true] { border-color:#a9c9ff }
 .production-viewer .filmstrip img { width:70px;height:50px;object-fit:cover;margin:0 }
+.production-viewer .viewer-stage.overlaid .filmstrip { position:absolute;z-index:2;inset:auto 12px 12px;background:linear-gradient(transparent,rgb(17 22 30 / 62%)); }
+.production-viewer .viewer-stage.overlaid .filmstrip button { background:rgb(44 52 64 / 68%) }
+.production-viewer .viewer-stage.overlaid .filmstrip button:not([aria-pressed=true]):not(:hover):not(:focus-visible) img { opacity:.8 }
 .viewer-inspector { overflow:auto;padding:20px;border-left:1px solid var(--line);background:var(--surface);min-width:0 }
 .viewer-inspector h3 { font-size:15px;margin-top:0 }
 .viewer-inspector section { padding:8px 0;max-width:none }

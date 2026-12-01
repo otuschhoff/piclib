@@ -75,6 +75,11 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     await click('.photo-button',2);
     await until('document.querySelector(".production-viewer[open]")?.dataset.previewState==="ready"&&!!document.querySelector(".production-viewer[open] .viewer-image")?.naturalWidth','ready image-first viewer');
     await checkIconButtons(evaluate,'.production-viewer');
+    await until(`(()=>{
+      const strip=document.querySelector('.filmstrip').getBoundingClientRect();
+      const active=document.querySelector('.filmstrip [aria-pressed=true]').getBoundingClientRect();
+      return Math.abs(strip.left+strip.width/2-active.left-active.width/2)<=1;
+    })()`,'active thumbnail centered at viewport width '+width);
     await until('document.querySelector("[data-photo-overview] dd:nth-of-type(3)").textContent==="Camera not recorded"','honest empty camera information');
     await until('(()=>{const pan=document.querySelector(".viewer-pan"),image=document.querySelector(".viewer-image");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','entire fitted preview, without cropped portrait/landscape content');
     await click('.filmstrip button[aria-pressed=true]');
@@ -83,7 +88,7 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     await until(`(()=>{
       const image=document.querySelector('.viewer-image'),pan=document.querySelector('.viewer-pan');
       const scale=Math.min(pan.clientWidth/image.naturalWidth,pan.clientHeight/image.naturalHeight)*1.5;
-      return document.querySelector('.preview-scale').textContent.includes('Zoom 150%')&&image.getBoundingClientRect().width===Math.floor(image.naturalWidth*scale);
+      return document.querySelector('.viewer-zoom-level')?.textContent==='150%'&&image.getBoundingClientRect().width===Math.floor(image.naturalWidth*scale);
     })()`,'zoom relative to fitted preview with exact pixel rounding');
     await click('[data-viewer-zoom="fit"]');
     await until('(()=>{const pan=document.querySelector(".viewer-pan");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','Fit restores full image after zoom');

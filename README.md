@@ -544,9 +544,29 @@ app now opens with photos, not a stack of administrative forms.
   unsafe/missing orientation tags, competing XMP orientation and ambiguous
   containers fail explicitly. Complete originals remain in file recovery for
   conditional undo. Undoing the file commit retains the catalog rotation.
-  The filmstrip keeps up to 24 opening selected/nearby photos and explicitly
-  opened linked pictures, not the whole catalog. Background refreshes cannot
-  reorder it or replace a chosen source with the preferred file.
+  The filmstrip centers the active photo. Use Left/Right or click a thumbnail
+  to move through up to 24 nearby loaded results from when the viewer opened,
+  not the whole catalog. Explicitly opened linked pictures can join the strip.
+  Background refreshes cannot reorder it or replace a chosen source with the
+  preferred file. When the preview is zoomed, its percentage appears over the
+  overview (or on its own if the preview fits).
+  Navigation, zoom, and rotation share a toolbar above the preview. When you
+  zoom in, the toolbar and bottom filmstrip become translucent overlays so the
+  photo can fill the viewing area behind them. When the current photo
+  finishes loading, Piclib prepares the previous and next viewer previews in
+  the background. Consecutive moves in one direction grow that lookahead to
+  four photos, nearest first, with one photo kept ready in the other direction.
+  Reversing direction, pausing between moves, or jumping to a thumbnail resets
+  the lookahead. Piclib does not download the originals or retain extra
+  browser copies of the previews.
+  In **About this photo**, use **Location** to add or change a pin without
+  rewriting the original. Pan and zoom, click the map, or find a place by name,
+  then save the location. The offline map and city search work without setup.
+  To see satellite imagery with streets and points of interest, configure an
+  XYZ provider that supplies combined hybrid tiles in **Optional tiles /
+  geocoding**, then enable those tiles in the picker. Broader online place
+  search uses the separately enabled geocoder and sends only the submitted
+  query.
   Same-photo source changes and Info toggles retain drafts. Leaving checks
   unsaved comments, metadata and version titles; conflicts require explicit
   refresh/reapplication. Source-specific write previews reset on file changes.

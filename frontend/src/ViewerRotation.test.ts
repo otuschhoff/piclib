@@ -17,7 +17,7 @@ describe('saved viewer rotation',()=>{
       expect(button).toContain('aria-hidden="true"');
     }
     expect(body).toContain('data-viewer-commit-rotation');
-    expect(body).toContain('Save to file');
+    expect(body).toContain('aria-label="Save rotation to file"');
     expect(body).not.toContain('Commit orientation to file');
     expect(body.match(/<button[^>]*disabled[^>]*>/g)).toHaveLength(3);
   });
