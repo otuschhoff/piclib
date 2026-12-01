@@ -73,6 +73,9 @@
   const compactSidebar=$derived(windowWidth>0&&windowWidth<=760);
   const maxSidebarWidth=$derived(compactSidebar?Math.min(360,Math.max(164,windowWidth-40)):360);
   const visibleSidebarWidth=$derived(Math.min(compactSidebar?overlaySidebarWidth:sidebarWidth,maxSidebarWidth));
+  let inspectorWidth=$state(340);
+  const maxInspectorWidth=$derived(windowWidth?Math.max(340,Math.min(800,windowWidth-340)):800);
+  const visibleInspectorWidth=$derived(Math.min(inspectorWidth,maxInspectorWidth));
   let toolSection=$state('sources');
   let toolsPanel:HTMLElement,searchInput:HTMLInputElement,filtersPanel:HTMLDivElement;
   let toolsOpener:HTMLElement|null=null,viewerOpener:HTMLElement|null=null;
@@ -570,7 +573,13 @@
     else if(event.key==='+'||event.key==='='){event.preventDefault();if(previewState==='ready')zoom=Math.min(8,zoom*1.5)}
     else if(event.key==='-'){event.preventDefault();if(previewState==='ready')zoom=Math.max(.25,zoom/1.5)}
     else if(event.key==='0'){event.preventDefault();if(previewState==='ready')zoom=1}
-    else if(event.key.toLowerCase()==='i'){event.preventDefault();infoOpen=!infoOpen}
+    else if(event.key.toLowerCase()==='i'){
+      event.preventDefault();
+      if(infoOpen&&event.target instanceof Element&&event.target.closest('.inspector-resize')){
+        dialog?.querySelector<HTMLButtonElement>('[data-viewer-info]')?.focus();
+      }
+      infoOpen=!infoOpen;
+    }
   }
   function moveViewer(delta:number):void{
     if(!viewer)return;
@@ -942,7 +951,7 @@
       <button class="quiet icon-button" title="Toggle photo information (I)" aria-label="Toggle photo information" aria-keyshortcuts="I" aria-expanded={infoOpen} aria-controls="photo-inspector" data-viewer-info onclick={()=>infoOpen=!infoOpen}><Icon name="info"/></button>
     </header>
     {@render historyFeedback()}
-    <div class="viewer-body" class:inspector-open={infoOpen}>
+    <div class="viewer-body" class:inspector-open={infoOpen} style:--inspector-width={`${visibleInspectorWidth}px`}>
     <div class="viewer-visual">
     {#if viewerTile&&viewerTile.variants.length>1}<div class="viewer-variants" role="group" aria-label="Picture variants">{#each viewerTile.variants as variant(variant.fileId)}<button data-viewer-variant={variant.format} title={variant.path} aria-pressed={viewer.fileId===variant.fileId} onclick={()=>switchVariant(variant)}>{variant.format.toUpperCase()}</button>{/each}<small>Edits and downloads apply only to the selected variant.</small></div>{/if}
     {#if viewerError}<p role="alert">{viewerError}</p>{/if}
@@ -966,6 +975,11 @@
     <p class="preview-scale">Zoom {Math.round(zoom*100)}% of the fitted bounded 1280-pixel preview. {viewer.format==='orf'?'RAW preview, not original sensor pixels.':'Oriented preview.'}<br/>Drag to pan when zoomed in; scrollbars and the overview show your viewport.<br/>{viewerIndex+1} of {filmstrip.length} · Opening selection &amp; nearby photos (up to 24).</p>
     <div class="filmstrip" aria-label="Viewer filmstrip">{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')+'; '+privacyLabel(photo)} aria-pressed={viewerTile?.id===photo.id} aria-keyshortcuts={client.canEdit?'Shift+F10':undefined} onclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} onkeydown={event=>contextKeyboard(event,photo,event.currentTarget)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="100" height="70"/>{/if}{#if privacyState(photo)!=='public'}<span class="photo-lock" data-photo-private={photo.id} title={privacyLabel(photo)} aria-hidden="true"><Icon name="lock"/></span>{/if}</button>{/each}</div>
     </div>
+    {#if infoOpen&&!compactSidebar}
+      <div class="inspector-resize"><ResizeDivider orientation="vertical" label="Resize photo inspector"
+        controls="photo-inspector" size={visibleInspectorWidth} min={260} max={maxInspectorWidth}
+        reverse onresize={value=>inspectorWidth=value}/></div>
+    {/if}
     <aside class="viewer-inspector" id="photo-inspector" aria-label="Photo inspector" hidden={!infoOpen}>
     <h3>About this photo</h3>
     <dl class="photo-overview" data-photo-overview>

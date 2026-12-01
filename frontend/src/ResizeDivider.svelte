@@ -1,7 +1,7 @@
 <script lang="ts">
-  let {orientation,label,controls,size,min,max,onresize}:{
+  let {orientation,label,controls,size,min,max,onresize,reverse=false}:{
     orientation:'horizontal'|'vertical';label:string;controls:string;
-    size:number;min:number;max:number;onresize:(size:number)=>void;
+    size:number;min:number;max:number;onresize:(size:number)=>void;reverse?:boolean;
   }=$props();
   const horizontal=$derived(orientation==='horizontal');
   let drag=$state<{id:number;start:number;size:number}|null>(null);
@@ -21,12 +21,12 @@
     drag={id:event.pointerId,start:position(event),size:startSize};
   }
   function move(event:PointerEvent):void{
-    if(drag?.id===event.pointerId)resize(drag.size+position(event)-drag.start);
+    if(drag?.id===event.pointerId)resize(drag.size+(position(event)-drag.start)*(reverse?-1:1));
   }
   function stop(event:PointerEvent):void{if(drag?.id===event.pointerId)drag=null}
   function keydown(event:KeyboardEvent):void{
     const decrease=horizontal?'ArrowUp':'ArrowLeft',increase=horizontal?'ArrowDown':'ArrowRight';
-    const step=event.shiftKey?1:10;
+    const step=(event.shiftKey?1:10)*(reverse?-1:1);
     let next:number;
     switch(event.key){
       case decrease:next=size-step;break;

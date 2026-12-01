@@ -7,9 +7,10 @@ import Albums from './Albums.svelte';
 import GroupVersions from './GroupVersions.svelte';
 describe('catalog organization surfaces',()=>{
   const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure=()=>{};
-  it('exposes explicit comment saves, literal format and safe previews with draft warnings',()=>{
+  it('offers visual and source Markdown editing with explicit saves and no format selector',()=>{
     const body=render(Comments,{props:{client,photo:'1',onfailure}}).body;
-    for(const text of ['Save comment','Plain text','Markdown','Preview comment','Export comments JSON','Refresh comments (keep draft)','Embedded HTML and remote images are disabled','Comment options'])expect(body).toContain(text);
+    for(const text of ['Save comment','Visual','Markdown source','Comment formatting','Export comments JSON','Refresh comments (keep draft)','Embedded HTML and images are disabled','Comment options'])expect(body).toContain(text);
+    expect(body).not.toMatch(/Comment format\s*<select/);
     expect(body).not.toContain('<img');
   });
   it('distinguishes version grouping and comparison from format pairing and file operations',()=>{
@@ -20,7 +21,8 @@ describe('catalog organization surfaces',()=>{
   });
   it('offers a dedicated album creation control without exposing editing forms in navigation',()=>{
     const body=render(Albums,{props:{client,selected:[],active:'',onselect:()=>{},onchanged:()=>{},onfailure}}).body;
-    for(const text of ['data-create-album','Create album or folder','Disk file drops never grant paths'])expect(body).toContain(text);
+    for(const text of ['data-create-album','Create album or folder'])expect(body).toContain(text);
+    expect(body).not.toContain('About albums');
     expect(body).not.toContain('data-album-name');
   });
 });

@@ -3,22 +3,30 @@
   import {APIError,type Client} from './api';
   import type {CommentDTO,CommentHistoryDTO,EditionDTO} from './contracts';
   import Icon from './Icon.svelte';
+  import CommentEditor from './CommentEditor.svelte';
   let {client,photo,onfailure,ondirty=()=>{}}:{client:Client;photo:string;onfailure:(cause:unknown)=>void;ondirty?:(dirty:boolean)=>void}=$props();
   let comments=$state<CommentDTO[]>([]),editions=$state<EditionDTO[]>([]),history=$state<CommentHistoryDTO[]>([]);
-  let source=$state(''),format=$state('plain'),version=$state(''),editing=$state<CommentDTO|null>(null);
-  let revision=$state(''),error=$state(''),message=$state(''),preview=$state(''),busy=$state(false),deleted=$state(false),dirty=$state(false);
+  let source=$state(''),version=$state(''),editing=$state<CommentDTO|null>(null),editorKey=$state(0);
+  let revision=$state(''),error=$state(''),message=$state(''),busy=$state(false),deleted=$state(false),dirty=$state(false);
   let historyID=$state(''),historyBefore=$state('');
   let conflict=$state(false);
   const visible=$derived(comments.filter(c=>deleted||!c.deleted));
+  const tooLarge=$derived(new TextEncoder().encode(source).length>65536);
   function fail(cause:unknown){error=String(cause);onfailure(cause)}
   async function load(){try{const [list,versions]=await Promise.all([client.library.comments(photo),client.library.editions(photo)]);comments=list.comments;revision=list.photoRevision;editions=versions.editions;error=''}catch(cause){fail(cause)}}
-  function changed(){dirty=true;preview='';message=''}
-  function clear(){source='';format='plain';version='';editing=null;preview='';dirty=false;conflict=false}
-  function edit(c:CommentDTO){if(dirty&&!confirm('Discard this unsaved comment draft?'))return;editing=c;source=c.source;format=c.format;version=c.versionId;dirty=false;preview='';history=[];conflict=false;message=''}
+  function changed(){dirty=true;message=''}
+  function clear(){source='';version='';editing=null;dirty=false;conflict=false;editorKey++}
+  function edit(c:CommentDTO){
+    if(busy||dirty&&!confirm('Discard this unsaved comment draft?'))return;
+    editing=c;
+    source=c.format==='plain'?c.source.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g,'\\$&').replace(/\r\n?/g,'\n').replace(/([^\n])\n(?=[^\n])/g,'$1\\\n'):c.source;
+    version=c.versionId;dirty=false;history=[];conflict=false;message='';editorKey++;
+  }
   async function save(){
+    if(busy||!source.trim()||tooLarge||conflict)return;
     busy=true;error='';
     try{
-      await client.library.comment({id:editing?.id??'',photoId:photo,versionId:version,source,format,expectedRevision:editing?.revision??revision,action:editing?'edit':'create'});
+      await client.library.comment({id:editing?.id??'',photoId:photo,versionId:version,source,format:'markdown',expectedRevision:editing?.revision??revision,action:editing?'edit':'create'});
       clear();message='Comment saved to catalog.';await load();
     }catch(cause){fail(cause);conflict=cause instanceof APIError&&cause.status===409;message='Draft retained. Refresh current comments/history before explicitly reapplying a conflict.'}
     finally{busy=false}
@@ -30,7 +38,6 @@
   async function showHistory(id:string,more=false){
     try{const result=await client.library.commentHistory(id,more?historyBefore:'');history=more?[...history,...result.history]:result.history;historyID=id;historyBefore=result.history.length===100?result.history.at(-1)?.revision??'':''}catch(cause){fail(cause)}
   }
-  async function renderPreview(){try{preview=(await client.library.markdown({source,format})).html}catch(cause){fail(cause)}}
   function reapply(){if(editing){const current=comments.find(c=>c.id===editing?.id);if(!current||current.deleted){error='Current comment is deleted or unavailable; restore it first.';return}editing=current}conflict=false;message='Current revision loaded; draft unchanged. Save explicitly to reapply.'}
   $effect(()=>{ondirty(dirty)});
   onMount(()=>{void load();return()=>ondirty(false)});
@@ -38,7 +45,7 @@
 <svelte:window onbeforeunload={event=>{if(dirty){event.preventDefault();event.returnValue=''}}}/>
 <details class="comments-panel">
   <summary><Icon name="comment"/>Comments</summary>
-  <p>Write plain text or Markdown. Comments stay in the catalog; originals are unchanged. Embedded HTML and remote images are disabled.</p>
+  <p>Use the formatting buttons or edit the Markdown source directly. Comments stay in the catalog. Embedded HTML and images are disabled.</p>
   <details><summary>Comment options</summary>
   <button data-refresh-comments onclick={()=>void load()} disabled={busy}><Icon name="refresh"/>Refresh comments (keep draft)</button>
   <a href={`/api/v1/annotations/photos/${encodeURIComponent(photo)}/export`} download><Icon name="download"/>Export comments JSON</a>
@@ -49,15 +56,13 @@
   {#if message}<p role="status">{message}</p>{/if}
   {#if client.canEdit}<form onsubmit={event=>{event.preventDefault();void save()}}>
     <h3>{editing?'Edit comment':'New comment'}</h3>
-    <label>Scope<select bind:value={version} disabled={!!editing} onchange={changed}><option value="">Entire photo</option>{#each editions as v(v.id)}<option value={v.id}>v{v.number} {v.title}</option>{/each}</select></label>
-    <label>Comment format<select bind:value={format} onchange={changed}><option value="plain">Plain text</option><option value="markdown">Markdown</option></select></label>
-    <label>Comment source<textarea bind:value={source} oninput={changed} maxlength="65536" rows="5"></textarea></label>
+    <label>Scope<select bind:value={version} disabled={busy||!!editing} onchange={changed}><option value="">Entire photo</option>{#each editions as v(v.id)}<option value={v.id}>v{v.number} {v.title}</option>{/each}</select></label>
+    {#key editorKey}<CommentEditor {source} disabled={busy} onchange={value=>{source=value;changed()}}/>{/key}
+    {#if tooLarge}<p role="alert">Comments can contain up to 64 KiB of text.</p>{/if}
     <p>{dirty?'Unsaved draft — navigation will ask before discarding.':'No unsaved changes.'}</p>
-    <button data-save-comment disabled={busy||!source.trim()||conflict} type="submit"><Icon name="save"/>Save comment</button>
-    <button data-preview-comment type="button" disabled={!source} onclick={()=>void renderPreview()}><Icon name="search"/>Preview comment</button>
-    <button data-discard-comment type="button" onclick={()=>{if(!dirty||confirm('Discard this unsaved comment draft?'))clear()}}>Discard draft</button>
+    <button data-save-comment disabled={busy||!source.trim()||tooLarge||conflict} type="submit"><Icon name="save"/>Save comment</button>
+    <button data-discard-comment type="button" disabled={busy} onclick={()=>{if(!dirty||confirm('Discard this unsaved comment draft?'))clear()}}>Discard draft</button>
   </form>{/if}
-  {#if preview}<div class="comment-preview" aria-label="Comment preview">{@html preview}</div>{/if}
   {#each visible as c(c.id)}
     <article class="comment" data-comment-id={c.id}>
       <header>{c.author} · {#if c.versionId}{@const edition=editions.find(v=>v.id===c.versionId)}{edition?'v'+edition.number:'Version'}{:else}Photo{/if} · {c.updatedAt} {c.deleted?'(deleted)':''}</header>

@@ -1810,10 +1810,15 @@ IDs, file sizes and revision counters use validated string transport.
 
 ### Comments, editions and albums
 
-Open a picture or use Details for comments, versions and metadata. Comments
-support plain text or Markdown; raw HTML and all Markdown image requests are
-disabled. Links require activation and allow only HTTP, HTTPS and mailto.
-Comments retain their exact source, stable scope, author, timestamps and history.
+Open a picture or use Details for comments, versions and metadata. Under
+**Comments**, type in the **Visual** editor and use its formatting buttons,
+or switch to **Markdown source** to edit the markup directly. For plain-looking
+comments, type without formatting. Drag the divider to the left of the photo
+inspector to make more room, or focus it and use the Left and Right arrows.
+Raw HTML and Markdown image requests are disabled. Saved links require
+activation and allow only HTTP, HTTPS and mailto. Existing plain-text comments
+remain readable and save as Markdown when edited in the app.
+Comments retain their saved source, stable scope, author, timestamps and history.
 Conflicting saves retain the draft and require an explicit refresh/reapply.
 Deletion hides a comment, not its recoverable source/history. JSON export
 contains current sources/scopes, including deletions; full history remains in

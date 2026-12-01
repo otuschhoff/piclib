@@ -16,6 +16,13 @@
   },
   "dependencies": {
     "@noble/hashes": "2.0.1",
+    "prosemirror-commands": "1.7.2",
+    "prosemirror-history": "1.5.2",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-markdown": "1.14.0",
+    "prosemirror-schema-list": "1.6.1",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-view": "1.44.0",
     "svelte": "5.57.3"
   },
   "devDependencies": {

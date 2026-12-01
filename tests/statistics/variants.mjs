@@ -56,6 +56,7 @@ export async function checkPhotoVariants({call,evaluate,until,nextEvent,sessionI
   await until(`document.body.innerText.includes('243 matching photos')&&!document.querySelector('.browse-status')`,'restored combined overview behind RAW viewer');
   if(role!=='viewer'){
     await click('.comments-panel>summary');
+    await click('[data-comment-source]');
     await input('.comments-panel textarea','Unsaved '+role+' RAW draft');
     for(const accept of [false,true]){
       const opening=nextEvent('Page.javascriptDialogOpening',sessionId),clicked=click('[data-viewer-variant="jpeg"]');

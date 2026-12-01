@@ -374,7 +374,8 @@ async function checkCatalogOrganization(client:Client,photo:string,until:(test:(
   const panel=document.querySelector<HTMLDetailsElement>('dialog .comments-panel')!;panel.open=true;
   await client.command('probe');
   await until(()=>(panel.querySelectorAll('select').item(0)?.querySelectorAll('option').length??0)>1);
-  field(panel,'Comment format','markdown');field(panel,'Comment source','**Native expedition** ![blocked](https://example.test/tracker.png)');
+  panel.querySelector<HTMLButtonElement>('[data-comment-source]')!.click();await until(()=>!!panel.querySelector('textarea'));
+  field(panel,'Comment source','**Native expedition** ![blocked](https://example.test/tracker.png)');
   await wait(50);click('Preview comment');await until(()=>!!panel.querySelector('.comment-preview strong'));
   if(panel.querySelector('.comment-preview img'))throw Error('Markdown loaded a remote image');
   await client.command('probe');
@@ -384,6 +385,7 @@ async function checkCatalogOrganization(client:Client,photo:string,until:(test:(
   const state=await client.library.comments(photo);
   const saved=state.comments.find(c=>c.source.includes('Native expedition'));if(!saved)throw Error('Native comment missing');
   const edit=[...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Edit comment');if(!edit)throw Error('Comment edit missing');edit.click();
+  panel.querySelector<HTMLButtonElement>('[data-comment-source]')!.click();await until(()=>!!panel.querySelector('textarea'));
   field(panel,'Comment source','Native retained comment draft');
   await client.library.comment({id:saved.id,photoId:photo,versionId:saved.versionId,source:'Concurrent native comment',format:'plain',expectedRevision:saved.revision,action:'edit'});
   await wait(50);click('Save comment');
