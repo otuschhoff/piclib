@@ -771,7 +771,7 @@
   <aside id={sidebarId} class="library-sidebar" aria-label="Library"
     style:--sidebar-item-size={`${sidebarAppearance.size}px`} style:--sidebar-item-spacing={`${sidebarAppearance.spacing}px`}>
     <Albums bind:this={albumsPanel} {client} revision={revision+historyRevision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} onchanged={historyApplied} {onfailure}/>
-    <SidebarLabels {client} revision={revision+historyRevision} filters={tagFilters} sort={labelSort} onsort={sort=>labelSort=sort} onchoose={toggleSidebarLabel}/>
+    <SidebarLabels {client} {onfailure} revision={revision+historyRevision} filters={tagFilters} sort={labelSort} onsort={sort=>labelSort=sort} onchoose={toggleSidebarLabel}/>
     <SidebarPlaces {client} revision={revision+historyRevision} selection={places} onchange={value=>{places=value;reset(true)}}/>
     <SidebarSection title="People" icon="people" bind:open={sidebarPeople}>
       {#if sidebarPeople}

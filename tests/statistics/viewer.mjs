@@ -47,13 +47,31 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
       const sidebar=document.querySelector('${sidebar}'), labels=sidebar.querySelector('[data-sidebar-section="labels"]');
       const group=labels.querySelector('[aria-label="Label order"]'), [first,last]=group.querySelectorAll('button');
       const a=first.getBoundingClientRect(), b=last.getBoundingClientRect();
+      const heading=labels.querySelector('.section-toggle');
+      const title=heading.querySelector('span').getBoundingClientRect(), order=group.getBoundingClientRect();
       return {overflow:sidebar.scrollWidth-sidebar.clientWidth,topDelta:a.top-b.top,gap:b.left-a.right,
-        groupOverhang:group.getBoundingClientRect().right-sidebar.getBoundingClientRect().right,
-        headingHeight:labels.querySelector('.section-toggle').getBoundingClientRect().height};
+        groupOverhang:order.right-sidebar.getBoundingClientRect().right,sortHeight:a.height,
+        headingHeight:heading.getBoundingClientRect().height,headingGap:Math.max(order.left-title.right,order.top-title.bottom)};
     })()`);
-    if(narrow.overflow>0||narrow.topDelta!==0||Math.abs(narrow.gap)>1||narrow.groupOverhang>0||narrow.headingHeight>32)throw Error('Label controls clipped or wrapped at the minimum sidebar width: '+JSON.stringify(narrow));
+    if(narrow.overflow>0||narrow.topDelta!==0||Math.abs(narrow.gap)>1||narrow.groupOverhang>0||narrow.headingHeight>32||narrow.sortHeight!==24||narrow.headingGap<6)throw Error('Label controls clipped, crowded or too tall at the minimum sidebar width: '+JSON.stringify(narrow));
     for(let i=0;i<4;i++)await key('ArrowRight','ArrowRight',39);
   }
+  if(role!=='viewer'){
+    const add='[data-create-sidebar-label]',name=role+' sidebar label';
+    const section='[data-sidebar-section="labels"] .section-toggle';
+    await click(section);
+    await click(add);
+    await until('document.activeElement?.matches("[data-sidebar-label-name]")','new label dialog focuses the name field');
+    await input('[data-sidebar-label-name]',name);
+    await escape();
+    await until(`!document.querySelector('[data-create-label-dialog]').open&&document.activeElement?.matches('${add}')`,'cancel returns focus to the Labels plus');
+    await click(add);
+    if(await evaluate('document.querySelector("[data-sidebar-label-name]").value'))throw Error('Cancelled label draft was retained');
+    await input('[data-sidebar-label-name]',name);
+    await click('[data-save-sidebar-label]');
+    await until(`!!document.querySelector('[data-sidebar-label][title="${name}"][aria-pressed="false"]:enabled')`,'sidebar shows new label without applying a filter');
+    if(await evaluate('document.querySelector("[data-create-label-dialog]").open'))throw Error('Successful label creation left the dialog open');
+  }else if(await evaluate('!!document.querySelector("[data-create-sidebar-label]")'))throw Error('Viewer received sidebar label creation controls');
   const browse=await api('library/browse?sort=name&direction=asc');
   if(role==='owner'){
     const photos=browse.items.slice(0,2);

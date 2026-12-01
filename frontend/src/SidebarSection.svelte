@@ -32,6 +32,8 @@
 <style>
   section { border-bottom:1px solid var(--line);padding-block:var(--sidebar-item-spacing) }
   header { display:flex;align-items:center;gap:2px }
+  [data-sidebar-section="labels"] header { flex-wrap:wrap;column-gap:6px;row-gap:4px }
+  [data-sidebar-section="labels"] .section-toggle { flex:1 0 auto;width:auto }
   .section-toggle { flex:1;font-weight:650 }
   .section-toggle span { white-space:nowrap }
   .section-toggle[aria-expanded=true] :global([data-icon=chevronRight]) { transform:rotate(90deg) }
