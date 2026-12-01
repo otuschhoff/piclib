@@ -4,8 +4,8 @@
   import {createRefresh} from './refresh';
   import FilterChoices from './FilterChoices.svelte';
   import type {FilterChoice,MatchMode} from './browseFilters';
-  let {client,kind,revision,selected,mode='all',advanced=false,onchange,onmode,onfailure}:{
-    client:Client;kind:'people'|'albums';revision:number;selected:FilterChoice[];mode?:MatchMode;advanced?:boolean;
+  let {client,kind,revision,selected,mode='all',advanced=false,sidebar=false,onchange,onmode,onfailure}:{
+    client:Client;kind:'people'|'albums';revision:number;selected:FilterChoice[];mode?:MatchMode;advanced?:boolean;sidebar?:boolean;
     onchange:(choices:FilterChoice[])=>void;onmode:(mode:MatchMode)=>void;onfailure:(cause:unknown)=>void;
   }=$props();
   let choices=$state<FilterChoice[]>([]),query=$state(''),after=$state(''),next=$state(''),busy=$state(false),error=$state('');
@@ -54,8 +54,8 @@
 <fieldset class="catalog-filter" data-catalog-filter={kind}>
   <legend>{title}</legend>
   {#if advanced}<label>Match {title.toLowerCase()}<select value={mode} onchange={event=>onmode(event.currentTarget.value==='any'?'any':'all')}><option value="all">All selected</option><option value="any">Any selected</option></select></label>{/if}
-  <p class="filter-explanation">{kind==='people'?(mode==='all'?'Photos containing everyone selected.':'Photos containing anyone selected.'):(mode==='all'?'Photos in every selected album.':'Photos in any selected album.')}</p>
-  <FilterChoices {title} choices={matches} {selected} {query} onsearch={search} onchoose={choose} more={!!next} {busy} onmore={()=>{after=next;void refresh.request()}}/>
+  {#if !sidebar}<p class="filter-explanation">{kind==='people'?(mode==='all'?'Photos containing everyone selected.':'Photos containing anyone selected.'):(mode==='all'?'Photos in every selected album.':'Photos in any selected album.')}</p>{/if}
+  <FilterChoices {title} choices={matches} {selected} {query} {sidebar} onsearch={search} onchoose={choose} more={!!next} {busy} onmore={()=>{after=next;void refresh.request()}}/>
   {#if selected.length}<button onclick={()=>onchange([])}>Clear {title.toLowerCase()}</button>{/if}
   {#if error}<p role="alert">{error} <button disabled={busy} onclick={()=>void refresh.request()}>Retry {title.toLowerCase()}</button></p>{/if}
 </fieldset>

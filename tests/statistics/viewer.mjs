@@ -24,6 +24,36 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   async function disclosure(selector){
     if(!await evaluate(`document.querySelector(${JSON.stringify(selector)}).open`))await click(selector+'>summary');
   }
+  if(role==='owner'){
+    const sidebar='.library-sidebar';
+    const geometry=`(()=>{const sidebar=document.querySelector('${sidebar}');if(!sidebar)return null;const sources=sidebar.querySelector('[data-open-tools]').getBoundingClientRect();const duplicates=sidebar.querySelector('[data-open-duplicates]').getBoundingClientRect();return {size:sources.height,spacing:duplicates.top-sources.bottom}})()`;
+    await click('[data-open-settings]');
+    await click('[data-settings-tab="appearance"]');
+    await select('[data-sidebar-item-size]','44');
+    await select('[data-sidebar-item-spacing]','6');
+    await until(`JSON.stringify(${geometry})==='{"size":44,"spacing":6}'`,'appearance updates actual sidebar row size and spacing');
+    await call('Page.reload',{},sessionId);
+    await until(`!!document.querySelector('${sidebar}')`,'library after appearance reload');
+    await until(`JSON.stringify(${geometry})==='{"size":44,"spacing":6}'`,'appearance survives browser reload');
+    await click('[data-open-settings]');
+    await click('[data-settings-tab="appearance"]');
+    await click('[data-reset-sidebar-appearance]');
+    await until(`JSON.stringify(${geometry})==='{"size":32,"spacing":2}'`,'reset appearance restores compact defaults');
+    await click('[data-close-settings]');
+    const divider='[aria-label="Resize library sidebar"]';
+    await click(divider);await key('Home','Home',36);
+    await until(`document.querySelector('${sidebar}').offsetWidth===164`,'sidebar at minimum width');
+    const narrow=await evaluate(`(()=>{
+      const sidebar=document.querySelector('${sidebar}'), labels=sidebar.querySelector('[data-sidebar-section="labels"]');
+      const group=labels.querySelector('[aria-label="Label order"]'), [first,last]=group.querySelectorAll('button');
+      const a=first.getBoundingClientRect(), b=last.getBoundingClientRect();
+      return {overflow:sidebar.scrollWidth-sidebar.clientWidth,topDelta:a.top-b.top,gap:b.left-a.right,
+        groupOverhang:group.getBoundingClientRect().right-sidebar.getBoundingClientRect().right,
+        headingHeight:labels.querySelector('.section-toggle').getBoundingClientRect().height};
+    })()`);
+    if(narrow.overflow>0||narrow.topDelta!==0||Math.abs(narrow.gap)>1||narrow.groupOverhang>0||narrow.headingHeight>32)throw Error('Label controls clipped or wrapped at the minimum sidebar width: '+JSON.stringify(narrow));
+    for(let i=0;i<4;i++)await key('ArrowRight','ArrowRight',39);
+  }
   const browse=await api('library/browse?sort=name&direction=asc');
   if(role==='owner'){
     const photos=browse.items.slice(0,2);
@@ -45,8 +75,9 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     const command={id:'',parentId:'',kind:'manual',name:role+' removal test',description:'',rule:{search:'',format:'',year:'',minRating:null},position:0,expectedRevision:'',action:'save',photos:[]};
     const album=await api('albums',command);
     await api('albums',{...command,id:album.id,expectedRevision:album.revision,action:'add',photos:[photo.id]});
+    const savedAlbum=(await api('albums')).albums.find(a=>a.id===album.id);
     const row=`[data-album-id="${album.id}"]`,remove='.album-dialog [data-remove-album]';
-    await until(`!!document.querySelector('${row}')`,'temporary album in navigation');
+    await until(`document.querySelector('${row}')?.dataset.albumRevision===${JSON.stringify(savedAlbum.revision)}`,'current temporary album in navigation');
     await click(row);
     await click(`[data-album-options="${album.id}"]`);
     await click(remove);
@@ -59,6 +90,7 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     await until('document.body.innerText.includes("2 matching photos")&&!document.querySelector(".browse-status")','removing active album returns to its unchanged photo library');
   }
   const opener='.photo-button[data-photo-id="'+photo.id+'"]';
+  await until(`!!document.querySelector('${opener}')`,'target photo rendered after refreshing the grid');
   await click(opener);
   const before=await evaluate('({top:document.querySelector(".grid-viewport").scrollTop,selection:document.querySelector("[data-selection-count]").dataset.selectionCount})');
   await click(opener,2);

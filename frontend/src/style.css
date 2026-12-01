@@ -208,17 +208,20 @@ pre { max-width:100%;overflow:auto }
 .production-library { flex:1;min-height:0;grid-template-columns:var(--sidebar-width,204px) minmax(0,1fr);gap:0;padding:0;position:relative }
 .sidebar-resize { position:absolute;inset:0 auto 0 calc(var(--sidebar-width,204px) - 5px);width:10px;z-index:2 }
 .sidebar-resize > [role=separator] { height:100% }
-.production-library .library-sidebar { background:var(--sidebar);border-right:1px solid var(--line);padding:22px 12px 68px;overflow:auto;min-width:0;font-size:13px }
-.library-sidebar h2 { font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:24px 10px 8px }
-.library-sidebar>h2:first-child { margin-top:0 }
-.library-sidebar>button,.library-sidebar .albums-panel>button { width:100%;text-align:left;border-color:transparent;background:transparent;margin:1px 0 }
-.library-sidebar .albums-panel h2 { margin-top:16px }
-.library-sidebar .albums-panel { font-size:13px }
-.library-sidebar .albums-panel li { margin:2px 0 }
-.library-sidebar .sidebar-nav-row { display:flex;align-items:center;text-align:left;border-color:transparent;background:transparent;width:100%;min-width:0;margin:0 }
-.sidebar-nav-row span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.production-library .library-sidebar { background:var(--sidebar);border-right:1px solid var(--line);padding:6px 8px 10px 6px;overflow:auto;min-width:0;font-size:13px;scroll-padding-block:4px }
+.library-sidebar .sidebar-manage-heading { font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:8px 6px 3px }
+.library-sidebar .album-list { list-style:none;margin:0;padding:0 }
+.library-sidebar .album-list li { gap:2px }
+.library-sidebar .album-list li + li { margin-block-start:var(--sidebar-item-spacing) }
+.library-sidebar .sidebar-nav-row { box-sizing:border-box;display:flex;align-items:center;gap:5px;text-align:left;border-color:transparent;background:transparent;width:100%;min-width:0;min-height:var(--sidebar-item-size);margin:0;padding:2px 5px;line-height:1.2 }
+.library-sidebar .sidebar-nav-row span { min-width:0;overflow-wrap:anywhere }
+.library-sidebar .sidebar-nav-row .icon { margin:0 }
+.library-sidebar .section-toggle { gap:3px }
+.library-sidebar .section-toggle .icon { width:13px;height:13px }
+.library-sidebar .sidebar-section :is(header,.album-list) .icon-button { min-width:max(36px,var(--sidebar-item-size));min-height:max(36px,var(--sidebar-item-size));padding:3px;margin:0 }
+.library-sidebar > .sidebar-nav-row + .sidebar-nav-row,.library-sidebar .sidebar-more > button { margin-block-start:var(--sidebar-item-spacing) }
+.library-sidebar .sidebar-nav-row:hover:not(:disabled) { background:var(--accent-soft) }
 .library-sidebar button[aria-pressed=true] { background:var(--accent-soft)!important;color:var(--accent) }
-.sidebar-note { color:var(--muted);font-size:12px;padding:12px 10px }
 .photo-workspace { display:flex;flex-direction:column;min-height:0;padding:0 24px }
 .workspace-heading { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 0 8px;flex-shrink:0 }
 .workspace-heading h2 { margin:0;font-size:22px;letter-spacing:-.4px }
@@ -319,8 +322,10 @@ pre { max-width:100%;overflow:auto }
 .workflow-sheet nav button { font-size:12px;padding:6px 10px }
 .workflow-switcher { margin-bottom:8px;font-size:12px;color:var(--muted) }
 .workflow-switcher nav { flex-wrap:wrap }
-.sidebar-more { margin-top:16px;border-top:1px solid var(--line);padding-top:14px }
-.sidebar-more summary { padding:8px;color:var(--muted);font-size:12px;cursor:pointer }
+.sidebar-more { margin-top:var(--sidebar-item-spacing) }
+.sidebar-more summary { color:var(--muted);cursor:pointer }
+.sidebar-more summary::before { content:'';border-inline-end:1.5px solid;border-block-end:1.5px solid;width:5px;height:5px;margin-inline:3px;transform:rotate(-45deg) }
+.sidebar-more[open] summary::before { transform:rotate(45deg) }
 .workflow-sheet>section { max-width:none;padding:20px 0;border-top:1px solid var(--line);border-radius:0;scroll-margin-top:160px }
 .workflow-sheet section section { padding:12px;max-width:100% }
 .workflow-sheet label { min-width:0;max-width:100% }

@@ -257,8 +257,8 @@ func (h *Host) sharingSettings() (RemoteSharingDTO, error) {
 	return out, nil
 }
 
-func writeSharingFile(root, name string, data []byte) error {
-	file, err := os.CreateTemp(root, ".remote-sharing-*")
+func writeRuntimeFile(root, name string, data []byte) error {
+	file, err := os.CreateTemp(root, "."+name+"-*")
 	if err != nil {
 		return err
 	}
@@ -332,7 +332,7 @@ func (h *Host) sharingIdentity(hostname string, ips []net.IP) (tls.Certificate, 
 	}
 	data := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})...)
-	if err := writeSharingFile(h.root, "remote-sharing-identity.pem", data); err != nil {
+	if err := writeRuntimeFile(h.root, "remote-sharing-identity.pem", data); err != nil {
 		return pair, fmt.Errorf("persist remote sharing identity: %w", err)
 	}
 	return readSharingIdentity(path)
@@ -461,7 +461,7 @@ func (h *Host) configureRemoteSharing(input RemoteSharingCommand) (RemoteSharing
 			return RemoteSharingDTO{}, errors.Join(err, cleanup())
 		}
 	}
-	if err := writeSharingFile(h.root, "remote-sharing.json", data); err != nil {
+	if err := writeRuntimeFile(h.root, "remote-sharing.json", data); err != nil {
 		if len(listeners) > 0 {
 			err = errors.Join(err, os.Remove(h.AccessFile()))
 		}

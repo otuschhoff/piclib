@@ -432,6 +432,8 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(w, http.StatusOK, l.host.State(l.desktop))
 		case "/api/v1/events":
 			l.events(w, r, session)
+		case "/api/v1/desktop/sidebar-appearance":
+			l.sidebarAppearanceRequest(w, r)
 		default:
 			if r.URL.Path == "/api/v1/library" || strings.HasPrefix(r.URL.Path, "/api/v1/library/") {
 				l.catalogRequest(w, r)
@@ -447,6 +449,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !session.bearer && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Piclib-CSRF")), []byte(session.csrf)) != 1 {
 		problem(w, http.StatusForbidden, "invalid CSRF token")
+		return
+	}
+	if r.URL.Path == "/api/v1/desktop/sidebar-appearance" {
+		l.sidebarAppearanceRequest(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/settings/thumbnails" {

@@ -8,6 +8,26 @@
   import MyChanges from './MyChanges.svelte';
   import LibraryBrowser from './LibraryBrowser.svelte';
   import LibrarySettings from './LibrarySettings.svelte';
+  import {defaultSidebarAppearance,readSidebarAppearance,parseDesktopSidebarAppearance,sidebarAppearanceKey,type SidebarAppearance} from './sidebarAppearance';
+  let sidebarAppearance=$state(defaultSidebarAppearance),sidebarStorageError=$state(''),savingSidebarAppearance=$state(false);
+
+  async function changeSidebarAppearance(value:SidebarAppearance):Promise<void> {
+    if(savingSidebarAppearance||!session)return;
+    sidebarAppearance=value;
+    savingSidebarAppearance=true;
+    try {
+      if(session.role==='desktop'){
+        await request('desktop/sidebar-appearance','POST',value,session.csrf);
+      }else{
+        localStorage.setItem(sidebarAppearanceKey,`${value.size}:${value.spacing}`);
+      }
+      sidebarStorageError='';
+    } catch {
+      sidebarStorageError='Sidebar settings could not be saved on this device. Changes apply until you reload.';
+    } finally {
+      savingSidebarAppearance=false;
+    }
+  }
   import RemoteSharing from './RemoteSharing.svelte';
   import StatisticsOverview from './StatisticsOverview.svelte';
   import DesktopConnections from './DesktopConnections.svelte';
@@ -134,6 +154,15 @@
     eventFailure = '';
     capabilities = null;
     session = sessionFrom(await request('session'));
+    try {
+      sidebarAppearance=session.role==='desktop'
+        ?parseDesktopSidebarAppearance(await request('desktop/sidebar-appearance'))
+        :readSidebarAppearance(localStorage.getItem(sidebarAppearanceKey));
+      sidebarStorageError='';
+    } catch {
+      sidebarAppearance=defaultSidebarAppearance;
+      sidebarStorageError='Saved sidebar settings could not be read. Defaults are in use.';
+    }
     client = new Client(session);
     const active = client;
     active.accessRole = '';
@@ -326,7 +355,7 @@
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
   {#key visibilityScope}
-  <LibraryBrowser {client} revision={catalogRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile} {requestedLabel} settingsOpen={settingsOpen||runtimeSettingsOpen}/>
+  <LibraryBrowser {client} {sidebarAppearance} revision={catalogRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile} {requestedLabel} settingsOpen={settingsOpen||runtimeSettingsOpen}/>
   {/key}
 {/if}
 
@@ -337,7 +366,7 @@
   {#if client&&snapshot&&capabilities?.catalogAvailable}
     {#key client}
     {#key visibilityScope}
-    <LibrarySettings {client} bind:open={settingsOpen} revision={catalogRevision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure} onlabel={tag=>{requestedLabel={tag,nonce:(requestedLabel?.nonce??0)+1};settingsOpen=false}}>
+    <LibrarySettings {client} bind:open={settingsOpen} {sidebarAppearance} {sidebarStorageError} {savingSidebarAppearance} onsidebarappearance={changeSidebarAppearance} revision={catalogRevision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure} onlabel={tag=>{requestedLabel={tag,nonce:(requestedLabel?.nonce??0)+1};settingsOpen=false}}>
       {#snippet statistics(storage:boolean,active:boolean)}
         {#if client&&snapshot}<StatisticsOverview {client} revision={catalogRevision} {storage} {active} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
       {/snippet}

@@ -45,10 +45,12 @@
   import {privacySelection,privacyPhotos,privacyState,privacyLabel,refreshPrivacy} from './photoPrivacy';
   import {saveLabelEdits,type LabelEdit} from './labelEdits';
   import type {TagTarget} from './tagSelection';
+  import {defaultSidebarAppearance,type SidebarAppearance} from './sidebarAppearance';
 
-  let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null,settingsOpen=false}:{
+  let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null,settingsOpen=false,sidebarAppearance=defaultSidebarAppearance}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
     settingsOpen?:boolean;
+    sidebarAppearance?:SidebarAppearance;
     requestedLabel?:{tag:TagChoice;nonce:number}|null;
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
@@ -766,29 +768,28 @@
 </header>
 {#if !viewer}{@render historyFeedback()}{/if}
 <div class="production-library" class:sidebar-open={sidebarOpen} style:--sidebar-width={`${visibleSidebarWidth}px`}>
-  <aside id={sidebarId} class="library-sidebar" aria-label="Library">
-    <h2>Your library</h2>
+  <aside id={sidebarId} class="library-sidebar" aria-label="Library"
+    style:--sidebar-item-size={`${sidebarAppearance.size}px`} style:--sidebar-item-spacing={`${sidebarAppearance.spacing}px`}>
     <Albums bind:this={albumsPanel} {client} revision={revision+historyRevision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} onchanged={historyApplied} {onfailure}/>
     <SidebarLabels {client} revision={revision+historyRevision} filters={tagFilters} sort={labelSort} onsort={sort=>labelSort=sort} onchoose={toggleSidebarLabel}/>
     <SidebarPlaces {client} revision={revision+historyRevision} selection={places} onchange={value=>{places=value;reset(true)}}/>
     <SidebarSection title="People" icon="people" bind:open={sidebarPeople}>
       {#if sidebarPeople}
-        <CatalogFilter {client} {revision} kind="people" selected={peopleFilters} mode={peopleMode}
+        <CatalogFilter {client} {revision} kind="people" sidebar selected={peopleFilters} mode={peopleMode}
           onchange={choices=>{peopleFilters=choices;faceState='';reset(true)}} onmode={mode=>{peopleMode=mode;reset(true)}} {onfailure}/>
       {/if}
     </SidebarSection>
-    <h2>Manage</h2>
-    <button class="quiet" data-open-tools onclick={()=>void showTools('sources','sources')}><Icon name="folder"/>Sources</button>
-    <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}><Icon name="copy"/>Duplicates</button>
-    <button class="quiet" data-open-people onclick={()=>void showTools('people')}><Icon name="people"/>Manage people</button>
-    {#if client.canEdit}<button class="quiet" data-open-activity onclick={onactivity}><Icon name="activity"/>Activity</button>{/if}
-    <details class="sidebar-more"><summary>More tools</summary>
-      <button class="quiet" onclick={()=>void showTools('maps')}><Icon name="map"/>Map services</button>
-      <button class="quiet" onclick={()=>void showTools('advanced')}><Icon name="tools"/>Advanced tools &amp; recovery</button>
-      <button class="quiet" onclick={settings}><Icon name="user"/>Account &amp; connection</button>
-      <button class="quiet" onclick={()=>void showTools('help')}><Icon name="help"/>Browsing help</button>
+    <h2 class="sidebar-manage-heading">Manage</h2>
+    <button class="sidebar-nav-row" data-open-tools onclick={()=>void showTools('sources','sources')}><Icon name="folder"/><span>Sources</span></button>
+    <button class="sidebar-nav-row" data-open-duplicates onclick={()=>void showTools('duplicates')}><Icon name="copy"/><span>Duplicates</span></button>
+    <button class="sidebar-nav-row" data-open-people onclick={()=>void showTools('people')}><Icon name="people"/><span>Manage people</span></button>
+    {#if client.canEdit}<button class="sidebar-nav-row" data-open-activity onclick={onactivity}><Icon name="activity"/><span>Activity</span></button>{/if}
+    <details class="sidebar-more"><summary class="sidebar-nav-row">More tools</summary>
+      <button class="sidebar-nav-row" onclick={()=>void showTools('maps')}><Icon name="map"/><span>Map services</span></button>
+      <button class="sidebar-nav-row" onclick={()=>void showTools('advanced')}><Icon name="tools"/><span>Advanced tools &amp; recovery</span></button>
+      <button class="sidebar-nav-row" onclick={settings}><Icon name="user"/><span>Account &amp; connection</span></button>
+      <button class="sidebar-nav-row" onclick={()=>void showTools('help')}><Icon name="help"/><span>Browsing help</span></button>
     </details>
-    <p class="sidebar-note">Your photos, in one place.<br/>Original files stay unchanged until you approve a file operation.</p>
   </aside>
   <div class="sidebar-resize">
     <ResizeDivider orientation="vertical" label="Resize library sidebar" controls={sidebarId}

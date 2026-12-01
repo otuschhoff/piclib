@@ -143,21 +143,21 @@
   onMount(()=>{mounted=true;void load();return()=>{mounted=false}});
 </script>
 <section class="albums-panel" aria-label="Album organization">
+  <button class="sidebar-nav-row" onclick={()=>onselect('',false)} aria-pressed={!active&&!filterAlbums.length}><Icon name="image"/><span>All photos</span></button>
   <SidebarSection title="Albums" icon="album" bind:open={sidebarExpanded}>
   {#snippet actions()}
     {#if client.canEdit}<button class="quiet icon-button" data-create-album aria-label="Create album or folder" title="Create album or folder" onclick={()=>edit(null)}><Icon name="add"/></button>{/if}
   {/snippet}
-  <button class="sidebar-nav-row" onclick={()=>onselect('',false)} aria-pressed={!active&&!filterAlbums.length}><Icon name="image"/><span>All photos</span></button>
   {#if !panel&&error}<p role="alert">{error} <button type="button" class="quiet" onclick={()=>void load()}>Refresh albums</button></p>{/if}
   {#if !panel&&message}<p role="status">{message}</p>{/if}
   <ul class="album-list">{#each tree as a(a.id)}
-    <li style:margin-left={`${Math.min(depth(a),6)*9}px`}>
+    <li style:margin-inline-start={`${Math.min(depth(a),4)*5}px`}>
       {#if a.kind==='folder'}
         <button class="quiet icon-button folder-chevron" data-album-folder={a.id} aria-expanded={!collapsed.has(a.id)}
           aria-label={`${collapsed.has(a.id)?'Expand':'Collapse'} ${a.name}`}
           title={`${collapsed.has(a.id)?'Expand':'Collapse'} ${a.name}`} onclick={()=>toggleFolder(a.id)}><Icon name="chevronRight"/></button>
       {/if}
-      <button class="sidebar-nav-row album-link" title={a.name} data-album-id={a.id} aria-haspopup={a.kind==='folder'?'dialog':undefined}
+      <button class="sidebar-nav-row album-link" title={a.name} data-album-id={a.id} data-album-revision={a.revision} aria-haspopup={a.kind==='folder'?'dialog':undefined}
         aria-pressed={a.kind==='folder'?undefined:a.id===active||filterAlbums.includes(a.id)}
         onclick={()=>a.kind==='folder'?openOptions(a.id):onselect(a.id,a.kind==='manual',a.name)}
         ondragover={event=>{if(client.canEdit&&a.kind==='manual'&&event.dataTransfer?.types.includes('application/x-piclib-photo-ids'))event.preventDefault()}}

@@ -11,7 +11,8 @@ describe('Settings navigation and exact statistics units',()=>{
       expect(nextSettingsTab(tab.id,'Tab')).toBeNull();
       expect(nextSettingsTab(tab.id,'Escape')).toBeNull();
     }
-    expect(nextSettingsTab('storage','ArrowRight')).toBe('drive');
+    expect(nextSettingsTab('storage','ArrowRight')).toBe('appearance');
+    expect(nextSettingsTab('appearance','ArrowRight')).toBe('drive');
   });
   it('preserves exact bytes and counts beyond JavaScript number precision',()=>{
     expect(statisticCount('9007199254740993')).toBe('9,007,199,254,740,993');

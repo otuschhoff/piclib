@@ -30,13 +30,15 @@
 
 {#if ['owner','editor','viewer'].includes(client.accessRole)}
   <div class="sidebar-labels" data-sidebar-labels>
-  <SidebarSection title="Labels" icon="tags" bind:open initialHeight={260}>
+  <SidebarSection title="Labels" bind:open initialHeight={260}>
+    {#snippet actions()}
+      {#if open}<LabelSortControl {sort} onchange={onsort} compact/>{/if}
+    {/snippet}
     {#if open}
       <label class="search-field label-search">
         <Icon name="search"/>
         <input type="search" aria-label="Find a label" placeholder="Find a label" bind:value={query} data-tag-search/>
       </label>
-      <LabelSortControl {sort} onchange={onsort} compact/>
       {#if page.error}
         <p role="alert">{page.error}</p>
         <button type="button" class="quiet" onclick={()=>void search.load(query,0,'',sort)}>Retry</button>
@@ -68,11 +70,11 @@
 {/if}
 
 <style>
-  .label-search { display:block;position:relative;margin:4px 0 }
-  .label-search input { box-sizing:border-box;width:100%;padding-inline-start:32px }
+  .label-search { display:block;position:relative;margin:0 0 var(--sidebar-item-spacing) }
+  .label-search input { box-sizing:border-box;width:100%;min-height:var(--sidebar-item-size);padding:3px 6px 3px 30px;margin:0 }
   .label-hint { color:var(--muted);font-size:12px;margin:6px 10px }
   ul { list-style:none;margin:0;padding:0 }
-  li + li { margin-top:2px }
+  li + li { margin-top:var(--sidebar-item-spacing) }
   small { color:var(--muted);margin-inline-start:auto }
   .label-pages { display:flex;flex-wrap:wrap }
 </style>

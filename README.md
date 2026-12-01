@@ -1853,6 +1853,10 @@ Undo requires an unchanged **whole catalog**, so unrelated later edits can disab
 it rather than overwrite newer work. Entity revisions and version counters never
 roll back.
 
+Use **Settings → Appearance** to change sidebar item size and spacing
+independently. Changes apply immediately and are saved in the current browser
+or desktop app. Sidebar sections can still be collapsed or resized.
+
 Use **+** beside **Albums** in the sidebar to create a manual album, smart
 album, or folder. Use a folder's chevron to expand or collapse it independently
 of its details. Select an album and open its gear in the sidebar or next to its

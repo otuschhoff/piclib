@@ -10,11 +10,14 @@
   import {nextSettingsTab,settingsTabs,type SettingsTab} from './settingsNavigation';
   import Icon from './Icon.svelte';
   import type {IconName} from './icons';
-  const tabIcons:Record<SettingsTab,IconName>={overview:'overview',storage:'storage',drive:'cloud',users:'people',tags:'tags',performance:'performance',server:'storage'};
+  import {defaultSidebarAppearance,sidebarItemSizes,sidebarItemSpacings,type SidebarAppearance} from './sidebarAppearance';
+  const tabIcons:Record<SettingsTab,IconName>={overview:'overview',storage:'storage',appearance:'grid',drive:'cloud',users:'people',tags:'tags',performance:'performance',server:'storage'};
   import type {TagChoice} from './tagSelection';
-  let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure,onlabel}:{
+  let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure,onlabel,
+    sidebarAppearance=defaultSidebarAppearance,sidebarStorageError='',savingSidebarAppearance=false,onsidebarappearance=()=>{}}:{
     client:Client;open?:boolean;revision:number;canManageUsers:boolean;
     statistics:Snippet<[boolean,boolean]>;server:Snippet<[boolean]>;onfailure:(cause:unknown)=>void;onlabel?:(tag:TagChoice)=>void;
+    sidebarAppearance?:SidebarAppearance;sidebarStorageError?:string;savingSidebarAppearance?:boolean;onsidebarappearance?:(value:SidebarAppearance)=>void;
   }=$props();
   let tab=$state<SettingsTab>('overview');
   let activated=$state(false),visited=$state<SettingsTab[]>([]);
@@ -62,6 +65,26 @@
       <div hidden={tab!=='overview'&&tab!=='storage'}>
         {@render statistics(tab==='storage',open&&(tab==='overview'||tab==='storage'))}
       </div>
+      {#if tab==='appearance'}
+        <h3>Library sidebar</h3>
+        <p>Changes apply immediately and are saved on this device.</p>
+        <div class="sidebar-appearance">
+          <label>Item size <select value={sidebarAppearance.size} disabled={savingSidebarAppearance} data-sidebar-item-size onchange={event=>{
+            const option=sidebarItemSizes.find(option=>String(option.value)===event.currentTarget.value);
+            if(option)onsidebarappearance({...sidebarAppearance,size:option.value});
+          }}>
+            {#each sidebarItemSizes as {value,label} (value)}<option {value}>{label}</option>{/each}
+          </select></label>
+          <label>Item spacing <select value={sidebarAppearance.spacing} disabled={savingSidebarAppearance} data-sidebar-item-spacing onchange={event=>{
+            const option=sidebarItemSpacings.find(option=>String(option.value)===event.currentTarget.value);
+            if(option)onsidebarappearance({...sidebarAppearance,spacing:option.value});
+          }}>
+            {#each sidebarItemSpacings as {value,label} (value)}<option {value}>{label}</option>{/each}
+          </select></label>
+          <button type="button" class="quiet" disabled={savingSidebarAppearance} data-reset-sidebar-appearance onclick={()=>onsidebarappearance(defaultSidebarAppearance)}>Reset sidebar appearance</button>
+        </div>
+        {#if sidebarStorageError}<p role="status">{sidebarStorageError}</p>{/if}
+      {/if}
       {#if visited.includes('drive')}<div hidden={tab!=='drive'}>
         <h3>Google Drive</h3>
         <p>Back up selected managed folders with a separately approved synchronization plan. Overview and Storage show recorded synchronization counts, not Google Drive quota usage.</p>
@@ -103,5 +126,8 @@
   [role="tab"][aria-selected="true"] { border-color:var(--accent);background:var(--accent-soft);color:var(--accent) }
   [role="tabpanel"] { min-width:0;min-height:0;flex:1;overflow:auto;outline-offset:-3px;padding:1.25rem }
   .settings-restricted { border:1px solid var(--line);border-radius:var(--radius);padding:1rem }
+  .sidebar-appearance { display:flex;flex-wrap:wrap;align-items:end;gap:12px }
+  .sidebar-appearance label { display:grid;gap:4px;margin:0 }
+  .sidebar-appearance select,.sidebar-appearance button { margin:0 }
   @media(max-width:700px){.library-settings{inset:.5rem;width:calc(100vw - 1rem);max-width:calc(100vw - 1rem);height:calc(100dvh - 1rem);max-height:calc(100dvh - 1rem)}header{padding:1rem;gap:.5rem}header p{font-size:.85rem}.settings-tabs,[role="tabpanel"]{padding:1rem}}
 </style>

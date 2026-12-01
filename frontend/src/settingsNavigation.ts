@@ -1,6 +1,7 @@
 export const settingsTabs = [
   {id:'overview',label:'Overview'},
   {id:'storage',label:'Storage'},
+  {id:'appearance',label:'Appearance'},
   {id:'drive',label:'Google Drive'},
   {id:'users',label:'Users & sessions'},
   {id:'tags',label:'Labels'},

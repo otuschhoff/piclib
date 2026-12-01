@@ -23,7 +23,6 @@
 
 <SidebarSection title="Places" icon="map" bind:open>
   {#if open}
-    <p>Filter by country, city or a named place from your catalog. GPS suggestions are offline and may be approximate.</p>
     <label>Country
       <select aria-label="Country" value={selection.country} disabled={loading||!!error} onchange={event=>onchange({country:event.currentTarget.value,city:'',placeName:''})}>
         <option value="">All countries</option>
@@ -58,7 +57,7 @@
 </SidebarSection>
 
 <style>
-  label { display:grid;gap:4px;margin:6px 0 }
-  select { min-width:0;width:100% }
+  label { display:grid;grid-template-columns:48px minmax(0,1fr);align-items:center;gap:4px;margin:0 0 var(--sidebar-item-spacing) }
+  select { min-width:0;width:100%;min-height:var(--sidebar-item-size);margin:0;padding-block:2px }
   p { color:var(--muted);margin:6px 0 }
 </style>

@@ -88,7 +88,7 @@ describe('photo-first production browsing',()=>{
     const body=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}}).body;
     for(const task of ['tags','organize','duplicates','advanced','help'])expect(body).toMatch(new RegExp(`data-tool-section="${task}" hidden`));
     expect(body).toContain('data-open-activity');
-    expect(body).toContain('>Sources</button>');
+    expect(body).toContain('>Sources</span></button>');
     expect(body).toContain('More tools');
     expect(body).toContain('Other tasks');
     expect(body).not.toContain('Tag selected photos</button>');
