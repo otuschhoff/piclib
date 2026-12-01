@@ -185,6 +185,7 @@
   const active=new Map<number,AbortController>();
   let refreshPages=$state.raw<Record<number,BrowseResult>|null>(null);
   const retainedRefreshMessage='Photo refresh failed. Previously loaded photos remain visible and may be out of date.';
+  let retainedRefreshTimedOut=$state(false);
   const pool=new ImagePool(()=>{poolRevision++},fetch,key=>{
     const [file,revision]=key.split('/');
     return `/api/v1/media/files/${encodeURIComponent(file!)}/thumbnail?revision=${encodeURIComponent(revision!)}`;
@@ -279,6 +280,7 @@
           const offsets=Object.keys(next).map(Number).sort((a,b)=>Math.abs(a-geometry.start)-Math.abs(b-geometry.start));
           for(const stale of offsets.slice(6))delete next[stale];
           pages=next;
+          if(refreshed)retainedRefreshTimedOut=false;
           if(message===retainedRefreshMessage)message='';
           if(viewer){
             const current=viewer,items=Object.values(next).flatMap(result=>result.items);
@@ -304,13 +306,16 @@
         })
         .catch((cause:unknown)=>{
           if(mounted&&epoch===generation&&(!controller.signal.aborted||timeout)){
+            const retainedTimeout=timeout&&refreshPages!==null;
             if(refreshPages){
               refreshPages=null;generation++;
               for(const pending of active.values())pending.abort();
-              message=retainedRefreshMessage;
+              if(!retainedTimeout)message=retainedRefreshMessage;
             }
             const failure=timeout?new Error('Library request timed out'):cause;
-            failures={...failures,[offset]:String(failure)};fail(failure);
+            failures={...failures,[offset]:String(failure)};
+            if(retainedTimeout)retainedRefreshTimedOut=true;
+            else fail(failure);
           }
         })
         .finally(()=>{
@@ -328,7 +333,7 @@
     const keep=retain&&!toStart&&Object.keys(pages).length>0;
     refreshPages=keep?{}:null;awaiting=!keep;
     for(const controller of active.values())controller.abort();
-    if(!keep)pages={};
+    if(!keep){pages={};retainedRefreshTimedOut=false}
     failures={};
     if(toStart){layoutEpoch++;layoutAnchor=null;top=0;scrollDirection=0;focus=-1;if(viewport)viewport.scrollTop=0}
     updatePages();
@@ -869,8 +874,13 @@
     </div>
     {#if awaiting}<p class="browse-status" role="status">Loading photos…</p>{/if}
     <div class="library-grid-stage">
-    <div class="library-feedback" hidden={!error&&!message&&!selectionProgress}>
+    <div class="library-feedback" hidden={!error&&!message&&!selectionProgress&&!retainedRefreshTimedOut}>
       {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true);void refreshThumbnailSettings()}}>Retry library</button></p>{/if}
+      {#if retainedRefreshTimedOut}
+        <p role="status" data-photo-grid-timeout>Photo grid refresh timed out. The photos shown may be out of date.
+          <button type="button" disabled={refreshPages!==null} onclick={()=>reset(false,true)}>Retry photo grid</button>
+        </p>
+      {/if}
       {#if message}<p role="status">{message} <button class="quiet" aria-label="Dismiss library status" onclick={()=>{message=''}}>Dismiss</button></p>{/if}
       {#if selectionProgress}<p role="status">Selecting photos… {selectionProgress.count.toLocaleString()} of {selectionProgress.total.toLocaleString()}</p>{/if}
     </div>

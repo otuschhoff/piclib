@@ -4,12 +4,14 @@
   import type {AlbumDTO,AlbumCommand} from './contracts';
   import Icon from './Icon.svelte';
   import SidebarSection from './SidebarSection.svelte';
+  import RemovalConfirmation from './RemovalConfirmation.svelte';
   let {client,selected,active,filterAlbums=[],revision=0,onselect,onfailure,onname,onchanged}:{client:Client;selected:string[];active:string;filterAlbums?:string[];revision?:number;onselect:(id:string,manual:boolean,name?:string)=>void;onfailure:(cause:unknown)=>void;onname?:(name:string)=>void;onchanged:()=>void}=$props();
   let albums=$state<AlbumDTO[]>([]),editing=$state<AlbumDTO|null>(null);
   let name=$state(''),description=$state(''),parent=$state(''),kind=$state('manual'),position=$state(0);
   let search=$state(''),format=$state(''),year=$state(''),rating=$state('');
   let error=$state(''),message=$state(''),busy=$state(false);
   let panel=$state<'create'|'options'|'edit'|null>(null),targetId=$state('');
+  let removing=$state<AlbumDTO|null>(null);
   let dialog:HTMLDialogElement;
   let opener:HTMLElement|null=null;
   let photoCount=$state<number>(),countError=$state('');
@@ -44,12 +46,14 @@
   }
   function edit(a:AlbumDTO|null){
     if(!panel)opener=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    removing=null;
     editing=a;name=a?.name??'';description=a?.description??'';parent=a?.parentId??'';kind=a?.kind??'manual';position=a?.position??0;search=a?.rule.search??'';format=a?.rule.format??'';year=a?.rule.year??'';rating=a?.rule.minRating===null||a?.rule.minRating===undefined?'':String(a.rule.minRating);
     error='';message='';panel=a?'edit':'create';
     void tick().then(()=>dialog.querySelector<HTMLInputElement>('[data-album-name]')?.focus());
   }
   export function openOptions(id:string){
     if(!panel)opener=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    removing=null;
     targetId=id;error='';message='';panel='options';
     void tick().then(()=>dialog.querySelector<HTMLButtonElement>('[data-close-album-options]')?.focus());
   }
@@ -59,12 +63,16 @@
     collapsed=next;
   }
   function dismiss(){
-    panel=null;editing=null;
+    panel=null;editing=null;removing=null;
     dialog.close();
     opener?.focus();
     opener=null;
   }
   function close(){if(!busy)dismiss()}
+  function cancelRemoval(){
+    removing=null;
+    void tick().then(()=>dialog.querySelector<HTMLButtonElement>('[data-remove-album]')?.focus());
+  }
   async function save(){
     if(!client.canEdit||busy)return;
     busy=true;error='';try{
@@ -84,15 +92,15 @@
     busy=true;
     try{await client.library.albumAction(command(a,action,ids));message=`Album membership ${action==='add'?'added':'removed'}; files unchanged.`;onchanged();await load();if(!panel)onselect(a.id,true,a.name)}catch(cause){fail(cause)}finally{busy=false}
   }
-  async function remove(a:AlbumDTO){
-    if(!client.canEdit||busy)return;
-    if(!confirm(`Remove album "${a.name}" from navigation? This never deletes photos. Nonempty folders must be emptied first.`))return;
+  async function remove(){
+    const a=removing;
+    if(!a||!client.canEdit||busy)return;
     busy=true;error='';
     try{
       await client.library.albumAction(command(a,'delete'));
       if(active===a.id)onselect('',false);
       dismiss();onchanged();await load();message='Album removed. Photos were not deleted.';
-    }catch(cause){fail(cause)}finally{busy=false}
+    }catch(cause){cancelRemoval();fail(cause)}finally{busy=false}
   }
   async function reorder(delta:number){
     const a=target;
@@ -159,7 +167,7 @@
   {/each}</ul>
   </SidebarSection>
 
-  <dialog class="album-dialog" aria-labelledby="album-dialog-heading" bind:this={dialog} oncancel={event=>{event.preventDefault();close()}}>
+  <dialog class="album-dialog" aria-labelledby="album-dialog-heading" bind:this={dialog} oncancel={event=>{event.preventDefault();if(!busy){if(removing)cancelRemoval();else close()}}}>
     <header>
       <h2 id="album-dialog-heading">{panel==='create'?'Create album or folder':panel==='edit'?'Edit '+(editing?.name??'album'):target?.name??'Album options'}</h2>
       <button class="quiet icon-button" data-close-album-options aria-label="Close album options" title="Close" disabled={busy} onclick={close}><Icon name="close"/></button>
@@ -198,7 +206,13 @@
         <section class="album-removal" aria-labelledby="album-remove-heading">
           <h3 id="album-remove-heading">Remove {target.kind==='folder'?'folder':'album'}</h3>
           <p>Removes it from the library navigation. Your photos are not deleted.</p>
-          <button disabled={busy} onclick={()=>target&&void remove(target)}><Icon name="trash"/>Remove {target.kind==='folder'?'folder':'album'}</button>
+          {#if removing}
+            <RemovalConfirmation label={removing.kind==='folder'?'Remove folder':'Remove album'}
+              detail={`Remove "${removing.name}"? ${removing.kind==='folder'?'Move its albums out first if it is not empty.':'Its photos will stay in the library.'}`}
+              {busy} onconfirm={()=>void remove()} oncancel={cancelRemoval}/>
+          {:else}
+            <button type="button" data-remove-album disabled={busy} onclick={()=>{removing=target??null}}><Icon name="trash"/>Remove {target.kind==='folder'?'folder':'album'}</button>
+          {/if}
         </section>
       {/if}
     {:else if panel==='options'}

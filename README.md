@@ -1827,10 +1827,15 @@ activation and allow only HTTP, HTTPS and mailto. Existing plain-text comments
 remain readable and save as Markdown when edited in the app.
 Comments retain their saved source, stable scope, author, timestamps and history.
 Conflicting saves retain the draft and require an explicit refresh/reapply.
-Deletion hides a comment, not its recoverable source/history. JSON export
+Choose **Delete comment** and confirm under the comment. This hides it without
+deleting its source or history. Use **Show recoverable deleted comments** in
+**Comment options** to restore it. To remove an album without deleting its
+photos, choose **Remove album** in Album options and confirm there. JSON export
 contains current sources/scopes, including deletions; full history remains in
 the catalog and backups. Drafts are not autosaved; leaving a picture warns before
 discarding, and browser reload/close uses the unsaved-changes warning.
+If the photo grid times out after a confirmed comment deletion, use
+**Retry photo grid** to update the results. This does not repeat the deletion.
 
 Select independent photos and expand **Group selected photos as versions**.
 Choose the retained identity, photo-level metadata source, preferred edition,

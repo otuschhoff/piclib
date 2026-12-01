@@ -41,6 +41,23 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   const search='header.application-bar input[type=search]';
   await input(search,'jpg');
   await until('document.body.innerText.includes("2 matching photos")&&!document.querySelector(".browse-status")','scoped viewer library');
+  if(role!=='viewer'){
+    const command={id:'',parentId:'',kind:'manual',name:role+' removal test',description:'',rule:{search:'',format:'',year:'',minRating:null},position:0,expectedRevision:'',action:'save',photos:[]};
+    const album=await api('albums',command);
+    await api('albums',{...command,id:album.id,expectedRevision:album.revision,action:'add',photos:[photo.id]});
+    const row=`[data-album-id="${album.id}"]`,remove='.album-dialog [data-remove-album]';
+    await until(`!!document.querySelector('${row}')`,'temporary album in navigation');
+    await click(row);
+    await click(`[data-album-options="${album.id}"]`);
+    await click(remove);
+    await click('.album-dialog [data-cancel-removal]');
+    if(!(await api('albums')).albums.some(a=>a.id===album.id))throw Error('Cancel removed the album');
+    await click(remove);
+    await click('.album-dialog [data-confirm-removal]');
+    await until(`!document.querySelector('${row}')&&!document.querySelector('.album-dialog').open`,'album removed from navigation');
+    if((await api('albums')).albums.some(a=>a.id===album.id))throw Error('Album removal did not persist');
+    await until('document.body.innerText.includes("2 matching photos")&&!document.querySelector(".browse-status")','removing active album returns to its unchanged photo library');
+  }
   const opener='.photo-button[data-photo-id="'+photo.id+'"]';
   await click(opener);
   const before=await evaluate('({top:document.querySelector(".grid-viewport").scrollTop,selection:document.querySelector("[data-selection-count]").dataset.selectionCount})');
@@ -261,6 +278,46 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     await until(`document.querySelector('[data-comment-id="${saved.id}"]').textContent.includes(${JSON.stringify(role+' concurrent comment')})`,'authoritative conflicting comment');
     await click('[data-reapply-comment]');await click('[data-save-comment]');
     await until('document.querySelector(".ProseMirror")?.textContent===""&&!document.querySelector("[data-reapply-comment]")','explicit comment conflict reapplication');
+    const row=`[data-comment-id="${saved.id}"]`;
+    await click(`${row} [data-delete-comment]`);
+    await click(`${row} [data-cancel-removal]`);
+    if((await api('annotations/photos/'+photo.id)).comments.find(c=>c.id===saved.id)?.deleted!==false)throw Error('Cancel deleted the comment');
+    await click(`${row} [data-delete-comment]`);
+    if(role==='owner'){
+      await evaluate(`(()=>{
+        const fetch=window.fetch;
+        window.__resumePhotoGrid=()=>{window.fetch=fetch};
+        window.fetch=(input,init)=>{
+          if(!String(input).startsWith('/api/v1/library/browse?'))return fetch(input,init);
+          return new Promise((_resolve,reject)=>{
+            init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true});
+          });
+        };
+      })()`);
+    }
+    await click(`${row} [data-confirm-removal]`);
+    await until(`!document.querySelector('${row}')`,'deleted comment hidden from normal view');
+    if(role==='owner'){
+      await until('document.querySelector(".comments-panel [role=status]")?.textContent.includes("Comment deleted")','deletion succeeds independently of photo-grid refresh');
+      await until('!!document.querySelector("[data-photo-grid-timeout]")','timed-out refresh reported in the photo grid',22000);
+      if(await evaluate('document.querySelector(".production-notice")?.textContent.includes("timed out")'))throw Error('Photo-grid timeout appeared as an app-wide error');
+      if(!await evaluate(`!!document.querySelector('${opener}')`))throw Error('Photo-grid timeout discarded the last loaded photo page');
+      await evaluate('window.__resumePhotoGrid()');
+      await click('[data-close-viewer]');
+      await click('[data-photo-grid-timeout] button');
+      await until('!document.querySelector("[data-photo-grid-timeout]")','successful grid retry clears the timeout');
+      await click(opener,2);
+      await until(ready,'reopen viewer after photo-grid retry');
+      await disclosure('.comments-panel');
+      await disclosure('.comments-panel>details');
+    }
+    await click('[data-show-deleted-comments]');
+    await until(`!!document.querySelector('${row} [data-restore-comment]:enabled')`,'deleted comment available for restore');
+    await click(`${row} [data-restore-comment]`);
+    await until(`!!document.querySelector('${row} [data-delete-comment]:enabled')`,'comment restored');
+    await click('[data-show-deleted-comments]');
+    const restored=(await api('annotations/photos/'+photo.id)).comments.find(c=>c.id===saved.id);
+    if(restored?.deleted!==false||restored.source!==role+' retained comment')throw Error('Restored comment lost its saved text');
   }else if(await evaluate('!!document.querySelector(".comments-panel form")'))throw Error('Viewer received comment mutation controls');
   await disclosure('[data-viewer-advanced]');
   await disclosure('[data-metadata-editor]');

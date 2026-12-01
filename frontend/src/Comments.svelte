@@ -1,15 +1,17 @@
 <script lang="ts">
-  import {onMount} from 'svelte';
+  import {onMount,tick} from 'svelte';
   import {APIError,type Client} from './api';
   import type {CommentDTO,CommentHistoryDTO,EditionDTO} from './contracts';
   import Icon from './Icon.svelte';
   import CommentEditor from './CommentEditor.svelte';
+  import RemovalConfirmation from './RemovalConfirmation.svelte';
   let {client,photo,photoRevision,onfailure,ondirty=()=>{}}:{client:Client;photo:string;photoRevision:string;onfailure:(cause:unknown)=>void;ondirty?:(dirty:boolean)=>void}=$props();
   let comments=$state<CommentDTO[]>([]),editions=$state<EditionDTO[]>([]),history=$state<CommentHistoryDTO[]>([]);
   let source=$state(''),version=$state(''),editing=$state<CommentDTO|null>(null),editorKey=$state(0);
   let revision=$state(''),error=$state(''),message=$state(''),busy=$state(false),deleted=$state(false),dirty=$state(false);
   let historyID=$state(''),historyBefore=$state('');
   let conflict=$state(false);
+  let removing=$state<CommentDTO|null>(null),removalRow:HTMLElement|undefined;
   const visible=$derived(comments.filter(c=>deleted||!c.deleted));
   const tooLarge=$derived(new TextEncoder().encode(source).length>65536);
   function fail(cause:unknown){error=String(cause);onfailure(cause)}
@@ -32,9 +34,18 @@
     }catch(cause){fail(cause);conflict=cause instanceof APIError&&cause.status===409;message='Draft retained. Refresh current comments/history before explicitly reapplying a conflict.'}
     finally{busy=false}
   }
+  function cancelRemoval(){
+    removing=null;
+    void tick().then(()=>removalRow?.querySelector<HTMLButtonElement>('[data-delete-comment]')?.focus());
+  }
   async function action(c:CommentDTO,next:'delete'|'restore'){
-    if(next==='delete'&&!confirm('Delete this comment from normal view? Its source and history remain recoverable.'))return;
-    busy=true;try{await client.library.comment({id:c.id,photoId:photo,versionId:c.versionId,source:'',format:c.format,expectedRevision:c.revision,action:next});message=next==='delete'?'Comment deleted; restore is available.':'Comment restored.';await load()}catch(cause){fail(cause)}finally{busy=false}
+    if(busy||!client.canEdit)return;
+    busy=true;error='';message='';
+    try{
+      await client.library.comment({id:c.id,photoId:photo,versionId:c.versionId,source:'',format:c.format,expectedRevision:c.revision,action:next});
+      if(next==='delete'&&editing?.id===c.id&&!dirty)clear();
+      removing=null;message=next==='delete'?'Comment deleted; restore is available.':'Comment restored.';await load();
+    }catch(cause){if(next==='delete')cancelRemoval();fail(cause)}finally{busy=false}
   }
   async function showHistory(id:string,more=false){
     try{const result=await client.library.commentHistory(id,more?historyBefore:'');history=more?[...history,...result.history]:result.history;historyID=id;historyBefore=result.history.length===100?result.history.at(-1)?.revision??'':''}catch(cause){fail(cause)}
@@ -50,7 +61,7 @@
   <details><summary>Comment options</summary>
   <button data-refresh-comments onclick={()=>void load()} disabled={busy}><Icon name="refresh"/>Refresh comments (keep draft)</button>
   <a href={`/api/v1/annotations/photos/${encodeURIComponent(photo)}/export`} download><Icon name="download"/>Export comments JSON</a>
-  <label><input type="checkbox" bind:checked={deleted}/> Show recoverable deleted comments</label>
+  <label><input type="checkbox" bind:checked={deleted} data-show-deleted-comments/> Show recoverable deleted comments</label>
   </details>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if conflict}<button data-reapply-comment onclick={reapply}>Use current revision for retained draft</button>{/if}
@@ -68,7 +79,19 @@
     <article class="comment" data-comment-id={c.id}>
       <header>{c.author} · {#if c.versionId}{@const edition=editions.find(v=>v.id===c.versionId)}{edition?'v'+edition.number:'Version'}{:else}Photo{/if} · {c.updatedAt} {c.deleted?'(deleted)':''}</header>
       {#if c.format==='plain'}<pre>{c.source}</pre>{:else}<div class="comment-markdown">{@html c.html}</div>{/if}
-      {#if client.canEdit}{#if !c.deleted}<button onclick={()=>edit(c)}><Icon name="edit"/>Edit comment</button><button disabled={busy} onclick={()=>void action(c,'delete')}><Icon name="trash"/>Delete comment</button>{:else}<button disabled={busy} onclick={()=>void action(c,'restore')}><Icon name="undo"/>Restore comment</button>{/if}{/if}
+      {#if client.canEdit}
+        {#if c.deleted}
+          <button type="button" data-restore-comment disabled={busy} onclick={()=>void action(c,'restore')}><Icon name="undo"/>Restore comment</button>
+        {:else if removing?.id===c.id}
+          <RemovalConfirmation label="Delete comment" detail="Hide this comment? Its text and history can still be recovered."
+            {busy} onconfirm={()=>{if(removing)void action(removing,'delete')}} oncancel={cancelRemoval}/>
+        {:else}
+          <button onclick={()=>edit(c)}><Icon name="edit"/>Edit comment</button>
+          <button type="button" data-delete-comment disabled={busy||!!removing} onclick={event=>{
+            removalRow=event.currentTarget.closest('article')??undefined;removing=c;
+          }}><Icon name="trash"/>Delete comment</button>
+        {/if}
+      {/if}
       <details><summary>Comment details &amp; history</summary>
       <p>Photo {c.originPhotoId}{c.versionId?' · version '+c.versionId:''} · revision {c.revision}</p>
       <button onclick={()=>void showHistory(c.id)}>Comment history</button>
