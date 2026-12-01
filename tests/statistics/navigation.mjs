@@ -67,6 +67,52 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   }
   await input(search,'nav-');
   await expectCount(240);
+  const stage='.library-grid-stage';
+  const grid=`document.querySelector('.grid-viewport')`;
+  const hasEdge=edge=>`document.querySelector('${stage}').classList.contains('photos-${edge}')`;
+  const blurred=selector=>`(getComputedStyle(document.querySelector('${selector}')).backdropFilter!=='none')`;
+  const bottomFade=`(getComputedStyle(document.querySelector('${stage}'),'::after').content!=='none')`;
+  const header='.library-grid-header';
+  for(const width of [1440,390]){
+    await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+    await until(`!${hasEdge('above')}&&${hasEdge('below')}&&!${blurred(header)}&&${bottomFade}
+      &&document.querySelector('.photo-button')?.getBoundingClientRect().top>=document.querySelector('${header}').getBoundingClientRect().bottom-1`,'first row clears the grid header and bottom fade hints at more photos');
+    await click('.photo-button');
+    await until(`document.querySelector(".selection-actions").dataset.selectionCount==='1'&&${blurred('.selection-actions')}`,'selection bar overlays continuing photos');
+    await evaluate(`${grid}.scrollTop=document.querySelector('${header}').offsetHeight`);
+    await until(`(()=>{
+      if(!${hasEdge('above')}||!${hasEdge('below')}||!${blurred(header)}||!${blurred('.selection-actions')})return false;
+      const heading=document.querySelector('.workspace-heading');
+      const photo=document.querySelector('.photo-button')?.getBoundingClientRect();
+      return heading.closest('${header}')&&photo&&photo.top<heading.querySelector('h2').getBoundingClientRect().top
+        &&photo.bottom>heading.querySelector('p').getBoundingClientRect().bottom;
+    })()`,'photos scroll behind the translucent heading and photo count');
+    await evaluate(`${grid}.scrollTop=${grid}.scrollHeight`);
+    await until(`(()=>{
+      if(${hasEdge('below')}||${blurred('.selection-actions')}||!${blurred(header)})return false;
+      const lastRow=[...document.querySelectorAll('.photo-row')].at(-1);
+      const last=lastRow?.querySelector('.photo-button')?.getBoundingClientRect();
+      const footer=document.querySelector('.selection-actions').getBoundingClientRect();
+      return last&&lastRow.offsetTop+lastRow.offsetHeight===lastRow.parentElement.offsetHeight
+        &&last.bottom<=footer.top+1&&last.bottom>=footer.top-16;
+    })()`,'last row fully clears the selection bar').catch(async error=>{
+      const state=await evaluate(`(()=>{
+        const grid=${grid},footer=document.querySelector('.selection-actions'),last=[...grid.querySelectorAll('.photo-button')].at(-1);
+        return {width:innerWidth,top:grid.scrollTop,height:grid.clientHeight,scrollHeight:grid.scrollHeight,padding:getComputedStyle(grid).paddingBottom,
+          gridBottom:grid.getBoundingClientRect().bottom,footerTop:footer.getBoundingClientRect().top,lastBottom:last?.getBoundingClientRect().bottom,
+          lastPath:last?.title,edge:${hasEdge('below')}};
+      })()`);
+      throw new Error(error.message+' '+JSON.stringify(state),{cause:error});
+    });
+    await click('[data-clear-photo-selection]');
+    await until(`document.querySelector('.selection-actions').hidden&&parseFloat(getComputedStyle(${grid}).paddingBottom)===0`,'selection bar clears its viewport inset');
+    await evaluate(`${grid}.scrollTop=${grid}.scrollHeight`);
+    await until(`!${hasEdge('below')}&&!${bottomFade}`,'no bottom fade at the end of the unselected grid');
+    await evaluate(`${grid}.scrollTop=0`);
+    await until(`!${hasEdge('above')}&&${hasEdge('below')}`,'return to the top without selection');
+  }
+  await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+  console.log('PASS grid overlays: first and last rows clear the controls, with translucent bars between them on desktop and narrow layouts');
   if(role==='owner'){
     const first=await api('library/browse?q=nav-&sort=date&direction=desc&coalesce=true&limit=200');
     const second=await api('library/browse?q=nav-&sort=date&direction=desc&coalesce=true&at=200&limit=200');
@@ -82,19 +128,36 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
       await key('ArrowRight','ArrowRight',39);
       await until(active(i),'continuous keyboard result '+i);
     }
+    let checkedWarmThumbnail=false;
     for(let attempt=0;attempt<24;attempt++){
       const last=await evaluate('document.querySelector(".filmstrip [data-viewer-thumbnail]:last-child")?.dataset.viewerThumbnail');
       if(last===result[239].id)break;
-      await evaluate('(async()=>{await new Promise(resolve=>requestAnimationFrame(resolve));const strip=document.querySelector(".filmstrip");strip.scrollLeft=strip.scrollWidth;strip.dispatchEvent(new Event("scroll"))})()');
+      if(last===result[191].id){
+        const ahead=result[200],selector=`.filmstrip ${thumb(200)}`;
+        const thumbnailRequests=()=>traffic.filter(entry=>{
+          const url=new URL(entry.url);
+          return url.pathname===`/api/v1/media/files/${encodeURIComponent(ahead.fileId)}/thumbnail`
+            &&url.searchParams.get('revision')===ahead.sourceRevision;
+        });
+        if(await evaluate(`!!document.querySelector(${JSON.stringify(selector)})`))throw Error('Lookahead thumbnail was already mounted');
+        const deadline=Date.now()+10000;
+        while(!thumbnailRequests().some(entry=>entry.complete&&[200,304].includes(entry.status))){
+          if(Date.now()>deadline)throw Error('Filmstrip did not hydrate a thumbnail on the next page before it was mounted');
+          await new Promise(resolve=>setTimeout(resolve,30));
+        }
+        checkedWarmThumbnail=true;
+      }
+      await evaluate('(async()=>{await new Promise(resolve=>requestAnimationFrame(resolve));const strip=document.querySelector(".filmstrip");strip.scrollLeft=strip.scrollWidth-strip.clientWidth-140;strip.dispatchEvent(new Event("scroll"))})()');
       await until(`(()=>{
         const error=document.querySelector('.viewer-visual [role="alert"]');
         if(error)throw Error(error.textContent);
         const strip=document.querySelector('.filmstrip');
         return strip.getAttribute('aria-busy')==='false'&&strip.querySelector('[data-viewer-thumbnail]:last-child')?.dataset.viewerThumbnail!==${JSON.stringify(last)};
-      })()`,'filmstrip extends on scroll '+attempt);
+      })()`,'filmstrip extends before the scroll edge '+attempt);
     }
+    if(!checkedWarmThumbnail)throw Error('Filmstrip did not exercise the lookahead window before crossing the page boundary');
     await until(`!!document.querySelector(${JSON.stringify(thumb(239))})`,'actual final thumbnail across browse pages');
-    if(!await evaluate(`${active(27)}&&document.querySelectorAll(".filmstrip [data-viewer-thumbnail]").length<=24`))throw Error('Scrolling selected a photo or expanded the rendered filmstrip without a bound');
+    if(!await evaluate(`${active(27)}&&document.querySelectorAll(".filmstrip [data-viewer-thumbnail]").length<=48`))throw Error('Scrolling selected a photo or expanded the rendered filmstrip without a bound');
     await click(thumb(239));
     await until(`${active(239)}&&document.querySelector("[data-viewer-next]").disabled`,'only the true end disables Next');
     await evaluate('document.querySelector("[data-close-viewer]").focus()');

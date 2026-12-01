@@ -524,10 +524,12 @@ app now opens with photos, not a stack of administrative forms.
   synchronization controls. Technical IDs/history remain available, not at
   the top of ordinary inspection.
   Fit shows the entire bounded preview; 25%-800% zoom is relative to Fit, not
-  RAW sensor pixels. Left/right navigate, +/minus zoom, **0** fits and **I**
+  RAW sensor pixels. The controls can overlay a zoomed photo without changing
+  the Fit scale. Left/right navigate, +/minus zoom, **0** fits and **I**
   toggles Info; typing in inspector fields never navigates photos.
   When zoomed in, drag the image with the mouse or a finger to pan, or use
-  the persistent scrollbars/trackpad. A small overview outlines the visible
+  the trackpad or overlay scrollbars. The scrollbars take up no preview space
+  and appear while panning or when you hover or focus them. A small overview outlines the visible
   viewport; click it to jump to another part of the picture. Focus the preview
   and use **Shift+arrow keys** to pan without changing photos. Zoom and Info-panel
   resizing preserve the viewed image center; Fit and opening another source
@@ -549,7 +551,8 @@ app now opens with photos, not a stack of administrative forms.
   The filmstrip centers the active photo. Use Left/Right or scroll the strip
   and click a thumbnail to browse all results in the album or filter you
   opened, regardless of which photos are selected. Thumbnails load in a
-  rolling window, not all at once. Global search in the viewer updates the
+  rolling window, with nearby thumbnails prepared before they enter the
+  strip. Global search in the viewer updates the
   library behind it without switching the filmstrip to a different filter.
   If the results change and the next page can no longer be loaded safely,
   reopen the viewer. When the preview is zoomed, its percentage appears over
@@ -557,7 +560,8 @@ app now opens with photos, not a stack of administrative forms.
   Navigation, zoom, and rotation share the viewer header with global search.
   Privacy, Undo, and Redo are icon buttons on the right, shown according to
   your role. On narrow windows the header wraps into rows. When you zoom in,
-  the bottom filmstrip overlays the photo without reducing the preview area.
+  the translucent header and bottom filmstrip sit over the photo without
+  shrinking the preview area. In Fit mode both sit outside the photo.
   Scroll or pinch over the photo to zoom around the pointer or fingers.
   Double-click or double-tap to toggle between Fit and 200%. Drag to pan
   when zoomed, or swipe left or right on a touchscreen to browse in Fit mode.
@@ -2394,6 +2398,10 @@ scopes by authorized root, not a nested folder tree. People management, version
 comparison and optional map-service configuration remain tools, not grid modes.
 Closing the viewer preserves the filtered grid's scroll position; state is not
 saved across app restarts.
+The grid heading, photo count, and toolbar become translucent as you scroll down.
+The bottom selection bar is translucent while more photos remain below; with
+nothing selected, a subtle fade marks that edge instead. At the ends of the
+grid, the first and last rows sit clear of the controls.
 Cmd/Ctrl-click toggles individual photos. Shift-click adds a range, even if
 some of its pages have not loaded yet. **Select all matching photos** (or
 Cmd/Ctrl+A with the grid focused) replaces your selection with all results
@@ -2401,8 +2409,9 @@ for the current search and filters; without filters it selects the whole
 browsable library. Large selections show progress and can be canceled without
 changing the previous selection. Some actions, such as changing privacy or
 grouping versions, still have their own limits. Arrows/Space/Enter provide
-keyboard navigation. The viewer filmstrip loads a rolling window of 24
-browse results and fetches more as needed.
+keyboard navigation. The viewer filmstrip mounts up to 48 browse results
+and prepares up to 12 more on each side so scrolling can continue before
+reaching the edge of the loaded strip.
 
 Production windows contain at most 200 records. The virtualizer uses fixed
 overscan, two concurrent window requests, six cached windows, configurable

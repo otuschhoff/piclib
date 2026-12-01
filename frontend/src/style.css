@@ -278,8 +278,28 @@ pre { max-width:100%;overflow:auto }
 .view-context h3 { margin:8px 0 }
 .folder-choices { display:flex;gap:8px;flex-wrap:wrap }
 .photo-app .grid-viewport { flex:1;min-height:120px;height:auto;max-height:none;background:var(--background);border-radius:0 }
-.library-grid-stage { position:relative;display:flex;flex-direction:column;flex:1;min-height:120px }
-.library-feedback { position:absolute;z-index:5;inset:8px 8px auto;padding:10px 14px;max-height:40%;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0002 }
+.library-grid-stage { position:relative;isolation:isolate;display:flex;flex-direction:column;flex:1;min-height:120px;--grid-activity-gutter:0px;--grid-bottom-inset:var(--grid-activity-gutter) }
+.library-grid-stage.has-selection { --grid-bottom-inset:0px }
+/* The bars sit over the scrollport; equal padding keeps the end rows unobstructed. */
+.library-grid-stage .grid-viewport {
+  position:absolute;inset:0 0 var(--grid-bottom-inset);min-height:0;
+  padding-block:var(--grid-header-height) var(--grid-actions-height);
+  scroll-padding-block:var(--grid-header-height) var(--grid-actions-height);
+}
+.library-grid-stage :is(.library-grid-header,.selection-actions) { position:relative;z-index:1;background:var(--background) }
+.library-grid-header { display:flex;flex-direction:column;flex:none }
+.library-grid-stage .selection-actions { margin-top:auto }
+.library-grid-stage.photos-above .library-grid-header,
+.library-grid-stage.photos-below .selection-actions {
+  background:color-mix(in srgb,var(--background) 78%,transparent);
+  backdrop-filter:blur(8px);
+}
+.library-grid-stage.photos-below:not(.has-selection)::after {
+  content:"";position:absolute;z-index:1;inset:auto 0 var(--grid-activity-gutter);height:24px;
+  background:linear-gradient(transparent,color-mix(in srgb,var(--background) 75%,transparent));
+  pointer-events:none;
+}
+.library-feedback { position:absolute;z-index:2;inset:calc(var(--grid-header-height) + 8px) 8px auto;padding:10px 14px;max-height:40%;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px #0002 }
 .library-feedback p { margin:0;font-size:13px }
 .library-feedback [role=alert] { border-left:3px solid #bc4e4e;padding-left:10px }
 .photo-app .photo-button { border-width:3px;background:var(--surface) }
@@ -341,7 +361,13 @@ pre { max-width:100%;overflow:auto }
 .production-notice span { overflow-wrap:anywhere;min-width:0 }
 .production-notice button { flex-shrink:0 }
 .production-viewer { position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;overflow:hidden;background:var(--surface);border:0;border-radius:0 }
-.production-viewer[open] { display:flex;flex-direction:column }
+.production-viewer[open] { display:grid;grid-template-rows:auto minmax(0,1fr) }
+.viewer-chrome { grid-area:1/1;min-width:0;position:relative;z-index:4 }
+.viewer-chrome > :not(.viewer-header) { background:var(--surface) }
+.production-viewer.overlaid .viewer-header {
+  background:color-mix(in srgb,var(--surface) 80%,transparent);
+  backdrop-filter:blur(8px);
+}
 .viewer-header { display:grid;grid-template-columns:minmax(0,1fr) auto minmax(110px,240px) auto;grid-template-areas:"heading tools search actions";align-items:center;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);flex-shrink:0 }
 .viewer-heading { grid-area:heading;display:flex;align-items:center;gap:6px;min-width:0 }
 .viewer-header h2 { font-size:15px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;margin:0 }
@@ -350,12 +376,21 @@ pre { max-width:100%;overflow:auto }
 .viewer-search input { width:100%;min-width:0 }
 .viewer-header-actions { grid-area:actions;justify-self:end;display:flex;align-items:center;gap:4px }
 .viewer-search input { font-size:12px }
-.viewer-body { display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-height:0;position:relative }
+.viewer-body { grid-area:2/1;display:grid;grid-template-columns:minmax(0,1fr);min-height:0;position:relative }
 .viewer-body.inspector-open { grid-template-columns:minmax(0,1fr) var(--inspector-width,340px) }
 .inspector-resize { position:absolute;inset:0 calc(var(--inspector-width,340px) - 5px) 0 auto;width:10px;z-index:2 }
 .inspector-resize > [role=separator] { height:100% }
-.viewer-visual { display:flex;flex-direction:column;min-height:0;min-width:0;background:#171b20;color:#edf0f5;padding:16px 12px 0 }
+.viewer-visual { --viewer-visual-top:16px;display:flex;flex-direction:column;min-height:0;min-width:0;background:#171b20;color:#edf0f5;padding:var(--viewer-visual-top) 12px 0 }
+.viewer-visual-feedback { flex:none;position:relative;z-index:3;pointer-events:none }
+.viewer-visual-feedback > :not(.sr-only) { pointer-events:auto }
+.production-viewer.overlaid .viewer-visual-feedback > :not(.sr-only) { background:#171b20e8 }
 .viewer-stage { position:relative;display:flex;flex-direction:column;flex:1;min-width:0;min-height:0 }
+.viewer-fit-area { position:relative;flex:1;min-width:0;min-height:0 }
+.viewer-fit-area > .viewer-pan { height:100% }
+.viewer-stage.overlaid .viewer-fit-area {
+  --viewer-extend-top:calc(var(--viewer-top-inset) + var(--viewer-visual-top) + var(--viewer-feedback-height));
+  --viewer-extend-bottom:var(--viewer-overview-inset);
+}
 .viewer-pan { position:relative;flex:1;min-height:0;height:auto;display:flex;align-items:safe center;justify-content:safe center;overflow:auto;background:#171b20 }
 .viewer-placeholder { position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;color:#edf0f5 }
 .photo-overview { display:grid;grid-template-columns:65px minmax(0,1fr);gap:8px;font-size:12px }
@@ -372,7 +407,7 @@ pre { max-width:100%;overflow:auto }
 .production-viewer .filmstrip button { box-sizing:border-box;flex:0 0 var(--thumbnail-width);min-width:0;min-height:56px;padding:2px;background:#2c3440;border-color:transparent;margin:0 }
 .production-viewer .filmstrip button[aria-pressed=true] { border-color:#a9c9ff }
 .production-viewer .filmstrip img { width:70px;height:50px;object-fit:cover;margin:0 }
-.production-viewer .viewer-stage.overlaid .filmstrip { position:absolute;z-index:2;inset:auto 12px 12px;background:linear-gradient(transparent,rgb(17 22 30 / 62%)); }
+.production-viewer .viewer-stage.overlaid .filmstrip { position:relative;z-index:2;transform:translateY(-12px);background:linear-gradient(transparent,rgb(17 22 30 / 62%)); }
 .production-viewer .viewer-stage.overlaid .filmstrip button { background:rgb(44 52 64 / 68%) }
 .production-viewer .viewer-stage.overlaid .filmstrip button:not([aria-pressed=true]):not(:hover):not(:focus-visible) img { opacity:.8 }
 .viewer-inspector { overflow:auto;padding:20px;border-left:1px solid var(--line);background:var(--surface);min-width:0 }
@@ -406,14 +441,13 @@ pre { max-width:100%;overflow:auto }
   .filters-visible>:not(.browse-filters) { visibility:hidden;pointer-events:none }
   .production-runtime { width:auto;left:auto;right:10px;bottom:8px;max-width:calc(100vw - 20px) }
   .production-runtime>details>summary { font-size:11px;padding:6px }
-  .photo-app .grid-viewport { margin-bottom:40px }
-  .selection-actions { padding-bottom:40px;gap:2px }
-  body:has(.production-runtime summary small) .photo-app .grid-viewport { margin-bottom:60px }
-  body:has(.production-runtime summary small) .selection-actions { padding-bottom:64px }
+  .library-grid-stage { --grid-activity-gutter:40px }
+  .selection-actions { padding-bottom:var(--grid-activity-gutter);gap:2px }
+  body:has(.production-runtime summary small) .library-grid-stage { --grid-activity-gutter:64px }
   .workflow-sheet { --sheet-inset:16px;inset:8px 8px 72px;width:calc(100vw - 16px);padding:var(--sheet-inset) }
   .viewer-body.inspector-open { grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(160px,1fr) minmax(0,40%) }
   .viewer-inspector { border-left:0;border-top:1px solid var(--line);padding:12px }
-  .viewer-visual { padding:8px 8px 0 }
+  .viewer-visual { --viewer-visual-top:8px;padding-inline:8px }
 }
 @media(prefers-color-scheme:dark) {
   :root { color-scheme:dark;--surface:#222831;--background:#191e25;--sidebar:#1e242c;--text:#edf1f7;--muted:#b1bfce;--line:#3a4655;--accent:#a9c9ff;--accent-soft:#293e5b;--accent-ink:#222831;--accent-hover:#c4d9ff;--privacy-private-icon:#e49b9b;--privacy-public-icon:#a0cbb0 }

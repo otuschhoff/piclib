@@ -2,6 +2,16 @@ import {describe,expect,it} from 'vitest';
 import {previewGeometry,centeredScroll,scrollCenter,visiblePreview,anchoredScroll,previewPoint} from './viewerPan';
 
 describe('zoomed photo viewport',()=>{
+  it('uses the original Fit dimensions when the viewport extends behind the overlays',()=>{
+    const image={width:1600,height:1200},fit={width:800,height:480},expanded={width:800,height:600};
+    expect(previewGeometry(image,fit,1).image).toEqual({width:640,height:480});
+    const justZoomed=previewGeometry(image,expanded,1.05,fit);
+    expect(justZoomed.image).toEqual({width:672,height:504});
+    expect(justZoomed.maximum).toEqual({x:0,y:0});
+    const larger=previewGeometry(image,expanded,1.5,fit);
+    expect(larger.image).toEqual({width:960,height:720});
+    expect(larger.maximum).toEqual({x:160,y:120});
+  });
   it('keeps the same image point under a moving pinch center across viewport sizes',()=>{
     const image={width:1600,height:1200};
     const before=previewGeometry(image,{width:800,height:600},1);

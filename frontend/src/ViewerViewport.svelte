@@ -2,14 +2,17 @@
   import {untrack,type Snippet} from 'svelte';
   import {previewGeometry,centeredScroll,scrollCenter,visiblePreview,anchoredScroll,previewPoint,type Point} from './viewerPan';
 
-  let {src,alt,zoom,ready,onready,onerror,onzoom,onnavigate,children}:{
+  let {src,alt,zoom,ready,getCenter,oncenter,onready,onerror,onzoom,onnavigate,children}:{
     src:string;alt:string;zoom:number;ready:boolean;onready:()=>void;onerror:()=>void;
+    getCenter:()=>Point;oncenter:(point:Point)=>void;
     onzoom:(value:number)=>void;onnavigate:(direction:-1|1)=>void;children:Snippet;
   }=$props();
   let viewport=$state<HTMLDivElement>();
   let width=$state(0),height=$state(0),natural=$state({width:0,height:0});
-  let scroll=$state<Point>({x:0,y:0}),center:Point={x:.5,y:.5};
+  let fitWidth=$state(0),fitHeight=$state(0);
+  let scroll=$state<Point>({x:0,y:0}),center=untrack(()=>getCenter());
   let drag=$state<{id:number;x:number;y:number;left:number;top:number}|null>(null);
+  let scrolling=$state(false),scrollIdle:ReturnType<typeof setTimeout>;
   const touches=new Map<number,Point>();
   let touchStart:{point:Point;time:number;fitted:boolean;moved:boolean}|null=null;
   let tap:{point:Point;time:number}|null=null;
@@ -17,7 +20,7 @@
   let pinch:{distance:number;zoom:number;anchor:Point}|null=null;
   let nativePinch:{zoom:number;anchor:Point}|null=null;
   let zoomAnchor:{point:Point;client:Point;zoom:number}|null=null;
-  const geometry=$derived(previewGeometry(natural,{width,height},zoom));
+  const geometry=$derived(previewGeometry(natural,{width,height},zoom,{width:fitWidth,height:fitHeight}));
   const pannable=$derived(ready&&(geometry.maximum.x>0||geometry.maximum.y>0));
   const visible=$derived(visiblePreview(geometry,scroll));
   const overview=$derived(previewGeometry(natural,{width:Math.min(144,width*.28),height:Math.min(100,height*.3)},1).image);
@@ -27,11 +30,27 @@
     if(!viewport)return;
     scroll={x:viewport.scrollLeft,y:viewport.scrollTop};
     center=scrollCenter(geometry,scroll);
+    oncenter(center);
   }
+  function scrolled():void{
+    if(!ready||!natural.width||!viewport||viewport.clientWidth!==width||viewport.clientHeight!==height)return;
+    syncScroll();
+    scrolling=true;
+    clearTimeout(scrollIdle);
+    scrollIdle=setTimeout(()=>{scrolling=false},850);
+  }
+  function scrollAxis(axis:'x'|'y',value:number):void{
+    if(!viewport)return;
+    zoomAnchor=null;
+    if(axis==='x')viewport.scrollLeft=value;
+    else viewport.scrollTop=value;
+    syncScroll();
+  }
+  $effect(()=>()=>clearTimeout(scrollIdle));
   function panTo(point:Point,current=geometry):void{
     if(!viewport)return;
     const target=centeredScroll(current,point);
-    viewport.scrollLeft=target.x;viewport.scrollTop=target.y;
+    viewport.scrollTo(target.x,target.y);
     syncScroll();
   }
   function localPoint(client:Point):Point{
@@ -50,19 +69,31 @@
   function applyZoomAnchor(current:typeof geometry,anchor:NonNullable<typeof zoomAnchor>):void{
     if(!viewport)return;
     const target=anchoredScroll(current,anchor.point,localPoint(anchor.client));
-    viewport.scrollLeft=target.x;viewport.scrollTop=target.y;
+    viewport.scrollTo(target.x,target.y);
     syncScroll();
     requestAnimationFrame(()=>{
       if(zoomAnchor===anchor)zoomAnchor=null;
     });
   }
   $effect(()=>{
-    const current=geometry,element=viewport;
-    if(!element||!ready)return;
-    const currentZoom=zoom;
-    untrack(()=>{
-      if(zoomAnchor?.zoom===currentZoom)applyZoomAnchor(current,zoomAnchor);
-      else {zoomAnchor=null;panTo(currentZoom<=1?{x:.5,y:.5}:center,current)}
+    const current=geometry,element=viewport,currentZoom=zoom;
+    if(!element||!ready||!current.image.width||!current.image.height)return;
+    return untrack(()=>{
+      const restore=()=>{
+        const actualWidth=element.clientWidth,actualHeight=element.clientHeight;
+        if(current.viewport.width!==actualWidth||current.viewport.height!==actualHeight){
+          width=actualWidth;height=actualHeight;
+          return;
+        }
+        if(zoomAnchor?.zoom===currentZoom)applyZoomAnchor(current,zoomAnchor);
+        else {zoomAnchor=null;panTo(currentZoom<=1?{x:.5,y:.5}:center,current)}
+      };
+      // Wait for the new surface before restoring an offset that might not fit the old one.
+      if(element.scrollWidth===current.content.width&&element.scrollHeight===current.content.height){
+        restore();return;
+      }
+      const frame=requestAnimationFrame(restore);
+      return ()=>cancelAnimationFrame(frame);
     });
   });
   const eventPoint=(event:MouseEvent):Point=>({x:event.clientX,y:event.clientY});
@@ -193,18 +224,30 @@
   }
 </script>
 
-<div class="viewer-viewport">
+<div class="viewer-fit-reference" bind:clientWidth={fitWidth} bind:clientHeight={fitHeight}>
+<div class="viewer-viewport" class:scrolling class:panning={drag!==null}>
   <span class="sr-only" id={helpId}>Scroll, pinch, or double-click to zoom. Drag or press Shift with an arrow key to pan when zoomed in. Swipe left or right to browse in Fit mode.</span>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Scrollable preview requires keyboard focus for panning.) -->
   <div class="viewer-pan" class:pannable class:panning={drag!==null} bind:this={viewport} bind:clientWidth={width} bind:clientHeight={height}
     role="region" aria-label="Photo preview" tabindex="0" aria-describedby={helpId}
-    use:gestureListeners ondblclick={doubleClick} onscroll={syncScroll} onpointerdown={startPan} onpointermove={movePan} onpointerup={stopPan} onpointercancel={stopPan} onlostpointercapture={stopPan} onkeydown={keyboardPan}>
+    use:gestureListeners ondblclick={doubleClick} onscroll={scrolled} onpointerdown={startPan} onpointermove={movePan} onpointerup={stopPan} onpointercancel={stopPan} onlostpointercapture={stopPan} onkeydown={keyboardPan}>
     {@render children()}
     <div class="viewer-surface" style:width={`${geometry.content.width}px`} style:height={`${geometry.content.height}px`}>
       <img class="viewer-image" {src} {alt} draggable="false" style:visibility={ready?'visible':'hidden'} style:width={`${geometry.image.width}px`} style:height={`${geometry.image.height}px`}
         onload={event=>{if(event.currentTarget instanceof HTMLImageElement){natural={width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight};onready()}}} {onerror}/>
     </div>
   </div>
+  {#each ['x','y'] as axis}
+    {@const horizontal=axis==='x'}
+    {@const maximum=horizontal?geometry.maximum.x:geometry.maximum.y}
+    {#if ready&&maximum>0}
+      <input type="range" class="viewer-scrollbar" class:horizontal aria-label={horizontal?'Pan photo horizontally':'Pan photo vertically'}
+        aria-orientation={horizontal?'horizontal':'vertical'} aria-valuetext={`${Math.round(100*(horizontal?scroll.x:scroll.y)/maximum)}%`}
+        min="0" max={maximum} value={horizontal?scroll.x:scroll.y}
+        style:--thumb-size={`${100*(horizontal?visible.width:visible.height)}%`}
+        oninput={event=>scrollAxis(horizontal?'x':'y',event.currentTarget.valueAsNumber)}/>
+    {/if}
+  {/each}
   {#if ready&&zoom!==1}
     <span class="viewer-zoom-level" aria-label={`Zoom ${Math.round(zoom*100)}% of fitted preview`}>{Math.round(zoom*100)}%</span>
   {/if}
@@ -216,13 +259,27 @@
     </button>
   {/if}
 </div>
+</div>
 
 <style>
-  .viewer-viewport { position:relative;flex:1;min-width:0;min-height:0 }
-  .viewer-pan { position:absolute;inset:0;display:block;overflow:scroll;scrollbar-gutter:stable;overscroll-behavior:contain;touch-action:none }
-  .viewer-pan::-webkit-scrollbar { width:12px;height:12px }
-  .viewer-pan::-webkit-scrollbar-track,.viewer-pan::-webkit-scrollbar-corner { background:#28333f }
-  .viewer-pan::-webkit-scrollbar-thumb { background:#9aafc4;border:2px solid #28333f;border-radius:8px }
+  .viewer-fit-reference { position:absolute;inset:0 }
+  .viewer-viewport { position:absolute;inset:calc(-1 * var(--viewer-extend-top, 0px)) 0 calc(-1 * var(--viewer-extend-bottom, 0px)) }
+  .viewer-pan { position:absolute;inset:0;display:block;overflow:auto;scrollbar-width:none;overflow-anchor:none;overscroll-behavior:contain;touch-action:none }
+  .viewer-pan::-webkit-scrollbar { display:none }
+  .viewer-scrollbar {
+    appearance:none;position:absolute;z-index:1;inset:calc(var(--viewer-top-inset, 0px) + 4px) 1px calc(var(--viewer-overview-inset, 0px) + 28px) auto;
+    writing-mode:vertical-lr;direction:ltr;width:14px;height:auto;margin:0;padding:2px;border:0;border-radius:8px;
+    background:#171b2080;opacity:0;transition:opacity 150ms;cursor:pointer;touch-action:none;
+  }
+  .viewer-scrollbar.horizontal {
+    writing-mode:horizontal-tb;inset:auto 16px calc(var(--viewer-overview-inset, 0px) + 13px) 4px;
+    height:14px;width:calc(100% - 20px);
+  }
+  .scrolling .viewer-scrollbar,.panning .viewer-scrollbar,.viewer-scrollbar:is(:hover,:focus-visible,:active) { opacity:1 }
+  .viewer-scrollbar::-webkit-slider-runnable-track { inline-size:100%;block-size:100%;background:transparent }
+  .viewer-scrollbar::-webkit-slider-thumb { appearance:none;inline-size:max(22px,var(--thumb-size));block-size:100%;border:1px solid #171b20;border-radius:8px;background:#b8cce0 }
+  .viewer-scrollbar::-moz-range-thumb { inline-size:max(22px,var(--thumb-size));block-size:100%;border:1px solid #171b20;border-radius:8px;background:#b8cce0 }
+  @media(prefers-reduced-motion:reduce) { .viewer-scrollbar { transition:none } }
   .viewer-pan:focus-visible { outline:2px solid #a9c9ff;outline-offset:-2px }
   .pannable { cursor:grab;touch-action:none }
   .panning { cursor:grabbing }

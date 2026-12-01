@@ -37,7 +37,7 @@
   import LocationFilter from './LocationFilter.svelte';
   import {appendPhotoFilters,validDateRange,type FilterChoice,type MatchMode,type NearbyLocation} from './browseFilters';
   import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
-  import {validateViewerPage,viewerPageOffset,viewerWindowOffsets,viewerWindowSize,viewerWindowStart,viewerWindowStep} from './viewerBrowse';
+  import {validateViewerPage,viewerBuffer,viewerPageOffset,viewerScrollStart,viewerWindowOffsets,viewerWindowSize,viewerWindowStart} from './viewerBrowse';
   import {advanceViewerRun,viewerReadAhead,type ViewerDirection,type ViewerRun} from './viewerReadAhead';
   import PhotoLocationPicker from './PhotoLocationPicker.svelte';
   import {photoFilename,photoType,photoVariant,viewedVariant,refreshVariantSource,refreshViewerTile} from './photoVariants';
@@ -112,6 +112,7 @@
   const optionsAlbum=$derived(album||(albumFilters.length===1?albumFilters[0]!.id:''));
   let albumsPanel:ReturnType<typeof Albums>;
   let viewer=$state<BrowseItem|null>(null),previewError=$state(''),zoom=$state(1);
+  let viewerCenter={x:.5,y:.5};
   let viewerTile=$state<BrowseItem|null>(null);
   let viewerPhotos=$state<BrowseItem[]>([]);
   type ViewerBrowse={query:string;revision:string;total:number;client:Client;principal:string;role:string};
@@ -191,6 +192,7 @@
   let addFlow=$state<'scan'|'copy'|null>(null);
   let sourceWorkspace=$state<'add'|'sources'|'repair'>('add');
   let viewport:HTMLDivElement;
+  let gridHeaderHeight=$state(0),gridActionsHeight=$state(0);
   let dialog=$state<HTMLDialogElement>();
   let importDialog=$state<HTMLDialogElement>();
   let awaiting=$state(true),previewNonce=$state(0);
@@ -213,6 +215,8 @@
   let debounce:ReturnType<typeof setTimeout>;
   let layoutEpoch=0,layoutAnchor:{index:number;fraction:number}|null=null;
   const geometry=$derived(layout(total,width,height,size,top,false,true));
+  const photosAbove=$derived(top>1);
+  const photosBelow=$derived(geometry.height-height-top>1);
   const readAhead=$derived(thumbnailWindow(total,geometry,top,height,scrollDirection));
   const rows=$derived(Array.from({length:Math.max(0,geometry.last-geometry.first)},(_,i)=>geometry.first+i));
   const visible=$derived.by(()=>{
@@ -232,6 +236,17 @@
     return items;
   });
   const viewerIndex=$derived(filmstrip.findIndex(photo=>photo.id===viewerTile?.id));
+  const bufferedThumbnails=$derived.by(()=>{
+    const scope=viewerBrowse;
+    if(!scope)return [];
+    const {first,end}=viewerBuffer(stripStart,scope.total),items:BrowseItem[]=[];
+    for(let i=first;i<end;i++){
+      if(i>=stripStart&&i<stripStart+viewerWindowSize)continue;
+      const photo=viewerAt(i);
+      if(photo)items.push(photo);
+    }
+    return items;
+  });
   const canMoveViewer=(delta:ViewerDirection)=>viewerBrowse
     ? viewerTarget(delta)>=0&&viewerTarget(delta)<viewerBrowse.total
     : viewerIndex>=0&&!!filmstrip[viewerIndex+delta];
@@ -270,7 +285,11 @@
   let stripElement=$state<HTMLDivElement>();
   let stripWidth=$state(0);
   let stripHeight=$state(0);
+  let viewerChromeHeight=$state(0);
+  let viewerFeedbackHeight=$state(0);
+  const viewerOverlaid=$derived(previewState==='ready'&&zoom>1);
   let stripAdjusting=false;
+  let stripLeft=0,stripDirection=0;
   $effect(()=>{
     const id=viewerTile?.id,strip=stripElement,width=stripWidth;
     if(!id||!strip||!width)return;
@@ -278,7 +297,10 @@
   });
   function centerFilmstrip(id:string,strip:HTMLDivElement,width=strip.clientWidth):void{
     const button=strip.querySelector<HTMLButtonElement>(`[data-viewer-thumbnail="${CSS.escape(id)}"]`);
-    if(button)strip.scrollLeft+=button.getBoundingClientRect().left-strip.getBoundingClientRect().left+(button.offsetWidth-width)/2;
+    if(button){
+      strip.scrollLeft+=button.getBoundingClientRect().left-strip.getBoundingClientRect().left+(button.offsetWidth-width)/2;
+      stripLeft=strip.scrollLeft;stripDirection=0;
+    }
   }
   function at(index:number):BrowseItem|undefined{return pages[Math.floor(index/browsePageSize)*browsePageSize]?.items[index%browsePageSize]}
   function viewerAt(index:number):BrowseItem|undefined{
@@ -292,6 +314,7 @@
     stripController?.abort();stripController=undefined;
     viewerBrowse=null;viewerPages={};viewerPosition=-1;linkedViewerPhoto=false;stripStart=0;
     stripLoading=false;stripError='';stripChanged=false;retryStrip=undefined;pendingViewerMove=undefined;
+    stripLeft=0;stripDirection=0;
   }
   function sameViewerScope(scope:ViewerBrowse):boolean{
     return viewerBrowse===scope&&client===scope.client&&client.principalId===scope.principal&&client.accessRole===scope.role;
@@ -300,15 +323,23 @@
     const scope=viewerBrowse;
     if(scope&&!sameViewerScope(scope))untrack(clearViewerBrowse);
   });
-  async function loadStrip(start:number,apply:()=>void):Promise<void>{
+  $effect(()=>{
+    const scope=viewerBrowse,start=stripStart;
+    if(!scope||stripLoading||stripError)return;
+    const {first,end}=viewerBuffer(start,scope.total);
+    if(end<=first)return;
+    const offsets=[...new Set([viewerPageOffset(first),viewerPageOffset(end-1)])];
+    if(offsets.some(offset=>!viewerPages[offset]))untrack(()=>void loadStrip(start,()=>{},offsets));
+  });
+  async function loadStrip(start:number,apply:()=>void,buffer:number[]=[]):Promise<void>{
     const scope=viewerBrowse;
-    if(!scope||stripLoading||!sameViewerScope(scope))return;
-    const offsets=viewerWindowOffsets(start,scope.total);
+    if(!scope||!sameViewerScope(scope))return;
+    const offsets=[...new Set([...viewerWindowOffsets(start,scope.total),...buffer])];
     const missing=offsets.filter(offset=>!viewerPages[offset]);
     if(!missing.length){apply();return}
-    if(stripChanged)return;
+    if(stripLoading||stripChanged)return;
     const controller=new AbortController();stripController=controller;
-    stripLoading=true;stripError='';retryStrip=()=>void loadStrip(start,apply);
+    stripLoading=true;stripError='';retryStrip=()=>void loadStrip(start,apply,buffer);
     try{
       const next={...viewerPages};
       for(const offset of missing){
@@ -341,20 +372,28 @@
         stripController=undefined;stripLoading=false;
         const pending=pendingViewerMove;pendingViewerMove=undefined;
         if(pending&&!stripError&&pending.request===viewerRequest)moveViewer(pending.direction);
+        else if(!stripError&&stripDirection)advanceFilmstrip();
       }
     }
   }
   function scrollFilmstrip(event:Event):void{
+    const strip=stripElement;
+    if(!strip||event.currentTarget!==strip||stripAdjusting)return;
+    const delta=strip.scrollLeft-stripLeft;
+    stripLeft=strip.scrollLeft;
+    if(!delta)return;
+    stripDirection=Math.sign(delta);
+    advanceFilmstrip();
+  }
+  function advanceFilmstrip():void{
     const scope=viewerBrowse,strip=stripElement;
-    if(!scope||!strip||event.currentTarget!==strip||stripAdjusting||stripLoading||stripError)return;
-    const max=strip.scrollWidth-strip.clientWidth;
-    if(max<=1)return;
-    const start=strip.scrollLeft>=max-2?Math.min(scope.total-viewerWindowSize,stripStart+viewerWindowStep)
-      :strip.scrollLeft<=2?Math.max(0,stripStart-viewerWindowStep):stripStart;
-    if(start===stripStart||start<0)return;
-    const before=stripStart;
+    if(!scope||!strip||stripAdjusting)return;
+    const nextStart=()=>viewerScrollStart(stripStart,scope.total,strip.scrollLeft,strip.scrollWidth-strip.clientWidth,strip.clientWidth,stripDirection);
+    const start=nextStart(),before=stripStart;
+    if(start===before)return;
+    if(stripError&&viewerWindowOffsets(start,scope.total).some(offset=>!viewerPages[offset]))return;
     void loadStrip(start,()=>{
-      if(stripStart!==before||!strip.isConnected)return;
+      if(stripStart!==before||!strip.isConnected||nextStart()!==start)return;
       const anchor=viewerAt(Math.max(before,start));
       if(!anchor)return;
       const selector=`[data-viewer-thumbnail="${CSS.escape(anchor.id)}"]`;
@@ -364,6 +403,7 @@
       void tick().then(()=>{
         const left=strip.querySelector(selector)?.getBoundingClientRect().left;
         if(left!==undefined)strip.scrollLeft+=left-oldLeft;
+        stripLeft=strip.scrollLeft;
         stripAdjusting=false;
       });
     });
@@ -499,7 +539,7 @@
   async function resize(nextWidth:number,nextHeight:number,nextSize=size):Promise<void>{
     const origin=layoutAnchor??{index:Math.floor(top/geometry.rowHeight)*geometry.columns,fraction:top%geometry.rowHeight/geometry.rowHeight};
     layoutAnchor=origin;const epoch=++layoutEpoch;
-    width=Math.max(200,nextWidth);height=Math.max(200,nextHeight);size=nextSize;
+    width=Math.max(200,nextWidth);height=nextHeight;size=nextSize;
     await tick();
     if(!mounted||epoch!==layoutEpoch)return;
     top=anchoredTop(origin.index,origin.fraction,geometry.columns,geometry.rowHeight);viewport.scrollTop=top;layoutAnchor=null;
@@ -659,7 +699,7 @@
     }
     if(viewer?.id!==photo.id){viewerMetadata=null;viewerMetadataError=false}
     if(!viewer||viewerSourceKey(viewer,0)!==viewerSourceKey(photo,0)){previewState='loading';previewError=''}
-    viewerRequest++;viewer=photo;viewerTile=tile;viewerError='';zoom=1;
+    viewerRequest++;viewer=photo;viewerTile=tile;viewerError='';zoom=1;viewerCenter={x:.5,y:.5};
     if(viewerBrowse&&viewerPosition>=0&&!direction){
       const current=viewerRequest;
       const start=viewerWindowStart(viewerPosition,viewerBrowse.total);
@@ -919,7 +959,7 @@
     }
     const available=(indices:number[])=>indices.flatMap(index=>{const photo=at(index);return photo?.fileId&&photo.status!=='missing'?[key(photo)]:[]});
     pool.want(
-      thumbnailSettingsReady?[...(viewer?filmstrip.filter(photo=>photo.fileId&&photo.status!=='missing').map(key):[]),...available(readAhead.foreground)]:[],
+      thumbnailSettingsReady?[...(viewer?[...filmstrip,...bufferedThumbnails].filter(photo=>photo.fileId&&photo.status!=='missing').map(key):[]),...available(readAhead.foreground)]:[],
       thumbnailSettingsReady?available(readAhead.prefetch):[],
     );
   });
@@ -1005,21 +1045,6 @@
       onresize={value=>{if(compactSidebar)overlaySidebarWidth=value;else sidebarWidth=value}}/>
   </div>
   <div class="photo-workspace" class:filters-visible={filtersOpen}>
-    <div class="workspace-heading"><div><div class="workspace-title"><h2 data-browse-scope title={scopeName}>{scopeName}</h2>{#if optionsAlbum}<button class="quiet icon-button" data-workspace-album-options aria-haspopup="dialog" aria-label="Album options" title="Album options" onclick={()=>albumsPanel.openOptions(optionsAlbum)}><Icon name="settings"/></button>{/if}</div><p>{total.toLocaleString()} matching photos<span class="search-scope"> · {album||albumFilters.length?'Filtered by albums':'All photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
-      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}><Icon name="filter"/>Filters{filterCount?' · '+filterCount:''}</button><button class="quiet icon-button" onclick={()=>reset(false,true)} aria-label="Refresh photos" title="Refresh photos"><Icon name="refresh"/></button></div>
-    </div>
-    <div class="grid-toolbar browse-options">
-      <label>Sort<select bind:value={sort} onchange={event=>{sort=event.currentTarget.value;changeFilters()}}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
-      <label>Order<select bind:value={direction} onchange={event=>{direction=event.currentTarget.value;changeFilters()}}><option value="asc">{sort==='name'?'A-Z first':'Oldest'}</option><option value="desc">{sort==='name'?'Z-A first':'Newest'}</option></select></label>
-      <label class="thumbnail-size">Size<input aria-label="Thumbnail size" type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
-      <label class="checkbox-label"><input type="checkbox" bind:checked={fit}/> Fit photos</label>
-      {#if selectionProgress}
-        <button class="quiet" data-cancel-selection onclick={()=>{cancelSelection('Selection canceled.');viewport.focus()}}>Cancel selection</button>
-      {:else}
-        <button class="quiet" data-select-all-matching disabled={!selectionReady} onclick={()=>{selectAll();viewport.focus()}}>Select all matching photos</button>
-      {/if}
-      <button class="quiet icon-button" onclick={()=>void showTools('help')} aria-label="Browsing help" title="Browsing help"><Icon name="help"/></button>
-    </div>
     <div id="photo-filters" class="browse-filters" bind:this={filtersPanel} hidden={!filtersOpen} role="region" aria-label="Photo filters">
     <div class="filter-heading"><h3>Filter photos</h3><button class="quiet icon-button" onclick={()=>void toggleFilters()} aria-label="Close filters" title="Close filters"><Icon name="close"/></button></div>
     <div class="filter-drawer-body">
@@ -1063,6 +1088,12 @@
     <button class="primary" data-show-filtered-photos onclick={()=>void toggleFilters()}>Show photos</button>
     </footer>
     </div>
+    <div class="library-grid-stage" class:photos-above={photosAbove} class:photos-below={photosBelow} class:has-selection={selected.size>0}
+      style:--grid-header-height={`${gridHeaderHeight}px`} style:--grid-actions-height={`${gridActionsHeight}px`}>
+    <div class="library-grid-header" bind:offsetHeight={gridHeaderHeight}>
+    <div class="workspace-heading"><div><div class="workspace-title"><h2 data-browse-scope title={scopeName}>{scopeName}</h2>{#if optionsAlbum}<button class="quiet icon-button" data-workspace-album-options aria-haspopup="dialog" aria-label="Album options" title="Album options" onclick={()=>albumsPanel.openOptions(optionsAlbum)}><Icon name="settings"/></button>{/if}</div><p>{total.toLocaleString()} matching photos<span class="search-scope"> · {album||albumFilters.length?'Filtered by albums':'All photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
+      <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}><Icon name="filter"/>Filters{filterCount?' · '+filterCount:''}</button><button class="quiet icon-button" onclick={()=>reset(false,true)} aria-label="Refresh photos" title="Refresh photos"><Icon name="refresh"/></button></div>
+    </div>
     <div class="active-filters" aria-label="Active photo filters">
       {#if query}<button data-filter-chip="search" aria-label={'Remove search filter: '+query} onclick={()=>{query='';search='';reset(true)}}>Search: {query} ×</button>{/if}
       {#if nameFilter}<button data-filter-chip="name" aria-label={'Remove name filter: '+nameFilter} onclick={()=>{nameFilter='';reset(true)}}>Name: {nameFilter} ×</button>{/if}
@@ -1082,7 +1113,19 @@
       {#if hasFilters}<button class="quiet clear-filters" data-clear-filters onclick={clearFilters}>Clear filters</button>{/if}
     </div>
     {#if awaiting}<p class="browse-status" role="status">Loading photos…</p>{/if}
-    <div class="library-grid-stage">
+    <div class="grid-toolbar browse-options">
+      <label>Sort<select bind:value={sort} onchange={event=>{sort=event.currentTarget.value;changeFilters()}}><option value="added">Date added</option><option value="name">Filename</option><option value="date">Date taken</option>{#if manualAlbum}<option value="album">Album order</option>{/if}</select></label>
+      <label>Order<select bind:value={direction} onchange={event=>{direction=event.currentTarget.value;changeFilters()}}><option value="asc">{sort==='name'?'A-Z first':'Oldest'}</option><option value="desc">{sort==='name'?'Z-A first':'Newest'}</option></select></label>
+      <label class="thumbnail-size">Size<input aria-label="Thumbnail size" type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
+      <label class="checkbox-label"><input type="checkbox" bind:checked={fit}/> Fit photos</label>
+      {#if selectionProgress}
+        <button class="quiet" data-cancel-selection onclick={()=>{cancelSelection('Selection canceled.');viewport.focus()}}>Cancel selection</button>
+      {:else}
+        <button class="quiet" data-select-all-matching disabled={!selectionReady} onclick={()=>{selectAll();viewport.focus()}}>Select all matching photos</button>
+      {/if}
+      <button class="quiet icon-button" onclick={()=>void showTools('help')} aria-label="Browsing help" title="Browsing help"><Icon name="help"/></button>
+    </div>
+    </div>
     <div class="library-feedback" hidden={!error&&!message&&!selectionProgress&&!retainedRefreshTimedOut}>
       {#if error}<p role="alert">{error} <button onclick={()=>{error='';reset(false,true);void refreshThumbnailSettings()}}>Retry library</button></p>{/if}
       {#if retainedRefreshTimedOut}
@@ -1118,8 +1161,7 @@
         {/each}
       </div>
     </div>
-    </div>
-    <div class="selection-actions" hidden={!selected.size} data-selection-count={selected.size}>
+    <div class="selection-actions" hidden={!selected.size} data-selection-count={selected.size} bind:offsetHeight={gridActionsHeight}>
       <strong role="status">{selected.size.toLocaleString()} selected</strong>
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}><Icon name="image"/>Open selected</button>
       {#if client.isOwner}<button class="quiet privacy-action-private" data-selection-privacy="private" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],true)}><Icon name="lock"/>Make private</button><button class="quiet privacy-action-public" data-selection-privacy="public" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],false)}><Icon name="unlock"/>Make public</button>{/if}
@@ -1127,6 +1169,7 @@
       <button class="quiet" onclick={()=>void showTools('organize')}><Icon name="organize"/>Organize</button>
       <button class="quiet" onclick={()=>void showTools('versions')}><Icon name="compare"/>Compare versions</button>
       <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){cancelSelection();selected=new Map();anchor=-1}}}>Clear {selected.size.toLocaleString()} selected</button>
+    </div>
     </div>
   </div>
 </div>
@@ -1168,7 +1211,7 @@
   <section data-tool-section="help" hidden={toolSection!=='help'} tabindex="-1"><h3>Browsing help</h3><p>Browse one photo grid or open a single photo. Combine name, time, location radius, source, people, tags and albums in Filters. Normal filters require all selected values; advanced mode also offers OR groups. Date ranges use UTC for resolved capture dates; partial and unresolved dates retain their catalog precision. Click selects; Cmd/Ctrl-click toggles; Shift-click selects a range, even across unloaded pages. Use Select all matching photos or Cmd/Ctrl+A in the grid to replace your selection with all current results. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Closing the viewer preserves your grid position, selection and filters.</p><p>File availability reflects the last scan. Originals and ORF files are never rewritten by catalog edits; managed-file writes require separate review and approval.</p></section>
 </div>
 {#if viewer}
-  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{clearViewerBrowse();viewer=null;viewerTile=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
+  <dialog class="photo-viewer production-viewer" class:overlaid={viewerOverlaid} style:--viewer-top-inset={`${viewerOverlaid?viewerChromeHeight:0}px`} bind:this={dialog} onclose={()=>{clearViewerBrowse();viewer=null;viewerTile=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
     {#snippet viewerHeader(rotation?:Snippet)}
     {@const state=viewer?privacyState(viewerTile??viewer):'public'}
     {@const privacyAction=state==='private'?'Make public':'Make private'}
@@ -1191,25 +1234,32 @@
       </div>
     </header>
     {/snippet}
+    <div class="viewer-chrome" bind:offsetHeight={viewerChromeHeight}>
     {#if viewer.fileId}
       {#key viewer.fileId}<ViewerRotation {client} file={viewer.fileId} sourceRevision={viewer.sourceRevision} photoRevision={viewer.revision} ready={previewState==='ready'} disabled={viewerDirty} onchanged={rotated} {onfailure} layout={viewerHeader}/>{/key}
     {:else}
       {@render viewerHeader()}
     {/if}
     {@render historyFeedback()}
+    </div>
     <div class="viewer-body" class:inspector-open={infoOpen} style:--inspector-width={`${visibleInspectorWidth}px`}>
     <div class="viewer-visual">
+    <div class="viewer-visual-feedback" bind:offsetHeight={viewerFeedbackHeight}>
     {#if viewerTile&&viewerTile.variants.length>1}<div class="viewer-variants" role="group" aria-label="Picture variants">{#each viewerTile.variants as variant(variant.fileId)}<button data-viewer-variant={variant.format} title={variant.path} aria-pressed={viewer.fileId===variant.fileId} onclick={()=>switchVariant(variant)}>{variant.format.toUpperCase()}</button>{/each}<small>Edits and downloads apply only to the selected variant.</small></div>{/if}
     {#if viewerError}<p role="alert">{viewerError}</p>{/if}
     {#if stripLoading}<span class="sr-only" role="status">Loading more photos…</span>{/if}
     {#if stripError}<p role="alert">{stripError} {#if !stripChanged}<button onclick={()=>retryStrip?.()}>Retry loading photos</button>{/if}</p>{/if}
     {#if privacyError}<p role="alert">{privacyError}</p>{/if}
     {#if privacyMessage}<p role="status">{privacyMessage}</p>{/if}
-    <div class="viewer-stage" class:overlaid={previewState==='ready'&&zoom>1} style:--viewer-overview-inset={`${previewState==='ready'&&zoom>1?stripHeight:0}px`}>
+    </div>
+    <div class="viewer-stage" class:overlaid={viewerOverlaid}
+      style:--viewer-feedback-height={`${viewerFeedbackHeight}px`} style:--viewer-overview-inset={`${viewerOverlaid?stripHeight:0}px`}>
+    <div class="viewer-fit-area">
     {#if viewer.fileId}
       {#key previewIdentity}
         {@const identity=previewIdentity}
         <ViewerViewport src={media(viewer,'preview')} alt={`Oriented preview of ${viewer.path}`} {zoom} ready={previewState==='ready'}
+          getCenter={()=>viewerCenter} oncenter={point=>{if(previewIdentity===identity)viewerCenter=point}}
           onzoom={value=>zoom=value} onnavigate={moveViewer}
           onready={()=>previewLoaded(identity)}
           onerror={()=>{if(previewIdentity===identity){previewState='error';previewError='Preview unavailable: source may be missing, changed, revoked or unreadable. Refresh or rescan; no substitute original is served.'}}}>
@@ -1217,6 +1267,7 @@
         </ViewerViewport>
       {/key}
     {:else}<div class="viewer-pan"><p>No cataloged source is available for this photo.</p></div>{/if}
+    </div>
     <div class="filmstrip" role="group" aria-label="Viewer filmstrip" aria-busy={stripLoading} bind:this={stripElement} bind:clientWidth={stripWidth} bind:offsetHeight={stripHeight} onscroll={scrollFilmstrip}>{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')+'; '+privacyLabel(photo)} aria-pressed={viewerTile?.id===photo.id} aria-keyshortcuts={client.canEdit?'Shift+F10':undefined} onclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} onkeydown={event=>contextKeyboard(event,photo,event.currentTarget)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="70" height="50"/>{/if}{#if privacyState(photo)!=='public'}<span class="photo-lock" data-photo-private={photo.id} title={privacyLabel(photo)} aria-hidden="true"><Icon name="lock"/></span>{/if}</button>{/each}</div>
     </div>
     </div>

@@ -6,8 +6,8 @@ export type PreviewGeometry={
 
 const clamp=(value:number,maximum:number)=>Math.max(0,Math.min(maximum,value));
 
-export function previewGeometry(image:Size,viewport:Size,zoom:number):PreviewGeometry{
-  const scale=image.width&&image.height?Math.min(viewport.width/image.width,viewport.height/image.height)*zoom:0;
+export function previewGeometry(image:Size,viewport:Size,zoom:number,fit=viewport):PreviewGeometry{
+  const scale=image.width&&image.height?Math.min(fit.width/image.width,fit.height/image.height)*zoom:0;
   const rendered={width:Math.floor(image.width*scale),height:Math.floor(image.height*scale)};
   const content={width:Math.max(viewport.width,rendered.width),height:Math.max(viewport.height,rendered.height)};
   return {

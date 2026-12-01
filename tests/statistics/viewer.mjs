@@ -296,12 +296,30 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     console.log('PASS viewer gestures: wheel, double-click, pinch, double-tap and fitted swipe');
   }
   const fittedViewport=await evaluate(`(()=>{
-    const pan=document.querySelector('.viewer-pan').getBoundingClientRect();
+    const viewport=document.querySelector('.viewer-pan'),pan=viewport.getBoundingClientRect();
+    const image=document.querySelector('.viewer-image');
     const actions=document.querySelector('.viewer-controls').getBoundingClientRect();
     const strip=document.querySelector('.filmstrip').getBoundingClientRect();
     if(actions.bottom>pan.top+1||strip.top<pan.bottom-1)throw Error('Fit mode must keep the controls clear of the picture');
-    return {top:pan.top,bottom:pan.bottom};
+    return {top:pan.top,bottom:pan.bottom,scale:Math.min(viewport.clientWidth/image.naturalWidth,viewport.clientHeight/image.naturalHeight)};
   })()`);
+  const expectedSize=zoom=>`(()=>{
+    const image=document.querySelector('.viewer-image'),scale=${fittedViewport.scale}*${zoom};
+    return Math.abs(image.width-Math.floor(image.naturalWidth*scale))<=1
+      &&Math.abs(image.height-Math.floor(image.naturalHeight*scale))<=1;
+  })()`;
+  const wheelPoint=await evaluate(`(()=>{
+    const rect=document.querySelector('.viewer-pan').getBoundingClientRect();
+    return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)};
+  })()`);
+  for(const [delta,exponent,label] of [[-10,.04,'104%'],[20,-.04,'96%']]){
+    await call('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelPoint,deltaX:0,deltaY:delta},sessionId);
+    await until(`document.querySelector('.viewer-zoom-level')?.textContent==='${label}'&&${expectedSize(Math.exp(exponent))}`,
+      'photo dimensions stay proportional across Fit at '+label);
+  }
+  await click('[data-viewer-zoom="fit"]');
+  await until(`!document.querySelector('.viewer-zoom-level')&&${expectedSize(1)}`,'Fit returns to its original scale');
+  console.log('PASS viewer zoom scale: small wheel steps on both sides of Fit use the same baseline');
   await key('=','Equal',187);
   await until('document.querySelector(".viewer-zoom-level")?.textContent==="150%"','keyboard zoom level over the preview');
   for(let i=0;i<8;i++)await key('=','Equal',187);
@@ -309,24 +327,59 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await until('!!document.querySelector(".viewer-overview")','zoom overview');
   await until(`(()=>{
     const stage=document.querySelector('.viewer-stage'),pan=document.querySelector('.viewer-pan');
-    const strip=stage.querySelector('.filmstrip'),toolbar=document.querySelector('.viewer-header .viewer-controls');
+    const strip=stage.querySelector('.filmstrip'),toolbar=document.querySelector('.viewer-header');
     const overview=stage.querySelector('.viewer-overview'),image=stage.querySelector('.viewer-image');
     const [a,b,c,d,e,f]=[stage,pan,toolbar,strip,overview,image].map(el=>el.getBoundingClientRect());
-    return Math.abs(a.top-b.top)<1&&Math.abs(a.bottom-b.bottom)<1&&b.bottom>${fittedViewport.bottom}
-      &&c.bottom<=b.top&&d.bottom<=b.bottom&&e.bottom<d.top&&f.bottom>d.top
+    return b.top<a.top&&Math.abs(a.bottom-b.bottom)<1&&b.bottom>${fittedViewport.bottom}
+      &&b.top<${fittedViewport.top}&&b.top<c.bottom&&f.top<c.bottom&&f.bottom>c.bottom
+      &&getComputedStyle(toolbar).backdropFilter!=='none'&&d.bottom<=b.bottom&&e.bottom<d.top&&f.bottom>d.top
       &&getComputedStyle(strip).backgroundImage.startsWith('linear-gradient')&&${centeredThumb};
-  })()`,'header stays above the expanded zoom viewport and the filmstrip overlays the image');
+  })()`,'translucent header and filmstrip overlay the expanded zoom viewport');
+  await until(expectedSize(8),'800% preview uses the original Fit scale before drag');
+  const scrollbarVisible=`selector=>Number(getComputedStyle(document.querySelector(selector)).opacity)>.95`;
+  const horizontalRail='.viewer-scrollbar.horizontal';
+  const verticalRail='.viewer-scrollbar:not(.horizontal)';
+  await evaluate('document.querySelector(".viewer-overview").focus()');
+  await key('Enter','Enter',13);
+  await until(`[...document.querySelectorAll('.viewer-scrollbar')].length===2&&[...document.querySelectorAll('.viewer-scrollbar')].every(rail=>Number(getComputedStyle(rail).opacity)<.05)`,'overlay scrollbars hide while idle');
+  const railPoint=await evaluate(`(()=>{
+    const rect=document.querySelector('${horizontalRail}').getBoundingClientRect();
+    return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)};
+  })()`);
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...railPoint},sessionId);
+  await until(`(${scrollbarVisible})('${horizontalRail}')`,'hover reveals the horizontal scrollbar').catch(async error=>{
+    const state=await evaluate(`(()=>{
+      const rail=document.querySelector('${horizontalRail}');
+      return {point:${JSON.stringify(railPoint)},rail:rail.getBoundingClientRect().toJSON(),
+        hit:document.elementFromPoint(${railPoint.x},${railPoint.y})?.outerHTML.slice(0,200),
+        hover:rail.matches(':hover'),opacity:getComputedStyle(rail).opacity,hoverDevice:matchMedia('(hover:hover)').matches};
+    })()`);
+    throw new Error(error.message+' '+JSON.stringify(state),{cause:error});
+  });
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...railPoint,button:'left',buttons:1,clickCount:1},sessionId);
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:railPoint.x+65,y:railPoint.y,button:'left',buttons:1,clickCount:1},sessionId);
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:railPoint.x+65,y:railPoint.y,button:'left',clickCount:1},sessionId);
   await until(`(()=>{
-    const pan=document.querySelector('.viewer-pan'),image=document.querySelector('.viewer-image');
-    const scale=Math.min(pan.clientWidth/image.naturalWidth,pan.clientHeight/image.naturalHeight)*8;
-    return Math.abs(image.width-Math.floor(image.naturalWidth*scale))<=1
-      &&Math.abs(image.height-Math.floor(image.naturalHeight*scale))<=1;
-  })()`,'800% preview rendered before drag');
+    const pan=document.querySelector('.viewer-pan'),rail=document.querySelector('${horizontalRail}');
+    return pan.scrollLeft>Number(rail.max)*.52&&Math.abs(pan.scrollLeft-rail.valueAsNumber)<2;
+  })()`,'dragging the horizontal overlay scrollbar pans the photo').catch(async error=>{
+    const state=await evaluate(`(()=>{
+      const rail=document.querySelector('${horizontalRail}'),pan=document.querySelector('.viewer-pan');
+      return {value:rail.valueAsNumber,max:rail.max,left:pan.scrollLeft,point:${JSON.stringify(railPoint)}};
+    })()`);
+    throw new Error(error.message+' '+JSON.stringify(state),{cause:error});
+  });
+  await evaluate(`document.querySelector('${verticalRail}').focus()`);
+  await key('End','End',35);
+  await until(`(()=>{
+    const pan=document.querySelector('.viewer-pan'),rail=document.querySelector('${verticalRail}');
+    return pan.scrollTop>0&&Math.abs(pan.scrollTop-Number(rail.max))<2;
+  })()`,'vertical overlay scrollbar supports keyboard panning');
   await evaluate('document.querySelector(".viewer-overview").focus()');
   await key('Enter','Enter',13);
   const panBefore=await evaluate(`(()=>{
     const pan=document.querySelector('.viewer-pan'),rect=pan.getBoundingClientRect();
-    if(getComputedStyle(pan).overflowX!=='scroll'||getComputedStyle(pan).overflowY!=='scroll'||pan.offsetWidth-pan.clientWidth<10||pan.offsetHeight-pan.clientHeight<10)throw Error('Zoomed preview does not expose persistent scrollbars');
+    if(pan.offsetWidth!==pan.clientWidth||pan.offsetHeight!==pan.clientHeight)throw Error('Overlay scrollbars took space from the preview');
     if(document.querySelector('.viewer-image').draggable)throw Error('Native image dragging competes with panning');
     return {x:rect.x+pan.clientWidth/2,y:rect.y+pan.clientHeight/2,left:pan.scrollLeft,top:pan.scrollTop,overview:document.querySelector('.viewer-overview-window').style.left};
   })()`);
@@ -352,6 +405,7 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     return Math.abs(pan.scrollLeft-(${beforeTouch.left}-40))<2&&Math.abs(pan.scrollTop-(${beforeTouch.top}-30))<2&&!pan.classList.contains('panning');
   })()`,'touch panning and cancelled-pointer cleanup');
   await call('Emulation.setTouchEmulationEnabled',{enabled:false},sessionId);
+  await evaluate('document.querySelector(".viewer-pan").focus({preventScroll:true})');
   const beforeKeyboard=await evaluate('document.querySelector(".viewer-pan").scrollLeft');
   await key('ArrowRight','ArrowRight',39,8);
   if(!await evaluate(`Math.abs(document.querySelector('.viewer-pan').scrollLeft-(${beforeKeyboard}+64))<2&&document.querySelector('.production-viewer').dataset.viewerPhoto===${JSON.stringify(photo.id)}`))throw Error('Shift-arrow panning navigated away or did not move the preview');
@@ -410,7 +464,10 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   for(let i=0;i<12;i++)await key('-','Minus',189);
   if(!await evaluate('document.querySelector(".viewer-zoom-level")?.textContent==="25%"&&document.querySelector(\'[data-viewer-zoom="out"]\').disabled'))throw Error('Preview zoom exceeded its lower bound');
   await key('0','Digit0',48);
-  await until('!document.querySelector(".viewer-overview")&&document.querySelector(".viewer-pan").scrollLeft===0&&document.querySelector(".viewer-pan").scrollTop===0','Fit clears panning and overview');
+  await until(`!document.querySelector('.viewer-overview,.viewer-scrollbar')
+    &&document.querySelector('.viewer-pan').scrollLeft===0&&document.querySelector('.viewer-pan').scrollTop===0
+    &&getComputedStyle(document.querySelector('.viewer-header')).backdropFilter==='none'`,'Fit clears the overlay, scrollbars, and overview');
+  console.log('PASS viewer overlays: translucent zoom toolbar, on-demand draggable scrollbars, keyboard panning, and no scrollbar gutters');
   await key('i','KeyI',73);
   if(!await evaluate('document.querySelector(".viewer-inspector").hidden'))throw Error('Info keyboard shortcut did not hide inspector');
   await key('i','KeyI',73);

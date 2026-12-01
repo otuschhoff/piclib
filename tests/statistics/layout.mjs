@@ -84,10 +84,13 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
     await until('(()=>{const pan=document.querySelector(".viewer-pan"),image=document.querySelector(".viewer-image");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','entire fitted preview, without cropped portrait/landscape content');
     await click('.filmstrip button[aria-pressed=true]');
     await until('(()=>{const pan=document.querySelector(".viewer-pan");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','reselecting the same cached representation retains Fit geometry');
+    const fitScale=await evaluate(`(()=>{
+      const image=document.querySelector('.viewer-image'),pan=document.querySelector('.viewer-pan');
+      return Math.min(pan.clientWidth/image.naturalWidth,pan.clientHeight/image.naturalHeight);
+    })()`);
     await click('[data-viewer-zoom="in"]');
     await until(`(()=>{
-      const image=document.querySelector('.viewer-image'),pan=document.querySelector('.viewer-pan');
-      const scale=Math.min(pan.clientWidth/image.naturalWidth,pan.clientHeight/image.naturalHeight)*1.5;
+      const image=document.querySelector('.viewer-image'),scale=${fitScale}*1.5;
       return document.querySelector('.viewer-zoom-level')?.textContent==='150%'&&image.getBoundingClientRect().width===Math.floor(image.naturalWidth*scale);
     })()`,'zoom relative to fitted preview with exact pixel rounding');
     await click('[data-viewer-zoom="fit"]');
