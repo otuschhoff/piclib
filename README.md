@@ -554,9 +554,15 @@ app now opens with photos, not a stack of administrative forms.
   If the results change and the next page can no longer be loaded safely,
   reopen the viewer. When the preview is zoomed, its percentage appears over
   the overview (or on its own if the preview fits).
-  Navigation, zoom, and rotation share a toolbar above the preview. When you
-  zoom in, the toolbar and bottom filmstrip become translucent overlays so the
-  photo can fill the viewing area behind them. When the current photo
+  Navigation, zoom, and rotation share the viewer header with global search.
+  Privacy, Undo, and Redo are icon buttons on the right, shown according to
+  your role. On narrow windows the header wraps into rows. When you zoom in,
+  the bottom filmstrip overlays the photo without reducing the preview area.
+  Scroll or pinch over the photo to zoom around the pointer or fingers.
+  Double-click or double-tap to toggle between Fit and 200%. Drag to pan
+  when zoomed, or swipe left or right on a touchscreen to browse in Fit mode.
+  Hold **Alt** while scrolling to pan instead of zooming.
+  When the current photo
   finishes loading, Piclib prepares the previous and next viewer previews in
   the background. Consecutive moves in one direction grow that lookahead to
   four photos, nearest first, with one photo kept ready in the other direction.

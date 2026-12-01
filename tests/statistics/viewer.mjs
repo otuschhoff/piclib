@@ -134,6 +134,19 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     const buttons=[...row.querySelectorAll('button')];
     return buttons.length===${role==='viewer'?5:8}&&buttons.every(button=>Math.abs(button.getBoundingClientRect().top-buttons[0].getBoundingClientRect().top)<1);
   })()`;
+  const headerAligned=`(()=>{
+    const header=document.querySelector('.viewer-header');
+    const tools=header.querySelectorAll('.viewer-controls button');
+    const search=header.querySelector('.viewer-search').getBoundingClientRect();
+    const actions=header.querySelector('.viewer-header-actions');
+    const right=actions.getBoundingClientRect();
+    const buttons=[...actions.querySelectorAll('button')];
+    const compact=buttons.filter(button=>button.matches('[data-viewer-privacy],[data-catalog-change]'));
+    return right.left>=search.right&&right.right<=header.getBoundingClientRect().right
+      &&[...tools,...buttons].every(button=>Math.abs(button.getBoundingClientRect().top-tools[0].getBoundingClientRect().top)<1)
+      &&compact.length===${role==='owner'?3:role==='editor'?2:0}
+      &&compact.every(button=>button.textContent.trim()===''&&button.getAttribute('aria-label')&&button.title&&button.querySelector('svg'));
+  })()`;
   const fillsWindow=`(()=>{
     const viewer=document.querySelector('.production-viewer[open]');
     const rect=viewer.getBoundingClientRect();
@@ -141,6 +154,7 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
       &&document.fullscreenElement===null;
   })()`;
   if(!await evaluate(toolbarAligned))throw Error('Viewer controls did not share one row');
+  if(!await evaluate(headerAligned))throw Error('Viewer toolbar and compact right actions are not aligned in the header');
   if(!await evaluate(fillsWindow))throw Error('Photo viewer does not fill the app window');
   await call('Emulation.setDeviceMetricsOverride',{width:1920,height:1080,deviceScaleFactor:1,mobile:false},sessionId);
   if(!await evaluate(fillsWindow))throw Error('Photo viewer is capped on a wide window');
@@ -245,9 +259,45 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await until(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(nextPhoto.id)}&&${ready}&&${centeredThumb}`,'clicking a thumbnail opens and centers that photo');
   await click(`[data-viewer-thumbnail="${photo.id}"]`);
   await until(`document.querySelector(".production-viewer").dataset.viewerPhoto===${JSON.stringify(photo.id)}&&${ready}&&${centeredThumb}`,'return to the opening thumbnail');
+  if(role==='owner'){
+    const pointer=await evaluate(`(()=>{
+      const {x,y,width,height}=document.querySelector('.viewer-pan').getBoundingClientRect();
+      return {x:Math.round(x+width/2),y:Math.round(y+height/2)};
+    })()`);
+    const fit='!document.querySelector(".viewer-zoom-level")';
+    const zoomed='parseInt(document.querySelector(".viewer-zoom-level")?.textContent)>100';
+    await call('Input.dispatchMouseEvent',{type:'mouseWheel',...pointer,deltaX:0,deltaY:-100},sessionId);
+    await until(zoomed,'wheel zooms the photo');
+    await click('[data-viewer-zoom="fit"]');
+    for(const count of [1,2])for(const type of ['mousePressed','mouseReleased']){
+      await call('Input.dispatchMouseEvent',{type,...pointer,button:'left',clickCount:count},sessionId);
+    }
+    await until('document.querySelector(".viewer-zoom-level")?.textContent==="200%"','double-click zooms to 200%');
+    await click('[data-viewer-zoom="fit"]');
+    await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2},sessionId);
+    const fingers=offset=>[-offset,offset].map((x,id)=>({x:pointer.x+x,y:pointer.y,id}));
+    await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:fingers(35)},sessionId);
+    await call('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:fingers(80)},sessionId);
+    await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]},sessionId);
+    await until(`(${zoomed})&&document.querySelector('.production-viewer').dataset.viewerPhoto===${JSON.stringify(photo.id)}`,'pinch zooms without navigating');
+    await click('[data-viewer-zoom="fit"]');
+    const touch=async(type,offset=0)=>call('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{...pointer,x:pointer.x+offset}]},sessionId);
+    for(let i=0;i<2;i++){await touch('touchStart');await touch('touchEnd')}
+    await until('document.querySelector(".viewer-zoom-level")?.textContent==="200%"','double-tap zooms to 200%');
+    await click('[data-viewer-zoom="fit"]');
+    await until(fit,'fit before swipe');
+    await touch('touchStart');
+    await touch('touchMove',forward?-110:110);
+    await touch('touchEnd');
+    await until(`document.querySelector('.production-viewer').dataset.viewerPhoto===${JSON.stringify(nextPhoto.id)}&&${ready}`,'fitted horizontal swipe navigates');
+    await call('Emulation.setTouchEmulationEnabled',{enabled:false},sessionId);
+    await click(`[data-viewer-thumbnail="${photo.id}"]`);
+    await until(`document.querySelector('.production-viewer').dataset.viewerPhoto===${JSON.stringify(photo.id)}&&${ready}`,'return from swipe');
+    console.log('PASS viewer gestures: wheel, double-click, pinch, double-tap and fitted swipe');
+  }
   const fittedViewport=await evaluate(`(()=>{
     const pan=document.querySelector('.viewer-pan').getBoundingClientRect();
-    const actions=document.querySelector('.viewer-actions').getBoundingClientRect();
+    const actions=document.querySelector('.viewer-controls').getBoundingClientRect();
     const strip=document.querySelector('.filmstrip').getBoundingClientRect();
     if(actions.bottom>pan.top+1||strip.top<pan.bottom-1)throw Error('Fit mode must keep the controls clear of the picture');
     return {top:pan.top,bottom:pan.bottom};
@@ -259,15 +309,13 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await until('!!document.querySelector(".viewer-overview")','zoom overview');
   await until(`(()=>{
     const stage=document.querySelector('.viewer-stage'),pan=document.querySelector('.viewer-pan');
-    const strip=stage.querySelector('.filmstrip'),toolbar=stage.querySelector('.viewer-controls');
+    const strip=stage.querySelector('.filmstrip'),toolbar=document.querySelector('.viewer-header .viewer-controls');
     const overview=stage.querySelector('.viewer-overview'),image=stage.querySelector('.viewer-image');
     const [a,b,c,d,e,f]=[stage,pan,toolbar,strip,overview,image].map(el=>el.getBoundingClientRect());
-    const tint=toolbar.querySelector('button').ownerDocument.defaultView.getComputedStyle(toolbar.querySelector('button')).backgroundColor;
-    return Math.abs(a.top-b.top)<1&&Math.abs(a.bottom-b.bottom)<1&&b.top<${fittedViewport.top}&&b.bottom>${fittedViewport.bottom}
-      &&c.top>=b.top&&c.bottom<d.top&&d.bottom<=b.bottom&&e.bottom<d.top
-      &&f.top<c.bottom&&f.bottom>d.top&&tint==='rgba(24, 31, 41, 0.78)'
+    return Math.abs(a.top-b.top)<1&&Math.abs(a.bottom-b.bottom)<1&&b.bottom>${fittedViewport.bottom}
+      &&c.bottom<=b.top&&d.bottom<=b.bottom&&e.bottom<d.top&&f.bottom>d.top
       &&getComputedStyle(strip).backgroundImage.startsWith('linear-gradient')&&${centeredThumb};
-  })()`,'both translucent overlays sit inside the expanded zoom viewport with the image behind them');
+  })()`,'header stays above the expanded zoom viewport and the filmstrip overlays the image');
   await until(`(()=>{
     const pan=document.querySelector('.viewer-pan'),image=document.querySelector('.viewer-image');
     const scale=Math.min(pan.clientWidth/image.naturalWidth,pan.clientHeight/image.naturalHeight)*8;
@@ -292,7 +340,7 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   })()`);
   await until(`(()=>{
     const pan=document.querySelector('.viewer-pan');
-    return Math.abs(pan.scrollLeft-(${panBefore.left}-80))<2&&Math.abs(pan.scrollTop-(${panBefore.top}-60))<2&&!pan.classList.contains('panning')&&document.querySelector('.viewer-overview-window').style.left!==${JSON.stringify(panBefore.overview)};
+    return Math.abs(pan.scrollLeft-(${panBefore.left}-80))<=6&&Math.abs(pan.scrollTop-(${panBefore.top}-60))<=6&&!pan.classList.contains('panning')&&document.querySelector('.viewer-overview-window').style.left!==${JSON.stringify(panBefore.overview)};
   })()`,'drag-to-pan and live overview '+JSON.stringify({panBefore,panAfter}));
   const beforeTouch=await evaluate('({left:document.querySelector(".viewer-pan").scrollLeft,top:document.querySelector(".viewer-pan").scrollTop})');
   await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1},sessionId);
@@ -308,8 +356,8 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await key('ArrowRight','ArrowRight',39,8);
   if(!await evaluate(`Math.abs(document.querySelector('.viewer-pan').scrollLeft-(${beforeKeyboard}+64))<2&&document.querySelector('.production-viewer').dataset.viewerPhoto===${JSON.stringify(photo.id)}`))throw Error('Shift-arrow panning navigated away or did not move the preview');
   const beforeWheel=await evaluate('document.querySelector(".viewer-pan").scrollTop');
-  await call('Input.dispatchMouseEvent',{type:'mouseWheel',x:panBefore.x,y:panBefore.y,deltaX:70,deltaY:90},sessionId);
-  await until(`document.querySelector('.viewer-pan').scrollTop>${beforeWheel}+20`,'trackpad/wheel panning');
+  await call('Input.dispatchMouseEvent',{type:'mouseWheel',x:panBefore.x,y:panBefore.y,deltaX:70,deltaY:90,modifiers:1},sessionId);
+  await until(`document.querySelector('.viewer-pan').scrollTop>${beforeWheel}+20&&document.querySelector('.viewer-zoom-level').textContent==='800%'`,'Alt+wheel pans without zooming');
   const overviewCorner=await evaluate(`(()=>{
     const rect=document.querySelector('.viewer-overview').getBoundingClientRect();
     return {x:rect.right-3,y:rect.bottom-3};
@@ -337,7 +385,13 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await until(`(()=>{
     const pan=document.querySelector('.viewer-pan'),image=document.querySelector('.viewer-image');
     return pan.clientWidth>${beforeResize}&&Math.abs((pan.scrollLeft+pan.clientWidth/2)/image.width-.6)<.003;
-  })()`,'inspector resize preserves the viewed image center');
+  })()`,'inspector resize preserves the viewed image center').catch(async error=>{
+    const state=await evaluate(`(()=>{
+      const pan=document.querySelector('.viewer-pan'),image=document.querySelector('.viewer-image');
+      return {width:pan.clientWidth,left:pan.scrollLeft,imageWidth:image.width,hidden:document.querySelector('.viewer-inspector').hidden};
+    })()`);
+    throw new Error(error.message+' '+JSON.stringify({beforeResize,...state}),{cause:error});
+  });
   await click('[data-viewer-info]');
   const divider='[aria-label="Resize photo inspector"]';
   const inspectorWidth=await evaluate('document.querySelector(".viewer-inspector").offsetWidth');

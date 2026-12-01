@@ -1,7 +1,21 @@
 import {describe,expect,it} from 'vitest';
-import {previewGeometry,centeredScroll,scrollCenter,visiblePreview} from './viewerPan';
+import {previewGeometry,centeredScroll,scrollCenter,visiblePreview,anchoredScroll,previewPoint} from './viewerPan';
 
 describe('zoomed photo viewport',()=>{
+  it('keeps the same image point under a moving pinch center across viewport sizes',()=>{
+    const image={width:1600,height:1200};
+    const before=previewGeometry(image,{width:800,height:600},1);
+    const after=previewGeometry(image,{width:800,height:660},2);
+    const point=previewPoint(before,{x:0,y:0},{x:520,y:360});
+    const center={x:490,y:380};
+    expect(previewPoint(after,anchoredScroll(after,point,center),center)).toEqual(point);
+  });
+  it('clamps a gesture over letterboxing to the image and never scrolls beyond its edges',()=>{
+    const image={width:800,height:200},viewport={width:800,height:600};
+    const point=previewPoint(previewGeometry(image,viewport,1),{x:0,y:0},{x:0,y:40});
+    expect(point).toEqual({x:0,y:0});
+    expect(anchoredScroll(previewGeometry(image,viewport,2),point,{x:20,y:80})).toEqual({x:0,y:0});
+  });
   for(const sample of [
     {name:'landscape',image:{width:1600,height:900}},
     {name:'portrait',image:{width:900,height:1600}},

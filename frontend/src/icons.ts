@@ -48,6 +48,7 @@ export const iconPaths = {
   overview: 'M3 3h7v9H3ZM14 3h7v5h-7ZM3 16h7v5H3ZM14 12h7v9h-7Z',
   performance: 'M4 19a10 10 0 1 1 16 0M12 14l5-7M13 15a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
   undo: 'M3 4v6h6M3 10a9 9 0 1 1 2 9',
+  redo: 'M21 4v6h-6M21 10a9 9 0 1 0-2 9',
   edit: 'm16 3 5 5-12 12-6 1 1-6ZM13 6l5 5',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
   comment: 'M3 3h18v14H9l-6 4Z',

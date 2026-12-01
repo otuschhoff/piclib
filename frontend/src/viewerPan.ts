@@ -18,9 +18,20 @@ export function previewGeometry(image:Size,viewport:Size,zoom:number):PreviewGeo
 }
 
 export function centeredScroll(geometry:PreviewGeometry,center:Point):Point{
+  return anchoredScroll(geometry,center,{x:geometry.viewport.width/2,y:geometry.viewport.height/2});
+}
+
+export function previewPoint(geometry:PreviewGeometry,scroll:Point,position:Point):Point{
   return {
-    x:clamp(center.x*geometry.image.width+geometry.offset.x-geometry.viewport.width/2,geometry.maximum.x),
-    y:clamp(center.y*geometry.image.height+geometry.offset.y-geometry.viewport.height/2,geometry.maximum.y),
+    x:geometry.image.width?clamp((scroll.x+position.x-geometry.offset.x)/geometry.image.width,1):.5,
+    y:geometry.image.height?clamp((scroll.y+position.y-geometry.offset.y)/geometry.image.height,1):.5,
+  };
+}
+
+export function anchoredScroll(geometry:PreviewGeometry,point:Point,position:Point):Point{
+  return {
+    x:clamp(point.x*geometry.image.width+geometry.offset.x-position.x,geometry.maximum.x),
+    y:clamp(point.y*geometry.image.height+geometry.offset.y-position.y,geometry.maximum.y),
   };
 }
 

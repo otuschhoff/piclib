@@ -4,9 +4,9 @@
   import {createRefresh} from './refresh';
   import type {MetadataSyncDTO,OperationDTO,RotationDTO} from './contracts';
   import Icon from './Icon.svelte';
-  let {client,file,sourceRevision,photoRevision,ready,disabled=false,onchanged,onfailure,leading}:{
+  let {client,file,sourceRevision,photoRevision,ready,disabled=false,onchanged,onfailure,layout}:{
     client:Client;file:string;sourceRevision:string;photoRevision:string;ready:boolean;disabled?:boolean;
-    onchanged:(value:RotationDTO)=>void;onfailure:(cause:unknown)=>void;leading?:Snippet;
+    onchanged:(value:RotationDTO)=>void;onfailure:(cause:unknown)=>void;layout?:Snippet<[Snippet]>;
   }=$props();
   let current=$state<RotationDTO|null>(null),plan=$state<MetadataSyncDTO|null>(null);
   let busy=$state(false),loading=$state(true),error=$state(''),status=$state(''),operation=$state('');
@@ -83,18 +83,18 @@
   });
 </script>
 
-<div class="viewer-rotation" data-viewer-rotation>
-  <div class="viewer-controls" role="group" aria-label="Photo viewer controls">
-    {@render leading?.()}
+{#snippet rotationControls()}
     {#if client.canEdit}
       <button class="quiet icon-button" data-viewer-rotate="left" title="Rotate 90 degrees left; save in catalog only" aria-label="Rotate left" disabled={locked||!current} onclick={()=>void rotate(false)}><Icon name="rotateLeft"/></button>
       <button class="quiet icon-button" data-viewer-rotate="right" title="Rotate 90 degrees right; save in catalog only" aria-label="Rotate right" disabled={locked||!current} onclick={()=>void rotate(true)}><Icon name="rotateRight"/></button>
       <button class="quiet icon-button" data-viewer-commit-rotation aria-label="Save rotation to file" title={!client.isOwner?'Save rotation to file (owner only)':current?.commitReason||'Save rotation to file (review first)'} disabled={locked||!current?.canCommit||!client.isOwner} onclick={()=>void previewCommit()}><Icon name="save"/></button>
     {/if}
-  </div>
+{/snippet}
+{#if layout}{@render layout(rotationControls)}{:else}{@render rotationControls()}{/if}
+{#if (client.canEdit&&disabled)||error||status||plan}
+<div class="viewer-rotation" data-viewer-rotation>
   {#if client.canEdit}
     {#if disabled}<small>Save or discard inspector drafts before rotating.</small>{/if}
-    {#if current?.commitReason}<span class="sr-only" data-rotation-commit-reason>{current.commitReason}</span>{/if}
   {/if}
   {#if error}<p role="alert">{error} <button class="quiet" disabled={busy} onclick={()=>{error='';void load()}}>Refresh rotation</button></p>{/if}
   {#if status}<p role="status" data-rotation-status>{status}</p>{/if}
@@ -108,12 +108,12 @@
     </section>
   {/if}
 </div>
+{/if}
 
 <style>
-  .viewer-rotation { max-width:100%;font-size:.8rem }
+  .viewer-rotation { max-width:100%;font-size:.8rem;padding:0 12px }
   small { display:block;margin-top:.25rem;color:var(--muted,#a9b5c3) }
   p { margin:.35rem 0 }
   .rotation-confirm { padding:.65rem;border:1px solid #718398;border-radius:4px;max-height:14rem;overflow:auto }
   code { overflow-wrap:anywhere }
-  :global(.viewer-stage.overlaid) .viewer-rotation > :is(p,small,.rotation-confirm) { width:fit-content;max-width:100%;margin-inline:auto;padding:.35rem .65rem;background:rgb(24 31 41 / 92%);border-radius:4px;pointer-events:auto }
 </style>

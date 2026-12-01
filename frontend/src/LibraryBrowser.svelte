@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { APIError, type Client, type ChangeStack, type ChangeDirection } from './api';
   import { createRefresh } from './refresh';
   import { changeShortcut, changeFailure, changeOutcome } from './changeHistory';
@@ -943,17 +943,17 @@
 
 <svelte:window bind:innerWidth={windowWidth} onkeydown={searchShortcut} onbeforeunload={event=>{if(viewer&&viewerDirty){event.preventDefault();event.returnValue=''}}} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
 
-{#snippet historyControls()}
+{#snippet historyControls(compact=false)}
   {#if client.canEdit}
     <div class="catalog-history-controls" role="group" aria-label="Catalog undo and redo">
       {#each (['undo','redo'] as const) as action}
         {@const label=action==='undo'?'Undo':'Redo'}
-        <button class="quiet" data-catalog-change={action} disabled={!canReplay(action)}
+        <button class="quiet" class:icon-button={compact} data-catalog-change={action} disabled={!canReplay(action)} aria-label={compact?label:undefined}
           aria-keyshortcuts={action==='undo'?'Meta+Z Control+Z':'Meta+Shift+Z Control+Shift+Z Control+Y'}
           title={historyBlocked?'Save or discard your draft first':stack?.[action]?`${label}: ${stack[action]}`:`Nothing to ${action}`}
-          onclick={()=>void replay(action)}>{label}</button>
+          onclick={()=>void replay(action)}>{#if compact}<Icon name={action}/>{:else}{label}{/if}</button>
       {/each}
-      {#if stackReadError}<button class="quiet" disabled={changingHistory} onclick={()=>void loadStack()}>Reload undo history</button>{/if}
+      {#if stackReadError}<button class="quiet" class:icon-button={compact} aria-label={compact?'Reload undo history':undefined} title={compact?'Reload undo history':undefined} disabled={changingHistory} onclick={()=>void loadStack()}>{#if compact}<Icon name="refresh"/>{:else}Reload undo history{/if}</button>{/if}
     </div>
   {/if}
 {/snippet}
@@ -1169,15 +1169,33 @@
 </div>
 {#if viewer}
   <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{clearViewerBrowse();viewer=null;viewerTile=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
+    {#snippet viewerHeader(rotation?:Snippet)}
+    {@const state=viewer?privacyState(viewerTile??viewer):'public'}
+    {@const privacyAction=state==='private'?'Make public':'Make private'}
     <header class="viewer-header">
+      <div class="viewer-heading">
       <button class="quiet icon-button" onclick={closeViewer} data-close-viewer aria-label="Close viewer" title="Close viewer (Escape)"><Icon name="close"/></button>
-      <h2>{viewer.description||viewer.path.split('/').pop()||'Photo'}</h2>
-      {#if privacyState(viewerTile??viewer)!=='public'}<span class="viewer-privacy-state" title={privacyLabel(viewerTile??viewer)}><Icon name="lock"/><span class="sr-only">{privacyLabel(viewerTile??viewer)}</span></span>{/if}
-      {#if client.isOwner}<button data-viewer-privacy class:privacy-action-private={privacyState(viewerTile??viewer)!=='private'} class:privacy-action-public={privacyState(viewerTile??viewer)==='private'} disabled={privacyBusy||viewerDirty} title={viewerDirty?'Save or discard photo edits before changing privacy':'Changes privacy for this picture and both available JPEG/ORF variants; use the selection actions to change multiple pictures'} onclick={()=>{if(viewer)void changePrivacy([viewerTile??viewer],privacyState(viewerTile??viewer)!=='private')}}><Icon name={privacyState(viewerTile??viewer)==='private'?'unlock':'lock'}/>{privacyState(viewerTile??viewer)==='private'?'Make public':'Make private'}</button>{/if}
+      <h2>{viewer?.description||viewer?.path.split('/').pop()||'Photo'}</h2>
+      {#if viewer&&state!=='public'}<span class="viewer-privacy-state" title={privacyLabel(viewerTile??viewer)}><Icon name="lock"/><span class="sr-only">{privacyLabel(viewerTile??viewer)}</span></span>{/if}
+      </div>
+      <div class="viewer-controls" role="group" aria-label="Photo viewer controls">
+        <button class="quiet icon-button" data-viewer-previous aria-label="Previous photo" title="Previous photo (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled={!canMoveViewer(-1)} onclick={()=>moveViewer(-1)}><Icon name="previous"/></button><button class="quiet icon-button" data-viewer-next aria-label="Next photo" title="Next photo (Right arrow)" aria-keyshortcuts="ArrowRight" disabled={!canMoveViewer(1)} onclick={()=>moveViewer(1)}><Icon name="next"/></button>
+        <button class="quiet icon-button" data-viewer-zoom="out" aria-label="Zoom out" title="Zoom out (-)" aria-keyshortcuts="-" disabled={previewState!=='ready'||zoom<=.25} onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}><Icon name="zoomOut"/></button><button class="quiet icon-button" data-viewer-zoom="in" aria-label="Zoom in" title="Zoom in (+)" aria-keyshortcuts="Plus" disabled={previewState!=='ready'||zoom>=8} onclick={()=>{zoom=Math.min(8,zoom*1.5)}}><Icon name="zoomIn"/></button><button class="quiet icon-button" data-viewer-zoom="fit" aria-label="Fit preview" title="Fit preview (0)" aria-keyshortcuts="0" disabled={previewState!=='ready'} onclick={()=>{zoom=1}}><Icon name="fit"/></button>
+        {@render rotation?.()}
+      </div>
       <label class="viewer-search search-field"><Icon name="search"/><span class="sr-only">Global search</span><input data-viewer-search type="search" bind:value={query} maxlength="256" placeholder="Search photos..."/></label>
-      {@render historyControls()}
+      <div class="viewer-header-actions">
+      {#if client.isOwner}<button class="quiet icon-button" data-viewer-privacy aria-label={privacyAction} class:privacy-action-private={state!=='private'} class:privacy-action-public={state==='private'} disabled={privacyBusy||viewerDirty} title={viewerDirty?`${privacyAction}: save or discard photo edits first`:`${privacyAction} (includes available JPEG/ORF variants)`} onclick={()=>{if(viewer)void changePrivacy([viewerTile??viewer],state!=='private')}}><Icon name={state==='private'?'unlock':'lock'}/></button>{/if}
+      {@render historyControls(true)}
       <button class="quiet icon-button" title="Toggle photo information (I)" aria-label="Toggle photo information" aria-keyshortcuts="I" aria-expanded={infoOpen} aria-controls="photo-inspector" data-viewer-info onclick={()=>infoOpen=!infoOpen}><Icon name="info"/></button>
+      </div>
     </header>
+    {/snippet}
+    {#if viewer.fileId}
+      {#key viewer.fileId}<ViewerRotation {client} file={viewer.fileId} sourceRevision={viewer.sourceRevision} photoRevision={viewer.revision} ready={previewState==='ready'} disabled={viewerDirty} onchanged={rotated} {onfailure} layout={viewerHeader}/>{/key}
+    {:else}
+      {@render viewerHeader()}
+    {/if}
     {@render historyFeedback()}
     <div class="viewer-body" class:inspector-open={infoOpen} style:--inspector-width={`${visibleInspectorWidth}px`}>
     <div class="viewer-visual">
@@ -1188,21 +1206,11 @@
     {#if privacyError}<p role="alert">{privacyError}</p>{/if}
     {#if privacyMessage}<p role="status">{privacyMessage}</p>{/if}
     <div class="viewer-stage" class:overlaid={previewState==='ready'&&zoom>1} style:--viewer-overview-inset={`${previewState==='ready'&&zoom>1?stripHeight:0}px`}>
-    {#snippet navigationAndZoom()}
-      <button class="icon-button" data-viewer-previous aria-label="Previous photo" title="Previous photo (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled={!canMoveViewer(-1)} onclick={()=>moveViewer(-1)}><Icon name="previous"/></button><button class="icon-button" data-viewer-next aria-label="Next photo" title="Next photo (Right arrow)" aria-keyshortcuts="ArrowRight" disabled={!canMoveViewer(1)} onclick={()=>moveViewer(1)}><Icon name="next"/></button>
-      <button class="icon-button" data-viewer-zoom="out" aria-label="Zoom out" title="Zoom out (-)" aria-keyshortcuts="-" disabled={previewState!=='ready'||zoom<=.25} onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}><Icon name="zoomOut"/></button><button class="icon-button" data-viewer-zoom="in" aria-label="Zoom in" title="Zoom in (+)" aria-keyshortcuts="Plus" disabled={previewState!=='ready'||zoom>=8} onclick={()=>{zoom=Math.min(8,zoom*1.5)}}><Icon name="zoomIn"/></button><button class="icon-button" data-viewer-zoom="fit" aria-label="Fit preview" title="Fit preview (0)" aria-keyshortcuts="0" disabled={previewState!=='ready'} onclick={()=>{zoom=1}}><Icon name="fit"/></button>
-    {/snippet}
-    <div class="viewer-actions">
-      {#if viewer.fileId}
-        {#key viewer.fileId}<ViewerRotation {client} file={viewer.fileId} sourceRevision={viewer.sourceRevision} photoRevision={viewer.revision} ready={previewState==='ready'} disabled={viewerDirty} onchanged={rotated} {onfailure} leading={navigationAndZoom}/>{/key}
-      {:else}
-        <div class="viewer-controls" role="group" aria-label="Photo viewer controls">{@render navigationAndZoom()}</div>
-      {/if}
-    </div>
     {#if viewer.fileId}
       {#key previewIdentity}
         {@const identity=previewIdentity}
         <ViewerViewport src={media(viewer,'preview')} alt={`Oriented preview of ${viewer.path}`} {zoom} ready={previewState==='ready'}
+          onzoom={value=>zoom=value} onnavigate={moveViewer}
           onready={()=>previewLoaded(identity)}
           onerror={()=>{if(previewIdentity===identity){previewState='error';previewError='Preview unavailable: source may be missing, changed, revoked or unreadable. Refresh or rescan; no substitute original is served.'}}}>
           {#if previewState!=='ready'}<div class="viewer-placeholder">{#if previewState==='loading'}<p role="status">Loading this source preview…</p>{:else}<p role="alert">{previewError}</p><button data-retry-preview onclick={()=>{if(viewer)void openPair(viewer.id,viewer.fileId,true)}}>Retry preview</button>{/if}</div>{/if}
