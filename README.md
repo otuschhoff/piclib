@@ -286,8 +286,8 @@ labels immediately. The label menu and sidebar share a sort choice. In the
 sidebar, use the **A–Z / Count** control. **A–Z** sorts numbers
 naturally (`Trip 2` before `Trip 10`),
 and **Count** ranks labels by the number of photos you can see.
-Owners and editors can use **+** beside **Labels** to create a label without
-assigning it to a photo or changing their filters.
+Owners and editors can use **+** to the right of the label sort control to
+create a label without assigning it to a photo or changing their filters.
 On a selected thumbnail, the action applies to the
 whole selection. A partially assigned label can be added to the remaining
 photos or removed from the selection. These changes support global Undo/Redo.

@@ -60,11 +60,11 @@
   <div class="sidebar-labels" data-sidebar-labels>
   <SidebarSection title="Labels" bind:open initialHeight={260}>
     {#snippet actions()}
+      {#if open}<div class="label-order"><LabelSortControl {sort} onchange={onsort} compact/></div>{/if}
       {#if client.canEdit}
         <button type="button" class="quiet icon-button" data-create-sidebar-label bind:this={opener}
           aria-label="Create label" title="Create label" aria-haspopup="dialog" onclick={showCreate}><Icon name="add"/></button>
       {/if}
-      {#if open}<div class="label-order"><LabelSortControl {sort} onchange={onsort} compact/></div>{/if}
     {/snippet}
     {#if open}
       <label class="search-field label-search">
@@ -118,13 +118,13 @@
 
 <style>
   .label-search { display:block;position:relative;margin:0 0 var(--sidebar-item-spacing) }
-  .label-search input { box-sizing:border-box;width:100%;min-height:var(--sidebar-item-size);padding:3px 6px 3px 30px;margin:0 }
+  .label-search :global(.icon) { inset-inline-start:4px }
+  .label-search input { box-sizing:border-box;width:100%;min-height:var(--sidebar-item-size);padding:3px 6px 3px 21px;margin:0 }
   .label-hint { color:var(--muted);font-size:12px;margin:6px 10px }
   ul { list-style:none;margin:0;padding:0 }
   li + li { margin-top:var(--sidebar-item-spacing) }
   small { color:var(--muted);margin-inline-start:auto }
   .label-pages { display:flex;flex-wrap:wrap }
-  .label-order { margin-inline-start:auto }
   .create-label-dialog { width:min(24rem,calc(100vw - 24px)) }
   .create-label-dialog h2 { margin:0 0 12px }
   .create-label-dialog label { display:grid;gap:4px }

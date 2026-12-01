@@ -773,7 +773,7 @@
     <Albums bind:this={albumsPanel} {client} revision={revision+historyRevision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} onchanged={historyApplied} {onfailure}/>
     <SidebarLabels {client} {onfailure} revision={revision+historyRevision} filters={tagFilters} sort={labelSort} onsort={sort=>labelSort=sort} onchoose={toggleSidebarLabel}/>
     <SidebarPlaces {client} revision={revision+historyRevision} selection={places} onchange={value=>{places=value;reset(true)}}/>
-    <SidebarSection title="People" icon="people" bind:open={sidebarPeople}>
+    <SidebarSection title="People" bind:open={sidebarPeople}>
       {#if sidebarPeople}
         <CatalogFilter {client} {revision} kind="people" sidebar selected={peopleFilters} mode={peopleMode}
           onchange={choices=>{peopleFilters=choices;faceState='';reset(true)}} onmode={mode=>{peopleMode=mode;reset(true)}} {onfailure}/>

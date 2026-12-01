@@ -21,7 +21,7 @@
   });
 </script>
 
-<SidebarSection title="Places" icon="map" bind:open>
+<SidebarSection title="Places" bind:open>
   {#if open}
     <label>Country
       <select aria-label="Country" value={selection.country} disabled={loading||!!error} onchange={event=>onchange({country:event.currentTarget.value,city:'',placeName:''})}>
