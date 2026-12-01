@@ -1,6 +1,6 @@
 import {browserControls,checkIconButtons} from './controls.mjs';
 
-export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role,traffic}){
+export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role,traffic,withOSMTiles}){
   const {click,input,key,escape,select}=browserControls({call,evaluate,sessionId});
   await call('Page.enable',{},sessionId);
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
@@ -174,39 +174,96 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   if(!await evaluate('!document.querySelector("[data-viewer-advanced]").open&&!document.querySelector(".viewer-inspector").innerText.split(/\\s+/).includes('+JSON.stringify(photo.id)+')'))throw Error('Default inspector exposes administrative identity instead of common information');
   if(role==='viewer'){
     if(await evaluate('!!document.querySelector("[data-photo-location-edit]")'))throw Error('Viewer role received a location edit control');
-  }else{
+  }else await withOSMTiles(async (tiles,setTileFailure)=>{
     const metadataPath='library/photos/'+photo.id+'/metadata';
     const oldLocation=(await api(metadataPath)).location;
-    const [city,latitude,longitude]=oldLocation?.place?.includes('Vienna')?['Paris',48.86,2.35]:['Vienna',48.2,16.4];
+    const [city,latitude,longitude]=oldLocation?.place?.includes('Ludwigsburg')?['Paris',48.86,2.35]:['Ludwigsburg',48.89731,9.19161];
     const placeResult=`[...document.querySelectorAll("[data-photo-location-result]")].find(b=>b.textContent.includes(${JSON.stringify(city)}))`;
     await until('!!document.querySelector("[data-photo-location-edit]:enabled")','photo location edit available');
     await click('[data-photo-location-edit]');
     await until('!!document.querySelector("[data-photo-location][open]")','photo location map opens independently');
+    const tileLoaded=zoom=>`[...document.querySelectorAll('[data-photo-location] .osm-tiles img')].some(image=>image.naturalWidth>0&&new URL(image.src).pathname.startsWith('/${zoom}/'))`;
+    await until(`document.querySelector('[data-osm-streets][aria-pressed=true]')&&(${tileLoaded(oldLocation?.latitude!=null?14:1)})`,'OpenStreetMap loads by default');
     await input('[data-photo-location-search]',city);
     await until(`!!(${placeResult})`,'offline place search result');
     await evaluate(`(${placeResult}).click()`);
+    await until(tileLoaded(14),'OpenStreetMap loads street tiles for the selected city');
+    if(!tiles.length||tiles.some(({url,headers})=>!/^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/.test(url)||
+      !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(headers.referer)||headers.cookie))throw Error('Unexpected OpenStreetMap request URL, referrer or credentials');
+    if(!await evaluate(`!!document.querySelector('[data-photo-location] a[href="https://www.openstreetmap.org/copyright"]')?.getClientRects().length`))throw Error('OpenStreetMap attribution is not visible');
     const map='[data-photo-location] svg[role="button"]';
     const coordinates='[...document.querySelectorAll("[data-photo-location] input[type=number]")].map(input=>input.value).join(",")';
     const selectedCoordinates=await evaluate(coordinates);
+    const pinX=`document.querySelector('[data-map-pin]').transform.baseVal.getItem(0).matrix.e`;
+    const markerAboveTiles=`(()=>{
+      const marker=document.querySelector('[data-map-pin] path'),tiles=document.querySelector('.osm-tiles');
+      const {width,height}=marker.getBoundingClientRect();
+      return width>=22&&height>=30&&
+        Number(getComputedStyle(marker.ownerSVGElement).zIndex)>Number(getComputedStyle(tiles).zIndex);
+    })()`;
+    if(!await evaluate(markerAboveTiles))throw Error('The location marker is not visible above the street tiles');
+    const pointer=await evaluate(`(()=>{
+      const {x,y,width,height}=document.querySelector('${map}').getBoundingClientRect();
+      return {x:Math.round(x+width/2+64),y:Math.round(y+height/2)};
+    })()`);
+    const startingPinX=await evaluate(pinX);
+    await call('Input.dispatchMouseEvent',{type:'mouseWheel',...pointer,deltaX:0,deltaY:-100},sessionId);
+    await until(tileLoaded(15),'wheel zoom requests the next tile level');
+    if(Math.abs(await evaluate(pinX)-startingPinX+64)>1)throw Error('Map wheel zoom did not anchor to the pointer');
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...pointer,button:'left',clickCount:1},sessionId);
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:pointer.x+80,y:pointer.y,buttons:1},sessionId);
+    await until(`Math.abs((${pinX})-${startingPinX+16})<1`,'pointer drag pans the map before release');
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:pointer.x+80,y:pointer.y,button:'left',clickCount:1},sessionId);
+    if(await evaluate(coordinates)!==selectedCoordinates)throw Error('Map zoom or drag changed the pin coordinates');
+    for(const clickCount of [1,2]){
+      await call('Input.dispatchMouseEvent',{type:'mousePressed',...pointer,button:'left',clickCount},sessionId);
+      await call('Input.dispatchMouseEvent',{type:'mouseReleased',...pointer,button:'left',clickCount},sessionId);
+    }
+    await until(tileLoaded(16),'double-click zooms in again');
+    await new Promise(resolve=>setTimeout(resolve,400));
+    if(await evaluate(coordinates)!==selectedCoordinates)throw Error('Double-click zoom moved the pin');
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...pointer,button:'left',clickCount:1},sessionId);
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...pointer,button:'left',clickCount:1},sessionId);
+    await until(`${coordinates}!==${JSON.stringify(selectedCoordinates)}&&Math.abs((${pinX})-${startingPinX+64})<1`,'single click places a visible marker at the pointer');
     await evaluate(`document.querySelector(${JSON.stringify(map)}).focus()`);
-    await key('=','Equal',187);
+    await key('-','Minus',189);
     await key('ArrowRight','ArrowRight',39);
     await key('Enter','Enter',13);
     await until(`${coordinates}!==${JSON.stringify(selectedCoordinates)}&&!!document.querySelector("[data-photo-location] svg circle")`,'map zoom, pan and center pin update the draft coordinates');
     await escape();
     await until('!document.querySelector("[data-photo-location][open]")&&!!document.querySelector(".production-viewer[open]")','closing the map does not close the viewer');
     if(JSON.stringify((await api(metadataPath)).location)!==JSON.stringify(oldLocation))throw Error('Cancelling the map changed the saved photo location');
+    setTileFailure(true);
     await click('[data-photo-location-edit]');
+    await until(`document.querySelector('[data-offline-map]')?.textContent.includes('OpenStreetMap tiles could not be reached')&&
+      !document.querySelector('[data-photo-location] .osm-tiles img')`,'unreachable tiles trigger the offline fallback');
     await input('[data-photo-location-search]',city);
     await until(`!!(${placeResult})`,'offline place result after reopening map');
     await evaluate(`(${placeResult}).click()`);
+    setTileFailure(false);
+    await evaluate(`window.dispatchEvent(new Event('online'))`);
+    await until(tileLoaded(14),'street map recovers after reconnecting');
+    const preset=`Viewer fixture ${role} studio`;
+    await click('[data-photo-location] details > summary');
+    await input('[data-named-place-name]',preset);
+    await click('[data-add-named-place]');
+    await until(`document.querySelector('[data-named-places]').value===${JSON.stringify(preset)}`,'location preset is saved');
+    if(JSON.stringify((await api(metadataPath)).location)!==JSON.stringify(oldLocation))throw Error('Saving a preset changed photo metadata');
+    await escape();
+    await until('!document.querySelector("[data-photo-location][open]")','close picker before reusing a preset');
+    await click('[data-photo-location-edit]');
+    await until(`!![...document.querySelector('[data-named-places]').options].find(option=>option.value===${JSON.stringify(preset)})`,'saved location is offered when reopening the picker');
+    await select('[data-named-places]',preset);
+    await click('[data-use-named-place]');
     await until('!!document.querySelector("[data-photo-location-save]:enabled")','selected place ready to save');
     await click('[data-photo-location-save]');
     await until('!document.querySelector("[data-photo-location][open]")','successful save closes the location picker');
     const location=(await api(metadataPath)).location;
-    if(!location?.place?.includes(city)||Math.abs(location.latitude-latitude)>.2||Math.abs(location.longitude-longitude)>.2)throw Error('Selected place and coordinates did not persist');
+    if(location?.place!==preset||Math.abs(location.latitude-latitude)>.2||Math.abs(location.longitude-longitude)>.2)throw Error('Preset name and coordinates did not persist on the photo');
+    await until(`document.querySelector('[data-photo-location-label]')?.textContent===${JSON.stringify(preset)}`,'viewer shows the human-readable preset name');
     await evaluate('document.querySelector(".viewer-pan").focus()');
-  }
+    console.log(JSON.stringify({scenario:'viewer-location',role,city,streets:true,pinSaved:true,namedPlace:preset}));
+  });
   const rotationPath='library/files/'+photo.fileId+'/rotation';
   const rotationBefore=await api(rotationPath);
   if(role==='viewer'){

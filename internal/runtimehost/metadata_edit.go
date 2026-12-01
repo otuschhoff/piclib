@@ -3,11 +3,13 @@ package runtimehost
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"piclib/internal/catalog"
+	"piclib/internal/geography"
 )
 
 type MetadataDate struct {
@@ -72,20 +74,21 @@ type MetadataFieldDTO struct {
 	SourceRevision string          `json:"sourceRevision"`
 }
 type MetadataResult struct {
-	PhotoID         string             `json:"photoId"`
-	Revision        string             `json:"revision"`
-	Description     string             `json:"description"`
-	Timezone        string             `json:"timezone"`
-	PolicyRevision  string             `json:"policyRevision"`
-	CatalogRevision string             `json:"catalogRevision"`
-	Date            *MetadataDate      `json:"date"`
-	DateUTC         string             `json:"dateUTC"`
-	DateIssue       string             `json:"dateIssue"`
-	AssumedUTC      bool               `json:"assumedUTC"`
-	Tags            []string           `json:"tags"`
-	Rating          *int64             `json:"rating"`
-	Location        *MetadataLocation  `json:"location"`
-	Fields          []MetadataFieldDTO `json:"fields"`
+	PhotoID             string             `json:"photoId"`
+	Revision            string             `json:"revision"`
+	Description         string             `json:"description"`
+	Timezone            string             `json:"timezone"`
+	PolicyRevision      string             `json:"policyRevision"`
+	CatalogRevision     string             `json:"catalogRevision"`
+	Date                *MetadataDate      `json:"date"`
+	DateUTC             string             `json:"dateUTC"`
+	DateIssue           string             `json:"dateIssue"`
+	AssumedUTC          bool               `json:"assumedUTC"`
+	Tags                []string           `json:"tags"`
+	Rating              *int64             `json:"rating"`
+	Location            *MetadataLocation  `json:"location"`
+	ApproximateLocation string             `json:"approximateLocation"`
+	Fields              []MetadataFieldDTO `json:"fields"`
 }
 
 func provenanceDTO(m catalog.Metadata) ProvenanceDTO {
@@ -249,5 +252,18 @@ func (l *listener) metadataRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := metadataDTO(view)
+	if loc := out.Location; loc != nil && loc.Latitude != nil && loc.Longitude != nil && strings.TrimSpace(loc.City) == "" {
+		country, city, err := geography.Lookup(*loc.Latitude, *loc.Longitude)
+		if err != nil {
+			slog.Warn("offline photo location lookup failed", "error", err)
+		} else if city != "" {
+			out.ApproximateLocation = "Near " + city
+			if country != "" {
+				out.ApproximateLocation += ", " + country
+			}
+		} else {
+			out.ApproximateLocation = country
+		}
+	}
 	reply(w, 200, out)
 }

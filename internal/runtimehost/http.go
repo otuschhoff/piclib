@@ -140,7 +140,9 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "+
+		"img-src 'self' data: blob: https://tile.openstreetmap.org; object-src 'none'; "+
+		"base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	// HSTS cannot represent a redirect from the HTTP port to a different TLS port.
 	if strings.HasPrefix(l.url, "https://") && l.origins == nil {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")

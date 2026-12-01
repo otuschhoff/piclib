@@ -277,6 +277,10 @@ func (l *listener) mapsRequest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 503, "Catalog unavailable")
 		return
 	}
+	if r.URL.Path == "/api/v1/maps/named-places" {
+		l.namedPlacesRequest(w, r)
+		return
+	}
 	p, err := l.host.store.MapProvider(r.Context())
 	if err != nil {
 		l.organizationProblem(w, err)

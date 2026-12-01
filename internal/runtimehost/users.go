@@ -198,7 +198,7 @@ func routeCapability(method, path string) catalog.Capability {
 		switch p {
 		case "session", "state", "events", "capabilities", "library", "library/photos", "library/browse", "library/places", "roots", "jobs", "scans", "maps/provider", "maps/tile", "maps/places", "people/list", "operations/roots", "albums", "statistics", "statistics/records", "settings/thumbnails":
 			return catalog.ReadLibrary
-		case "operations":
+		case "operations", "maps/named-places":
 			return catalog.EditLibrary
 		}
 		if readResourceRoute.MatchString(p) {
@@ -218,7 +218,7 @@ func routeCapability(method, path string) catalog.Capability {
 		switch p {
 		case "session/logout", "duplicates/exact", "duplicates/compare", "duplicates/candidates", "people/context", "annotations/preview", "organization/preview", "organization/recheck", "editions/group/preview", "maps/reverse", "maps/search":
 			return catalog.ReadLibrary
-		case "albums", "annotations/save", "jobs/verify", "organization/apply", "imports/preview", "imports/apply", "uploads", "scans/start", "people/edit", "people/face", "duplicates/analyze", "duplicates/review", "duplicates/merge", "library/pairs", "library/pairs/link", "library/pairs/unlink", "editions/edit", "editions/detach", "editions/group/apply", "editions/group/undo":
+		case "albums", "annotations/save", "jobs/verify", "organization/apply", "imports/preview", "imports/apply", "uploads", "scans/start", "people/edit", "people/face", "duplicates/analyze", "duplicates/review", "duplicates/merge", "library/pairs", "library/pairs/link", "library/pairs/unlink", "editions/edit", "editions/detach", "editions/group/apply", "editions/group/undo", "maps/named-places":
 			return catalog.EditLibrary
 		}
 		if editResourceWriteRoute.MatchString(p) {

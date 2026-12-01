@@ -88,11 +88,13 @@ export async function checkPhotoFirstLayout({call,evaluate,until,sessionId,role}
       const image=document.querySelector('.viewer-image'),pan=document.querySelector('.viewer-pan');
       return Math.min(pan.clientWidth/image.naturalWidth,pan.clientHeight/image.naturalHeight);
     })()`);
+    const filmstripTop=await evaluate('document.querySelector(".filmstrip").getBoundingClientRect().top');
     await click('[data-viewer-zoom="in"]');
     await until(`(()=>{
       const image=document.querySelector('.viewer-image'),scale=${fitScale}*1.5;
       return document.querySelector('.viewer-zoom-level')?.textContent==='150%'&&image.getBoundingClientRect().width===Math.floor(image.naturalWidth*scale);
     })()`,'zoom relative to fitted preview with exact pixel rounding');
+    if(!await evaluate(`Math.abs(document.querySelector('.filmstrip').getBoundingClientRect().top-${filmstripTop})<1`))throw Error('Filmstrip shifted vertically on zoom at viewport width '+width);
     await click('[data-viewer-zoom="fit"]');
     await until('(()=>{const pan=document.querySelector(".viewer-pan");return pan.scrollWidth<=pan.clientWidth+1&&pan.scrollHeight<=pan.clientHeight+1})()','Fit restores full image after zoom');
     const viewer=await evaluate(`(()=>{

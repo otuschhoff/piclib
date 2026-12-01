@@ -561,7 +561,8 @@ app now opens with photos, not a stack of administrative forms.
   Privacy, Undo, and Redo are icon buttons on the right, shown according to
   your role. On narrow windows the header wraps into rows. When you zoom in,
   the translucent header and bottom filmstrip sit over the photo without
-  shrinking the preview area. In Fit mode both sit outside the photo.
+  shrinking the preview area. In Fit mode both sit outside the photo, and
+  the filmstrip stays in the same position when you zoom.
   Scroll or pinch over the photo to zoom around the pointer or fingers.
   Double-click or double-tap to toggle between Fit and 200%. Drag to pan
   when zoomed, or swipe left or right on a touchscreen to browse in Fit mode.
@@ -574,13 +575,23 @@ app now opens with photos, not a stack of administrative forms.
   the lookahead. Piclib does not download the originals or retain extra
   browser copies of the previews.
   In **About this photo**, use **Location** to add or change a pin without
-  rewriting the original. Pan and zoom, click the map, or find a place by name,
-  then save the location. The offline map and city search work without setup.
-  To see satellite imagery with streets and points of interest, configure an
-  XYZ provider that supplies combined hybrid tiles in **Optional tiles /
-  geocoding**, then enable those tiles in the picker. Broader online place
-  search uses the separately enabled geocoder and sends only the submitted
-  query.
+  rewriting the original. Drag to pan, scroll or double-click to zoom around
+  the pointer, or click or tap to place a pin. The picker opens on OpenStreetMap
+  without provider setup and falls back to the offline outline if the device
+  is offline or no visible street tiles can be loaded. City search works
+  offline using [GeoNames](https://www.geonames.org/) data.
+  The viewer shows a saved place name or city first; for GPS-only photos it
+  shows a nearby locality or country when the bundled data can identify one.
+  This estimate is computed offline and does not change photo metadata.
+  In the location picker, **Save this pin as a named location** creates a
+  preset shared with catalog editors. Pick it under **Named locations** and
+  select **Use location**, then **Save location** to apply it to a photo.
+  Removing a preset does not change photos that already use it. If you back up
+  the catalog directory manually, include `named-places.json` when present.
+  For satellite imagery, configure an XYZ provider that supplies satellite or
+  hybrid tiles in **Optional tiles / geocoding**, then choose **Configured
+  tiles** in the picker. Broader online place search uses the separately
+  enabled geocoder and sends only the submitted query.
   Same-photo source changes and Info toggles retain drafts. Leaving checks
   unsaved comments, metadata and version titles; conflicts require explicit
   refresh/reapplication. Source-specific write previews reset on file changes.
@@ -1683,8 +1694,18 @@ case-insensitive substring, at most 256 UTF-8 bytes with no controls, and
 bounded 100-person cursor pages. Unknown/repeated parameters are rejected,
 and existing private-person visibility and scoped face counts are preserved.
 
-Online services are **off by default**, require separate explicit consent, and
-are unnecessary for any core view. In **Optional tiles / geocoding**, configure
+Opening the photo location picker loads visible tiles directly from
+OpenStreetMap in the browser or desktop webview, sharing the
+requested area, client IP and app origin (not photo data or credentials).
+The layer uses the browser's HTTP cache and does not prefetch tiles.
+The photo picker's expanded offline index is a compact extract of the
+[GeoNames cities15000 dataset](https://download.geonames.org/export/dump/),
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+It keeps city names, ASCII variants, country codes and coordinates, ordered
+by population. See [the import script](frontend/tools/import-geonames.mjs)
+to regenerate it.
+
+Custom services require separate explicit consent. In **Optional tiles / geocoding**, configure
 an XYZ PNG/JPEG URL containing literal `{z}`, `{x}`, `{y}` placeholders and/or
 a reverse-geocoder URL containing `{lat}`, `{lon}`. The geocoder must return
 JSON with a `display_name` string. Enter required provider attribution and
@@ -1699,7 +1720,7 @@ for the typed query. No public geocoder is selected automatically. It returns
 up to eight validated choices; choosing one fills the same offline pin/radius
 filter and never edits a photo's metadata.
 
-Tiles disclose requested areas and the server's IP; reverse geocoding discloses
+Configured tiles disclose requested areas and the server's IP; reverse geocoding discloses
 coordinates (to seven decimal places); forward search discloses the typed query.
 No photos, face data, session cookies or
 application credentials are sent. Providers must use HTTPS, except explicitly

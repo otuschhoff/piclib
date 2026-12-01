@@ -1,8 +1,9 @@
 <script lang="ts">
   import {onDestroy} from 'svelte';
   import {APIError, type Client} from './api';
-  import type {MapProviderDTO, MetadataResult, PlaceSearchDTO} from './contracts';
+  import type {MapProviderDTO, MetadataResult, NamedPlaceCommand, PlaceResultDTO, PlaceSearchDTO} from './contracts';
   import {searchWorld, type PlaceChoice, type WorldPlace, validCenter} from './worldMap';
+  import {parseCityIndex,searchCities} from './citySearch';
   import {
     locationCoordinates, locationEdit, maxZoom, mercatorLimit, normalizeCamera, panCamera,
     parseCoordinates, project, projectWorldOutline, tileSize, unproject, visibleTiles,
@@ -32,8 +33,15 @@
   let offlineFailed = $state(false);
   let provider = $state.raw<MapProviderDTO|null>(null);
   let providerLoading = $state(false), providerError = $state('');
-  let tilesOn = $state(false), tileError = $state(false);
+  let layer = $state<'streets'|'configured'>('streets'), tileError = $state(false);
+  let offlineReason = $state<'connection'|'tiles'|null>(null);
+  let failedStreetTiles = $state.raw(new Set<string>());
+  let cities = $state.raw<ReturnType<typeof parseCityIndex>>([]);
+  let cityError = $state(false);
   let query = $state(''), online = $state.raw<PlaceSearchDTO|null>(null);
+  let namedPlaces = $state.raw<PlaceResultDTO[]>([]);
+  let namedBusy = $state(false), namedError = $state(''), presetName = $state('');
+  let selectedPreset = $state('');
   let searching = $state(false), searchError = $state('');
   let latitude = $state(''), longitude = $state('');
   let name = $state.raw<PlaceName|null>(null);
@@ -41,22 +49,38 @@
   let camera = $state.raw<Camera>(home), preview = $state.raw<Camera|null>(null);
   let width = $state(0), height = $state(0);
   let gesture:{id:number; start:Point; moved:boolean}|null = null;
+  let wheelDelta = 0, lastWheelAt = 0;
+  let pendingPin:ReturnType<typeof setTimeout>|undefined;
 
   const current = $derived(metadata?.photoId === photo ? metadata : null);
-  const currentLocation = $derived((saved?.session.client === client && saved.session.principal === client.principalId
-    && saved.session.photo === photo && (!current || newer(saved.result.revision,current.revision)) ? saved.result : current)?.location);
+  const displayedMetadata = $derived(saved?.session.client === client && saved.session.principal === client.principalId
+    && saved.session.photo === photo && (!current || newer(saved.result.revision,current.revision)) ? saved.result : current);
+  const currentLocation = $derived(displayedMetadata?.location);
+  const locationName = $derived(currentLocation?.place?.trim() || (currentLocation?.city?.trim()
+    ? [currentLocation.city.trim(),currentLocation.country.trim()].filter(Boolean).join(', ')
+    : displayedMetadata?.approximateLocation || currentLocation?.country?.trim()));
+  const selectedNamedPlace = $derived(namedPlaces.find(place=>place.label===selectedPreset));
   const currentPoint = $derived(locationCoordinates(currentLocation));
   const mayEdit = $derived(client.canEdit && !disabled);
   const stale = $derived(base !== null && current !== null && (newer(current.revision, base.revision)
     || newer(current.policyRevision, base.policyRevision)));
   const draft = $derived(parseCoordinates(latitude, longitude));
-  const offlineMatches = $derived(searchWorld(places, query));
+  const offlineMatches = $derived.by(()=>{
+    const matches=searchCities(cities,query);
+    for(const place of searchWorld(places,query)){
+      if(matches.length>=8)break;
+      if(!matches.some(city=>Math.abs(city.latitude-place.latitude)<.08&&Math.abs(city.longitude-place.longitude)<.08))matches.push(place);
+    }
+    return matches;
+  });
   const view = $derived(preview ?? camera);
   const size = $derived(worldSize(view.zoom));
   const left = $derived(width / 2 - view.x * size);
   const top = $derived(height / 2 - view.y * size);
   const copies = $derived(worldCopies(view, width));
-  const tiles = $derived(tilesOn && provider?.tilesEnabled ? visibleTiles(camera, width, height) : []);
+  const tiles = $derived(offlineReason ? [] : visibleTiles(layer === 'streets' ? view : camera, width, height));
+  const streetTileKey = (tile:{z:number;column:number;y:number}) => `${tile.z}/${tile.column}/${tile.y}`;
+  const streetTilesMissing = $derived(layer === 'streets' && tiles.some(tile=>failedStreetTiles.has(streetTileKey(tile))));
   const pin = $derived(draft ? normalizeCamera({...project(draft),zoom:0}) : null);
   const queryOK = $derived(query.trim() !== '' && !/[\u0000\r\n]/.test(query) && new TextEncoder().encode(query.trim()).length <= 256);
   const changed = $derived(base && draft && (
@@ -77,7 +101,13 @@
   $effect(() => {
     if (session && (!isActive(session) || !client.canEdit)) close();
   });
-  onDestroy(() => {destroyed = true});
+  $effect(() => {
+    if (!session || layer !== 'streets' || offlineReason) return;
+    const failed = tiles.map(streetTileKey).filter(key=>failedStreetTiles.has(key));
+    if (failed.length !== failedStreetTiles.size) failedStreetTiles = new Set(failed);
+    if (!preview && tiles.length && failed.length === tiles.length) offlineReason = 'tiles';
+  });
+  onDestroy(() => {destroyed = true; clearTimeout(pendingPin)});
 
   function show():void {
     if (!mayEdit || session) return;
@@ -85,13 +115,60 @@
     session = active;
     base = null; metadataError = ''; pinEdited = false;
     query = ''; online = null; searching = false; searchError = '';
-    provider = null; providerError = ''; tilesOn = false; tileError = false;
+    namedPlaces = []; namedBusy = false; namedError = ''; presetName = ''; selectedPreset = '';
+    provider = null; providerError = '';
+    selectLayer('streets');
     saving = false; conflict = false; saveError = ''; name = null;
-    preview = null; gesture = null;
+    preview = null; gesture = null; wheelDelta = 0; lastWheelAt = 0;
     seedPoint(currentPoint);
     void loadMetadata(active);
     void loadOffline(active);
+    void loadCities(active);
     void loadProvider(active);
+    void updateNamedPlaces(active);
+  }
+
+  async function updateNamedPlaces(active:DraftSession, command?:NamedPlaceCommand):Promise<void> {
+    if (!isActive(active) || !mayEdit || namedBusy) return;
+    namedBusy = true; namedError = '';
+    try {
+      if (!command) active.client.invalidateReads();
+      const result = command ? await active.client.library.editNamedPlace(command) : await active.client.library.namedPlaces();
+      if (!isActive(active)) return;
+      namedPlaces = result.results;
+      if (command?.action === 'add') {presetName = ''; selectedPreset = command.label}
+      else if (!result.results.some(place=>place.label===selectedPreset)) selectedPreset = '';
+    } catch (cause) {
+      if (!isActive(active)) return;
+      namedError = message(cause);
+      onfailure(cause);
+    } finally {
+      if (isActive(active)) namedBusy = false;
+    }
+  }
+
+  function addPreset():void {
+    const label = presetName.trim();
+    if (session && draft && label) void updateNamedPlaces(session,{action:'add',label,...draft});
+  }
+
+  function removePreset():void {
+    if (session && selectedNamedPlace && window.confirm(`Remove "${selectedNamedPlace.label}" from named locations? Photos using it will keep their saved location.`)) {
+      void updateNamedPlaces(session,{action:'remove',...selectedNamedPlace});
+    }
+  }
+
+  async function loadCities(active:DraftSession):Promise<void> {
+    if(cities.length)return;
+    cityError=false;
+    try {
+      const {default:data}=await import('./cityIndex.tsv?raw');
+      if(isActive(active))cities=parseCityIndex(data);
+    } catch(cause) {
+      if(!isActive(active))return;
+      cityError=true;
+      onfailure(cause);
+    }
   }
 
   function seedPoint(point:Coordinates|null):void {
@@ -164,6 +241,7 @@
   }
 
   function setPoint(point:Coordinates, place:PlaceName|null = null):void {
+    clearTimeout(pendingPin);
     pinEdited = true;
     latitude = String(point.latitude); longitude = String(point.longitude); name = place;
   }
@@ -174,12 +252,66 @@
   }
 
   function pointAt(offset:Point):void {
+    setPoint(coordinatesAt(offset));
+  }
+
+  function coordinatesAt(offset:Point):Coordinates {
     const point = unproject(panCamera(view, offset.x, offset.y));
-    setPoint({latitude:Number(point.latitude.toFixed(7)), longitude:Number(point.longitude.toFixed(7))});
+    return {latitude:Number(point.latitude.toFixed(7)), longitude:Number(point.longitude.toFixed(7))};
   }
 
   function adjustZoom(step:number, offset:Point = {x:0, y:0}):void {
     if (!gesture) camera = zoomCamera(camera, step, offset);
+  }
+
+  function selectLayer(next:typeof layer):void {
+    layer = next;
+    offlineReason = navigator.onLine ? null : 'connection';
+    failedStreetTiles = new Set();
+    tileError = false;
+  }
+
+  function streetTileFailed(key:string):void {
+    if (layer !== 'streets' || offlineReason || !tiles.some(tile=>streetTileKey(tile)===key)) return;
+    failedStreetTiles = new Set(failedStreetTiles).add(key);
+  }
+
+  function connectionLost():void {
+    if (session) offlineReason = 'connection';
+  }
+
+  function connectionRestored():void {
+    if (session && offlineReason) selectLayer(layer);
+  }
+
+  function mapOffset(node:SVGElement, event:MouseEvent):Point {
+    const bounds = node.getBoundingClientRect();
+    return {x:event.clientX - bounds.left - width / 2, y:event.clientY - bounds.top - height / 2};
+  }
+
+  function wheelZoom(node:SVGElement) {
+    function wheel(event:WheelEvent):void {
+      if (saving || !mayEdit || event.deltaY === 0 || event.metaKey || event.altKey) return;
+      event.preventDefault();
+      if (gesture) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
+      const delta = event.deltaY * unit;
+      if (event.timeStamp - lastWheelAt > 180 || Math.sign(delta) !== Math.sign(wheelDelta)) wheelDelta = 0;
+      lastWheelAt = event.timeStamp;
+      wheelDelta += delta;
+      if (Math.abs(wheelDelta) < 60) return;
+      adjustZoom(-Math.sign(wheelDelta), mapOffset(node,event));
+      wheelDelta = 0;
+    }
+    node.addEventListener('wheel',wheel,{passive:false});
+    return {destroy:()=>node.removeEventListener('wheel',wheel)};
+  }
+
+  function doubleClickZoom(event:MouseEvent):void {
+    if (saving || !mayEdit || !(event.currentTarget instanceof SVGElement)) return;
+    clearTimeout(pendingPin);
+    event.preventDefault();
+    adjustZoom(1,mapOffset(event.currentTarget,event));
   }
 
   function mapKey(event:KeyboardEvent):void {
@@ -208,8 +340,8 @@
     if (gesture?.id !== event.pointerId) return;
     const dx = gesture.start.x - event.clientX, dy = gesture.start.y - event.clientY;
     if (!gesture.moved && Math.hypot(dx, dy) < 5) return;
+    clearTimeout(pendingPin);
     gesture.moved = true;
-    // Keep the committed tile set while dragging; fetch new tiles only when the pan ends.
     preview = panCamera(camera, dx, dy);
   }
 
@@ -218,10 +350,16 @@
     if (event.type === 'pointerup') {
       if (gesture.moved) camera = normalizeCamera(panCamera(camera, gesture.start.x - event.clientX, gesture.start.y - event.clientY));
       else if (event.currentTarget instanceof SVGElement) {
-        const bounds = event.currentTarget.getBoundingClientRect();
-        const y = event.clientY - bounds.top - height / 2;
-        const worldY = camera.y + y / size;
-        if (worldY >= 0 && worldY <= 1) pointAt({x:event.clientX - bounds.left - width / 2, y});
+        const offset = mapOffset(event.currentTarget,event);
+        const worldY = camera.y + offset.y / size;
+        if (worldY >= 0 && worldY <= 1) {
+          if (event.pointerType === 'mouse') {
+            const point = coordinatesAt(offset);
+            clearTimeout(pendingPin);
+            // Let a double-click zoom without placing a pin on its first click.
+            pendingPin = setTimeout(()=>setPoint(point),350);
+          } else pointAt(offset);
+        }
       }
     }
     gesture = null; preview = null;
@@ -237,6 +375,7 @@
   }
 
   function close():void {
+    clearTimeout(pendingPin);
     dialog?.close();
     session = null;
   }
@@ -274,13 +413,15 @@
   }
 </script>
 
+<svelte:window onoffline={connectionLost} ononline={connectionRestored}/>
+
 <div class="location-value">
   <div>
     <span class="caption">Location</span>
-    {#if currentLocation?.place || currentLocation?.city || currentLocation?.country}
-      <strong>{currentLocation.place || [currentLocation.city, currentLocation.country].filter(Boolean).join(', ')}</strong>
+    {#if locationName}
+      <strong data-photo-location-label>{locationName}</strong>
     {/if}
-    <span>{currentPoint ? coordinatesLabel(currentPoint) : current ? 'No coordinates' : 'Location unavailable'}</span>
+    <span class:caption={!!locationName}>{currentPoint ? coordinatesLabel(currentPoint) : current ? 'No coordinates' : 'Location unavailable'}</span>
     {#if currentLocation?.placeAttribution}<small>{currentLocation.placeAttribution}</small>{/if}
   </div>
   {#if client.canEdit}
@@ -297,6 +438,19 @@
     <h2 id={titleId}>Photo location</h2>
     <p>Changes are saved to the catalog, not the original photo.</p>
     <fieldset disabled={saving || !mayEdit}>
+      <div class="map-controls">
+        <label>Named locations
+          <select bind:value={selectedPreset} disabled={namedBusy || !namedPlaces.length} data-named-places>
+            <option value="">{namedBusy ? 'Loading…' : namedPlaces.length ? 'Choose a saved location' : 'No named locations yet'}</option>
+            {#each namedPlaces as place (place.label)}<option value={place.label}>{place.label}</option>{/each}
+          </select>
+        </label>
+        <button type="button" disabled={!selectedNamedPlace || namedBusy} data-use-named-place onclick={()=>selectedNamedPlace && choose(selectedNamedPlace)}>Use location</button>
+        <button type="button" disabled={!selectedNamedPlace || namedBusy} onclick={removePreset}>Remove preset</button>
+      </div>
+      {#if namedError}
+        <p role="status">{namedError} <button type="button" onclick={()=>session && void updateNamedPlaces(session)}>Refresh named locations</button></p>
+      {/if}
       <label>Find a place
         <input type="search" data-photo-location-search value={query} maxlength="256" placeholder="City or place name"
           oninput={event=>{query=event.currentTarget.value;online=null;searchError=''}}>
@@ -307,27 +461,29 @@
             <li><button type="button" data-photo-location-result onclick={()=>choose(place)}>{place.label} <small>Offline</small></button></li>
           {/each}
         </ul>
-      {:else if query.trim() && outline}
+      {:else if query.trim() && cities.length}
         <p>No matching places in the offline index.</p>
+      {:else if query.trim() && !cityError}
+        <p role="status">Loading the offline city index…</p>
       {/if}
+      {#if cityError}<p role="status">The expanded city index is unavailable. <button type="button" onclick={()=>session&&void loadCities(session)}>Retry</button></p>{/if}
       <div class="online-options">
+        {#if providerLoading}<small role="status">Checking configured map services…</small>{/if}
         {#if provider?.geocoderEnabled}
           <button type="button" disabled={!queryOK || searching} onclick={()=>void searchOnline()}>
             {searching ? 'Searching online…' : 'Send query to configured geocoder'}
           </button>
           {#if query.trim() && !queryOK}<small>Online search queries must be at most 256 bytes.</small>{/if}
         {/if}
-        {#if provider?.tilesEnabled}
-          <button type="button" aria-pressed={tilesOn} onclick={()=>{tilesOn=!tilesOn;tileError=false}}>
-            {tilesOn ? 'Hide online tiles' : 'Load configured hybrid tiles'}
-          </button>
-        {/if}
+        <div class="map-controls" role="group" aria-label="Map layer">
+          <button type="button" data-osm-streets aria-pressed={layer==='streets' && !offlineReason} onclick={()=>selectLayer('streets')}>OpenStreetMap streets</button>
+          {#if provider?.tilesEnabled}
+            <button type="button" aria-pressed={layer==='configured' && !offlineReason} onclick={()=>selectLayer('configured')}>Configured tiles (e.g. satellite)</button>
+          {/if}
+        </div>
       </div>
-      {#if provider?.tilesEnabled || provider?.geocoderEnabled}
-        <small>Online tiles disclose the viewed area. Online search sends only the typed query.</small>
-      {:else if provider && !providerLoading}
-        <small>Offline mode. Online services can be enabled in Optional map services.</small>
-      {/if}
+      <small>Online layers disclose the viewed area to the tile provider. City lookup is offline unless you submit to a configured geocoder.
+        {#if provider && !provider.tilesEnabled}Satellite or hybrid tiles can be added in Optional tiles / geocoding.{/if}</small>
       {#if providerError}
         <p role="status">Online settings unavailable. <button type="button" onclick={()=>session && void loadProvider(session)}>Retry</button></p>
       {/if}
@@ -347,9 +503,9 @@
         {/if}
       {/if}
       <div class="map" bind:clientWidth={width} bind:clientHeight={height}>
-        <svg viewBox={`0 0 ${Math.max(1,width)} ${Math.max(1,height)}`} role="button" tabindex={saving || !mayEdit ? -1 : 0}
+        <svg use:wheelZoom class:dragging={preview!==null} viewBox={`0 0 ${Math.max(1,width)} ${Math.max(1,height)}`} role="button" tabindex={saving || !mayEdit ? -1 : 0}
           aria-label="Location map. Use arrows to pan, plus and minus to zoom, and Enter to set the pin at the center."
-          onkeydown={mapKey} onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={endDrag}
+          onkeydown={mapKey} ondblclick={doubleClickZoom} onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={endDrag}
           onpointercancel={endDrag} onlostpointercapture={endDrag}>
           <rect width={width} height={height} fill="#111b27"/>
           {#each copies as copy (copy)}
@@ -360,19 +516,37 @@
               {/if}
             </g>
           {/each}
-          {#if provider && tilesOn}
+          {#if provider && layer==='configured'}
             {#each tiles as tile (`${provider.revision}/${tile.z}/${tile.column}/${tile.y}`)}
               <image href={tileURL(tile.z,tile.x,tile.y,provider.revision)} width={tileSize} height={tileSize}
                 x={left + tile.column * tileSize} y={top + tile.y * tileSize} onerror={()=>tileError=true}/>
             {/each}
           {/if}
+        </svg>
+        {#if layer==='streets' && !offlineReason}
+          <div class="osm-tiles">
+            {#each tiles as tile (streetTileKey(tile))}
+              <img alt="" crossorigin="anonymous" referrerpolicy="strict-origin"
+                src={`https://tile.openstreetmap.org/${tile.z}/${tile.x}/${tile.y}.png`}
+                width={tileSize} height={tileSize} style:left={`${left + tile.column * tileSize}px`}
+                style:top={`${top + tile.y * tileSize}px`} onerror={()=>streetTileFailed(streetTileKey(tile))}/>
+            {/each}
+          </div>
+        {/if}
+        <svg class="map-markers" aria-hidden="true" viewBox={`0 0 ${Math.max(1,width)} ${Math.max(1,height)}`}>
           <path d={`M${width/2-7} ${height/2}h14m-7 -7v14`} stroke="#fff" stroke-width="2" opacity=".8"/>
           {#if pin}
             {#each copies as copy (copy)}
-              <circle cx={left + (copy + pin.x) * size} cy={top + pin.y * size} r="7" fill="#ffd277" stroke="#20252f" stroke-width="2"/>
+              <g data-map-pin transform={`translate(${left + (copy + pin.x) * size},${top + pin.y * size})`}>
+                <path d="M0 0C-4-5-11-12-11-19a11 11 0 0 1 22 0C11-12 4-5 0 0Z" fill="#c6203e" stroke="#fff" stroke-width="2"/>
+                <circle cy="-19" r="3.5" fill="#fff"/>
+              </g>
             {/each}
           {/if}
         </svg>
+        {#if layer==='streets' && !offlineReason}
+          <small class="map-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></small>
+        {/if}
       </div>
       <div class="map-controls">
         <button type="button" aria-label="Zoom out" disabled={camera.zoom===0} onclick={()=>adjustZoom(-1)}>−</button>
@@ -380,20 +554,33 @@
         <button type="button" onclick={()=>pointAt({x:0,y:0})}>Set pin at center</button>
         <button type="button" disabled={!draft} onclick={()=>{if (draft) camera=normalizeCamera({...project(draft),zoom:camera.zoom})}}>Center on pin</button>
       </div>
-      <small>Drag to pan; click or tap to drop a pin. Offline outline: Natural Earth (public domain).</small>
-      {#if tilesOn && provider?.attribution}<small class="credit">{provider.attribution}</small>{/if}
-      {#if tileError && tilesOn}<p role="status">Some configured tiles are unavailable. The offline map remains usable.</p>{/if}
+      <small>Scroll or double-click to zoom, drag to pan, or click or tap to drop a pin. Offline outline: Natural Earth (public domain).</small>
+      <small>Offline city data: <a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a> (CC BY 4.0).</small>
+      {#if layer==='configured' && !offlineReason && provider?.attribution}<small class="credit">{provider.attribution}</small>{/if}
+      {#if offlineReason}
+        <p role="status" data-offline-map>{offlineReason==='connection' ? 'No internet connection.' : 'OpenStreetMap tiles could not be reached.'} Showing the offline map.</p>
+      {:else if streetTilesMissing || (layer==='configured' && tileError)}
+        <p role="status">Some online tiles could not be loaded.</p>
+      {/if}
       {#if offlineFailed}<p role="status">Offline outline and places unavailable. You can still enter coordinates.</p>{/if}
       <div class="coordinates">
         <label>Latitude <input type="number" step="any" min="-90" max="90" value={latitude}
-          oninput={event=>{pinEdited=true;latitude=event.currentTarget.value;name=null}}></label>
+          oninput={event=>{clearTimeout(pendingPin);pinEdited=true;latitude=event.currentTarget.value;name=null}}></label>
         <label>Longitude <input type="number" step="any" min="-180" max="180" value={longitude}
-          oninput={event=>{pinEdited=true;longitude=event.currentTarget.value;name=null}}></label>
+          oninput={event=>{clearTimeout(pendingPin);pinEdited=true;longitude=event.currentTarget.value;name=null}}></label>
       </div>
       {#if draft && Math.abs(draft.latitude)>mercatorLimit}
         <small>The map shows this pin at the Web Mercator limit; the entered latitude is saved exactly.</small>
       {/if}
       {#if name}<p>Selected place: {name.label}</p>{/if}
+      <details>
+        <summary>Save this pin as a named location</summary>
+        <p>Named locations are shared with catalog editors. Saving a preset does not change this photo.</p>
+        <div class="map-controls">
+          <label>Location name <input data-named-place-name bind:value={presetName} maxlength="256" placeholder="e.g. Studio"></label>
+          <button type="button" data-add-named-place disabled={!draft || !presetName.trim() || namedBusy} onclick={addPreset}>Save preset</button>
+        </div>
+      </details>
     </fieldset>
     {#if metadataError}
       <p role="alert">Could not load current metadata: {metadataError}
@@ -428,8 +615,14 @@
   input {min-width:0;width:100%;box-sizing:border-box}
   .results {list-style:none;padding:0;margin:0;max-height:9rem;overflow:auto}
   .results button {width:100%;text-align:left;margin:.1rem 0}
-  .map {height:clamp(12rem,40dvh,26rem);overflow:hidden;border:1px solid #526477;border-radius:.5rem}
-  svg {width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;user-select:none}
+  .map {position:relative;height:clamp(12rem,40dvh,26rem);overflow:hidden;border:1px solid #526477;border-radius:.5rem}
+  .osm-tiles, .map-markers {position:absolute;inset:0;pointer-events:none}
+  .osm-tiles {z-index:1;overflow:hidden}
+  .map-markers {z-index:2}
+  .osm-tiles img {position:absolute;display:block;margin:0;max-width:none;max-height:none}
+  .map-attribution {position:absolute;z-index:3;right:0;bottom:0;padding:2px 6px;background:var(--surface);color:var(--text)}
+  svg {width:100%;height:100%;display:block;touch-action:none;cursor:grab;user-select:none}
+  svg.dragging {cursor:grabbing}
   svg:focus-visible {outline:2px solid #ffd277;outline-offset:-3px}
   .coordinates label {flex:1 1 9rem}
   .credit {overflow-wrap:anywhere}

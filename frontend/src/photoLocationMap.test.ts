@@ -50,7 +50,7 @@ describe('photo location map', () => {
 describe('location-only catalog edit', () => {
   const base:MetadataResult = {
     photoId:'photo', revision:'42', policyRevision:'7', catalogRevision:'99', description:'Keep me',
-    timezone:'UTC', date:null, dateUTC:'', dateIssue:'', assumedUTC:false, tags:['keep'], rating:4, fields:[],
+    timezone:'UTC', date:null, dateUTC:'', dateIssue:'', assumedUTC:false, tags:['keep'], rating:4, fields:[], approximateLocation:'',
     location:{
       latitude:48.2, longitude:16.4, altitude:173, country:'Austria', city:'Vienna', place:'Old place',
       placeProvider:'previous provider', placeAttribution:'previous credit',

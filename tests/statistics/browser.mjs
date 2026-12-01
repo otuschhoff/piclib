@@ -76,6 +76,31 @@ function nextEvent(method,sessionId,accept=()=>true){
     socket.addEventListener('message',listen);
   });
 }
+async function withOSMTileFixture(sessionId,run){
+  const tiles=[],responses=[];
+  let unreachable=false;
+  function intercept(event){
+    const message=JSON.parse(event.data);
+    if(message.method!=='Fetch.requestPaused'||message.sessionId!==sessionId)return;
+    const {requestId,request}=message.params;
+    if(!request.url.startsWith('https://tile.openstreetmap.org/'))return;
+    const headers=Object.fromEntries(Object.entries(request.headers).map(([name,value])=>[name.toLowerCase(),value]));
+    tiles.push({url:request.url,headers});
+    responses.push(unreachable ? call('Fetch.failRequest',{requestId,errorReason:'InternetDisconnected'},sessionId)
+      : call('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[
+      {name:'Content-Type',value:'image/png'},{name:'Access-Control-Allow-Origin',value:'*'},
+    ],body:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='},sessionId));
+  }
+  socket.addEventListener('message',intercept);
+  try{
+    await call('Fetch.enable',{patterns:[{urlPattern:'https://tile.openstreetmap.org/*'}]},sessionId);
+    await run(tiles,value=>{unreachable=value});
+  }finally{
+    socket.removeEventListener('message',intercept);
+    await Promise.all(responses);
+    await call('Fetch.disable',{},sessionId);
+  }
+}
 function completedRequest(url,sessionId){
   return new Promise((resolve,reject)=>{
     let id;
@@ -191,7 +216,8 @@ try{
         continue;
       }
       if(fixture.scenario==='viewer'){
-        await checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role:account.role,traffic});
+        await checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,role:account.role,traffic,
+          withOSMTiles:run=>withOSMTileFixture(sessionId,run)});
         continue;
       }
       if(fixture.scenario==='variants'){
