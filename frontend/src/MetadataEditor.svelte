@@ -6,12 +6,12 @@
   let {client,photo,onfailure,ondirty=()=>{},onmetadata=()=>{},onmetadataerror=()=>{}}:{client:Client;photo:string;onfailure:(cause:unknown)=>void;ondirty?:(dirty:boolean)=>void;onmetadata?:(data:MetadataResult)=>void;onmetadataerror?:()=>void}=$props();
   let view=$state<MetadataResult|null>(null),comparison=$state<MetadataResult|null>(null),error=$state(''),message=$state(''),busy=$state(false);
   let changed=$state(new Set<string>()),clear=$state(new Set<string>());
-  let description=$state(''),local=$state(''),original=$state(''),precision=$state('unknown'),offset=$state(''),zone=$state(''),ambiguity=$state(''),tags=$state(''),rating=$state(''),latitude=$state(''),longitude=$state(''),altitude=$state('');
+  let local=$state(''),original=$state(''),precision=$state('unknown'),offset=$state(''),zone=$state(''),ambiguity=$state(''),tags=$state(''),rating=$state(''),latitude=$state(''),longitude=$state(''),altitude=$state('');
   let place=$state(''),country=$state(''),city=$state('');
   let mounted=false;
   function adopt(data:MetadataResult):void{
     view=data;comparison=null;changed=new Set();clear=new Set();
-    description=data.description;local=data.date?.local??'';original=data.date?.original??'';precision=data.date?.precision??'unknown';offset=data.date?.offsetMinutes?.toString()??'';zone=data.date?.zone??'';ambiguity=data.date?.ambiguity??'';
+    local=data.date?.local??'';original=data.date?.original??'';precision=data.date?.precision??'unknown';offset=data.date?.offsetMinutes?.toString()??'';zone=data.date?.zone??'';ambiguity=data.date?.ambiguity??'';
     tags=data.tags.join('\n');rating=data.rating?.toString()??'';    latitude=data.location?.latitude?.toString()??'';longitude=data.location?.longitude?.toString()??'';altitude=data.location?.altitude?.toString()??'';
     place=data.location?.place??'';
     country=data.location?.country??'';city=data.location?.city??'';
@@ -37,7 +37,7 @@
     try{
       let minutes:number|null=null;
       if(changed.has('capture_date')&&precision!=='unknown'&&offset.trim()){if(!/^-?\d+$/.test(offset.trim()))throw new Error('Offset must be whole minutes');minutes=numeric(offset,'Offset')}
-      const input:MetadataCommand={expectedRevision:view.revision,expectedPolicyRevision:view.policyRevision,description:changed.has('description')?description:null,date:changed.has('capture_date')?{original:original||local,local:precision==='unknown'?'':local,precision,offsetMinutes:precision==='unknown'?null:minutes,zone:precision==='unknown'?'':zone,ambiguity:precision==='unknown'?'':ambiguity}:null,tags:changed.has('tags')?(tags===''?[]:tags.split('\n')):null,rating:changed.has('rating')?numeric(rating,'Rating'):null,location:changed.has('location')?locationEdit(view.location):null,clear:[...clear]};
+      const input:MetadataCommand={expectedRevision:view.revision,expectedPolicyRevision:view.policyRevision,description:null,date:changed.has('capture_date')?{original:original||local,local:precision==='unknown'?'':local,precision,offsetMinutes:precision==='unknown'?null:minutes,zone:precision==='unknown'?'':zone,ambiguity:precision==='unknown'?'':ambiguity}:null,tags:changed.has('tags')?(tags===''?[]:tags.split('\n')):null,rating:changed.has('rating')?numeric(rating,'Rating'):null,location:changed.has('location')?locationEdit(view.location):null,clear:[...clear]};
       const data=await client.library.editMetadata(photo,input);if(mounted){adopt(data);message='Catalog changes saved. Source files and sidecars are unchanged.'}
     }catch(cause){
       fail(cause);
@@ -67,7 +67,6 @@
     {#if client.canEdit}<form onsubmit={event=>{event.preventDefault();void save()}}>
       <fieldset disabled={busy}>
         <legend>Catalog overrides</legend>
-        <label>Description<textarea bind:value={description} oninput={()=>mark('description')}></textarea></label>
         <fieldset><legend>Capture date</legend>
           <label>Source precision<select bind:value={precision} onchange={()=>mark('capture_date')}>{#each ['unknown','year','month','day','minute','second','subsecond'] as item}<option>{item}</option>{/each}</select></label>
           <label>Local date (ISO; precision must match)<input bind:value={local} disabled={precision==='unknown'} oninput={()=>mark('capture_date')} placeholder="2024-06-15T14:30:00"/></label>

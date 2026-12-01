@@ -215,16 +215,18 @@ func (s *Store) EditMetadata(ctx context.Context, id ID, expected int64, input M
 			return err
 		}
 		if input.Description != nil {
-			var prior string
-			if err := tx.QueryRowContext(ctx, "SELECT description FROM photos WHERE id=?", id).Scan(&prior); err != nil {
+			prior, revision, err := readPhotoDescription(ctx, tx, id)
+			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE photos SET description=? WHERE id=?", *input.Description, id); err != nil {
+			next := changeState{Text: *input.Description}
+			if err := writePhotoDescription(ctx, tx, id, revision, next, next.Text); err != nil {
 				return err
 			}
-			if err := recordTitleChange(ctx, tx, id, "", expected+1, prior, *input.Description); err != nil {
+			if err := recordDescriptionChange(ctx, tx, id, revision, prior, next); err != nil {
 				return err
 			}
+			delete(values, "description")
 		}
 		fields := append([]string{}, input.Clear...)
 		for field := range values {

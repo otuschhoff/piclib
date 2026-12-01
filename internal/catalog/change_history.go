@@ -14,6 +14,7 @@ import (
 type changeState struct {
 	Position  *int64
 	Text      string
+	Markdown  bool `json:",omitempty"`
 	Overrides []int64
 	Assigned  bool
 }
@@ -455,7 +456,18 @@ func replayMembership(ctx context.Context, tx *sql.Tx, album ID, item changeItem
 
 func replayTitle(ctx context.Context, tx *sql.Tx, version ID, item changeItem) error {
 	if version == "" {
-		return changed(tx.ExecContext(ctx, "UPDATE photos SET description=? WHERE id=? AND description=?", item.Before.Text, item.Photo, item.After.Text))
+		current, revision, err := readPhotoDescription(ctx, tx, item.Photo)
+		if err != nil {
+			return err
+		}
+		if !sameDescription(current, item.After) {
+			return ErrConflict
+		}
+		_, caption, err := renderDescription(item.Before)
+		if err != nil {
+			return err
+		}
+		return writePhotoDescription(ctx, tx, item.Photo, revision+1, item.Before, caption)
 	}
 	return changed(tx.ExecContext(ctx, `UPDATE photo_versions SET title=?,revision=revision+1
 		WHERE id=? AND photo_id=? AND title=? AND id IN (SELECT id FROM migration_visible_versions)`, item.Before.Text, version, item.Photo, item.After.Text))
@@ -465,11 +477,16 @@ func recordTitleChange(ctx context.Context, tx *sql.Tx, photo, version ID, revis
 	if before == after {
 		return nil
 	}
-	summary := "Edited photo description"
-	if version != "" {
-		summary = "Renamed photo version"
-	}
-	return recordCatalogChange(ctx, tx, "title", version, summary, changePayload{Items: []changeItem{
+	return recordCatalogChange(ctx, tx, "title", version, "Renamed photo version", changePayload{Items: []changeItem{
 		{Photo: photo, Before: changeState{Text: before}, After: changeState{Text: after}, Revision: revision},
+	}})
+}
+
+func recordDescriptionChange(ctx context.Context, tx *sql.Tx, photo ID, revision int64, before, after changeState) error {
+	if sameDescription(before, after) {
+		return nil
+	}
+	return recordCatalogChange(ctx, tx, "title", "", "Edited photo description", changePayload{Items: []changeItem{
+		{Photo: photo, Before: before, After: after, Revision: revision},
 	}})
 }

@@ -49,7 +49,7 @@ func TestChangeHistoryHTTPAcrossEditorSessions(t *testing.T) {
 	if len(page.Events) != 2 || page.Events[0].Actor != "editorhistory" || page.Events[0].Before != "Assigned" || page.Events[0].After != "Not assigned" {
 		t.Fatalf("unexpected photo history: %+v", page)
 	}
-	viewer.call("POST", timelineURL, "{}", 403).Body.Close()
+	viewer.call("POST", timelineURL, "{}", 400).Body.Close()
 	type stackStatus struct {
 		Version string `json:"version"`
 		Undo    string `json:"undo"`

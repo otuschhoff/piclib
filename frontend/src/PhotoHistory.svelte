@@ -38,14 +38,14 @@
   }
 
   async function restore(event: PhotoHistoryEvent, side: HistorySide) {
-    if (!client.canEdit || blocked || loading || restoring || event.kind !== 'title' || !event.canRestore) return;
+    if (!canRestore(event) || blocked || loading || restoring) return;
     restoring = true; error = ''; notice = '';
     onbusy(true);
     const id = photo, actor = client.principalId;
     try {
       const receipt = await client.restorePhotoHistory(id, event.id, side, photoRevision);
       if (client.principalId !== actor) return;
-      notice = changeOutcome('Restore title', receipt);
+      notice = changeOutcome(`Restore ${event.kind}`, receipt);
       onrestore(id);
     } catch (cause) {
       if (client.principalId === actor) error = changeFailure(cause);
@@ -54,13 +54,16 @@
       onbusy(false);
     }
   }
+  function canRestore(event:PhotoHistoryEvent):boolean {
+    return event.canRestore && (event.kind==='description' && readable || event.kind==='title' && client.canEdit);
+  }
 </script>
 
 {#if readable}
   <details data-photo-history ontoggle={event => open = event.currentTarget.open}>
     <summary data-photo-history-toggle>History</summary>
-    <p>Recorded changes to this photo. Selective restore is available for titles only.</p>
-    {#if blocked && client.canEdit}<p>Finish any unsaved edits or active changes before restoring a title.</p>{/if}
+    <p>Restore an earlier or later description here. Owners and editors can also restore version titles.</p>
+    {#if blocked}<p>Finish any unsaved edits or active changes before restoring.</p>{/if}
     {#if notice}<p data-photo-history-result role="status">{notice}</p>{/if}
     {#if error}<p role="alert">{error}</p><button disabled={loading || restoring} onclick={() => void load()}>Reload history</button>{/if}
     {#if loading}<p role="status">Loading photo history…</p>
@@ -71,13 +74,15 @@
           <li data-photo-history-event={event.id} data-history-kind={event.kind}>
             <p><strong>{event.summary}</strong> {event.direction === 'undo' ? '· Undo' : event.direction === 'redo' ? '· Redo' : ''}</p>
             <p><time datetime={event.createdAt}>{event.createdAt}</time>{event.actor ? ` · ${event.actor}` : ''}</p>
-            {#if event.kind === 'title' || event.before || event.after}
+            {#if event.kind === 'title' || event.kind === 'description' || event.before || event.after}
               <dl><dt>Before</dt><dd>{event.before || '(empty)'}</dd><dt>After</dt><dd>{event.after || '(empty)'}</dd></dl>
             {/if}
-            {#if client.canEdit && event.kind === 'title' && event.canRestore}
+            {#if canRestore(event)}
               <div class="history-actions">
-                <button data-restore-title="before" disabled={blocked || loading || restoring} onclick={() => void restore(event, 'before')}>Restore title before</button>
-                <button data-restore-title="after" disabled={blocked || loading || restoring} onclick={() => void restore(event, 'after')}>Restore title after</button>
+                <button data-restore-title={event.kind==='title'?'before':undefined} data-restore-description={event.kind==='description'?'before':undefined}
+                  disabled={blocked || loading || restoring} onclick={() => void restore(event, 'before')}>Restore {event.kind} before</button>
+                <button data-restore-title={event.kind==='title'?'after':undefined} data-restore-description={event.kind==='description'?'after':undefined}
+                  disabled={blocked || loading || restoring} onclick={() => void restore(event, 'after')}>Restore {event.kind} after</button>
               </div>
             {/if}
           </li>

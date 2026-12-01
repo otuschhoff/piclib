@@ -4115,6 +4115,36 @@ export function parseMetadataResult(value: unknown): MetadataResult {
   };
 }
 
+export interface PhotoDescriptionDTO {
+  source: string;
+  html: string;
+  caption: string;
+  revision: string;
+}
+
+export function parsePhotoDescriptionDTO(value: unknown): PhotoDescriptionDTO {
+  const data = objectValue(value);
+  return {
+    source: stringValue(data.source),
+    html: stringValue(data.html),
+    caption: stringValue(data.caption),
+    revision: stringValue(data.revision),
+  };
+}
+
+export interface PhotoDescriptionEdit {
+  source: string;
+  expectedRevision: string;
+}
+
+export function parsePhotoDescriptionEdit(value: unknown): PhotoDescriptionEdit {
+  const data = objectValue(value);
+  return {
+    source: stringValue(data.source),
+    expectedRevision: stringValue(data.expectedRevision),
+  };
+}
+
 export interface OrganizationCommand {
   photos: string[];
   files: string[];
@@ -5149,6 +5179,8 @@ export class LibraryClient {
   async albumMembers(id:string):Promise<AlbumMembers>{return parseAlbumMembers(await this.transport('albums/'+encodeURIComponent(id)+'/members'));}
   async metadata(id:string):Promise<MetadataResult>{return parseMetadataResult(await this.transport('library/photos/'+encodeURIComponent(id)+'/metadata'));}
   async editMetadata(id:string,input:MetadataCommand):Promise<MetadataResult>{return parseMetadataResult(await this.transport('library/photos/'+encodeURIComponent(id)+'/metadata','POST',input));}
+  async description(id:string):Promise<PhotoDescriptionDTO>{return parsePhotoDescriptionDTO(await this.transport('library/photos/'+encodeURIComponent(id)+'/description'));}
+  async editDescription(id:string,input:PhotoDescriptionEdit):Promise<PhotoDescriptionDTO>{return parsePhotoDescriptionDTO(await this.transport('library/photos/'+encodeURIComponent(id)+'/description','POST',input));}
   async organization(input:OrganizationCommand,recheck=false):Promise<OrganizationResult>{return parseOrganizationResult(await this.transport('organization/'+(recheck?'recheck':'preview'),'POST',input));}
   async operationRoots():Promise<OperationRoots>{return parseOperationRoots(await this.transport('operations/roots'));}
   async approveWrites(input:WriteApprovalCommand):Promise<OK>{return parseOK(await this.transport('operations/approval','POST',input));}

@@ -60,7 +60,7 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     if(await evaluate('!!document.querySelector("[data-viewer-rotate]")'))throw Error('Viewer role received rotation mutation controls');
     await api(rotationPath,{expectedRevision:rotationBefore.photoRevision,sourceRevision:rotationBefore.sourceRevision,clockwise:true},403);
   }else{
-    await until('!document.querySelector(\'[data-viewer-rotate="right"]\')?.disabled','catalog rotation controls');
+    await until('!!document.querySelector(\'[data-viewer-rotate="right"]:enabled\')','catalog rotation controls');
     const imageBefore=await evaluate('({src:document.querySelector(".viewer-image").src,width:document.querySelector(".viewer-image").naturalWidth,height:document.querySelector(".viewer-image").naturalHeight})');
     await click('[data-viewer-rotate="right"]');
     await until(`${ready}&&!document.querySelector('[data-viewer-rotate="left"]').disabled&&document.querySelector('.viewer-image').naturalHeight===${imageBefore.width}&&document.querySelector('.viewer-image').naturalWidth===${imageBefore.height}`,'saved clockwise rotation with refreshed preview geometry');
@@ -182,6 +182,39 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   await key('i','KeyI',73);
   if(!await evaluate('document.querySelector(".viewer-inspector").hidden'))throw Error('Info keyboard shortcut did not hide inspector');
   await key('i','KeyI',73);
+  const description='[data-photo-description]';
+  await until(`!!document.querySelector('${description} [data-edit-description]:enabled')`,'description is editable by '+role);
+  await click(`${description} [data-edit-description]`);
+  await click(`${description} [data-description-source]`);
+  await input(`${description} textarea`,'**'+role+' photo description**');
+  await click(`${description} [data-save-description]`);
+  await until(`document.querySelector('${description} [data-description-copy] strong')?.textContent===${JSON.stringify(role+' photo description')}`,'persisted Markdown description');
+  await until(`document.querySelector('.viewer-header h2')?.textContent===${JSON.stringify(role+' photo description')}`,'heading uses the readable caption');
+  await disclosure('[data-photo-history]');
+  await until('!!document.querySelector("[data-restore-description=before]:enabled")','description history is restorable by '+role);
+  const historyEvent=await evaluate('document.querySelector("[data-restore-description=before]").closest("[data-photo-history-event]").dataset.photoHistoryEvent');
+  const historyRow=`[data-photo-history-event="${historyEvent}"]`;
+  await click(`${historyRow} [data-restore-description=before]`);
+  await until(`!document.querySelector('${description} [data-description-copy]')?.textContent.includes(${JSON.stringify(role+' photo description')})`,'restore previous description');
+  await until(`!!document.querySelector('${historyRow} [data-restore-description=after]:enabled')`,'description history refreshed');
+  await click(`${historyRow} [data-restore-description=after]`);
+  await until(`document.querySelector('${description} [data-description-copy] strong')?.textContent===${JSON.stringify(role+' photo description')}`,'restore later description');
+  await until(`document.querySelector('.viewer-header h2')?.textContent===${JSON.stringify(role+' photo description')}`,'heading follows description history');
+  await click('[data-photo-history-toggle]');
+  if(role==='viewer'){
+    const path='library/photos/'+photo.id+'/description';
+    await click(`${description} [data-edit-description]`);
+    await click(`${description} [data-description-source]`);
+    await input(`${description} textarea`,'*Retained description draft*');
+    const saved=await api(path);
+    await api(path,{source:'**Concurrent description**',expectedRevision:saved.revision});
+    await click(`${description} [data-save-description]`);
+    await until('!!document.querySelector("[data-reapply-description]:enabled")','description conflict offers explicit reapply');
+    if(!await evaluate(`document.querySelector('${description} textarea').value==='*Retained description draft*'&&document.querySelector('.viewer-header h2').textContent==='Concurrent description'`))throw Error('Description conflict did not retain the draft and refresh the heading');
+    await click('[data-reapply-description]');
+    await click(`${description} [data-save-description]`);
+    await until(`document.querySelector('${description} [data-description-copy] em')?.textContent==='Retained description draft'`,'save reapplied description draft');
+  }
   await disclosure('.comments-panel');
   if(role!=='viewer'){
     const source='**'+role+' expedition** ![blocked](https://example.test/not-loaded.png)';
@@ -311,10 +344,8 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     await until('!!document.querySelector("[data-reapply-metadata]")','metadata conflict retains draft');
     if(!await evaluate(`document.querySelector("[data-metadata-editor] textarea").value===${JSON.stringify(role+' metadata draft')}`))throw Error('Metadata conflict overwrote draft');
     await click('[data-reapply-metadata]');await click('[data-save-metadata]');
-    await until(`document.querySelector(".viewer-header h2").textContent===${JSON.stringify(role+' metadata draft')}`,'common title follows saved authoritative metadata');
-    await input('[data-metadata-editor] textarea','');
-    await click('[data-save-metadata]');
-    await until(`document.querySelector(".viewer-header h2").textContent===${JSON.stringify(alternate.path.split('/').pop())}`,'an explicitly cleared description immediately restores the displayed filename');
+    await until('document.querySelector("[data-metadata-editor]").textContent.includes("Catalog changes saved.")','metadata draft saved after conflict');
+    if(!(await api('library/photos/'+photo.id+'/metadata')).tags?.includes(role+' metadata draft'))throw Error('Reapplied metadata tags were not saved');
   }
   await disclosure('.versions-panel');
   await click('[data-refresh-versions]');

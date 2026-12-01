@@ -11,7 +11,7 @@
   import type {IconName} from './icons';
   import 'prosemirror-view/style/prosemirror.css';
 
-  let {source,onchange,disabled=false}:{source:string;onchange:(source:string)=>void;disabled?:boolean}=$props();
+  let {source,onchange,disabled=false,label='Comment'}:{source:string;onchange:(source:string)=>void;disabled?:boolean;label?:string}=$props();
   let mount:HTMLDivElement,view:EditorView|undefined;
   let showSource=$state(false),stamp=$state(0);
   let loaded='';
@@ -63,7 +63,7 @@
     const editor=new EditorView(mount,{
       state:editorState(loaded),
       editable:()=>!disabled&&!showSource,
-      attributes:{role:'textbox','aria-label':'Comment visual editor','aria-multiline':'true'},
+      attributes:{role:'textbox','aria-label':`${label} visual editor`,'aria-multiline':'true'},
       nodeViews:{
         // Keep image syntax in Markdown without creating an image or issuing a request.
         image(node,editor){
@@ -100,15 +100,16 @@
   });
 </script>
 
-<div class="comment-editor">
+<div class="comment-editor" style:--editor-placeholder={label==='Comment'?'"Write a comment..."':'"Write a description..."'}>
   <div class="editor-toolbar">
-    <div class="editor-modes" role="group" aria-label="Comment editing mode">
+    <div class="editor-modes" role="group" aria-label={`${label} editing mode`}>
       <button type="button" aria-pressed={!showSource} onclick={()=>showSource=false}>Visual</button>
-      <button data-comment-source type="button" aria-label="Markdown source" title="Markdown source"
+      <button data-comment-source={label==='Comment'?true:undefined} data-description-source={label==='Description'?true:undefined}
+        type="button" aria-label="Markdown source" title="Markdown source"
         aria-pressed={showSource} onclick={()=>showSource=true}>Source</button>
     </div>
     {#if !showSource}
-      <div class="format-tools" role="group" aria-label="Comment formatting">
+      <div class="format-tools" role="group" aria-label={`${label} formatting`}>
         <div class="tool-group">
           {#each marks as {label,mark,icon}}
             <button type="button" {disabled} aria-label={label} title={label} aria-pressed={pressed(mark)}
@@ -128,9 +129,9 @@
   </div>
   <div class="visual" class:empty={!source} hidden={showSource} bind:this={mount}></div>
   {#if showSource}
-    <label><span class="sr-only">Comment source</span>
+    <label><span class="sr-only">{label} source</span>
       <textarea value={source} oninput={event=>onchange(event.currentTarget.value)}
-        {disabled} rows="6" spellcheck="false" placeholder="Write a comment in Markdown..."></textarea>
+        {disabled} rows="6" spellcheck="false" placeholder={`Write ${label==='Comment'?'a comment':'a description'} in Markdown...`}></textarea>
     </label>
   {/if}
 </div>
@@ -150,7 +151,7 @@
   .format-tools button { width:26px;padding:0 }
   .format-tools button :global(svg) { width:14px;height:14px;margin:0 }
   .visual { position:relative }
-  .empty::before { content:'Write a comment...';position:absolute;inset:10px auto auto 10px;color:var(--muted);pointer-events:none }
+  .empty::before { content:var(--editor-placeholder);position:absolute;inset:10px auto auto 10px;color:var(--muted);pointer-events:none }
   .visual :global(.ProseMirror) { min-height:7rem;padding:10px;overflow-wrap:anywhere;outline:none }
   .visual :global(.ProseMirror p) { font-size:inherit;margin:0 0 .45em }
   .visual :global(.ProseMirror p:last-child) { margin-bottom:0 }

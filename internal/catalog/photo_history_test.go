@@ -49,13 +49,13 @@ func TestPhotoChangeHistoryAndSelectiveRestore(t *testing.T) {
 	viewer := testPrincipal(t, s, "history-viewer", "viewer")
 	read := WithAuthority(t.Context(), Authority{Principal: viewer, Capability: ReadLibrary})
 	view, err := s.PhotoChangeHistory(read, p.ID, 0)
-	if err != nil || len(view.Events) != 3 || view.Events[0].CanRestore {
+	if err != nil || len(view.Events) != 3 || !view.Events[0].CanRestore {
 		t.Fatalf("viewer history: %+v %v", view, err)
 	}
-	if _, err := s.RestorePhotoHistoryText(read, p.ID, id, p.Revision+3, "after"); !errors.Is(err, ErrForbidden) {
+	if out, err := s.RestorePhotoHistoryText(read, p.ID, id, p.Revision+3, "after"); err != nil || out.Changed != 1 {
 		t.Fatalf("viewer restore: %v", err)
 	}
-	if _, _, err := s.SetPhotoPrivacy(t.Context(), []PhotoPrivacyRevision{{ID: p.ID, Revision: p.Revision + 3}}, true); err != nil {
+	if _, _, err := s.SetPhotoPrivacy(t.Context(), []PhotoPrivacyRevision{{ID: p.ID, Revision: p.Revision + 4}}, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.PhotoChangeHistory(read, p.ID, 0); !errors.Is(err, ErrNotFound) {

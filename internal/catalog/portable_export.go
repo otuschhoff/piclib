@@ -254,7 +254,12 @@ FROM metadata_values WHERE photo_id IN `+in+" ORDER BY id", args, func(r *sql.Ro
 			if m.SourceRef != overrideRef && !(strings.HasPrefix(m.SourceRef, "portable:provenance:") && canonicalHash(strings.TrimPrefix(m.SourceRef, "portable:provenance:"))) {
 				m.SourceRef = "portable:provenance:" + portableDigest(m.SourceRef)
 			}
-			if !canonicalHash(m.SourceRevision) {
+			if portableMarkdownDescription(m) {
+				revision := strings.TrimPrefix(m.SourceRevision, descriptionMarkdownRevision)
+				if !canonicalHash(revision) {
+					m.SourceRevision = descriptionMarkdownRevision + portableDigest(revision)
+				}
+			} else if !canonicalHash(m.SourceRevision) {
 				m.SourceRevision = portableDigest(m.SourceRevision)
 			}
 			g.Metadata = append(g.Metadata, PortableMetadata{m})

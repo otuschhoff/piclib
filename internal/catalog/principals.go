@@ -12,9 +12,10 @@ import (
 type Capability string
 
 const (
-	ReadLibrary  Capability = "read"
-	EditLibrary  Capability = "edit"
-	AdminLibrary Capability = "admin"
+	ReadLibrary     Capability = "read"
+	EditLibrary     Capability = "edit"
+	AdminLibrary    Capability = "admin"
+	EditDescription Capability = "edit-description"
 )
 
 var ErrForbidden = errors.New("principal is disabled, changed or lacks the required capability")
@@ -66,7 +67,7 @@ func (p Principal) Allows(capability Capability) bool {
 		return false
 	}
 	switch capability {
-	case ReadLibrary:
+	case ReadLibrary, EditDescription:
 		return p.Role == "owner" || p.Role == "editor" || p.Role == "viewer"
 	case EditLibrary:
 		return p.Role == "owner" || p.Role == "editor"

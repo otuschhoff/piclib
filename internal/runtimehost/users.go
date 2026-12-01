@@ -175,11 +175,13 @@ func routeCapability(method, path string) catalog.Capability {
 	if p == "library/changes" || p == "library/changes/stack" {
 		return catalog.EditLibrary
 	}
-	if photoHistoryRoute(path) {
+	if photoHistoryRoute(path) || photoDescriptionRoute(path) {
 		if method == "GET" {
 			return catalog.ReadLibrary
 		}
-		return catalog.EditLibrary
+		if method == "POST" {
+			return catalog.EditDescription
+		}
 	}
 	if regexp.MustCompile(`^library/files/[^/]+/rotation$`).MatchString(p) {
 		if method == "GET" {

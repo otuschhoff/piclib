@@ -60,15 +60,15 @@ func (s *Store) PhotoChangeHistory(ctx context.Context, photo ID, before int64) 
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `WITH events AS (
-			SELECT e.id,e.kind,e.direction,e.summary,e.created_ns,e.payload,p.username
+			SELECT e.id,e.kind,e.target_id,e.direction,e.summary,e.created_ns,e.payload,p.username
 			FROM catalog_change_photos cp JOIN catalog_changes e ON e.id=cp.change_id JOIN principals p ON p.id=e.actor_id
 			WHERE cp.photo_id=? AND (?=0 OR e.id<?)
 			UNION ALL
-			SELECT e.id,e.kind,e.direction,e.summary,e.created_ns,e.payload,p.username
+			SELECT e.id,e.kind,e.target_id,e.direction,e.summary,e.created_ns,e.payload,p.username
 			FROM catalog_change_photos cp JOIN catalog_changes e ON e.original_id=cp.change_id
 			JOIN principals p ON p.id=e.actor_id WHERE cp.photo_id=? AND (?=0 OR e.id<?)
 		)
-		SELECT events.id,kind,direction,summary,created_ns,username,
+		SELECT events.id,kind,target_id IS NOT NULL,direction,summary,created_ns,username,
 			coalesce(json_extract(item.value,'$.Before.Text'),''),
 			coalesce(json_extract(item.value,'$.After.Text'),''),
 			coalesce(json_extract(item.value,'$.Before.Assigned'),0),
@@ -83,9 +83,12 @@ func (s *Store) PhotoChangeHistory(ctx context.Context, photo ID, before int64) 
 		for rows.Next() {
 			var e PhotoHistoryEvent
 			var id, created int64
-			var assignedBefore, assignedAfter bool
+			var hasTarget, assignedBefore, assignedAfter bool
 			var posBefore, posAfter sql.NullInt64
-			if err := rows.Scan(&id, &e.Kind, &e.Direction, &e.Summary, &created, &e.Actor, &e.Before, &e.After, &assignedBefore, &assignedAfter, &posBefore, &posAfter); err != nil {
+			if err := rows.Scan(
+				&id, &e.Kind, &hasTarget, &e.Direction, &e.Summary, &created, &e.Actor, &e.Before, &e.After,
+				&assignedBefore, &assignedAfter, &posBefore, &posAfter,
+			); err != nil {
 				return err
 			}
 			if len(out.Events) == limit {
@@ -100,7 +103,10 @@ func (s *Store) PhotoChangeHistory(ctx context.Context, photo ID, before int64) 
 			case "album":
 				e.Before, e.After = positionValue(posBefore), positionValue(posAfter)
 			case "title":
-				e.CanRestore = a.Principal.Allows(EditLibrary)
+				e.CanRestore = !hasTarget || a.Principal.Allows(EditLibrary)
+				if !hasTarget {
+					e.Kind = "description"
+				}
 			}
 			out.Events = append(out.Events, e)
 		}
@@ -129,21 +135,18 @@ func positionValue(pos sql.NullInt64) string {
 // RestorePhotoHistoryText restores one title or description as a new edit.
 func (s *Store) RestorePhotoHistoryText(ctx context.Context, photo ID, event, expected int64, side string) (CatalogReplay, error) {
 	var out CatalogReplay
-	a, err := changeActor(ctx)
+	a, err := descriptionActor(ctx)
 	if err != nil {
 		return out, err
 	}
 	if event <= 0 || expected <= 0 || side != "before" && side != "after" {
 		return out, ErrInvariant
 	}
-	a.Capability, a.Action = EditLibrary, "restore photo history value"
+	a.Action = "restore photo history value"
 	err = s.write(WithAuthority(ctx, a), func(ctx context.Context, tx *sql.Tx) error {
 		revision, err := liveHistoryPhoto(ctx, tx, photo)
 		if err != nil {
 			return err
-		}
-		if revision != expected {
-			return ErrConflict
 		}
 		var version sql.Null[ID]
 		var data string
@@ -156,6 +159,12 @@ func (s *Store) RestorePhotoHistoryText(ctx context.Context, photo ID, event, ex
 		if err != nil {
 			return err
 		}
+		if version.Valid && !a.Principal.Allows(EditLibrary) {
+			return ErrForbidden
+		}
+		if revision != expected {
+			return ErrConflict
+		}
 		var payload changePayload
 		if err := json.Unmarshal([]byte(data), &payload); err != nil {
 			return err
@@ -164,15 +173,16 @@ func (s *Store) RestorePhotoHistoryText(ctx context.Context, photo ID, event, ex
 			if item.Photo != photo {
 				continue
 			}
-			value := item.Before.Text
+			value := item.Before
 			if side == "after" {
-				value = item.After.Text
+				value = item.After
 			}
-			var current string
+			var current changeState
 			if version.Valid {
-				err = tx.QueryRowContext(ctx, `SELECT title FROM migration_visible_versions WHERE id=? AND photo_id=?`, version.V, photo).Scan(&current)
+				err = tx.QueryRowContext(ctx, `SELECT title FROM migration_visible_versions WHERE id=? AND photo_id=?`,
+					version.V, photo).Scan(&current.Text)
 			} else {
-				err = tx.QueryRowContext(ctx, `SELECT description FROM photos WHERE id=?`, photo).Scan(&current)
+				current, _, err = readPhotoDescription(ctx, tx, photo)
 			}
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrConflict
@@ -180,17 +190,22 @@ func (s *Store) RestorePhotoHistoryText(ctx context.Context, photo ID, event, ex
 			if err != nil {
 				return err
 			}
-			if current == value {
+			if sameDescription(current, value) {
 				return nil
 			}
-			item.Before.Text, item.After.Text = value, current
+			item.Before, item.After = value, current
 			if err := replayTitle(ctx, tx, version.V, item); err != nil {
 				return err
 			}
 			if err := changed(tx.ExecContext(ctx, `UPDATE photos SET revision=revision+1 WHERE id=? AND revision=?`, photo, revision)); err != nil {
 				return err
 			}
-			if err := recordTitleChange(ctx, tx, photo, version.V, revision+1, current, value); err != nil {
+			if version.Valid {
+				err = recordTitleChange(ctx, tx, photo, version.V, revision+1, current.Text, value.Text)
+			} else {
+				err = recordDescriptionChange(ctx, tx, photo, revision+1, current, value)
+			}
+			if err != nil {
 				return err
 			}
 			out.Changed = 1

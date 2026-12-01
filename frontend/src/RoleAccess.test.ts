@@ -41,7 +41,7 @@ describe('named-user access surfaces',()=>{
   });
   it('keeps comments, pair viewing, people filters and maps available without viewer mutations',()=>{
     const client=clientFor('viewer');
-    const comments=render(Comments,{props:{client,photo:'1',onfailure}}).body;
+    const comments=render(Comments,{props:{client,photo:'1',photoRevision:'1',onfailure}}).body;
     expect(comments).toContain('Refresh comments');expect(comments).toContain('Export comments JSON');expect(comments).not.toContain('Save comment');
     expect(render(PairPanel,{props:{client,photo:'1',revision:1,candidates:[],onopen:()=>{},onfailure}}).body).not.toContain('Explicit manual pairing');
     const people=render(PeopleView,{props:{client,revision:1,selected:[],photo:undefined,onfilter:()=>{},onchanged:()=>{},onfailure}}).body;

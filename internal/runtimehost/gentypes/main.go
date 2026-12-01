@@ -75,7 +75,8 @@ func main() {
 		runtimehost.CommentDTO{}, runtimehost.CommentList{}, runtimehost.CommentCommand{}, runtimehost.CommentHistoryDTO{}, runtimehost.CommentHistoryResult{}, runtimehost.MarkdownCommand{}, runtimehost.MarkdownResult{},
 		runtimehost.SmartRuleDTO{}, runtimehost.AlbumDTO{}, runtimehost.AlbumList{}, runtimehost.AlbumCommand{}, runtimehost.AlbumMembers{},
 		runtimehost.EditionDTO{}, runtimehost.EditionList{}, runtimehost.EditionTitle{}, runtimehost.EditionCommand{}, runtimehost.GroupCommand{}, runtimehost.GroupPreviewDTO{}, runtimehost.GroupResultDTO{}, runtimehost.GroupUndoCommand{}, runtimehost.GroupHistoryDTO{},
-		runtimehost.MetadataDate{}, runtimehost.MetadataLocation{}, runtimehost.MetadataCommand{}, runtimehost.ProvenanceDTO{}, runtimehost.MetadataFieldDTO{}, runtimehost.MetadataResult{}, runtimehost.OrganizationCommand{}, runtimehost.OrganizationItem{}, runtimehost.OrganizationResult{},
+		runtimehost.MetadataDate{}, runtimehost.MetadataLocation{}, runtimehost.MetadataCommand{}, runtimehost.ProvenanceDTO{}, runtimehost.MetadataFieldDTO{}, runtimehost.MetadataResult{}, runtimehost.PhotoDescriptionDTO{}, runtimehost.PhotoDescriptionEdit{},
+		runtimehost.OrganizationCommand{}, runtimehost.OrganizationItem{}, runtimehost.OrganizationResult{},
 		runtimehost.PairMemberDTO{}, runtimehost.PairDTO{}, runtimehost.PairList{}, runtimehost.PairCommand{}, runtimehost.BrowseVariant{}, runtimehost.BrowseItem{}, runtimehost.BrowseResult{}, runtimehost.ImportIntent{},
 		runtimehost.BrowserStatus{}, runtimehost.State{}, runtimehost.Session{}, runtimehost.APIProblem{}, runtimehost.Capabilities{}, runtimehost.LibraryInfo{}, runtimehost.PhotoSummary{}, runtimehost.PhotoPage{}, runtimehost.TimezoneCommand{}, runtimehost.PasswordSetup{}, runtimehost.PasswordChange{}, runtimehost.OK{},
 		runtimehost.RootDTO{}, runtimehost.RootList{}, runtimehost.JobDTO{}, runtimehost.JobItemDTO{}, runtimehost.JobList{}, runtimehost.JobDetail{}, runtimehost.VerifyCommand{}, runtimehost.RevisionCommand{}, runtimehost.AuthorizeCommand{}, runtimehost.ScanCommand{}, runtimehost.ScanDTO{}, runtimehost.ScanList{}, runtimehost.DiscoveryDTO{}, runtimehost.DiscoveryPage{}, runtimehost.ResolveCommand{}, runtimehost.FileDTO{}, runtimehost.FileList{},
@@ -263,6 +264,8 @@ export class LibraryClient {
   async albumMembers(id:string):Promise<AlbumMembers>{return parseAlbumMembers(await this.transport('albums/'+encodeURIComponent(id)+'/members'));}
   async metadata(id:string):Promise<MetadataResult>{return parseMetadataResult(await this.transport('library/photos/'+encodeURIComponent(id)+'/metadata'));}
   async editMetadata(id:string,input:MetadataCommand):Promise<MetadataResult>{return parseMetadataResult(await this.transport('library/photos/'+encodeURIComponent(id)+'/metadata','POST',input));}
+  async description(id:string):Promise<PhotoDescriptionDTO>{return parsePhotoDescriptionDTO(await this.transport('library/photos/'+encodeURIComponent(id)+'/description'));}
+  async editDescription(id:string,input:PhotoDescriptionEdit):Promise<PhotoDescriptionDTO>{return parsePhotoDescriptionDTO(await this.transport('library/photos/'+encodeURIComponent(id)+'/description','POST',input));}
   async organization(input:OrganizationCommand,recheck=false):Promise<OrganizationResult>{return parseOrganizationResult(await this.transport('organization/'+(recheck?'recheck':'preview'),'POST',input));}
   async operationRoots():Promise<OperationRoots>{return parseOperationRoots(await this.transport('operations/roots'));}
   async approveWrites(input:WriteApprovalCommand):Promise<OK>{return parseOK(await this.transport('operations/approval','POST',input));}

@@ -69,6 +69,9 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if strings.HasPrefix(r.URL.Path, "/api/v1/annotations/") {
 		limit = 512 << 10
 	}
+	if photoDescriptionRoute(r.URL.Path) {
+		limit = 512 << 10
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/editions/") {
 		limit = 1 << 20
 	}
@@ -266,6 +269,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.photoHistoryRequest(w, r)
 		return
 	}
+	if r.Method == http.MethodGet && photoDescriptionRoute(r.URL.Path) {
+		l.photoDescriptionRequest(w, r)
+		return
+	}
 	if r.Method == "GET" && (r.URL.Path == "/api/v1/tags" || strings.HasPrefix(r.URL.Path, "/api/v1/tags/") || strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/tags")) {
 		l.tagsRequest(w, r)
 		return
@@ -460,6 +467,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if photoHistoryRoute(r.URL.Path) {
 		l.photoHistoryRequest(w, r)
+		return
+	}
+	if photoDescriptionRoute(r.URL.Path) {
+		l.photoDescriptionRequest(w, r)
 		return
 	}
 	if r.URL.Path == "/api/v1/tags" || strings.HasPrefix(r.URL.Path, "/api/v1/tags/") {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 type ExactGroup struct {
@@ -166,8 +167,10 @@ func (s *Store) MergeDuplicateMetadata(ctx context.Context, from, to ID, fromRev
 			return err
 		}
 		for _, id := range ids {
-			var field, value string
-			if err := tx.QueryRowContext(ctx, "SELECT field,value_json FROM metadata_values WHERE id=? AND photo_id=? AND accepted=1", id, from).Scan(&field, &value); err != nil {
+			var field, value, sourceRevision, sourceRef string
+			if err := tx.QueryRowContext(ctx, `SELECT field,value_json,source_revision,source_ref
+				FROM metadata_values WHERE id=? AND photo_id=? AND accepted=1`, id, from).
+				Scan(&field, &value, &sourceRevision, &sourceRef); err != nil {
 				return err
 			}
 			if value == "null" {
@@ -184,7 +187,29 @@ func (s *Store) MergeDuplicateMetadata(ctx context.Context, from, to ID, fromRev
 				if err := json.Unmarshal([]byte(value), &v); err != nil {
 					return errors.Join(ErrInvalidMetadata, err)
 				}
-				edit.Description = &v
+				markdown := sourceRef == overrideRef && strings.HasPrefix(sourceRevision, descriptionMarkdownRevision)
+				if !markdown && !text(v, 2048) {
+					return ErrInvalidMetadata
+				}
+				prior, revision, err := readPhotoDescription(ctx, tx, to)
+				if err != nil {
+					return err
+				}
+				if revision != toRevision {
+					return ErrConflict
+				}
+				next := changeState{Text: v, Markdown: markdown}
+				_, caption, err := renderDescription(next)
+				if err != nil {
+					return err
+				}
+				if err := writePhotoDescription(ctx, tx, to, revision+1, next, caption); err != nil {
+					return err
+				}
+				if err := recordDescriptionChange(ctx, tx, to, revision+1, prior, next); err != nil {
+					return err
+				}
+				continue
 			case "tags":
 				var v []string
 				if err := json.Unmarshal([]byte(value), &v); err != nil {
@@ -217,11 +242,6 @@ func (s *Store) MergeDuplicateMetadata(ctx context.Context, from, to ID, fromRev
 				return errors.Join(ErrInvalidMetadata, err)
 			}
 			value = string(values[field])
-			if field == "description" {
-				if _, err := tx.ExecContext(ctx, "UPDATE photos SET description=? WHERE id=?", *edit.Description, to); err != nil {
-					return err
-				}
-			}
 			if _, err := tx.ExecContext(ctx, `UPDATE metadata_values SET accepted=0 WHERE photo_id=? AND version_id IS NULL AND representation_id IS NULL AND field=? AND source_kind='user' AND source_ref=? AND accepted=1`, to, field, overrideRef); err != nil {
 				return err
 			}

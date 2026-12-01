@@ -924,7 +924,7 @@ Omitting the username in older API clients still selects `owner`.
 |---|---|
 | Owner | All workflows, access administration, source/write grants, global policy, backup, synchronization and recovery |
 | Editor | Browse/download, annotations, albums, versions, people, permitted scans, staged imports and approved copy organization |
-| Viewer | Browse/search, view metadata/comments/people, download originals and perform explicitly read-only queries |
+| Viewer | Browse/search, view metadata/comments/people, edit descriptions on visible photos, and download originals |
 
 Editors cannot move originals, approve filesystem writes, change access/root/AI/
 map policy, synchronize metadata into files, or run cleanup/undo/preservation
@@ -1809,6 +1809,13 @@ pages contain at most 50 groups or 100 locations and carry a catalog revision.
 IDs, file sizes and revision counters use validated string transport.
 
 ### Comments, editions and albums
+
+Each photo has one shared Markdown **Description** in the photo inspector.
+Owners, editors, and signed-in viewers can edit the description of any photo
+they can see. This does not grant viewers permission to edit other metadata
+or comments. The editor offers **Visual** and **Source** modes, just like
+comments. Search matches only the current description; previous descriptions
+remain in **History** and can be restored without touching the original file.
 
 Open a picture or use Details for comments, versions and metadata. Under
 **Comments**, type in **Visual** mode and use the compact formatting toolbar,

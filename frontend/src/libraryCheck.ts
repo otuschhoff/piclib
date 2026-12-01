@@ -101,7 +101,6 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
     if(!element)throw Error('Missing native field '+label);
     element.value=value;element.dispatchEvent(new Event(element.tagName==='SELECT'?'change':'input',{bubbles:true}));
   }
-  field(editor,'Description','Native metadata draft');
   field(editor,'Source precision','minute');field(editor,'Local date','2024-01-01T00:30');field(editor,'Original date text','2024-01-01T00:30');
   field(editor,'Explicit UTC offset','120');field(editor,'Source IANA timezone','');field(editor,'DST ambiguity','');
   field(editor,'Tags,','Native\nFixture');field(editor,'Rating','4');field(editor,'Latitude','0');field(editor,'Longitude','0');
@@ -110,13 +109,15 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   await until(()=>editor.textContent?.includes('Catalog changes saved.')===true);
   const metadata=await client.library.metadata(rawPhoto.id);
   if(metadata.dateUTC!=='2023-12-31T22:30:00Z'||metadata.date?.precision!=='minute'||metadata.rating!==4||metadata.location?.latitude!==0)throw Error('Native metadata/date precision lost');
-  field(editor,'Description','Native conflict draft');
+  field(editor,'Tags,','Native conflict draft');
   await client.library.editMetadata(rawPhoto.id,{expectedRevision:metadata.revision,expectedPolicyRevision:metadata.policyRevision,description:'Concurrent catalog edit',date:null,tags:null,rating:null,location:null,clear:[]});
   await wait(50);click('Save catalog metadata');
   await until(()=>editor.textContent?.includes('Revision conflict: draft preserved')===true);
   if(editor.querySelector('textarea')?.value!=='Native conflict draft')throw Error('Conflict discarded native draft');
   click('Use latest revision and keep draft');await wait(50);click('Save catalog metadata');
   await until(()=>editor.textContent?.includes('Catalog changes saved.')===true);
+  const currentDescription=await client.library.description(rawPhoto.id);
+  await client.library.editDescription(rawPhoto.id,{source:'Native conflict draft',expectedRevision:currentDescription.revision});
   await client.command('probe');
   await client.command('probe');
   const rawPairs=[...document.querySelectorAll<HTMLDetailsElement>('dialog details')].find(x=>x.querySelector('summary')?.innerText.startsWith('Expand RAW/JPEG'));

@@ -4,7 +4,7 @@
   import type {CommentDTO,CommentHistoryDTO,EditionDTO} from './contracts';
   import Icon from './Icon.svelte';
   import CommentEditor from './CommentEditor.svelte';
-  let {client,photo,onfailure,ondirty=()=>{}}:{client:Client;photo:string;onfailure:(cause:unknown)=>void;ondirty?:(dirty:boolean)=>void}=$props();
+  let {client,photo,photoRevision,onfailure,ondirty=()=>{}}:{client:Client;photo:string;photoRevision:string;onfailure:(cause:unknown)=>void;ondirty?:(dirty:boolean)=>void}=$props();
   let comments=$state<CommentDTO[]>([]),editions=$state<EditionDTO[]>([]),history=$state<CommentHistoryDTO[]>([]);
   let source=$state(''),version=$state(''),editing=$state<CommentDTO|null>(null),editorKey=$state(0);
   let revision=$state(''),error=$state(''),message=$state(''),busy=$state(false),deleted=$state(false),dirty=$state(false);
@@ -26,7 +26,8 @@
     if(busy||!source.trim()||tooLarge||conflict)return;
     busy=true;error='';
     try{
-      await client.library.comment({id:editing?.id??'',photoId:photo,versionId:version,source,format:'markdown',expectedRevision:editing?.revision??revision,action:editing?'edit':'create'});
+      const currentPhotoRevision=BigInt(photoRevision)>BigInt(revision)?photoRevision:revision;
+      await client.library.comment({id:editing?.id??'',photoId:photo,versionId:version,source,format:'markdown',expectedRevision:editing?.revision??currentPhotoRevision,action:editing?'edit':'create'});
       clear();message='Comment saved to catalog.';await load();
     }catch(cause){fail(cause);conflict=cause instanceof APIError&&cause.status===409;message='Draft retained. Refresh current comments/history before explicitly reapplying a conflict.'}
     finally{busy=false}

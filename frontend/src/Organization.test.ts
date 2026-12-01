@@ -8,7 +8,7 @@ import GroupVersions from './GroupVersions.svelte';
 describe('catalog organization surfaces',()=>{
   const client=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure=()=>{};
   it('offers visual and source Markdown editing with explicit saves and no format selector',()=>{
-    const body=render(Comments,{props:{client,photo:'1',onfailure}}).body;
+    const body=render(Comments,{props:{client,photo:'1',photoRevision:'1',onfailure}}).body;
     for(const text of ['Save comment','Visual','Markdown source','Comment formatting','Export comments JSON','Refresh comments (keep draft)','Embedded HTML and images are disabled','Comment options'])expect(body).toContain(text);
     expect(body).not.toMatch(/Comment format\s*<select/);
     expect(body).not.toContain('<img');

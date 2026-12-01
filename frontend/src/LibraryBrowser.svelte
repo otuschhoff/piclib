@@ -17,6 +17,7 @@
   import MetadataSync from './MetadataSync.svelte';
   import DuplicateReview from './DuplicateReview.svelte';
   import Comments from './Comments.svelte';
+  import PhotoDescription from './PhotoDescription.svelte';
   import Versions from './Versions.svelte';
   import GroupVersions from './GroupVersions.svelte';
   import Albums from './Albums.svelte';
@@ -91,6 +92,7 @@
   let filterSections=$state({name:true,dates:false,location:false,source:false,albums:false,people:false,tags:false,files:false});
   let filterTimer:ReturnType<typeof setTimeout>;
   let album=$state(''),albumName=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
+  let descriptionDirty=$state(false),descriptionSaving=$state(false);
   const chosenAlbums=$derived<FilterChoice[]>(album?[{id:album,label:albumName||'Selected album',smart:!manualAlbum}]:albumFilters);
   const filterCount=$derived([query,nameFilter,root,format,status,dateFrom||dateTo,near,faceState].filter(Boolean).length+chosenAlbums.length+peopleFilters.length+placeCount+Object.values(tagFilters).flat().length);
   const hasFilters=$derived(!!(query||nameFilter||root||format||status||dateFrom||dateTo||near||placeCount||peopleFilters.length||albumFilters.length||album||faceState||Object.values(tagFilters).some(tags=>tags.length)));
@@ -115,13 +117,13 @@
   let privacyBusy=$state(false),privacyError=$state(''),privacyMessage=$state('');
   let viewerMetadata=$state<MetadataResult|null>(null),viewerMetadataError=$state(false);
   let viewerEditsRevision=$state(0);
-  const viewerDirty=$derived(commentDirty||metadataDirty||versionsDirty);
+  const viewerDirty=$derived(commentDirty||descriptionDirty||metadataDirty||versionsDirty);
   let viewLabelsDirty=$state(false), bulkLabelsDirty=$state(false);
   let stack=$state<ChangeStack>(), stackLoading=$state(false), replayBusy=$state(false), restoreBusy=$state(false);
   let stackError=$state(''), stackReadError=$state(''), stackNotice=$state(''), historyRevision=$state(0);
   let stackRequest=0;
   const historyBlocked=$derived(viewerDirty || viewLabelsDirty || bulkLabelsDirty);
-  const changingHistory=$derived(replayBusy || restoreBusy || contextLabelsBusy);
+  const changingHistory=$derived(replayBusy || restoreBusy || contextLabelsBusy || descriptionSaving);
   const contextLabelsBlocked=$derived(historyBlocked || changingHistory || privacyBusy);
 
   $effect(() => {
@@ -394,8 +396,9 @@
     selected=next;focus=index;if(!event.shiftKey)anchor=index;
   }
   function leaveDraft():boolean{
-    if(viewerDirty&&!confirm('Discard unsaved photo edits (comments, metadata or version titles) before leaving this picture?'))return false;
-    commentDirty=false;metadataDirty=false;versionsDirty=false;return true;
+    if(descriptionSaving)return false;
+    if(viewerDirty&&!confirm('Discard unsaved photo edits (description, comments, metadata or version titles) before leaving this picture?'))return false;
+    commentDirty=false;descriptionDirty=false;metadataDirty=false;versionsDirty=false;return true;
   }
   function closeContext(restoreFocus:boolean):void{
     contextMenu=null;
@@ -610,8 +613,14 @@
   }
   function viewerMetadataLoaded(data:MetadataResult):void{
     viewerMetadata=data;viewerMetadataError=false;
-    if(viewer?.id===data.photoId&&BigInt(data.revision)>BigInt(viewer.revision))viewer={...viewer,revision:data.revision};
+    if(viewer?.id===data.photoId&&BigInt(data.revision)>=BigInt(viewer.revision))viewer={...viewer,revision:data.revision,description:data.description};
     void restoreViewerControlFocus();
+  }
+  function viewerDescriptionLoaded({revision,caption}:{revision:string;caption:string}):void{
+    if(!viewer||BigInt(revision)<BigInt(viewer.revision))return;
+    if(revision===viewer.revision&&caption===viewer.description)return;
+    if(!metadataDirty&&caption!==viewer.description)viewerEditsRevision++;
+    viewer={...viewer,revision,description:caption};
   }
   function keyboard(event:KeyboardEvent):void{
     if(event.defaultPrevented)return;
@@ -943,7 +952,7 @@
   <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null;viewerTile=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
     <header class="viewer-header">
       <button class="quiet icon-button" onclick={closeViewer} data-close-viewer aria-label="Close viewer" title="Close viewer (Escape)"><Icon name="close"/></button>
-      <h2>{(viewerMetadata?.description??viewer.description)||viewer.path.split('/').pop()||'Photo'}</h2>
+      <h2>{viewer.description||viewer.path.split('/').pop()||'Photo'}</h2>
       {#if privacyState(viewerTile??viewer)!=='public'}<span class="viewer-privacy-state" title={privacyLabel(viewerTile??viewer)}><Icon name="lock"/><span class="sr-only">{privacyLabel(viewerTile??viewer)}</span></span>{/if}
       {#if client.isOwner}<button data-viewer-privacy class:privacy-action-private={privacyState(viewerTile??viewer)!=='private'} class:privacy-action-public={privacyState(viewerTile??viewer)==='private'} disabled={privacyBusy||viewerDirty} title={viewerDirty?'Save or discard photo edits before changing privacy':'Changes privacy for this picture and both available JPEG/ORF variants; use the selection actions to change multiple pictures'} onclick={()=>{if(viewer)void changePrivacy([viewerTile??viewer],privacyState(viewerTile??viewer)!=='private')}}><Icon name={privacyState(viewerTile??viewer)==='private'?'unlock':'lock'}/>{privacyState(viewerTile??viewer)==='private'?'Make public':'Make private'}</button>{/if}
       <label class="viewer-search search-field"><Icon name="search"/><span class="sr-only">Global search</span><input data-viewer-search type="search" bind:value={query} maxlength="256" placeholder="Search photos..."/></label>
@@ -997,7 +1006,13 @@
       <PhotoHistory {client} photo={viewer.id} photoRevision={viewer.revision} revision={revision+historyRevision}
         blocked={historyBlocked || changingHistory} onbusy={value=>restoreBusy=value} onrestore={historyApplied}/>
     {/key}
-    {#key viewer.id}<Comments {client} photo={viewer.id} {onfailure} ondirty={value=>commentDirty=value}/>{/key}
+    {#key `${viewer.id}:${client.principalId}:${client.accessRole}`}
+      <PhotoDescription {client} photo={viewer.id} revision={revision+historyRevision}
+        blocked={replayBusy||restoreBusy||contextLabelsBusy} onbusy={value=>descriptionSaving=value} ondirty={value=>descriptionDirty=value}
+        oncurrent={viewerDescriptionLoaded}
+        onchange={historyApplied}/>
+      <Comments {client} photo={viewer.id} photoRevision={viewer.revision} {onfailure} ondirty={value=>commentDirty=value}/>
+    {/key}
     <details class="inspector-advanced" data-viewer-advanced><summary>More details &amp; editing</summary>
     <p>Versions, catalog corrections, source evidence and format links. Catalog edits do not write originals; file synchronization requires its own preview and approval.</p>
     <p>Viewer keyboard: left/right arrows navigate, +/− zoom, 0 fits the preview, I toggles Info, and Escape closes. Focus the zoomed preview and use Shift+arrow keys to pan; click the overview to move its viewport. Typing in inspector fields never navigates photos. The filmstrip keeps the opening selection and nearby photos until you close; global search updates the library behind the viewer.{#if client.isOwner} Right-click a photo or filmstrip thumbnail (or press Shift+F10) to change privacy. Both available JPEG/ORF variants change together; private photos show a lock and are visible only to the owner.{/if}</p>

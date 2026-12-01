@@ -433,9 +433,26 @@ func (g *PortableGraph) Validate() error {
 			(s.Representation == nil || s.Version != nil && reps[*s.Representation].VersionID == *s.Version)
 	}
 	metadata := map[int64]bool{}
+	markdownPhotos := map[ID]bool{}
 	for _, m := range g.Metadata {
 		safeRef := m.SourceRef == overrideRef || strings.HasPrefix(m.SourceRef, "portable:provenance:") && canonicalHash(strings.TrimPrefix(m.SourceRef, "portable:provenance:"))
-		if metadata[m.ID] || m.ID <= 0 || m.ID > g.Counters.Metadata || !subjectOK(m.Subject) || len(m.Value) > 65536 || !portableMetadataValue(m.Metadata, g.Options.IncludeLocation, g.Options.IncludeTags) || !safeRef || !canonicalHash(m.SourceRevision) || !text(m.CreatedAt, 64) {
+		safeRevision := canonicalHash(m.SourceRevision)
+		maxValue := 65536
+		if portableMarkdownDescription(m.Metadata) {
+			revision := strings.TrimPrefix(m.SourceRevision, descriptionMarkdownRevision)
+			safeRevision = canonicalHash(revision) && !markdownPhotos[m.Subject.Photo]
+			markdownPhotos[m.Subject.Photo] = true
+			maxValue = 6*65536 + 2 // JSON escaping can expand each source byte.
+			var source string
+			if err := json.Unmarshal(m.Value, &source); err != nil {
+				return portableError("description source")
+			}
+			_, caption, err := renderDescription(changeState{Text: source, Markdown: true})
+			if err != nil || caption != photos[m.Subject.Photo].Description {
+				return portableError("description projection")
+			}
+		}
+		if metadata[m.ID] || m.ID <= 0 || m.ID > g.Counters.Metadata || !subjectOK(m.Subject) || len(m.Value) > maxValue || !portableMetadataValue(m.Metadata, g.Options.IncludeLocation, g.Options.IncludeTags) || !safeRef || !safeRevision || !text(m.CreatedAt, 64) {
 			return portableError("metadata/privacy")
 		}
 		if m.SourceKind != "user" && m.SourceKind != "sidecar" && m.SourceKind != "source_catalog" && m.SourceKind != "embedded" && m.SourceKind != "inferred" && m.SourceKind != "filesystem" {
@@ -546,6 +563,11 @@ func portableMetadataValue(m Metadata, location bool, tags ...bool) bool {
 	d := json.NewDecoder(bytes.NewReader(m.Value))
 	d.DisallowUnknownFields()
 	switch m.Field {
+	case "description":
+		var source string
+		if !portableMarkdownDescription(m) || d.Decode(&source) != nil || !text(source, 65536) {
+			return false
+		}
 	case "tags":
 		if !includeTags {
 			return false
@@ -582,6 +604,12 @@ func portableMetadataValue(m Metadata, location bool, tags ...bool) bool {
 		return false
 	}
 	return d.Decode(new(any)) == io.EOF
+}
+
+func portableMarkdownDescription(m Metadata) bool {
+	return m.Field == "description" && m.Accepted && m.SourceKind == "user" &&
+		m.SourceRef == overrideRef && m.Subject.Version == nil && m.Subject.Representation == nil &&
+		strings.HasPrefix(m.SourceRevision, descriptionMarkdownRevision)
 }
 
 func portablePayloadName(id ID, format string) string {

@@ -553,6 +553,44 @@ func TestPortableNativeOverrideAndProvenanceRemainUsable(t *testing.T) {
 	}
 }
 
+func TestPortablePhotoDescriptionPreservesCurrentMarkdown(t *testing.T) {
+	f := newPortableFixture(t)
+	viewer := testPrincipal(t, f.store, "caption-exporter", "viewer")
+	ctx := WithAuthority(t.Context(), Authority{Principal: viewer, Capability: ReadLibrary})
+	p, err := f.store.PhotoDescription(ctx, f.photo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := f.store.SetPhotoDescription(ctx, f.photo.ID, p.Revision, "# Previous text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := f.store.SetPhotoDescription(ctx, f.photo.ID, old.Revision, "**Current source**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph, err := f.store.ExportPortable(t.Context(), portableOptions(f.photo.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range graph.Metadata {
+		if row.Field == "description" && string(row.Value) != `"**Current source**"` {
+			t.Fatalf("unexpected description provenance exported: %+v", row)
+		}
+	}
+	dst, _ := testStore(t)
+	options := PortableImportOptions{MissingRootPath: filepath.Join(t.TempDir(), "missing")}
+	if err := dst.ImportPortable(t.Context(), graph, options); err != nil {
+		t.Fatal(err)
+	}
+	restoredViewer := testPrincipal(t, dst, "caption-reader", "viewer")
+	restoredCtx := WithAuthority(t.Context(), Authority{Principal: restoredViewer, Capability: ReadLibrary})
+	restored, err := dst.PhotoDescription(restoredCtx, f.photo.ID)
+	if err != nil || restored.Source != current.Source || restored.HTML != current.HTML {
+		t.Fatalf("restored description = %+v, %v; want %+v", restored, err, current)
+	}
+}
+
 func TestPortableNativePairRelationshipsAndMalformedOptionalData(t *testing.T) {
 	ctx := context.Background()
 	s, _ := testStore(t)
