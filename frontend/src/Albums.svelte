@@ -140,7 +140,7 @@
     {#if client.canEdit}<button class="quiet icon-button" data-create-album aria-label="Create album or folder" title="Create album or folder" onclick={()=>edit(null)}><Icon name="add"/></button>{/if}
   {/snippet}
   <button class="sidebar-nav-row" onclick={()=>onselect('',false)} aria-pressed={!active&&!filterAlbums.length}><Icon name="image"/><span>All photos</span></button>
-  {#if !panel&&error}<p role="alert">{error}</p>{/if}
+  {#if !panel&&error}<p role="alert">{error} <button type="button" class="quiet" onclick={()=>void load()}>Refresh albums</button></p>{/if}
   {#if !panel&&message}<p role="status">{message}</p>{/if}
   <ul class="album-list">{#each tree as a(a.id)}
     <li style:margin-left={`${Math.min(depth(a),6)*9}px`}>
@@ -157,7 +157,6 @@
       {#if a.id===selectedRow}<button class="quiet icon-button" data-album-options={a.id} aria-haspopup="dialog" aria-label={`Options for ${a.name}`} title={`Options for ${a.name}`} onclick={()=>openOptions(a.id)}><Icon name="settings"/></button>{/if}
     </li>
   {/each}</ul>
-  <details class="album-help"><summary>About albums</summary><p>{client.canEdit?'Drop library photos onto an album to add them without moving files. Disk file drops never grant paths or add membership. ':''}Smart albums use saved filters. Albums are shared.</p><button onclick={()=>void load()}><Icon name="refresh"/>Refresh albums</button></details>
   </SidebarSection>
 
   <dialog class="album-dialog" aria-labelledby="album-dialog-heading" bind:this={dialog} oncancel={event=>{event.preventDefault();close()}}>

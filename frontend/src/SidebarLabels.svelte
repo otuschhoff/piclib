@@ -36,8 +36,7 @@
         <Icon name="search"/>
         <input type="search" aria-label="Find a label" placeholder="Find a label" bind:value={query} data-tag-search/>
       </label>
-      <LabelSortControl {sort} onchange={onsort}/>
-      <p class="label-hint">Choose labels to filter photos.</p>
+      <LabelSortControl {sort} onchange={onsort} compact/>
       {#if page.error}
         <p role="alert">{page.error}</p>
         <button type="button" class="quiet" onclick={()=>void search.load(query,0,'',sort)}>Retry</button>

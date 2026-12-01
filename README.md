@@ -282,8 +282,9 @@ use file-operation recovery for eligible filesystem changes.
 
 Right-click a grid thumbnail or a viewer-filmstrip thumbnail (or press
 **Shift+F10** on it) and choose **Labels** to search and toggle existing
-labels immediately. The label menu and sidebar share a sort choice:
-**Name (A–Z)** sorts numbers naturally (`Trip 2` before `Trip 10`),
+labels immediately. The label menu and sidebar share a sort choice. In the
+sidebar, use the **A–Z** and **Most photos** buttons. **A–Z** sorts numbers
+naturally (`Trip 2` before `Trip 10`),
 and **Most photos** ranks labels by the number of photos you can see.
 On a selected thumbnail, the action applies to the
 whole selection. A partially assigned label can be added to the remaining
@@ -1590,9 +1591,11 @@ in desktop and server modes. Local acceptance is macOS ARM64 only.
 ### Time, location, people and album filters
 
 The left navigation has **Albums**, **Labels**, **Places**, and **People**
-sections. Click a heading to collapse or expand it. Drag the size slider
-under an open section (or focus it and use the arrow keys) to adjust its
-height. These controls don't clear active photo filters.
+sections. Click a heading to collapse or expand it. Drag the horizontal
+divider under an open section up or down to change its height. Drag the
+vertical divider at the sidebar's right edge to change its width. You
+can also focus either divider and use the arrow keys. Resizing and
+collapsing don't clear active photo filters.
 
 Use **Places** to filter by **Country**, **City**, or a named **Place** such
 as a beach or flat. These filters combine with the other grid filters.

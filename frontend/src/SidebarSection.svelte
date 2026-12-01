@@ -1,6 +1,7 @@
 <script lang="ts">
   import type {Snippet} from 'svelte';
   import Icon from './Icon.svelte';
+  import ResizeDivider from './ResizeDivider.svelte';
   import type {IconName} from './icons';
 
   let {title,icon,open=$bindable(false),initialHeight=240,actions,children}:{
@@ -8,7 +9,7 @@
   }=$props();
   const bodyId=$props.id();
   let height=$state<number>();
-  const size=$derived(height??initialHeight);
+  let bodyHeight=$state(0);
 </script>
 
 <section class="sidebar-section" data-sidebar-section={title.toLowerCase()} aria-label={title}>
@@ -18,21 +19,21 @@
     </button>
     {#if actions}{@render actions()}{/if}
   </header>
-  <div id={bodyId} class="section-body" hidden={!open} style:height={height===undefined?undefined:`${height}px`} style:max-height={`${size}px`}>
+  <div id={bodyId} class="section-body" hidden={!open} bind:offsetHeight={bodyHeight}
+    style:height={height===undefined?undefined:`${height}px`} style:max-height={`${height??initialHeight}px`}>
     {@render children()}
   </div>
   {#if open}
-    <input class="section-size" type="range" min="100" max="560" step="10" value={size}
-      aria-label={`Resize ${title} section`} aria-valuetext={`${height===undefined?'Up to ':''}${size} pixels tall`}
-      title={`Resize ${title} section`} oninput={event=>height=event.currentTarget.valueAsNumber}/>
+    <ResizeDivider orientation="horizontal" label={`Resize ${title} section`} controls={bodyId}
+      size={bodyHeight} min={24} max={560} onresize={value=>height=value}/>
   {/if}
 </section>
 
 <style>
-  section { border-bottom:1px solid var(--line);margin-block:4px;padding-block-end:4px }
+  section { margin-block:4px }
+  section:has(.section-toggle[aria-expanded=false]) { border-bottom:1px solid var(--line);padding-block-end:4px }
   header { display:flex;align-items:center;gap:4px }
   .section-toggle { flex:1;font-weight:650 }
   .section-toggle[aria-expanded=true] :global([data-icon=chevronRight]) { transform:rotate(90deg) }
   .section-body { overflow:auto;padding:2px;box-sizing:border-box }
-  .section-size { display:block;width:60px;height:20px;margin:2px auto;cursor:ew-resize }
 </style>

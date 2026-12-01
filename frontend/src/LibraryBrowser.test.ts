@@ -59,11 +59,20 @@ describe('photo-first production browsing',()=>{
     expect(add).toContain('Add photos</button>');
     expect(add).not.toContain('+ Add photos');
   });
+  it('offers compact label order buttons with name selected by default',()=>{
+    const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
+    expect(body).toMatch(/<button[^>]+aria-label="Sort labels by name \(A–Z\)"[^>]+aria-pressed="true"[^>]*>A–Z<\/button>/);
+    expect(body).toMatch(/<button[^>]+aria-label="Sort labels by photo count"[^>]+aria-pressed="false"[^>]*>Most photos<\/button>/);
+    expect(body).not.toContain('Choose labels to filter photos.');
+  });
   it('presents the four sidebar sections in order with accessible size controls',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
     expect([...body.matchAll(/data-sidebar-section="([^"]+)"/g)].map(match=>match[1])).toEqual(['albums','labels','places','people']);
-    expect(body).toMatch(/type="range"[^>]+aria-label="Resize Albums section"/);
-    expect(body).toMatch(/type="range"[^>]+aria-label="Resize Labels section"/);
+    expect(body).not.toContain('About albums');
+    for(const label of ['Albums','Labels']){
+      expect(body).toMatch(new RegExp(`role="separator"[^>]+aria-label="Resize ${label} section"[^>]+aria-orientation="horizontal"`));
+    }
+    expect(body).toMatch(/role="separator"[^>]+aria-label="Resize library sidebar"[^>]+aria-orientation="vertical"/);
   });
   it('leaves Fit photos unchecked by default',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});

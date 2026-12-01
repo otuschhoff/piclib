@@ -23,6 +23,7 @@
   import SidebarLabels from './SidebarLabels.svelte';
   import SidebarPlaces from './SidebarPlaces.svelte';
   import SidebarSection from './SidebarSection.svelte';
+  import ResizeDivider from './ResizeDivider.svelte';
   import type {LabelSort} from './tags';
   import PeopleView from './PeopleView.svelte';
   import MapServices from './MapServices.svelte';
@@ -67,6 +68,11 @@
   }
   $effect(()=>{if(requestedLabel)untrack(()=>{if(requestedLabel)showLabel(requestedLabel.tag)})});
   let sidebarOpen=$state(false),filtersOpen=$state(false),toolsOpen=$state(false),infoOpen=$state(true);
+  const sidebarId=$props.id();
+  let windowWidth=$state(0),sidebarWidth=$state(204),overlaySidebarWidth=$state(230);
+  const compactSidebar=$derived(windowWidth>0&&windowWidth<=760);
+  const maxSidebarWidth=$derived(compactSidebar?Math.min(360,Math.max(164,windowWidth-40)):360);
+  const visibleSidebarWidth=$derived(Math.min(compactSidebar?overlaySidebarWidth:sidebarWidth,maxSidebarWidth));
   let toolSection=$state('sources');
   let toolsPanel:HTMLElement,searchInput:HTMLInputElement,filtersPanel:HTMLDivElement;
   let toolsOpener:HTMLElement|null=null,viewerOpener:HTMLElement|null=null;
@@ -702,7 +708,7 @@
   });
 </script>
 
-<svelte:window onkeydown={searchShortcut} onbeforeunload={event=>{if(viewer&&viewerDirty){event.preventDefault();event.returnValue=''}}} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
+<svelte:window bind:innerWidth={windowWidth} onkeydown={searchShortcut} onbeforeunload={event=>{if(viewer&&viewerDirty){event.preventDefault();event.returnValue=''}}} ondragover={event=>{if(event.dataTransfer?.types.includes('Files'))event.preventDefault()}} ondrop={drop}/>
 
 {#snippet historyControls()}
   {#if client.canEdit}
@@ -736,8 +742,8 @@
   <button class="quiet icon-button" onclick={onsettings} data-open-settings aria-label="Settings" title="Settings"><Icon name="settings"/></button>
 </header>
 {#if !viewer}{@render historyFeedback()}{/if}
-<div class="production-library" class:sidebar-open={sidebarOpen}>
-  <aside class="library-sidebar" aria-label="Library">
+<div class="production-library" class:sidebar-open={sidebarOpen} style:--sidebar-width={`${visibleSidebarWidth}px`}>
+  <aside id={sidebarId} class="library-sidebar" aria-label="Library">
     <h2>Your library</h2>
     <Albums bind:this={albumsPanel} {client} revision={revision+historyRevision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} onchanged={historyApplied} {onfailure}/>
     <SidebarLabels {client} revision={revision+historyRevision} filters={tagFilters} sort={labelSort} onsort={sort=>labelSort=sort} onchoose={toggleSidebarLabel}/>
@@ -761,6 +767,11 @@
     </details>
     <p class="sidebar-note">Your photos, in one place.<br/>Original files stay unchanged until you approve a file operation.</p>
   </aside>
+  <div class="sidebar-resize">
+    <ResizeDivider orientation="vertical" label="Resize library sidebar" controls={sidebarId}
+      size={visibleSidebarWidth} min={164} max={maxSidebarWidth}
+      onresize={value=>{if(compactSidebar)overlaySidebarWidth=value;else sidebarWidth=value}}/>
+  </div>
   <div class="photo-workspace" class:filters-visible={filtersOpen}>
     <div class="workspace-heading"><div><div class="workspace-title"><h2 data-browse-scope title={scopeName}>{scopeName}</h2>{#if optionsAlbum}<button class="quiet icon-button" data-workspace-album-options aria-haspopup="dialog" aria-label="Album options" title="Album options" onclick={()=>albumsPanel.openOptions(optionsAlbum)}><Icon name="settings"/></button>{/if}</div><p>{total.toLocaleString()} matching photos<span class="search-scope"> · {album||albumFilters.length?'Filtered by albums':'All photos'}</span>{#if album} · <button class="scope-reset" onclick={()=>selectAlbum('',false)}>Leave album</button>{/if}</p></div>
       <div class="heading-actions"><button class="quiet" aria-expanded={filtersOpen} aria-controls="photo-filters" data-toggle-filters onclick={()=>void toggleFilters()}><Icon name="filter"/>Filters{filterCount?' · '+filterCount:''}</button><button class="quiet icon-button" onclick={()=>reset(false,true)} aria-label="Refresh photos" title="Refresh photos"><Icon name="refresh"/></button></div>

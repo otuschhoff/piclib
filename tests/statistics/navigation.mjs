@@ -13,6 +13,22 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     })()`);
   }
   async function expectCount(count){await until(`document.body.innerText.includes("${count} matching photos")&&!document.querySelector(".browse-status")`,'navigation result count '+count)}
+  const widthDivider='[aria-label="Resize library sidebar"]';
+  const sidebarWidth='document.querySelector(".library-sidebar").offsetWidth';
+  async function dragDivider(selector,dx,dy){
+    const point=await evaluate(`(()=>{
+      const divider=document.querySelector(${JSON.stringify(selector)});
+      divider.scrollIntoView({block:'center',inline:'nearest'});
+      const rect=divider.getBoundingClientRect();
+      const x=Math.round(rect.x+rect.width/2),y=Math.round(rect.y+rect.height/2);
+      if(document.elementFromPoint(x,y)!==divider)throw Error('Divider cannot be dragged: '+${JSON.stringify(selector)});
+      return {x,y};
+    })()`);
+    const target={x:point.x+dx,y:point.y+dy};
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1},sessionId);
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...target,button:'left',buttons:1},sessionId);
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...target,button:'left',clickCount:1},sessionId);
+  }
   await until(`(()=>{
     const sort=document.querySelector('.browse-options label:first-child select');
     const order=document.querySelector('.browse-options label:nth-of-type(2) select');
@@ -23,6 +39,15 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     await checkIconButtons(evaluate,'.photo-app');
     if(await evaluate(`!!document.querySelector('[data-library-view],.library-views')`))throw Error('Separate browsing modes were reintroduced');
     if(!await evaluate('document.documentElement.scrollWidth<=innerWidth'))throw Error('Icon toolbar overflowed the page');
+    if(width===390)await click('.sidebar-toggle');
+    await until(`${sidebarWidth}===${width===390?230:204}`,'default responsive sidebar width');
+    await dragDivider(widthDivider,40,0);
+    await until(`${sidebarWidth}===${width===390?270:244}`,'drag sidebar wider');
+    await key('ArrowLeft','ArrowLeft',37);
+    await until(`${sidebarWidth}===${width===390?260:234}`,'keyboard sidebar width decrease');
+    await dragDivider(widthDivider,-30,0);
+    await until(`${sidebarWidth}===${width===390?230:204}`,'restore sidebar width');
+    if(width===390)await click('.sidebar-toggle');
   }
   if(role==='owner'){
     const scan=await api('scans/start',{rootId:root,requestKey:'p252-owned-navigation'});
@@ -35,17 +60,19 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     const toggle=section+' button[aria-controls]';
     const isOpen=await evaluate(`document.querySelector(${JSON.stringify(toggle)}).getAttribute('aria-expanded')==='true'`);
     if(!isOpen)await click(toggle);
-    const slider=section+' input[type=range]';
-    await evaluate(`document.querySelector(${JSON.stringify(slider)}).focus()`);
-    await key('ArrowRight','ArrowRight',39);
-    await until(`(()=>{
-      const button=document.querySelector(${JSON.stringify(toggle)});
-      const body=document.getElementById(button.getAttribute('aria-controls'));
-      return !body.hidden&&body.offsetHeight===document.querySelector(${JSON.stringify(slider)}).valueAsNumber;
-    })()`,'keyboard resize '+name);
+    const divider=section+' [role=separator]';
+    const height=`document.getElementById(document.querySelector(${JSON.stringify(divider)}).getAttribute('aria-controls')).offsetHeight`;
+    if(name==='places')await until(`!!document.querySelector('${section} select[aria-label="Country"]:enabled')`,'places done loading before resize');
+    const before=await evaluate(height);
+    await dragDivider(divider,0,40);
+    await until(`${height}===${before+40}`,'drag to resize '+name);
+    await key('ArrowUp','ArrowUp',38);
+    await until(`${height}===${before+30}`,'keyboard resize '+name);
     await click(toggle);
     await until(`document.querySelector(${JSON.stringify(toggle)}).getAttribute('aria-expanded')==='false'`,'collapse '+name);
-    if(isOpen)await click(toggle);
+    await click(toggle);
+    await until(`${height}===${before+30}`,'reopen at resized height '+name);
+    if(!isOpen)await click(toggle);
   }
   await expectCount(240);
   if(role==='owner'){
