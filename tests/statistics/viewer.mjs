@@ -186,10 +186,21 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
   if(role!=='viewer'){
     const source='**'+role+' expedition** ![blocked](https://example.test/not-loaded.png)';
     await select('.comments-panel form select:nth-of-type(1)','');
+    if(!await evaluate(`(()=>{
+      const tools=[...document.querySelectorAll('.format-tools button')];
+      return tools.length===10&&tools.every(button=>{
+        const {width,height}=button.getBoundingClientRect();
+        return width===26&&height===26&&button.getAttribute('aria-label')===button.title
+          &&!!button.querySelector('svg[aria-hidden="true"]');
+      });
+    })()
+    `))throw Error('Comment formatting buttons must remain compact, labeled icon controls');
     await click('.format-tools [aria-label="Bold"]');
+    await until(`document.querySelector('.format-tools [aria-label="Bold"]').getAttribute('aria-pressed')==='true'`,'active comment formatting');
     await call('Input.insertText',{text:'Visual draft'},sessionId);
     await until('document.querySelector(".ProseMirror strong")?.textContent==="Visual draft"','typing with visual formatting');
     await click('[data-comment-source]');
+    if(await evaluate('!!document.querySelector(".format-tools")'))throw Error('Visual formatting controls should not appear in source mode');
     await until('/^(\\*\\*|__)Visual draft(\\*\\*|__)$/.test(document.querySelector(".comments-panel textarea").value)','visual formatting produces Markdown source');
     await input('.comments-panel textarea',source);
     await key('ArrowRight','ArrowRight',39);

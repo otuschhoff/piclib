@@ -47,6 +47,18 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
     await until(`${sidebarWidth}===${width===390?260:234}`,'keyboard sidebar width decrease');
     await dragDivider(widthDivider,-30,0);
     await until(`${sidebarWidth}===${width===390?230:204}`,'restore sidebar width');
+    await key('Home','Home',36);
+    await until(`${sidebarWidth}===164`,'minimum sidebar width');
+    if(!await evaluate(`(()=>{
+      const group=document.querySelector('[data-sidebar-labels] [aria-label="Label order"]');
+      const [name,count]=group.querySelectorAll('button');
+      const a=name.getBoundingClientRect(),b=count.getBoundingClientRect();
+      return a.width>0&&b.width>0&&a.top===b.top&&Math.abs(a.right-b.left)<1
+        &&b.right<=group.closest('.library-sidebar').getBoundingClientRect().right
+        &&[name,count].every(button=>getComputedStyle(button).whiteSpace==='nowrap');
+    })()`))throw Error('Label sort segments split or overflowed at minimum sidebar width');
+    await dragDivider(widthDivider,width===390?66:40,0);
+    await until(`${sidebarWidth}===${width===390?230:204}`,'restore sidebar after label sort layout check');
     if(width===390)await click('.sidebar-toggle');
   }
   if(role==='owner'){

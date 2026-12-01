@@ -62,7 +62,7 @@ describe('photo-first production browsing',()=>{
   it('offers compact label order buttons with name selected by default',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
     expect(body).toMatch(/<button[^>]+aria-label="Sort labels by name \(A–Z\)"[^>]+aria-pressed="true"[^>]*>A–Z<\/button>/);
-    expect(body).toMatch(/<button[^>]+aria-label="Sort labels by photo count"[^>]+aria-pressed="false"[^>]*>Most photos<\/button>/);
+    expect(body).toMatch(/<button[^>]+aria-label="Sort labels by photo count"[^>]+aria-pressed="false"[^>]*>Count<\/button>/);
     expect(body).not.toContain('Choose labels to filter photos.');
   });
   it('presents the four sidebar sections in order with accessible size controls',()=>{

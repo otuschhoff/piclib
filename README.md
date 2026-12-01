@@ -283,9 +283,9 @@ use file-operation recovery for eligible filesystem changes.
 Right-click a grid thumbnail or a viewer-filmstrip thumbnail (or press
 **Shift+F10** on it) and choose **Labels** to search and toggle existing
 labels immediately. The label menu and sidebar share a sort choice. In the
-sidebar, use the **A–Z** and **Most photos** buttons. **A–Z** sorts numbers
+sidebar, use the **A–Z / Count** control. **A–Z** sorts numbers
 naturally (`Trip 2` before `Trip 10`),
-and **Most photos** ranks labels by the number of photos you can see.
+and **Count** ranks labels by the number of photos you can see.
 On a selected thumbnail, the action applies to the
 whole selection. A partially assigned label can be added to the remaining
 photos or removed from the selection. These changes support global Undo/Redo.
@@ -1811,8 +1811,8 @@ IDs, file sizes and revision counters use validated string transport.
 ### Comments, editions and albums
 
 Open a picture or use Details for comments, versions and metadata. Under
-**Comments**, type in the **Visual** editor and use its formatting buttons,
-or switch to **Markdown source** to edit the markup directly. For plain-looking
+**Comments**, type in **Visual** mode and use the compact formatting toolbar,
+or switch to **Source** to edit the Markdown directly. For plain-looking
 comments, type without formatting. Drag the divider to the left of the photo
 inspector to make more room, or focus it and use the Left and Right arrows.
 Raw HTML and Markdown image requests are disabled. Saved links require

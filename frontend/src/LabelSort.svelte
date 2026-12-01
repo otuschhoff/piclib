@@ -6,7 +6,7 @@
 {#if compact}
 <div class="sort-buttons" role="group" aria-label="Label order">
   <button type="button" aria-label="Sort labels by name (A–Z)" aria-pressed={sort==='name'} onclick={()=>onchange('name')}>A–Z</button>
-  <button type="button" aria-label="Sort labels by photo count" aria-pressed={sort==='count'} onclick={()=>onchange('count')}>Most photos</button>
+  <button type="button" aria-label="Sort labels by photo count" aria-pressed={sort==='count'} onclick={()=>onchange('count')}>Count</button>
 </div>
 {:else}
 <label class="label-sort">
@@ -21,6 +21,9 @@
 <style>
   label { display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 10px }
   select { min-width:0 }
-  .sort-buttons { display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 }
-  .sort-buttons button { padding:2px 6px;min-height:24px;font-size:12px;line-height:1.2 }
+  .sort-buttons { display:flex;flex-wrap:nowrap;width:max-content;margin:4px 0;border:1px solid var(--line);border-radius:var(--radius) }
+  .sort-buttons button { flex:none;margin:0;padding:2px 8px;min-height:24px;border:0;border-radius:0;font-size:12px;line-height:1.2;white-space:nowrap }
+  .sort-buttons button:first-child { border-start-start-radius:inherit;border-end-start-radius:inherit }
+  .sort-buttons button:last-child { border-start-end-radius:inherit;border-end-end-radius:inherit;border-inline-start:1px solid var(--line) }
+  .sort-buttons button:focus-visible { outline-offset:-3px }
 </style>
