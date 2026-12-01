@@ -67,6 +67,47 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   }
   await input(search,'nav-');
   await expectCount(240);
+  if(role==='owner'){
+    const first=await api('library/browse?q=nav-&sort=date&direction=desc&coalesce=true&limit=200');
+    const second=await api('library/browse?q=nav-&sort=date&direction=desc&coalesce=true&at=200&limit=200');
+    const result=[...first.items,...second.items];
+    const thumb=index=>`[data-viewer-thumbnail="${result[index].id}"]`;
+    const active=index=>`document.querySelector('.production-viewer')?.dataset.viewerPhoto===${JSON.stringify(result[index].id)}`;
+    const gridPhoto=`.photo-button[data-photo-id="${result[0].id}"]`;
+    await until(`!!document.querySelector(${JSON.stringify(gridPhoto)})`,'first filtered photo');
+    await click(gridPhoto,2);
+    await until(active(0),'viewer opens first filtered photo');
+    await until('document.querySelector("[data-viewer-previous]").disabled','only the true start disables Previous');
+    for(let i=1;i<=27;i++){
+      await key('ArrowRight','ArrowRight',39);
+      await until(active(i),'continuous keyboard result '+i);
+    }
+    for(let attempt=0;attempt<24;attempt++){
+      const last=await evaluate('document.querySelector(".filmstrip [data-viewer-thumbnail]:last-child")?.dataset.viewerThumbnail');
+      if(last===result[239].id)break;
+      await evaluate('(async()=>{await new Promise(resolve=>requestAnimationFrame(resolve));const strip=document.querySelector(".filmstrip");strip.scrollLeft=strip.scrollWidth;strip.dispatchEvent(new Event("scroll"))})()');
+      await until(`(()=>{
+        const error=document.querySelector('.viewer-visual [role="alert"]');
+        if(error)throw Error(error.textContent);
+        const strip=document.querySelector('.filmstrip');
+        return strip.getAttribute('aria-busy')==='false'&&strip.querySelector('[data-viewer-thumbnail]:last-child')?.dataset.viewerThumbnail!==${JSON.stringify(last)};
+      })()`,'filmstrip extends on scroll '+attempt);
+    }
+    await until(`!!document.querySelector(${JSON.stringify(thumb(239))})`,'actual final thumbnail across browse pages');
+    if(!await evaluate(`${active(27)}&&document.querySelectorAll(".filmstrip [data-viewer-thumbnail]").length<=24`))throw Error('Scrolling selected a photo or expanded the rendered filmstrip without a bound');
+    await click(thumb(239));
+    await until(`${active(239)}&&document.querySelector("[data-viewer-next]").disabled`,'only the true end disables Next');
+    await evaluate('document.querySelector("[data-close-viewer]").focus()');
+    await key('ArrowLeft','ArrowLeft',37);
+    await until(active(238),'keyboard navigation reverses at the end');
+    for(let i=237;i>=199;i--){
+      await key('ArrowLeft','ArrowLeft',37);
+      await until(active(i),'backward keyboard result '+i);
+    }
+    await escape();
+    await until('!document.querySelector(".production-viewer[open]")','close continuous viewer');
+    console.log('PASS continuous filmstrip: keyboard and horizontal scrolling across 240 filtered photos and both browse pages');
+  }
   for(const name of ['albums','labels','places','people']){
     const section=`[data-sidebar-section="${name}"]`;
     const toggle=section+' button[aria-controls]';

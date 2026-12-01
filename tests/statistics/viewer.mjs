@@ -134,9 +134,19 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
     const buttons=[...row.querySelectorAll('button')];
     return buttons.length===${role==='viewer'?5:8}&&buttons.every(button=>Math.abs(button.getBoundingClientRect().top-buttons[0].getBoundingClientRect().top)<1);
   })()`;
+  const fillsWindow=`(()=>{
+    const viewer=document.querySelector('.production-viewer[open]');
+    const rect=viewer.getBoundingClientRect();
+    return Math.max(Math.abs(rect.top),Math.abs(rect.left),Math.abs(rect.right-innerWidth),Math.abs(rect.bottom-innerHeight))<=1
+      &&document.fullscreenElement===null;
+  })()`;
   if(!await evaluate(toolbarAligned))throw Error('Viewer controls did not share one row');
+  if(!await evaluate(fillsWindow))throw Error('Photo viewer does not fill the app window');
+  await call('Emulation.setDeviceMetricsOverride',{width:1920,height:1080,deviceScaleFactor:1,mobile:false},sessionId);
+  if(!await evaluate(fillsWindow))throw Error('Photo viewer is capped on a wide window');
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:false},sessionId);
   if(!await evaluate(toolbarAligned))throw Error('Viewer controls wrapped on a narrow screen');
+  if(!await evaluate(fillsWindow))throw Error('Photo viewer does not fill the narrow app window');
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
   const warmed=()=>traffic.slice(openingTraffic).some(entry=>entry.path===`/api/v1/media/files/${neighbor.fileId}/preview`&&entry.status===200);
   for(let i=0;i<80&&!warmed();i++)await new Promise(resolve=>setTimeout(resolve,100));
@@ -258,6 +268,14 @@ export async function checkPhotoViewer({call,evaluate,until,nextEvent,sessionId,
       &&f.top<c.bottom&&f.bottom>d.top&&tint==='rgba(24, 31, 41, 0.78)'
       &&getComputedStyle(strip).backgroundImage.startsWith('linear-gradient')&&${centeredThumb};
   })()`,'both translucent overlays sit inside the expanded zoom viewport with the image behind them');
+  await until(`(()=>{
+    const pan=document.querySelector('.viewer-pan'),image=document.querySelector('.viewer-image');
+    const scale=Math.min(pan.clientWidth/image.naturalWidth,pan.clientHeight/image.naturalHeight)*8;
+    return Math.abs(image.width-Math.floor(image.naturalWidth*scale))<=1
+      &&Math.abs(image.height-Math.floor(image.naturalHeight*scale))<=1;
+  })()`,'800% preview rendered before drag');
+  await evaluate('document.querySelector(".viewer-overview").focus()');
+  await key('Enter','Enter',13);
   const panBefore=await evaluate(`(()=>{
     const pan=document.querySelector('.viewer-pan'),rect=pan.getBoundingClientRect();
     if(getComputedStyle(pan).overflowX!=='scroll'||getComputedStyle(pan).overflowY!=='scroll'||pan.offsetWidth-pan.clientWidth<10||pan.offsetHeight-pan.clientHeight<10)throw Error('Zoomed preview does not expose persistent scrollbars');

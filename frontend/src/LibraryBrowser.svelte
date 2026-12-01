@@ -36,7 +36,8 @@
   import CatalogFilter from './CatalogFilter.svelte';
   import LocationFilter from './LocationFilter.svelte';
   import {appendPhotoFilters,validDateRange,type FilterChoice,type MatchMode,type NearbyLocation} from './browseFilters';
-  import {nearbyFilmstrip,refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
+  import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
+  import {validateViewerPage,viewerPageOffset,viewerWindowOffsets,viewerWindowSize,viewerWindowStart,viewerWindowStep} from './viewerBrowse';
   import {advanceViewerRun,viewerReadAhead,type ViewerDirection,type ViewerRun} from './viewerReadAhead';
   import PhotoLocationPicker from './PhotoLocationPicker.svelte';
   import {photoFilename,photoType,photoVariant,viewedVariant,refreshVariantSource,refreshViewerTile} from './photoVariants';
@@ -113,6 +114,14 @@
   let viewer=$state<BrowseItem|null>(null),previewError=$state(''),zoom=$state(1);
   let viewerTile=$state<BrowseItem|null>(null);
   let viewerPhotos=$state<BrowseItem[]>([]);
+  type ViewerBrowse={query:string;revision:string;total:number;client:Client;principal:string;role:string};
+  let viewerBrowse=$state.raw<ViewerBrowse|null>(null);
+  let viewerPages=$state.raw<Record<number,BrowseResult>>({});
+  let viewerPosition=$state(-1),stripStart=$state(0),linkedViewerPhoto=$state(false);
+  let stripLoading=$state(false),stripError=$state(''),stripChanged=$state(false);
+  let stripController:AbortController|undefined;
+  let retryStrip:(()=>void)|undefined;
+  let pendingViewerMove:{request:number;direction:ViewerDirection}|undefined;
   let previewState=$state<'loading'|'ready'|'error'>('loading'),viewerError=$state('');
   let metadataDirty=$state(false),versionsDirty=$state(false);
   let contextMenu=$state<{photos:BrowseItem[];x:number;y:number}|null>(null);
@@ -212,8 +221,20 @@
     return result;
   });
   const viewerNavigation=$derived(viewer&&viewerTile&&viewer.id===viewerTile.id?photoVariant(viewerTile,viewer):viewerTile);
-  const filmstrip=$derived(viewerFilmstrip([],viewerPhotos,viewerNavigation));
+  const filmstrip=$derived.by(()=>{
+    if(!viewerBrowse)return viewerFilmstrip([],viewerPhotos,viewerNavigation);
+    const items:BrowseItem[]=[];
+    for(let i=stripStart;i<Math.min(viewerBrowse.total,stripStart+viewerWindowSize);i++){
+      const photo=viewerAt(i);
+      if(photo)items.push(viewerNavigation?.id===photo.id?viewerNavigation:photo);
+    }
+    if(linkedViewerPhoto&&viewerNavigation)items.unshift(viewerNavigation);
+    return items;
+  });
   const viewerIndex=$derived(filmstrip.findIndex(photo=>photo.id===viewerTile?.id));
+  const canMoveViewer=(delta:ViewerDirection)=>viewerBrowse
+    ? viewerTarget(delta)>=0&&viewerTarget(delta)<viewerBrowse.total
+    : viewerIndex>=0&&!!filmstrip[viewerIndex+delta];
   let viewerRun=$state<ViewerRun|null>(null);
   const previewWarmTargets=$derived(viewerReadAhead(filmstrip,viewerIndex,viewer?.fileId??'',viewerRun).map(photo=>media(photo,'preview')).join('\n'));
   const recentWarmups=$derived.by(()=>{
@@ -249,13 +270,104 @@
   let stripElement=$state<HTMLDivElement>();
   let stripWidth=$state(0);
   let stripHeight=$state(0);
+  let stripAdjusting=false;
   $effect(()=>{
     const id=viewerTile?.id,strip=stripElement,width=stripWidth;
     if(!id||!strip||!width)return;
+    centerFilmstrip(id,strip,width);
+  });
+  function centerFilmstrip(id:string,strip:HTMLDivElement,width=strip.clientWidth):void{
     const button=strip.querySelector<HTMLButtonElement>(`[data-viewer-thumbnail="${CSS.escape(id)}"]`);
     if(button)strip.scrollLeft+=button.getBoundingClientRect().left-strip.getBoundingClientRect().left+(button.offsetWidth-width)/2;
-  });
+  }
   function at(index:number):BrowseItem|undefined{return pages[Math.floor(index/browsePageSize)*browsePageSize]?.items[index%browsePageSize]}
+  function viewerAt(index:number):BrowseItem|undefined{
+    const offset=viewerPageOffset(index);
+    return viewerPages[offset]?.items[index-offset];
+  }
+  function viewerTarget(delta:ViewerDirection):number{
+    return linkedViewerPhoto&&delta===1?viewerPosition:viewerPosition+delta;
+  }
+  function clearViewerBrowse():void{
+    stripController?.abort();stripController=undefined;
+    viewerBrowse=null;viewerPages={};viewerPosition=-1;linkedViewerPhoto=false;stripStart=0;
+    stripLoading=false;stripError='';stripChanged=false;retryStrip=undefined;pendingViewerMove=undefined;
+  }
+  function sameViewerScope(scope:ViewerBrowse):boolean{
+    return viewerBrowse===scope&&client===scope.client&&client.principalId===scope.principal&&client.accessRole===scope.role;
+  }
+  $effect(()=>{
+    const scope=viewerBrowse;
+    if(scope&&!sameViewerScope(scope))untrack(clearViewerBrowse);
+  });
+  async function loadStrip(start:number,apply:()=>void):Promise<void>{
+    const scope=viewerBrowse;
+    if(!scope||stripLoading||!sameViewerScope(scope))return;
+    const offsets=viewerWindowOffsets(start,scope.total);
+    const missing=offsets.filter(offset=>!viewerPages[offset]);
+    if(!missing.length){apply();return}
+    if(stripChanged)return;
+    const controller=new AbortController();stripController=controller;
+    stripLoading=true;stripError='';retryStrip=()=>void loadStrip(start,apply);
+    try{
+      const next={...viewerPages};
+      for(const offset of missing){
+        const query=new URLSearchParams(scope.query);
+        query.set('at',String(offset));
+        const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]);
+        const response=await fetch('/api/v1/library/browse?'+query,{credentials:'same-origin',signal});
+        if(response.status===409){
+          if(sameViewerScope(scope))stripChanged=true;
+          throw Error('Photo results changed. Reopen the viewer to continue with the updated results.');
+        }
+        if(!response.ok)throw new APIError(`Filmstrip HTTP ${response.status}`,response.status,response.headers.get('X-Piclib-Host')??'',response.status===401?'unauthenticated':'');
+        const page=parseBrowseResult(await response.json());
+        validateViewerPage(page,offset,scope);
+        next[offset]=page;
+      }
+      if(controller.signal.aborted||!sameViewerScope(scope))return;
+      const keep=new Set([...offsets,...viewerWindowOffsets(stripStart,scope.total),viewerPageOffset(viewerPosition)]);
+      for(const offset of Object.keys(next).map(Number).sort((a,b)=>Math.abs(a-start)-Math.abs(b-start)).slice(0,4))keep.add(offset);
+      viewerPages=Object.fromEntries(Object.entries(next).filter(([offset])=>keep.has(Number(offset))));
+      retryStrip=undefined;
+      apply();
+    }catch(cause){
+      if(!controller.signal.aborted&&sameViewerScope(scope)){
+        stripError=cause instanceof Error?cause.message:String(cause);
+        if(cause instanceof APIError)onfailure(cause);
+      }
+    }finally{
+      if(stripController===controller){
+        stripController=undefined;stripLoading=false;
+        const pending=pendingViewerMove;pendingViewerMove=undefined;
+        if(pending&&!stripError&&pending.request===viewerRequest)moveViewer(pending.direction);
+      }
+    }
+  }
+  function scrollFilmstrip(event:Event):void{
+    const scope=viewerBrowse,strip=stripElement;
+    if(!scope||!strip||event.currentTarget!==strip||stripAdjusting||stripLoading||stripError)return;
+    const max=strip.scrollWidth-strip.clientWidth;
+    if(max<=1)return;
+    const start=strip.scrollLeft>=max-2?Math.min(scope.total-viewerWindowSize,stripStart+viewerWindowStep)
+      :strip.scrollLeft<=2?Math.max(0,stripStart-viewerWindowStep):stripStart;
+    if(start===stripStart||start<0)return;
+    const before=stripStart;
+    void loadStrip(start,()=>{
+      if(stripStart!==before||!strip.isConnected)return;
+      const anchor=viewerAt(Math.max(before,start));
+      if(!anchor)return;
+      const selector=`[data-viewer-thumbnail="${CSS.escape(anchor.id)}"]`;
+      const oldLeft=strip.querySelector(selector)?.getBoundingClientRect().left;
+      if(oldLeft===undefined)return;
+      stripAdjusting=true;stripStart=start;
+      void tick().then(()=>{
+        const left=strip.querySelector(selector)?.getBoundingClientRect().left;
+        if(left!==undefined)strip.scrollLeft+=left-oldLeft;
+        stripAdjusting=false;
+      });
+    });
+  }
   function key(photo:BrowseItem):string{return `${photo.fileId}/${photo.sourceRevision}`}
   function image(photo:BrowseItem){void poolRevision;return photo.status==='missing'?{url:'',error:'Source file is missing'}:pool.get(key(photo))}
   function media(photo:BrowseItem,kind:'preview'|'original'):string{return `/api/v1/media/files/${encodeURIComponent(photo.fileId)}/${kind}?revision=${encodeURIComponent(photo.sourceRevision)}`}
@@ -513,33 +625,54 @@
   async function closeViewer(){
     if(!leaveDraft())return;
     closeContext(false);
-    viewerRequest++;viewer=null;viewerTile=null;viewerPhotos=[];await tick();
+    clearViewerBrowse();viewerRequest++;viewer=null;viewerTile=null;viewerPhotos=[];await tick();
     const origin=viewerOriginPhoto?viewport?.querySelector<HTMLButtonElement>(`[data-photo-id="${CSS.escape(viewerOriginPhoto)}"]`):null;
     if(viewerOpener?.isConnected&&viewerOpener.getClientRects().length)viewerOpener.focus();
     else (origin??viewport??searchInput)?.focus();
   }
-  function open(photo:BrowseItem,tile:BrowseItem=photo,direction?:ViewerDirection):void{
+  function open(photo:BrowseItem,tile:BrowseItem=photo,direction?:ViewerDirection,index?:number):void{
     if(viewer?.id!==photo.id&&!leaveDraft())return;
     viewerRun=direction&&viewer?advanceViewerRun(viewerRun,direction,performance.now()):null;
     const focused=document.activeElement;
     const navigationControl=focused?.matches('[data-viewer-previous]')?'[data-viewer-previous]':focused?.matches('[data-viewer-next]')?'[data-viewer-next]':null;
     closeContext(false);privacyError='';privacyMessage='';
     if(!viewer){viewerOpener=document.activeElement instanceof HTMLElement?document.activeElement:null;viewerOriginPhoto=viewerOpener?.dataset.photoId??''}
-    if(viewer)viewerPhotos=viewerFilmstrip(viewerPhotos,[],tile);
+    if(viewerBrowse){
+      if(index===undefined&&viewerTile?.id!==tile.id){
+        const page=Object.values(viewerPages).find(page=>page.items.some(item=>item.id===tile.id));
+        if(page)index=page.offset+page.items.findIndex(item=>item.id===tile.id);
+        else linkedViewerPhoto=true;
+      }
+      if(index!==undefined){viewerPosition=index;linkedViewerPhoto=false}
+    }
+    else if(viewer)viewerPhotos=viewerFilmstrip(viewerPhotos,[],tile);
     else {
-      const position=Object.entries(pages).flatMap(([offset,page])=>{
-        const index=page.items.findIndex(item=>item.id===tile.id);
-        return index<0?[]:[Number(offset)+index];
-      })[0];
-      viewerPhotos=position===undefined?viewerFilmstrip(selected.values(),visible.map(x=>x.photo),tile):nearbyFilmstrip(tile,position,at);
+      const page=Object.values(pages).find(page=>page.items.some(item=>item.id===tile.id));
+      const position=page?page.offset+page.items.findIndex(item=>item.id===tile.id):undefined;
+      if(page&&position!==undefined){
+        const query=parameters(0);query.set('revision',page.revision);
+        viewerBrowse={query:query.toString(),revision:page.revision,total:page.total,client,principal:client.principalId,role:client.accessRole};
+        viewerPages=Object.fromEntries(Object.entries(pages).filter(([,candidate])=>candidate.revision===page.revision&&candidate.total===page.total));
+        viewerPosition=position;stripStart=viewerWindowStart(position,page.total);
+      }
+      viewerPhotos=position===undefined?viewerFilmstrip([],visible.map(x=>x.photo),tile):[];
     }
     if(viewer?.id!==photo.id){viewerMetadata=null;viewerMetadataError=false}
     if(!viewer||viewerSourceKey(viewer,0)!==viewerSourceKey(photo,0)){previewState='loading';previewError=''}
     viewerRequest++;viewer=photo;viewerTile=tile;viewerError='';zoom=1;
+    if(viewerBrowse&&viewerPosition>=0&&!direction){
+      const current=viewerRequest;
+      const start=viewerWindowStart(viewerPosition,viewerBrowse.total);
+      if(!linkedViewerPhoto)stripStart=start;
+      void loadStrip(stripStart,()=>void tick().then(()=>{
+        if(viewerRequest===current&&stripElement)centerFilmstrip(tile.id,stripElement);
+      }));
+    }
     if(navigationControl)void tick().then(()=>{
       if(viewer?.id!==photo.id||document.activeElement!==document.body)return;
       (dialog?.querySelector<HTMLElement>(`${navigationControl}:enabled`)??dialog?.querySelector<HTMLElement>('.viewer-pan'))?.focus({preventScroll:true});
     });
+    else void restoreViewerControlFocus();
   }
   function switchVariant(variant:BrowseVariant):void{
     if(viewerTile)open(photoVariant(viewerTile,variant),viewerTile);
@@ -650,6 +783,24 @@
   }
   function moveViewer(delta:ViewerDirection):void{
     if(!viewer)return;
+    if(viewerBrowse){
+      const scope=viewerBrowse,target=viewerTarget(delta);
+      if(!canMoveViewer(delta))return;
+      const start=target<stripStart+5||target>=stripStart+viewerWindowSize-5?viewerWindowStart(target,scope.total):stripStart;
+      const request=viewerRequest;
+      const move=()=>{
+        const next=viewerAt(target);
+        if(viewerRequest!==request||!next)return;
+        open(next,next,delta,target);
+        if(viewerPosition===target)stripStart=start;
+      };
+      if(viewerAt(target)){
+        move();
+        if(viewerPosition===target)void loadStrip(start,()=>{});
+      }else if(stripLoading)pendingViewerMove={request,direction:delta};
+      else void loadStrip(start,move);
+      return;
+    }
     const next=filmstrip[viewerIndex+delta];if(next)open(next,next,delta);
   }
   async function restoreViewerControlFocus():Promise<void>{
@@ -726,7 +877,7 @@
       const stamp=data.roots.map(r=>`${r.id}/${r.revision}/${r.active}`).sort().join(',');
       const grantsChanged=!!grantStamp&&stamp!==grantStamp;
       if(grantsChanged){
-        pool.clear();viewer=null;selected=new Map();anchor=-1;
+        pool.clear();clearViewerBrowse();viewer=null;selected=new Map();anchor=-1;
         message='Source authorization changed; cached pictures and selection were cleared.';
       }
       grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';
@@ -786,7 +937,7 @@
       fail(cause);
       void client.command('desktop/library-check-failure',{error:String(cause).slice(0,600)}).catch(fail);
     });
-    return()=>{mounted=false;cancelSelection();observer.disconnect();catalogRefresh.dispose();clearTimeout(debounce);clearTimeout(filterTimer);for(const c of active.values())c.abort();pool.dispose()};
+    return()=>{mounted=false;stripController?.abort();cancelSelection();observer.disconnect();catalogRefresh.dispose();clearTimeout(debounce);clearTimeout(filterTimer);for(const c of active.values())c.abort();pool.dispose()};
   });
 </script>
 
@@ -1017,7 +1168,7 @@
   <section data-tool-section="help" hidden={toolSection!=='help'} tabindex="-1"><h3>Browsing help</h3><p>Browse one photo grid or open a single photo. Combine name, time, location radius, source, people, tags and albums in Filters. Normal filters require all selected values; advanced mode also offers OR groups. Date ranges use UTC for resolved capture dates; partial and unresolved dates retain their catalog precision. Click selects; Cmd/Ctrl-click toggles; Shift-click selects a range, even across unloaded pages. Use Select all matching photos or Cmd/Ctrl+A in the grid to replace your selection with all current results. Arrow keys navigate; Space toggles; Enter opens. Double-click opens the viewer. Closing the viewer preserves your grid position, selection and filters.</p><p>File availability reflects the last scan. Originals and ORF files are never rewritten by catalog edits; managed-file writes require separate review and approval.</p></section>
 </div>
 {#if viewer}
-  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{viewer=null;viewerTile=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
+  <dialog class="photo-viewer production-viewer" bind:this={dialog} onclose={()=>{clearViewerBrowse();viewer=null;viewerTile=null}} oncancel={event=>{event.preventDefault();void closeViewer()}} onkeydown={viewerKeyboard} aria-label="Photo viewer" data-viewer-photo={viewer.id} data-viewer-file={viewer.fileId} data-preview-state={previewState}>
     <header class="viewer-header">
       <button class="quiet icon-button" onclick={closeViewer} data-close-viewer aria-label="Close viewer" title="Close viewer (Escape)"><Icon name="close"/></button>
       <h2>{viewer.description||viewer.path.split('/').pop()||'Photo'}</h2>
@@ -1032,11 +1183,13 @@
     <div class="viewer-visual">
     {#if viewerTile&&viewerTile.variants.length>1}<div class="viewer-variants" role="group" aria-label="Picture variants">{#each viewerTile.variants as variant(variant.fileId)}<button data-viewer-variant={variant.format} title={variant.path} aria-pressed={viewer.fileId===variant.fileId} onclick={()=>switchVariant(variant)}>{variant.format.toUpperCase()}</button>{/each}<small>Edits and downloads apply only to the selected variant.</small></div>{/if}
     {#if viewerError}<p role="alert">{viewerError}</p>{/if}
+    {#if stripLoading}<span class="sr-only" role="status">Loading more photos…</span>{/if}
+    {#if stripError}<p role="alert">{stripError} {#if !stripChanged}<button onclick={()=>retryStrip?.()}>Retry loading photos</button>{/if}</p>{/if}
     {#if privacyError}<p role="alert">{privacyError}</p>{/if}
     {#if privacyMessage}<p role="status">{privacyMessage}</p>{/if}
     <div class="viewer-stage" class:overlaid={previewState==='ready'&&zoom>1} style:--viewer-overview-inset={`${previewState==='ready'&&zoom>1?stripHeight:0}px`}>
     {#snippet navigationAndZoom()}
-      <button class="icon-button" data-viewer-previous aria-label="Previous photo" title="Previous photo (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled={viewerIndex<=0} onclick={()=>moveViewer(-1)}><Icon name="previous"/></button><button class="icon-button" data-viewer-next aria-label="Next photo" title="Next photo (Right arrow)" aria-keyshortcuts="ArrowRight" disabled={viewerIndex<0||viewerIndex===filmstrip.length-1} onclick={()=>moveViewer(1)}><Icon name="next"/></button>
+      <button class="icon-button" data-viewer-previous aria-label="Previous photo" title="Previous photo (Left arrow)" aria-keyshortcuts="ArrowLeft" disabled={!canMoveViewer(-1)} onclick={()=>moveViewer(-1)}><Icon name="previous"/></button><button class="icon-button" data-viewer-next aria-label="Next photo" title="Next photo (Right arrow)" aria-keyshortcuts="ArrowRight" disabled={!canMoveViewer(1)} onclick={()=>moveViewer(1)}><Icon name="next"/></button>
       <button class="icon-button" data-viewer-zoom="out" aria-label="Zoom out" title="Zoom out (-)" aria-keyshortcuts="-" disabled={previewState!=='ready'||zoom<=.25} onclick={()=>{zoom=Math.max(0.25,zoom/1.5)}}><Icon name="zoomOut"/></button><button class="icon-button" data-viewer-zoom="in" aria-label="Zoom in" title="Zoom in (+)" aria-keyshortcuts="Plus" disabled={previewState!=='ready'||zoom>=8} onclick={()=>{zoom=Math.min(8,zoom*1.5)}}><Icon name="zoomIn"/></button><button class="icon-button" data-viewer-zoom="fit" aria-label="Fit preview" title="Fit preview (0)" aria-keyshortcuts="0" disabled={previewState!=='ready'} onclick={()=>{zoom=1}}><Icon name="fit"/></button>
     {/snippet}
     <div class="viewer-actions">
@@ -1056,7 +1209,7 @@
         </ViewerViewport>
       {/key}
     {:else}<div class="viewer-pan"><p>No cataloged source is available for this photo.</p></div>{/if}
-    <div class="filmstrip" role="group" aria-label="Viewer filmstrip" bind:this={stripElement} bind:clientWidth={stripWidth} bind:offsetHeight={stripHeight}>{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')+'; '+privacyLabel(photo)} aria-pressed={viewerTile?.id===photo.id} aria-keyshortcuts={client.canEdit?'Shift+F10':undefined} onclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} onkeydown={event=>contextKeyboard(event,photo,event.currentTarget)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="70" height="50"/>{/if}{#if privacyState(photo)!=='public'}<span class="photo-lock" data-photo-private={photo.id} title={privacyLabel(photo)} aria-hidden="true"><Icon name="lock"/></span>{/if}</button>{/each}</div>
+    <div class="filmstrip" role="group" aria-label="Viewer filmstrip" aria-busy={stripLoading} bind:this={stripElement} bind:clientWidth={stripWidth} bind:offsetHeight={stripHeight} onscroll={scrollFilmstrip}>{#each filmstrip as photo(photo.id)}<button data-viewer-thumbnail={photo.id} aria-label={'Open '+(photo.description||photo.path||'Photo')+'; '+privacyLabel(photo)} aria-pressed={viewerTile?.id===photo.id} aria-keyshortcuts={client.canEdit?'Shift+F10':undefined} onclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} onkeydown={event=>contextKeyboard(event,photo,event.currentTarget)}>{#if image(photo)?.url}<img src={image(photo)?.url} alt={photo.path} width="70" height="50"/>{/if}{#if privacyState(photo)!=='public'}<span class="photo-lock" data-photo-private={photo.id} title={privacyLabel(photo)} aria-hidden="true"><Icon name="lock"/></span>{/if}</button>{/each}</div>
     </div>
     </div>
     {#if infoOpen&&!compactSidebar}
@@ -1090,7 +1243,7 @@
     {/key}
     <details class="inspector-advanced" data-viewer-advanced><summary>More details &amp; editing</summary>
     <p>Versions, catalog corrections, source evidence and format links. Catalog edits do not write originals; file synchronization requires its own preview and approval.</p>
-    <p>Viewer keyboard: left/right arrows navigate, +/− zoom, 0 fits the preview, I toggles Info, and Escape closes. Focus the zoomed preview and use Shift+arrow keys to pan; click the overview to move its viewport. Typing in inspector fields never navigates photos. The filmstrip keeps the nearby photos from when you opened the viewer; global search updates the library behind it.{#if client.isOwner} Right-click a photo or filmstrip thumbnail (or press Shift+F10) to change privacy. Both available JPEG/ORF variants change together; private photos show a lock and are visible only to the owner.{/if}</p>
+    <p>Viewer keyboard: left/right arrows navigate, +/− zoom, 0 fits the preview, I toggles Info, and Escape closes. Focus the zoomed preview and use Shift+arrow keys to pan; click the overview to move its viewport. Typing in inspector fields never navigates photos. The filmstrip loads more photos from the album or filter you opened; global search updates the library behind it.{#if client.isOwner} Right-click a photo or filmstrip thumbnail (or press Shift+F10) to change privacy. Both available JPEG/ORF variants change together; private photos show a lock and are visible only to the owner.{/if}</p>
     {#key viewer.id}
       <Versions {client} photo={viewer.id} {onfailure} revision={revision+historyRevision} onchanged={historyApplied} ondirty={value=>versionsDirty=value}/>
       {#key viewerEditsRevision}<MetadataEditor {client} photo={viewer.id} {onfailure} ondirty={value=>metadataDirty=value} onmetadata={viewerMetadataLoaded} onmetadataerror={()=>viewerMetadataError=true}/>{/key}

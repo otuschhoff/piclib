@@ -509,7 +509,9 @@ app now opens with photos, not a stack of administrative forms.
   duplicate review's **Open File recovery** route to the same mounted copy and
   recovery flow, including manifests, per-file outcomes and conditional undo.
   Opening these panels grants no write consent and starts no operation.
-- Double-click a photo or use **Open selected** for the image-first viewer.
+- Double-click a photo or use **Open selected** to fill the app window with the
+  viewer. This does not enter system or browser fullscreen. Press **Esc** or
+  use the close button to return to the grid.
   Common toolbar actions use consistent outlined symbols: settings, close,
   photo information, previous/next, rotation, zoom and Fit. Icon-only buttons
   have descriptive accessible names and hover tooltips; keyboard shortcuts,
@@ -544,12 +546,14 @@ app now opens with photos, not a stack of administrative forms.
   unsafe/missing orientation tags, competing XMP orientation and ambiguous
   containers fail explicitly. Complete originals remain in file recovery for
   conditional undo. Undoing the file commit retains the catalog rotation.
-  The filmstrip centers the active photo. Use Left/Right or click a thumbnail
-  to move through up to 24 nearby loaded results from when the viewer opened,
-  not the whole catalog. Explicitly opened linked pictures can join the strip.
-  Background refreshes cannot reorder it or replace a chosen source with the
-  preferred file. When the preview is zoomed, its percentage appears over the
-  overview (or on its own if the preview fits).
+  The filmstrip centers the active photo. Use Left/Right or scroll the strip
+  and click a thumbnail to browse all results in the album or filter you
+  opened, regardless of which photos are selected. Thumbnails load in a
+  rolling window, not all at once. Global search in the viewer updates the
+  library behind it without switching the filmstrip to a different filter.
+  If the results change and the next page can no longer be loaded safely,
+  reopen the viewer. When the preview is zoomed, its percentage appears over
+  the overview (or on its own if the preview fits).
   Navigation, zoom, and rotation share a toolbar above the preview. When you
   zoom in, the toolbar and bottom filmstrip become translucent overlays so the
   photo can fill the viewing area behind them. When the current photo
@@ -2391,7 +2395,8 @@ for the current search and filters; without filters it selects the whole
 browsable library. Large selections show progress and can be canceled without
 changing the previous selection. Some actions, such as changing privacy or
 grouping versions, still have their own limits. Arrows/Space/Enter provide
-keyboard navigation. The viewer filmstrip contains at most 24 photos.
+keyboard navigation. The viewer filmstrip loads a rolling window of 24
+browse results and fetches more as needed.
 
 Production windows contain at most 200 records. The virtualizer uses fixed
 overscan, two concurrent window requests, six cached windows, configurable
