@@ -2591,6 +2591,21 @@ export function parsePlaceSearchDTO(value: unknown): PlaceSearchDTO {
   };
 }
 
+export interface PlaceChoicesDTO {
+  countries: string[];
+  cities: string[];
+  places: string[];
+}
+
+export function parsePlaceChoicesDTO(value: unknown): PlaceChoicesDTO {
+  const data = objectValue(value);
+  return {
+    countries: arrayValue(data.countries).map((item) => stringValue(item)),
+    cities: arrayValue(data.cities).map((item) => stringValue(item)),
+    places: arrayValue(data.places).map((item) => stringValue(item)),
+  };
+}
+
 export interface PersonDTO {
   id: string;
   name: string;
@@ -3959,6 +3974,8 @@ export interface MetadataLocation {
   latitude: number | null;
   longitude: number | null;
   altitude: number | null;
+  country: string;
+  city: string;
   place: string;
   placeProvider: string;
   placeAttribution: string;
@@ -3970,6 +3987,8 @@ export function parseMetadataLocation(value: unknown): MetadataLocation {
     latitude: data.latitude === null ? null : finiteValue(data.latitude),
     longitude: data.longitude === null ? null : finiteValue(data.longitude),
     altitude: data.altitude === null ? null : finiteValue(data.altitude),
+    country: stringValue(data.country),
+    city: stringValue(data.city),
     place: stringValue(data.place),
     placeProvider: stringValue(data.placeProvider),
     placeAttribution: stringValue(data.placeAttribution),
@@ -5096,6 +5115,7 @@ export class LibraryClient {
   async reverseGeocode(input:GeocodeCommand):Promise<GeocodeDTO>{return parseGeocodeDTO(await this.transport('maps/reverse','POST',input));}
   async geocodeSearch(input:PlaceSearchCommand):Promise<PlaceSearchDTO>{return parsePlaceSearchDTO(await this.transport('maps/search','POST',input));}
   async searchPlaces(query:string):Promise<PlaceSearchDTO>{return parsePlaceSearchDTO(await this.transport('maps/places?q='+encodeURIComponent(query)));}
+  async placeChoices(country='',city=''):Promise<PlaceChoicesDTO>{const params=new URLSearchParams();if(country)params.set('country',country);if(city)params.set('city',city);return parsePlaceChoicesDTO(await this.transport('library/places?'+params));}
   async viewGroups(query:URLSearchParams):Promise<ViewGroupsDTO>{return parseViewGroupsDTO(await this.transport('library/browse?'+query));}
   async aiStatus():Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/status'));}
   async aiSettings(input:AICommand):Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/settings','POST',input));}

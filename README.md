@@ -1589,6 +1589,24 @@ in desktop and server modes. Local acceptance is macOS ARM64 only.
 
 ### Time, location, people and album filters
 
+The left navigation has **Albums**, **Labels**, **Places**, and **People**
+sections. Click a heading to collapse or expand it. Drag the size slider
+under an open section (or focus it and use the arrow keys) to adjust its
+height. These controls don't clear active photo filters.
+
+Use **Places** to filter by **Country**, **City**, or a named **Place** such
+as a beach or flat. These filters combine with the other grid filters.
+Country and city inferred from GPS use offline data. The city is the nearest
+listed locality in the inferred country within 10 km, not a municipal
+boundary match. Some photos will have no inferred city or country.
+To correct them or name a place, open a photo's **Catalog metadata editor
+and provenance**. The corrections stay in Piclib; the original photo
+isn't changed. GPS coordinates aren't sent to an online service.
+Offline inference uses [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
+1:10m Admin 0 country boundaries (public domain) and a reduced
+[GeoNames](https://www.geonames.org/) cities500 dataset
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+
 These are combinable conditions on one grid, not separate view modes.
 **Time** accepts inclusive From/Through capture dates. Resolved instants use UTC,
 including offset-driven date/year boundaries; stored partial precision, unknown

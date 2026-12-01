@@ -41,7 +41,7 @@ export async function checkCatalogViews(client:Client,until:(test:()=>boolean)=>
   const photo=(await client.library.browse(new URLSearchParams({format:'jpeg'}))).items[0];
   if(!photo)throw Error('Native views require the synthetic JPEG fixture');
   const metadata=await client.library.metadata(photo.id);
-  await client.library.editMetadata(photo.id,{expectedRevision:metadata.revision,expectedPolicyRevision:metadata.policyRevision,description:'Native place fixture',date:{original:'fixture offset',local:'2024-01-01T00:15',precision:'minute',offsetMinutes:120,zone:'',ambiguity:''},tags:null,rating:null,location:{latitude:51.5,longitude:-.1,altitude:null,place:'Native Greenwich',placeProvider:'',placeAttribution:''},clear:[]});
+  await client.library.editMetadata(photo.id,{expectedRevision:metadata.revision,expectedPolicyRevision:metadata.policyRevision,description:'Native place fixture',date:{original:'fixture offset',local:'2024-01-01T00:15',precision:'minute',offsetMinutes:120,zone:'',ambiguity:''},tags:null,rating:null,location:{latitude:51.5,longitude:-.1,altitude:null,place:'Native Greenwich',country:'',city:'',placeProvider:'',placeAttribution:''},clear:[]});
   const search=document.querySelector<HTMLInputElement>('input[type=search]');
   if(!search)throw Error('Native global search missing');
   search.value='Native place fixture';search.dispatchEvent(new Event('input',{bubbles:true}));

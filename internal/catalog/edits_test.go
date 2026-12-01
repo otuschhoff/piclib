@@ -143,7 +143,7 @@ func TestAtomicMetadataOverridesResetProvenanceAndConflicts(t *testing.T) {
 	rating := 4
 	offset := 120
 	date.OffsetMinutes = &offset
-	edit := MetadataEdit{Description: &description, Date: &date, Tags: &tags, Rating: &rating, Location: &Location{Latitude: 0, Longitude: 0}}
+	edit := MetadataEdit{Description: &description, Date: &date, Tags: &tags, Rating: &rating, Location: &Location{Latitude: new(0.0), Longitude: new(0.0)}}
 	if err := store.EditMetadata(ctx, photo.ID, view.Photo.Revision, edit); err != nil {
 		t.Fatal(err)
 	}
@@ -187,8 +187,8 @@ func TestMetadataEditValidationRollsBackAllFields(t *testing.T) {
 		{},
 		{Description: &validDescription, Rating: &badRating},
 		{Tags: &duplicate},
-		{Location: &Location{Latitude: nan}},
-		{Location: &Location{Latitude: 91}},
+		{Location: &Location{Latitude: &nan, Longitude: new(0.0)}},
+		{Location: &Location{Latitude: new(91.0), Longitude: new(0.0)}},
 		{Clear: []string{"description"}},
 		{Clear: []string{"rating", "rating"}},
 		{Rating: &badRating, Clear: []string{"rating"}},

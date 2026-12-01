@@ -17,10 +17,20 @@ type PhotoView struct {
 	LocationState, Place                  string
 }
 
+const (
+	metadataFileScopeEnd = ` FROM file_instances f JOIN representations r ON r.id=f.representation_id
+JOIN photo_versions v ON v.id=r.version_id JOIN photos subject ON subject.id=v.photo_id WHERE subject.id=`
+	metadataFileScopeOrder = ` AND f.status!='retired'
+ORDER BY (v.id=subject.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,(f.status='present') DESC,f.id LIMIT 1`
+	metadataFallbackScopeEnd = ` FROM photos subject JOIN migration_visible_versions v ON v.photo_id=subject.id
+LEFT JOIN migration_visible_representations r ON r.version_id=v.id WHERE subject.id=`
+	metadataFallbackScopeOrder = ` ORDER BY (v.id=subject.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,v.id,r.id LIMIT 1`
+)
+
 func metadataScope(ctx context.Context, tx *sql.Tx, id ID) (version, representation sql.NullInt64, err error) {
-	err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id WHERE p.id=? AND f.status!='retired' ORDER BY (v.id=p.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,(f.status='present') DESC,f.id LIMIT 1`, id).Scan(&version, &representation)
+	err = tx.QueryRowContext(ctx, `SELECT v.id,r.id`+metadataFileScopeEnd+`?`+metadataFileScopeOrder, id).Scan(&version, &representation)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `SELECT v.id,r.id FROM photos p JOIN migration_visible_versions v ON v.photo_id=p.id LEFT JOIN migration_visible_representations r ON r.version_id=v.id WHERE p.id=? ORDER BY (v.id=p.preferred_version_id) DESC,(r.id=v.preferred_representation_id) DESC,v.id,r.id LIMIT 1`, id).Scan(&version, &representation)
+		err = tx.QueryRowContext(ctx, `SELECT v.id,r.id`+metadataFallbackScopeEnd+`?`+metadataFallbackScopeOrder, id).Scan(&version, &representation)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
@@ -124,21 +134,15 @@ func refreshPhotoViews(ctx context.Context, tx *sql.Tx) error {
 					view.LocationState = "invalid"
 					continue
 				}
-				// JSON null or missing coordinates must not become an invented (0,0).
-				var fields map[string]json.RawMessage
-				if err := json.Unmarshal(selection.Value.Value, &fields); err != nil {
-					return err
-				}
-				if string(fields["latitude"]) == "null" || string(fields["longitude"]) == "null" || fields["latitude"] == nil || fields["longitude"] == nil {
+				if err := location.validate(); err != nil {
 					view.LocationState = "invalid"
 					continue
 				}
-				if err := (MetadataEdit{Location: &location}).Validate(zone); err != nil {
-					view.LocationState = "invalid"
+				if location.Latitude == nil {
 					continue
 				}
-				view.Latitude = location.Latitude
-				view.Longitude = location.Longitude
+				view.Latitude = *location.Latitude
+				view.Longitude = *location.Longitude
 				view.Place = location.Place
 				view.LocationState = "located"
 			}
@@ -417,7 +421,17 @@ func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any,
 		}
 	}
 	extra, values := viewWhere(q)
-	return where + extra + albumWhere, append(append(args, values...), albumArgs...), fullProjection, nil
+	where += extra + albumWhere
+	args = append(append(args, values...), albumArgs...)
+	if selection := q.Places.normalized(); selection != (PlaceFilter{}) {
+		ids, err := matchingPlaceIDs(ctx, tx, selection)
+		if err != nil {
+			return "", nil, false, err
+		}
+		where += " AND id IN (SELECT value FROM json_each(?))"
+		args = append(args, ids)
+	}
+	return where, args, fullProjection, nil
 }
 
 // Balance multi-album predicates instead of building left-deep SQL expressions.

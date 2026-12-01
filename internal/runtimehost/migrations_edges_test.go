@@ -208,7 +208,7 @@ func TestMigrationEquivalentLocationAndReusedTargetRevalidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			location := catalog.Location{Latitude: 12, Longitude: 34}
+			location := catalog.Location{Latitude: new(12.0), Longitude: new(34.0)}
 			if err := s.EditMetadata(ctx, photo.ID, photo.Revision, catalog.MetadataEdit{Description: &m.Assets[0].Title, Location: &location}); err != nil {
 				t.Fatal(err)
 			}

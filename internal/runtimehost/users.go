@@ -194,7 +194,7 @@ func routeCapability(method, path string) catalog.Capability {
 			return catalog.ReadLibrary
 		}
 		switch p {
-		case "session", "state", "events", "capabilities", "library", "library/photos", "library/browse", "roots", "jobs", "scans", "maps/provider", "maps/tile", "maps/places", "people/list", "operations/roots", "albums", "statistics", "statistics/records", "settings/thumbnails":
+		case "session", "state", "events", "capabilities", "library", "library/photos", "library/browse", "library/places", "roots", "jobs", "scans", "maps/provider", "maps/tile", "maps/places", "people/list", "operations/roots", "albums", "statistics", "statistics/records", "settings/thumbnails":
 			return catalog.ReadLibrary
 		case "operations":
 			return catalog.EditLibrary

@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 const overrideRef = "piclib:override"
@@ -20,9 +20,11 @@ const currentMetadataQuery = `WITH current AS (SELECT *,row_number() OVER(PARTIT
 var editableFields = []string{"description", "capture_date", "tags", "rating", "location"}
 
 type Location struct {
-	Latitude         float64  `json:"latitude"`
-	Longitude        float64  `json:"longitude"`
+	Latitude         *float64 `json:"latitude,omitempty"`
+	Longitude        *float64 `json:"longitude,omitempty"`
 	Altitude         *float64 `json:"altitude,omitempty"`
+	Country          string   `json:"country,omitempty"`
+	City             string   `json:"city,omitempty"`
 	Place            string   `json:"place,omitempty"`
 	PlaceProvider    string   `json:"placeProvider,omitempty"`
 	PlaceAttribution string   `json:"placeAttribution,omitempty"`
@@ -93,16 +95,15 @@ func (input MetadataEdit) values(zone string) (map[string]json.RawMessage, error
 		}
 	}
 	if input.Location != nil {
-		l := input.Location
-		if !text(l.Place, 256) || !text(l.PlaceProvider, 256) || !text(l.PlaceAttribution, 1024) {
-			return nil, fmt.Errorf("invalid place name or provider attribution")
+		l := *input.Location
+		if err := l.validate(); err != nil {
+			return nil, err
 		}
-		if math.IsNaN(l.Latitude) || math.IsNaN(l.Longitude) || math.IsInf(l.Latitude, 0) || math.IsInf(l.Longitude, 0) || l.Latitude < -90 || l.Latitude > 90 || l.Longitude < -180 || l.Longitude > 180 || l.Altitude != nil && (math.IsNaN(*l.Altitude) || math.IsInf(*l.Altitude, 0) || *l.Altitude < -12000 || *l.Altitude > 100000) {
-			return nil, fmt.Errorf("invalid latitude, longitude or altitude")
-		}
+		l.Country, l.City = strings.TrimSpace(l.Country), strings.TrimSpace(l.City)
 		if err := put("location", l); err != nil {
 			return nil, err
 		}
+
 	}
 	seen := map[string]bool{}
 	for _, field := range input.Clear {
@@ -115,6 +116,34 @@ func (input MetadataEdit) values(zone string) (map[string]json.RawMessage, error
 		return nil, fmt.Errorf("no metadata changes supplied")
 	}
 	return values, nil
+}
+
+func (l Location) validate() error {
+	if !validPlaceLabels(l.Country, l.City, l.Place) {
+		return fmt.Errorf("invalid country, city or place name")
+	}
+	if !text(l.PlaceProvider, 256) || !text(l.PlaceAttribution, 1024) {
+		return fmt.Errorf("invalid place provider attribution")
+	}
+	if (l.Latitude == nil) != (l.Longitude == nil) {
+		return fmt.Errorf("location requires both latitude and longitude, or neither")
+	}
+	if l.Latitude == nil {
+		hasLabel := strings.TrimSpace(l.Country) != "" || strings.TrimSpace(l.City) != "" || strings.TrimSpace(l.Place) != ""
+		if !hasLabel || l.Altitude != nil {
+			return fmt.Errorf("location without coordinates requires a country, city or place name and no altitude")
+		}
+		return nil
+	}
+	if !inRange(*l.Latitude, -90, 90) || !inRange(*l.Longitude, -180, 180) ||
+		(l.Altitude != nil && !inRange(*l.Altitude, -12000, 100000)) {
+		return fmt.Errorf("invalid latitude, longitude or altitude")
+	}
+	return nil
+}
+
+func inRange(value, minValue, maxValue float64) bool {
+	return value >= minValue && value <= maxValue
 }
 
 func (s *Store) EditMetadata(ctx context.Context, id ID, expected int64, input MetadataEdit) error {

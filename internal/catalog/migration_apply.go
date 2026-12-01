@@ -213,18 +213,11 @@ func sourceFieldValue(field migration.Field, zone string) (string, bool, error) 
 		}
 		input.Rating = &v
 	case "location":
-		var v struct {
-			Latitude, Longitude                    *float64
-			Altitude                               *float64
-			Place, PlaceProvider, PlaceAttribution string
-		}
+		var v Location
 		if err := json.Unmarshal(value, &v); err != nil {
 			return "", false, err
 		}
-		if v.Latitude == nil || v.Longitude == nil {
-			return "", false, fmt.Errorf("source location requires both coordinates")
-		}
-		input.Location = &Location{Latitude: *v.Latitude, Longitude: *v.Longitude, Altitude: v.Altitude, Place: v.Place, PlaceProvider: v.PlaceProvider, PlaceAttribution: v.PlaceAttribution}
+		input.Location = &v
 	default:
 		return string(value), false, nil
 	}

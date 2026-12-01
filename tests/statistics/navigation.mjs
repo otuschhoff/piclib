@@ -1,7 +1,7 @@
 import {browserControls,checkIconButtons,checkThumbnailCaptions,scrollGridTo,gridGeometry} from './controls.mjs';
 
 export async function checkShellNavigation({call,evaluate,until,nextEvent,sessionId,role,root,traffic}){
-  const {click,input,select,escape,filterSection}=browserControls({call,evaluate,sessionId});
+  const {click,input,select,key,escape,filterSection}=browserControls({call,evaluate,sessionId});
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
   const search='header.application-bar input[type=search]';
   async function api(path,body){
@@ -30,6 +30,45 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   }
   await input(search,'nav-');
   await expectCount(240);
+  for(const name of ['albums','labels','places','people']){
+    const section=`[data-sidebar-section="${name}"]`;
+    const toggle=section+' button[aria-controls]';
+    const isOpen=await evaluate(`document.querySelector(${JSON.stringify(toggle)}).getAttribute('aria-expanded')==='true'`);
+    if(!isOpen)await click(toggle);
+    const slider=section+' input[type=range]';
+    await evaluate(`document.querySelector(${JSON.stringify(slider)}).focus()`);
+    await key('ArrowRight','ArrowRight',39);
+    await until(`(()=>{
+      const button=document.querySelector(${JSON.stringify(toggle)});
+      const body=document.getElementById(button.getAttribute('aria-controls'));
+      return !body.hidden&&body.offsetHeight===document.querySelector(${JSON.stringify(slider)}).valueAsNumber;
+    })()`,'keyboard resize '+name);
+    await click(toggle);
+    await until(`document.querySelector(${JSON.stringify(toggle)}).getAttribute('aria-expanded')==='false'`,'collapse '+name);
+    if(isOpen)await click(toggle);
+  }
+  await expectCount(240);
+  if(role==='owner'){
+    const {items:[photo]}=await api('library/browse?q=nav-&limit=1');
+    const path='library/photos/'+encodeURIComponent(photo.id)+'/metadata';
+    const metadata=await api(path);
+    await api(path,{expectedRevision:metadata.revision,expectedPolicyRevision:metadata.policyRevision,
+      location:{latitude:51.5,longitude:-0.1,altitude:null,place:'Navigation beach',country:'Navigation country',
+        city:'Navigation city',placeProvider:'',placeAttribution:''}});
+    const places='[data-sidebar-section="places"]';
+    await click(places+' button[aria-controls]');
+    for(const [label,value] of [['Country','Navigation country'],['City','Navigation city'],['Place','Navigation beach']]){
+      const field=places+` select[aria-label="${label}"]`;
+      await until(`Array.from(document.querySelector(${JSON.stringify(field+':enabled')})?.options??[]).some(option=>option.value===${JSON.stringify(value)})`,'available '+label);
+      await select(field,value);
+      await expectCount(1);
+    }
+    await click(places+' button[aria-controls]');
+    await expectCount(1);
+    await click('[data-filter-chip="country"]');
+    await expectCount(240);
+    if(await evaluate(`!!document.querySelector('[data-filter-chip="city"],[data-filter-chip="place"]')`))throw Error('Country removal retained dependent filters');
+  }
   await click('[data-toggle-filters]');
   await filterSection('source');
   await select('[data-source-filter]',root);
@@ -223,7 +262,7 @@ export async function checkShellNavigation({call,evaluate,until,nextEvent,sessio
   await until(`!document.querySelector('.album-dialog').open`,'album options close with Escape');
   await click(`[data-album-folder="${album.parentId}"]`);
   await until(`!!document.querySelector('[data-album-options="${album.id}"]')`,'expanded active album retains its sidebar gear');
-  await until(`!!document.querySelector('[data-sidebar-labels][open] [data-tag-search]')`,'sidebar label search opens');
+  await until(`!!document.querySelector('[data-sidebar-labels] [data-tag-search]')`,'sidebar label search opens');
   await input('[data-sidebar-labels] [data-tag-search]','Sidebar acceptance label');
   const labelRow='[data-sidebar-labels] [data-sidebar-label]';
   await until(`document.querySelector('${labelRow}:enabled span')?.textContent==='Sidebar acceptance label'`,'sidebar label search');

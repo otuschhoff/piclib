@@ -3,6 +3,7 @@
   import type {Client} from './api';
   import type {AlbumDTO,AlbumCommand} from './contracts';
   import Icon from './Icon.svelte';
+  import SidebarSection from './SidebarSection.svelte';
   let {client,selected,active,filterAlbums=[],revision=0,onselect,onfailure,onname,onchanged}:{client:Client;selected:string[];active:string;filterAlbums?:string[];revision?:number;onselect:(id:string,manual:boolean,name?:string)=>void;onfailure:(cause:unknown)=>void;onname?:(name:string)=>void;onchanged:()=>void}=$props();
   let albums=$state<AlbumDTO[]>([]),editing=$state<AlbumDTO|null>(null);
   let name=$state(''),description=$state(''),parent=$state(''),kind=$state('manual'),position=$state(0);
@@ -13,6 +14,7 @@
   let opener:HTMLElement|null=null;
   let photoCount=$state<number>(),countError=$state('');
   let collapsed=$state(new Set<string>());
+  let sidebarExpanded=$state(true);
   const current=$derived(albums.find(a=>a.id===active)),target=$derived(albums.find(a=>a.id===targetId));
   const selectedRow=$derived(active||(filterAlbums.length===1?filterAlbums[0]:''));
   const parentChoices=$derived(albums.filter(a=>a.kind==='folder'&&!within(a,editing?.id??'')));
@@ -133,10 +135,10 @@
   onMount(()=>{mounted=true;void load();return()=>{mounted=false}});
 </script>
 <section class="albums-panel" aria-label="Album organization">
-  <div class="album-heading">
-    <h2>Albums</h2>
+  <SidebarSection title="Albums" icon="album" bind:open={sidebarExpanded}>
+  {#snippet actions()}
     {#if client.canEdit}<button class="quiet icon-button" data-create-album aria-label="Create album or folder" title="Create album or folder" onclick={()=>edit(null)}><Icon name="add"/></button>{/if}
-  </div>
+  {/snippet}
   <button class="sidebar-nav-row" onclick={()=>onselect('',false)} aria-pressed={!active&&!filterAlbums.length}><Icon name="image"/><span>All photos</span></button>
   {#if !panel&&error}<p role="alert">{error}</p>{/if}
   {#if !panel&&message}<p role="status">{message}</p>{/if}
@@ -144,7 +146,8 @@
     <li style:margin-left={`${Math.min(depth(a),6)*9}px`}>
       {#if a.kind==='folder'}
         <button class="quiet icon-button folder-chevron" data-album-folder={a.id} aria-expanded={!collapsed.has(a.id)}
-          aria-label={`${collapsed.has(a.id)?'Expand':'Collapse'} ${a.name}`} onclick={()=>toggleFolder(a.id)}><Icon name="chevronRight"/></button>
+          aria-label={`${collapsed.has(a.id)?'Expand':'Collapse'} ${a.name}`}
+          title={`${collapsed.has(a.id)?'Expand':'Collapse'} ${a.name}`} onclick={()=>toggleFolder(a.id)}><Icon name="chevronRight"/></button>
       {/if}
       <button class="sidebar-nav-row album-link" title={a.name} data-album-id={a.id} aria-haspopup={a.kind==='folder'?'dialog':undefined}
         aria-pressed={a.kind==='folder'?undefined:a.id===active||filterAlbums.includes(a.id)}
@@ -154,6 +157,8 @@
       {#if a.id===selectedRow}<button class="quiet icon-button" data-album-options={a.id} aria-haspopup="dialog" aria-label={`Options for ${a.name}`} title={`Options for ${a.name}`} onclick={()=>openOptions(a.id)}><Icon name="settings"/></button>{/if}
     </li>
   {/each}</ul>
+  <details class="album-help"><summary>About albums</summary><p>{client.canEdit?'Drop library photos onto an album to add them without moving files. Disk file drops never grant paths or add membership. ':''}Smart albums use saved filters. Albums are shared.</p><button onclick={()=>void load()}><Icon name="refresh"/>Refresh albums</button></details>
+  </SidebarSection>
 
   <dialog class="album-dialog" aria-labelledby="album-dialog-heading" bind:this={dialog} oncancel={event=>{event.preventDefault();close()}}>
     <header>
@@ -219,12 +224,11 @@
     </form>
     {/if}
   </dialog>
-  <details class="album-help"><summary>About albums</summary><p>{client.canEdit?'Drop library photos onto an album to add them without moving files. Disk file drops never grant paths or add membership. ':''}Smart albums use saved filters. Albums are shared.</p><button onclick={()=>void load()}><Icon name="refresh"/>Refresh albums</button></details>
 </section>
 
 <style>
-  .album-heading,.album-list li,.album-dialog header,.album-controls { display:flex;align-items:center;gap:6px }
-  .album-heading,.album-dialog header { justify-content:space-between }
+  .album-list li,.album-dialog header,.album-controls { display:flex;align-items:center;gap:6px }
+  .album-dialog header { justify-content:space-between }
   .album-list .album-link { flex:1;min-width:0 }
   .folder-chevron[aria-expanded=true] :global(.icon) { transform:rotate(90deg) }
   .album-dialog { width:min(34rem,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto }

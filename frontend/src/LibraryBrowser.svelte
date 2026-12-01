@@ -21,6 +21,8 @@
   import GroupVersions from './GroupVersions.svelte';
   import Albums from './Albums.svelte';
   import SidebarLabels from './SidebarLabels.svelte';
+  import SidebarPlaces from './SidebarPlaces.svelte';
+  import SidebarSection from './SidebarSection.svelte';
   import type {LabelSort} from './tags';
   import PeopleView from './PeopleView.svelte';
   import MapServices from './MapServices.svelte';
@@ -73,14 +75,16 @@
   let labelSort=$state<LabelSort>('name');
   let nameFilter=$state(''),dateFrom=$state(''),dateTo=$state(''),draftDateFrom=$state(''),draftDateTo=$state(''),dateError=$state('');
   let near=$state<NearbyLocation|null>(null),peopleFilters=$state<FilterChoice[]>([]),albumFilters=$state<FilterChoice[]>([]);
+  let places=$state({country:'',city:'',placeName:''}),sidebarPeople=$state(false);
+  const placeCount=$derived(Object.values(places).filter(Boolean).length);
   let peopleMode=$state<MatchMode>('all'),albumMode=$state<MatchMode>('all'),advancedFilters=$state(false),faceState=$state('');
   let filterPending=$state(false);
   let filterSections=$state({name:true,dates:false,location:false,source:false,albums:false,people:false,tags:false,files:false});
   let filterTimer:ReturnType<typeof setTimeout>;
   let album=$state(''),albumName=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
   const chosenAlbums=$derived<FilterChoice[]>(album?[{id:album,label:albumName||'Selected album',smart:!manualAlbum}]:albumFilters);
-  const filterCount=$derived([query,nameFilter,root,format,status,dateFrom||dateTo,near,faceState].filter(Boolean).length+chosenAlbums.length+peopleFilters.length+Object.values(tagFilters).flat().length);
-  const hasFilters=$derived(!!(query||nameFilter||root||format||status||dateFrom||dateTo||near||peopleFilters.length||albumFilters.length||album||faceState||Object.values(tagFilters).some(tags=>tags.length)));
+  const filterCount=$derived([query,nameFilter,root,format,status,dateFrom||dateTo,near,faceState].filter(Boolean).length+chosenAlbums.length+peopleFilters.length+placeCount+Object.values(tagFilters).flat().length);
+  const hasFilters=$derived(!!(query||nameFilter||root||format||status||dateFrom||dateTo||near||placeCount||peopleFilters.length||albumFilters.length||album||faceState||Object.values(tagFilters).some(tags=>tags.length)));
   let width=$state(1000),height=$state(550),top=$state(0),total=$state(0);
   let scrollDirection=$state(0);
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
@@ -204,6 +208,7 @@
     if(catalogRevision)p.set('revision',catalogRevision);
     if(album)p.set('album',album);
     appendPhotoFilters(p,{name:nameFilter,dateFrom,dateTo,near,people:peopleFilters,peopleMode,albums:albumFilters,albumMode});
+    for(const [key,value] of Object.entries(places))if(value)p.set(key,value);
     if(faceState)p.set('faceState',faceState);
     for(const [kind,tags] of Object.entries(tagFilters))if(tags.length)p.set('tag'+kind[0]!.toUpperCase()+kind.slice(1),tags.map(tag=>tag.id).join(','));
     return p;
@@ -465,6 +470,7 @@
   }
   function selectAlbum(id:string,manual:boolean,name=''){if(!leaveDraft())return;albumFilters=[];album=id;albumName=name;manualAlbum=manual;sort=manual?'album':'date';direction=manual?'asc':'desc';sidebarOpen=false;reset(true)}
   function clearFilters():void{
+    places={country:'',city:'',placeName:''};
     clearTimeout(filterTimer);filterPending=false;
     query='';search='';nameFilter='';root='';format='';status='';dateFrom='';dateTo='';draftDateFrom='';draftDateTo='';dateError='';near=null;peopleFilters=[];albumFilters=[];album='';albumName='';manualAlbum=false;faceState='';tagFilters={any:[],all:[],exclude:[]};peopleMode='all';albumMode='all';if(sort==='album')sort='date';reset(true);
   }
@@ -735,6 +741,13 @@
     <h2>Your library</h2>
     <Albums bind:this={albumsPanel} {client} revision={revision+historyRevision} selected={[...selected.keys()]} active={album} filterAlbums={albumFilters.map(choice=>choice.id)} onselect={selectAlbum} onname={name=>albumName=name} onchanged={historyApplied} {onfailure}/>
     <SidebarLabels {client} revision={revision+historyRevision} filters={tagFilters} sort={labelSort} onsort={sort=>labelSort=sort} onchoose={toggleSidebarLabel}/>
+    <SidebarPlaces {client} revision={revision+historyRevision} selection={places} onchange={value=>{places=value;reset(true)}}/>
+    <SidebarSection title="People" icon="people" bind:open={sidebarPeople}>
+      {#if sidebarPeople}
+        <CatalogFilter {client} {revision} kind="people" selected={peopleFilters} mode={peopleMode}
+          onchange={choices=>{peopleFilters=choices;faceState='';reset(true)}} onmode={mode=>{peopleMode=mode;reset(true)}} {onfailure}/>
+      {/if}
+    </SidebarSection>
     <h2>Manage</h2>
     <button class="quiet" data-open-tools onclick={()=>void showTools('sources','sources')}><Icon name="folder"/>Sources</button>
     <button class="quiet" data-open-duplicates onclick={()=>void showTools('duplicates')}><Icon name="copy"/>Duplicates</button>
@@ -816,6 +829,9 @@
       {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button aria-label={'Remove '+mode+' label filter '+tag.label} onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode==='exclude'?'Without label':mode==='any'?'Any label':'Label'}: {tag.label} ×</button>{/each}{/each}
       {#if dateFrom||dateTo}<button data-filter-chip="date" aria-label="Remove date filter" onclick={()=>{dateFrom='';dateTo='';draftDateFrom='';draftDateTo='';dateError='';reset(true)}}>Time: {dateFrom||'Any start'} – {dateTo||'Any end'} ×</button>{/if}
       {#if near}<button data-filter-chip="location" aria-label="Remove location filter" onclick={()=>{near=null;reset(true)}}>Within {near.radiusKm} km of {near.label||`${near.latitude.toFixed(3)}, ${near.longitude.toFixed(3)}`} ×</button>{/if}
+      {#if places.country}<button data-filter-chip="country" onclick={()=>{places={country:'',city:'',placeName:''};reset(true)}}>Country: {places.country} ×</button>{/if}
+      {#if places.city}<button data-filter-chip="city" onclick={()=>{places={...places,city:'',placeName:''};reset(true)}}>City: {places.city} ×</button>{/if}
+      {#if places.placeName}<button data-filter-chip="place" onclick={()=>{places={...places,placeName:''};reset(true)}}>Place: {places.placeName} ×</button>{/if}
       {#each albumFilters as choice(choice.id)}<button data-filter-chip="album" aria-label={'Remove album filter: '+choice.label} onclick={()=>chooseAlbums(albumFilters.filter(item=>item.id!==choice.id))}>Album ({albumMode==='all'?'all selected':'any selected'}): {choice.label} ×</button>{/each}
       {#if album}<button data-filter-chip="album" aria-label={'Remove album filter: '+albumName} onclick={()=>selectAlbum('',false)}>Album: {albumName||'Selected album'} ×</button>{/if}
       {#each peopleFilters as choice(choice.id)}<button data-filter-chip="people" aria-label={'Remove people filter: '+choice.label} onclick={()=>{peopleFilters=peopleFilters.filter(item=>item.id!==choice.id);reset(true)}}>Person ({peopleMode==='all'?'all selected':'any selected'}): {choice.label} ×</button>{/each}

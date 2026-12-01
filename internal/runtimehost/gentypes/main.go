@@ -65,7 +65,7 @@ func main() {
 		runtimehost.ArchiveClassificationCommand{}, runtimehost.ArchiveStartCommand{}, runtimehost.ArchiveActionCommand{}, runtimehost.ArchivePartDTO{}, runtimehost.ArchiveEntryDTO{}, runtimehost.ArchiveDTO{}, runtimehost.ArchivesDTO{},
 		runtimehost.MigrationPreviewCommand{}, runtimehost.MigrationDTO{}, runtimehost.MigrationListDTO{}, runtimehost.MigrationConflictDTO{}, runtimehost.MigrationDetailDTO{}, runtimehost.MigrationResolveCommand{}, runtimehost.MigrationAdaptersDTO{},
 		runtimehost.MapProviderDTO{}, runtimehost.MapProviderCommand{}, runtimehost.GeocodeCommand{}, runtimehost.GeocodeDTO{},
-		runtimehost.PlaceSearchCommand{}, runtimehost.PlaceResultDTO{}, runtimehost.PlaceSearchDTO{},
+		runtimehost.PlaceSearchCommand{}, runtimehost.PlaceResultDTO{}, runtimehost.PlaceSearchDTO{}, runtimehost.PlaceChoicesDTO{},
 		runtimehost.PersonDTO{}, runtimehost.FaceDTO{}, runtimehost.PeopleHistoryDTO{}, runtimehost.PeopleDTO{}, runtimehost.FacesDTO{}, runtimehost.PeopleCommand{}, runtimehost.FaceCommand{}, runtimehost.FaceContextCommand{}, runtimehost.FaceContextDTO{}, runtimehost.PeopleChangeDTO{}, runtimehost.ViewGroupDTO{}, runtimehost.ViewGroupsDTO{},
 		runtimehost.AIStatusDTO{}, runtimehost.AICommand{}, runtimehost.AIQueueCommand{}, runtimehost.AIReviewFaceDTO{}, runtimehost.AIClusterDTO{}, runtimehost.AIReviewDTO{},
 		runtimehost.SimilarityAnalysisCommand{}, runtimehost.SimilarityFailureDTO{}, runtimehost.SimilarityAnalysisDTO{}, runtimehost.SimilarityCandidatesCommand{}, runtimehost.SimilarityCandidateDTO{}, runtimehost.SimilarityCandidatesDTO{}, runtimehost.SimilarityReviewCommand{}, runtimehost.SimilarityReviewDTO{},
@@ -229,6 +229,7 @@ export class LibraryClient {
   async reverseGeocode(input:GeocodeCommand):Promise<GeocodeDTO>{return parseGeocodeDTO(await this.transport('maps/reverse','POST',input));}
   async geocodeSearch(input:PlaceSearchCommand):Promise<PlaceSearchDTO>{return parsePlaceSearchDTO(await this.transport('maps/search','POST',input));}
   async searchPlaces(query:string):Promise<PlaceSearchDTO>{return parsePlaceSearchDTO(await this.transport('maps/places?q='+encodeURIComponent(query)));}
+  async placeChoices(country='',city=''):Promise<PlaceChoicesDTO>{const params=new URLSearchParams();if(country)params.set('country',country);if(city)params.set('city',city);return parsePlaceChoicesDTO(await this.transport('library/places?'+params));}
   async viewGroups(query:URLSearchParams):Promise<ViewGroupsDTO>{return parseViewGroupsDTO(await this.transport('library/browse?'+query));}
   async aiStatus():Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/status'));}
   async aiSettings(input:AICommand):Promise<AIStatusDTO>{return parseAIStatusDTO(await this.transport('ai/settings','POST',input));}

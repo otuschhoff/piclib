@@ -343,9 +343,11 @@ func catalogPatch(ctx context.Context, store *catalog.Store, file catalog.Observ
 			if err := (catalog.MetadataEdit{Location: &value}).Validate(view.Library.Timezone); err != nil {
 				return patch, warnings, err
 			}
-			patch.Location = &metasync.Location{Latitude: value.Latitude, Longitude: value.Longitude}
-			if value.Altitude != nil || value.Place != "" {
-				warnings = append(warnings, "Location synchronization includes latitude/longitude only; catalog altitude and place/provider attribution remain catalog-only. Existing unrelated XMP GPS properties are preserved.")
+			if value.Latitude != nil {
+				patch.Location = &metasync.Location{Latitude: *value.Latitude, Longitude: *value.Longitude}
+			}
+			if value.Altitude != nil || value.Place != "" || value.Country != "" || value.City != "" {
+				warnings = append(warnings, "Only latitude/longitude are synchronized; country, city, place and altitude remain catalog-only. Existing unrelated XMP GPS properties are preserved.")
 			}
 		case "capture_date":
 			if field.Date == nil || field.Date.Precision == "unknown" {

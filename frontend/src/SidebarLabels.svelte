@@ -5,6 +5,7 @@
   import {TagSearch,type LabelSort} from './tags';
   import Icon from './Icon.svelte';
   import LabelSortControl from './LabelSort.svelte';
+  import SidebarSection from './SidebarSection.svelte';
 
   let {client,revision,filters,sort,onsort,onchoose}:{client:Client;revision:number;filters:TagFilters;sort:LabelSort;onsort:(sort:LabelSort)=>void;onchoose:(tag:TagChoice)=>void}=$props();
   let open=$state(true),query=$state(''),stamp=$state(0);
@@ -28,8 +29,8 @@
 </script>
 
 {#if ['owner','editor','viewer'].includes(client.accessRole)}
-  <details class="sidebar-labels" data-sidebar-labels bind:open>
-    <summary><Icon name="chevronRight"/>Labels</summary>
+  <div class="sidebar-labels" data-sidebar-labels>
+  <SidebarSection title="Labels" icon="tags" bind:open initialHeight={260}>
     {#if open}
       <label class="search-field label-search">
         <Icon name="search"/>
@@ -63,18 +64,15 @@
         </div>
       {/if}
     {/if}
-  </details>
+  </SidebarSection>
+  </div>
 {/if}
 
 <style>
-  details { margin:12px 0 }
-  summary { display:flex;align-items:center;cursor:pointer;list-style:none;padding:7px 10px;font-weight:600 }
-  summary::-webkit-details-marker { display:none }
-  details[open] summary :global(.icon) { transform:rotate(90deg) }
   .label-search { display:block;position:relative;margin:4px 0 }
   .label-search input { box-sizing:border-box;width:100%;padding-inline-start:32px }
   .label-hint { color:var(--muted);font-size:12px;margin:6px 10px }
-  ul { list-style:none;margin:0;padding:0;max-height:18rem;overflow:auto }
+  ul { list-style:none;margin:0;padding:0 }
   li + li { margin-top:2px }
   small { color:var(--muted);margin-inline-start:auto }
   .label-pages { display:flex;flex-wrap:wrap }

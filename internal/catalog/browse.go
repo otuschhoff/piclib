@@ -12,6 +12,7 @@ import (
 )
 
 type BrowseQuery struct {
+	Places                                  PlaceFilter
 	Search, Sort, Direction, Format, Status string
 	Name, DateFrom, DateTo                  string
 	Root                                    ID
@@ -112,6 +113,9 @@ func (q BrowseQuery) Validate() error {
 	}
 	if !text(q.Place, 256) {
 		return fmt.Errorf("invalid place")
+	}
+	if err := q.Places.Validate(); err != nil {
+		return err
 	}
 	if q.Person != "" {
 		if id, err := uuid.Parse(q.Person); err != nil || id.String() != q.Person {

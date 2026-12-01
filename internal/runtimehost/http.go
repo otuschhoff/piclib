@@ -319,6 +319,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.browseRequest(w, r)
 		return
 	}
+	if r.Method == "GET" && r.URL.Path == "/api/v1/library/places" {
+		l.placeChoicesRequest(w, r)
+		return
+	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/preservation/") {
 		l.preservationRequest(w, r)
 		return

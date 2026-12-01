@@ -22,10 +22,21 @@ type MetadataLocation struct {
 	Latitude         *float64 `json:"latitude"`
 	Longitude        *float64 `json:"longitude"`
 	Altitude         *float64 `json:"altitude"`
+	Country          string   `json:"country"`
+	City             string   `json:"city"`
 	Place            string   `json:"place"`
 	PlaceProvider    string   `json:"placeProvider"`
 	PlaceAttribution string   `json:"placeAttribution"`
 }
+
+func (m MetadataLocation) catalogLocation() catalog.Location {
+	return catalog.Location{
+		Latitude: m.Latitude, Longitude: m.Longitude, Altitude: m.Altitude,
+		Country: m.Country, City: m.City, Place: m.Place,
+		PlaceProvider: m.PlaceProvider, PlaceAttribution: m.PlaceAttribution,
+	}
+}
+
 type MetadataCommand struct {
 	ExpectedPolicyRevision string            `json:"expectedPolicyRevision"`
 	ExpectedRevision       string            `json:"expectedRevision"`
@@ -142,15 +153,10 @@ func metadataDTO(view catalog.MetadataView) MetadataResult {
 					f.Issue = "Stored location is invalid; set an explicit override"
 					out.Location = nil
 				} else if out.Location != nil {
-					if out.Location.Latitude == nil || out.Location.Longitude == nil {
-						f.Issue = "Stored location lacks latitude/longitude; no zero coordinates were invented"
+					location := out.Location.catalogLocation()
+					if err := (catalog.MetadataEdit{Location: &location}).Validate(view.Library.Timezone); err != nil {
+						f.Issue = "Stored location needs review: " + err.Error()
 						out.Location = nil
-					} else {
-						location := catalog.Location{Latitude: *out.Location.Latitude, Longitude: *out.Location.Longitude, Altitude: out.Location.Altitude, Place: out.Location.Place, PlaceProvider: out.Location.PlaceProvider, PlaceAttribution: out.Location.PlaceAttribution}
-						if err := (catalog.MetadataEdit{Location: &location}).Validate(view.Library.Timezone); err != nil {
-							f.Issue = "Stored location needs review: " + err.Error()
-							out.Location = nil
-						}
 					}
 				}
 			}
@@ -224,11 +230,8 @@ func (l *listener) metadataRequest(w http.ResponseWriter, r *http.Request) {
 			edit.Rating = &v
 		}
 		if input.Location != nil {
-			if input.Location.Latitude == nil || input.Location.Longitude == nil {
-				problem(w, 400, "Location requires explicit latitude and longitude; zero is supported")
-				return
-			}
-			edit.Location = &catalog.Location{Latitude: *input.Location.Latitude, Longitude: *input.Location.Longitude, Altitude: input.Location.Altitude, Place: input.Location.Place, PlaceProvider: input.Location.PlaceProvider, PlaceAttribution: input.Location.PlaceAttribution}
+			location := input.Location.catalogLocation()
+			edit.Location = &location
 		}
 		if err := l.host.store.EditMetadata(r.Context(), id, revision, edit); err != nil {
 			if errors.Is(err, catalog.ErrInvalidMetadata) {

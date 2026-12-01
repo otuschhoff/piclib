@@ -7,13 +7,14 @@
   let view=$state<MetadataResult|null>(null),comparison=$state<MetadataResult|null>(null),error=$state(''),message=$state(''),busy=$state(false);
   let changed=$state(new Set<string>()),clear=$state(new Set<string>());
   let description=$state(''),local=$state(''),original=$state(''),precision=$state('unknown'),offset=$state(''),zone=$state(''),ambiguity=$state(''),tags=$state(''),rating=$state(''),latitude=$state(''),longitude=$state(''),altitude=$state('');
-  let place=$state('');
+  let place=$state(''),country=$state(''),city=$state('');
   let mounted=false;
   function adopt(data:MetadataResult):void{
     view=data;comparison=null;changed=new Set();clear=new Set();
     description=data.description;local=data.date?.local??'';original=data.date?.original??'';precision=data.date?.precision??'unknown';offset=data.date?.offsetMinutes?.toString()??'';zone=data.date?.zone??'';ambiguity=data.date?.ambiguity??'';
     tags=data.tags.join('\n');rating=data.rating?.toString()??'';    latitude=data.location?.latitude?.toString()??'';longitude=data.location?.longitude?.toString()??'';altitude=data.location?.altitude?.toString()??'';
     place=data.location?.place??'';
+    country=data.location?.country??'';city=data.location?.city??'';
     onmetadata(data);
   }
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
@@ -21,12 +22,22 @@
   function mark(field:string):void{changed=new Set(changed).add(field);clear=new Set([...clear].filter(x=>x!==field));message=''}
   function reset(field:string,enabled:boolean):void{const next=new Set(clear);if(enabled)next.add(field);else next.delete(field);clear=next;changed=new Set([...changed].filter(x=>x!==field));message=''}
   function numeric(value:string,label:string):number{if(!value.trim()||!Number.isFinite(Number(value)))throw new Error(`${label} must be a finite number`);return Number(value)}
+  function locationEdit(current:MetadataResult['location']):MetadataCommand['location']{
+    const hasCoordinates=Boolean(latitude.trim()||longitude.trim());
+    const lat=hasCoordinates?numeric(latitude,'Latitude'):null;
+    const lon=hasCoordinates?numeric(longitude,'Longitude'):null;
+    const samePlace=current!==null&&current.latitude===lat&&current.longitude===lon&&current.place===place;
+    return {
+      latitude:lat,longitude:lon,altitude:altitude.trim()?numeric(altitude,'Altitude'):null,place,country,city,
+      placeProvider:samePlace?current.placeProvider:'',placeAttribution:samePlace?current.placeAttribution:'',
+    };
+  }
   async function save():Promise<void>{
     if(!view||busy)return;busy=true;error='';message='';
     try{
       let minutes:number|null=null;
       if(changed.has('capture_date')&&precision!=='unknown'&&offset.trim()){if(!/^-?\d+$/.test(offset.trim()))throw new Error('Offset must be whole minutes');minutes=numeric(offset,'Offset')}
-      const input:MetadataCommand={expectedRevision:view.revision,expectedPolicyRevision:view.policyRevision,description:changed.has('description')?description:null,date:changed.has('capture_date')?{original:original||local,local:precision==='unknown'?'':local,precision,offsetMinutes:precision==='unknown'?null:minutes,zone:precision==='unknown'?'':zone,ambiguity:precision==='unknown'?'':ambiguity}:null,tags:changed.has('tags')?(tags===''?[]:tags.split('\n')):null,rating:changed.has('rating')?numeric(rating,'Rating'):null,location:changed.has('location')?{latitude:numeric(latitude,'Latitude'),longitude:numeric(longitude,'Longitude'),altitude:altitude.trim()?numeric(altitude,'Altitude'):null,place,placeProvider:'',placeAttribution:''}:null,clear:[...clear]};
+      const input:MetadataCommand={expectedRevision:view.revision,expectedPolicyRevision:view.policyRevision,description:changed.has('description')?description:null,date:changed.has('capture_date')?{original:original||local,local:precision==='unknown'?'':local,precision,offsetMinutes:precision==='unknown'?null:minutes,zone:precision==='unknown'?'':zone,ambiguity:precision==='unknown'?'':ambiguity}:null,tags:changed.has('tags')?(tags===''?[]:tags.split('\n')):null,rating:changed.has('rating')?numeric(rating,'Rating'):null,location:changed.has('location')?locationEdit(view.location):null,clear:[...clear]};
       const data=await client.library.editMetadata(photo,input);if(mounted){adopt(data);message='Catalog changes saved. Source files and sidecars are unchanged.'}
     }catch(cause){
       fail(cause);
@@ -71,6 +82,8 @@
         <label>Longitude<input bind:value={longitude} oninput={()=>mark('location')}/></label>
         <label>Altitude (optional)<input bind:value={altitude} oninput={()=>mark('location')}/></label>
         <label>Place name (manual, optional)<input bind:value={place} maxlength="256" oninput={()=>mark('location')}/></label>
+        <label>Country override<input bind:value={country} maxlength="256" placeholder="Blank uses offline GPS inference" oninput={()=>mark('location')}/></label>
+        <label>City override<input bind:value={city} maxlength="256" placeholder="Blank uses offline GPS inference" oninput={()=>mark('location')}/></label>
         {#each ['capture_date','tags','rating','location'] as field}
           <label><input type="checkbox" checked={clear.has(field)} onchange={event=>reset(field,event.currentTarget.checked)}/> Reset {field} override to source (history retained)</label>
         {/each}

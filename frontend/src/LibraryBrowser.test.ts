@@ -59,6 +59,12 @@ describe('photo-first production browsing',()=>{
     expect(add).toContain('Add photos</button>');
     expect(add).not.toContain('+ Add photos');
   });
+  it('presents the four sidebar sections in order with accessible size controls',()=>{
+    const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
+    expect([...body.matchAll(/data-sidebar-section="([^"]+)"/g)].map(match=>match[1])).toEqual(['albums','labels','places','people']);
+    expect(body).toMatch(/type="range"[^>]+aria-label="Resize Albums section"/);
+    expect(body).toMatch(/type="range"[^>]+aria-label="Resize Labels section"/);
+  });
   it('leaves Fit photos unchecked by default',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
     const checkbox=body.match(/<input\b[^>]*>\s*Fit photos/)?.[0];
