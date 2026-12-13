@@ -89,8 +89,7 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 		return e.undo(ctx, op)
 	}
 	if op.Plan.Cleanup != nil {
-		activeOrdinal = 1
-		return e.cleanup(ctx, op)
+		return e.cleanup(ctx, op, &activeOrdinal)
 	}
 	permit := func() error {
 		if err := ctx.Err(); err != nil {

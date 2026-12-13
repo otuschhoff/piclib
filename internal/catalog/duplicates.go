@@ -6,44 +6,192 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"sort"
 	"strconv"
 	"strings"
+
+	"piclib/internal/source"
 )
 
 type ExactGroup struct {
-	SHA256        string
-	Bytes, Copies int64
+	SHA256           string
+	Bytes, Copies    int64
+	ReclaimableBytes int64
+	ManagedCopies    int64
+	ActionableCopies int64
+}
+
+type ExactSummary struct {
+	TotalGroups            int64
+	TotalExtraCopies       int64
+	TotalReclaimableBytes  int64
+	ActionableManagedBytes int64
+}
+
+type ExactGroupQuery struct {
+	After       string
+	Offset      int
+	Limit       int
+	Sort        string
+	ManagedOnly bool
+	RootID      ID
+	PathPrefix  string
+	MinBytes    int64
 }
 
 const exactGroupsQuery = `SELECT o.sha256,min(f.size_bytes),count(*)
 	FROM file_observations o INDEXED BY observation_hash
 	JOIN file_instances f ON f.id=o.file_id
+	JOIN authorized_roots a ON a.root_id=f.root_id
 	JOIN representations r ON r.id=f.representation_id
 	JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id
 	WHERE o.sha256>? AND f.status!='retired' AND p.deleted=0 AND (p.private=0 OR ?)
 	GROUP BY o.sha256 HAVING count(*)>1 AND min(f.size_bytes)=max(f.size_bytes)
 	ORDER BY o.sha256 LIMIT ?`
 
-func (s *Store) ExactGroups(ctx context.Context, after string, limit int) (out []ExactGroup, err error) {
-	if limit < 1 || limit > 50 || after != "" && !canonicalHash(after) {
-		return nil, ErrInvariant
+func normalizeExactPrefix(prefix string) (string, error) {
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" {
+		return "", nil
+	}
+	prefix = strings.Trim(prefix, "/")
+	if prefix == "" {
+		return "", nil
+	}
+	if err := source.Relative(prefix); err != nil {
+		return "", ErrInvariant
+	}
+	return path.Clean(prefix), nil
+}
+
+func escapeLikePattern(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+func buildExactGroupsCTE(q ExactGroupQuery, priv bool) (string, []any, error) {
+	prefix, err := normalizeExactPrefix(q.PathPrefix)
+	if err != nil {
+		return "", nil, err
+	}
+	var args []any
+	args = append(args, priv)
+	having := []string{"count(*)>1", "min(f.size_bytes)=max(f.size_bytes)"}
+	if q.ManagedOnly {
+		having = append(having, "actionable_copies>0")
+	}
+	if q.RootID != "" {
+		having = append(having, "sum(CASE WHEN f.root_id=? THEN 1 ELSE 0 END)>0")
+		args = append(args, q.RootID)
+	}
+	if prefix != "" {
+		having = append(having, "sum(CASE WHEN f.relative_path=? OR f.relative_path LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)>0")
+		args = append(args, prefix, escapeLikePattern(prefix)+"/%")
+	}
+	if q.MinBytes > 0 {
+		having = append(having, "min(f.size_bytes)>=?")
+		args = append(args, q.MinBytes)
+	}
+	cte := `WITH exact_groups AS (
+		SELECT o.sha256 AS sha256,
+			min(f.size_bytes) AS bytes,
+			count(*) AS copies,
+			(count(*)-1)*min(f.size_bytes) AS reclaimable,
+			sum(CASE WHEN f.status='present' AND coalesce(a.active,0)=1 AND rt.kind='managed' AND rt.forgotten=0 THEN 1 ELSE 0 END) AS managed_copies,
+			CASE WHEN sum(CASE WHEN f.status='present' AND coalesce(a.active,0)=1 THEN 1 ELSE 0 END)>1
+				THEN min(
+					sum(CASE WHEN f.status='present' AND coalesce(a.active,0)=1 AND rt.kind='managed' AND rt.forgotten=0 THEN 1 ELSE 0 END),
+					sum(CASE WHEN f.status='present' AND coalesce(a.active,0)=1 THEN 1 ELSE 0 END)-1
+				)
+				ELSE 0 END AS actionable_copies
+		FROM file_observations o INDEXED BY observation_hash
+		JOIN file_instances f ON f.id=o.file_id
+		JOIN roots rt ON rt.id=f.root_id
+		LEFT JOIN authorized_roots a ON a.root_id=f.root_id
+		JOIN representations r ON r.id=f.representation_id
+		JOIN photo_versions v ON v.id=r.version_id
+		JOIN photos p ON p.id=v.photo_id
+		WHERE f.status!='retired' AND p.deleted=0 AND (p.private=0 OR ?)
+		GROUP BY o.sha256
+		HAVING ` + strings.Join(having, " AND ") + `
+	)`
+	return cte, args, nil
+}
+
+func (s *Store) ExactGroupsPage(ctx context.Context, q ExactGroupQuery) (out []ExactGroup, summary ExactSummary, more bool, err error) {
+	if q.Limit < 1 || q.Limit > 50 || q.Offset < 0 || q.Offset > 10000000 || q.MinBytes < 0 {
+		return nil, ExactSummary{}, false, ErrInvariant
+	}
+	if q.After != "" && !canonicalHash(q.After) {
+		return nil, ExactSummary{}, false, ErrInvariant
+	}
+	switch q.Sort {
+	case "", "sha256_asc", "reclaimable_desc", "copies_desc":
+	default:
+		return nil, ExactSummary{}, false, ErrInvariant
+	}
+	if q.After != "" && q.Sort != "" && q.Sort != "sha256_asc" {
+		return nil, ExactSummary{}, false, ErrInvariant
+	}
+	cte, baseArgs, err := buildExactGroupsCTE(q, privateAccess(ctx))
+	if err != nil {
+		return nil, ExactSummary{}, false, err
 	}
 	out = []ExactGroup{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, exactGroupsQuery, after, privateAccess(ctx), limit)
+		if err := db.QueryRowContext(ctx, cte+`
+			SELECT count(*),
+				coalesce(sum(copies-1),0),
+				coalesce(sum(reclaimable),0),
+				coalesce(sum(actionable_copies*bytes),0)
+			FROM exact_groups`, baseArgs...).Scan(
+			&summary.TotalGroups,
+			&summary.TotalExtraCopies,
+			&summary.TotalReclaimableBytes,
+			&summary.ActionableManagedBytes,
+		); err != nil {
+			return err
+		}
+		pageArgs := append([]any{}, baseArgs...)
+		where := ""
+		if q.After != "" {
+			where = " WHERE sha256>?"
+			pageArgs = append(pageArgs, q.After)
+		}
+		orderBy := "ORDER BY sha256 ASC"
+		switch q.Sort {
+		case "reclaimable_desc":
+			orderBy = "ORDER BY reclaimable DESC, sha256 ASC"
+		case "copies_desc":
+			orderBy = "ORDER BY copies DESC, reclaimable DESC, sha256 ASC"
+		}
+		pageArgs = append(pageArgs, q.Limit+1, q.Offset)
+		rows, err := db.QueryContext(ctx, cte+`
+			SELECT sha256,bytes,copies,reclaimable,managed_copies,actionable_copies
+			FROM exact_groups`+where+` `+orderBy+` LIMIT ? OFFSET ?`, pageArgs...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var g ExactGroup
-			if err := rows.Scan(&g.SHA256, &g.Bytes, &g.Copies); err != nil {
+			if err := rows.Scan(&g.SHA256, &g.Bytes, &g.Copies, &g.ReclaimableBytes, &g.ManagedCopies, &g.ActionableCopies); err != nil {
 				return err
+			}
+			if len(out) == q.Limit {
+				more = true
+				break
 			}
 			out = append(out, g)
 		}
 		return rows.Err()
 	})
+	return
+}
+
+func (s *Store) ExactGroups(ctx context.Context, after string, limit int) (out []ExactGroup, err error) {
+	out, _, _, err = s.ExactGroupsPage(ctx, ExactGroupQuery{After: after, Limit: limit, Sort: "sha256_asc"})
 	return
 }
 
@@ -257,4 +405,415 @@ func (s *Store) MergeDuplicateMetadata(ctx context.Context, from, to ID, fromRev
 		}
 		return nil
 	})
+}
+
+type BatchCleanupRule struct {
+	Strategy            string
+	PreferredRootID     ID
+	PreferredPrefix     string
+	AllowVersionRemoval bool
+	Hashes              []string
+	Query               ExactGroupQuery
+	MaxGroups           int
+	MaxFiles            int
+}
+
+type BatchCleanupItem struct {
+	SHA256 string
+	Bytes  int64
+	Keeper ExactMember
+	Remove ExactMember
+}
+
+type BatchCleanupSkip struct {
+	SHA256 string
+	File   ExactMember
+	Reason string
+	Detail string
+}
+
+type BatchCleanupPreview struct {
+	CatalogRevision       int64
+	Items                 []BatchCleanupItem
+	Skipped               []BatchCleanupSkip
+	TotalGroupsExamined   int
+	TotalReclaimableBytes int64
+	Truncated             bool
+}
+
+type photoFingerprint struct {
+	description string
+	fields      map[string]string
+	tags        map[ID]bool
+	albums      map[ID]bool
+	comments    int
+}
+
+func readPhotoFingerprint(ctx context.Context, db *sql.DB, id ID) (photoFingerprint, error) {
+	fp := photoFingerprint{
+		fields: map[string]string{},
+		tags:   map[ID]bool{},
+		albums: map[ID]bool{},
+	}
+	if err := db.QueryRowContext(ctx, "SELECT description FROM photos WHERE id=? AND deleted=0", id).Scan(&fp.description); err != nil {
+		return fp, err
+	}
+	rows, err := db.QueryContext(ctx, "SELECT field,value_json FROM metadata_values WHERE photo_id=? AND accepted=1 ORDER BY id ASC", id)
+	if err != nil {
+		return fp, err
+	}
+	for rows.Next() {
+		var field, val string
+		if err := rows.Scan(&field, &val); err != nil {
+			rows.Close()
+			return fp, err
+		}
+		if val != "" && val != "null" && val != "[]" && val != `""` {
+			fp.fields[field] = val
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fp, err
+	}
+	rows, err = db.QueryContext(ctx, "SELECT tag_id FROM photo_tags WHERE photo_id=?", id)
+	if err != nil {
+		return fp, err
+	}
+	for rows.Next() {
+		var tid ID
+		if err := rows.Scan(&tid); err != nil {
+			rows.Close()
+			return fp, err
+		}
+		fp.tags[tid] = true
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fp, err
+	}
+	rows, err = db.QueryContext(ctx, "SELECT album_id FROM album_photos WHERE photo_id=?", id)
+	if err != nil {
+		return fp, err
+	}
+	for rows.Next() {
+		var aid ID
+		if err := rows.Scan(&aid); err != nil {
+			rows.Close()
+			return fp, err
+		}
+		fp.albums[aid] = true
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fp, err
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM comments WHERE photo_id=? AND deleted=0", id).Scan(&fp.comments); err != nil {
+		return fp, err
+	}
+	return fp, nil
+}
+
+// metadataSubsetOf reports whether retiring source would lose no metadata,
+// tags, album memberships, or comments relative to keeper.
+func (src photoFingerprint) metadataSubsetOf(keeper photoFingerprint) bool {
+	if src.comments > 0 {
+		return false
+	}
+	if src.description != "" && src.description != keeper.description {
+		return false
+	}
+	for k, v := range src.fields {
+		if keeper.fields[k] != v {
+			return false
+		}
+	}
+	for tid := range src.tags {
+		if !keeper.tags[tid] {
+			return false
+		}
+	}
+	for aid := range src.albums {
+		if !keeper.albums[aid] {
+			return false
+		}
+	}
+	return true
+}
+
+func hasRelativePrefix(rel, prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	return rel == prefix || strings.HasPrefix(rel, prefix+"/")
+}
+
+func (s *Store) PreviewBatchExactCleanup(ctx context.Context, rule BatchCleanupRule) (out BatchCleanupPreview, err error) {
+	if rule.Strategy == "" {
+		rule.Strategy = "score"
+	}
+	switch rule.Strategy {
+	case "score", "prefer_root", "prefer_prefix", "shortest_path":
+	default:
+		return out, ErrInvariant
+	}
+	if rule.Strategy == "prefer_root" && rule.PreferredRootID == "" {
+		return out, ErrInvariant
+	}
+	preferredPrefix, err := normalizeExactPrefix(rule.PreferredPrefix)
+	if err != nil {
+		return out, err
+	}
+	if rule.Strategy == "prefer_prefix" && preferredPrefix == "" {
+		return out, ErrInvariant
+	}
+	if rule.MaxGroups == 0 {
+		rule.MaxGroups = 200
+	}
+	if rule.MaxGroups < 1 || rule.MaxGroups > 500 {
+		return out, ErrInvariant
+	}
+	if rule.MaxFiles == 0 {
+		rule.MaxFiles = 500
+	}
+	if rule.MaxFiles < 1 || rule.MaxFiles > 1000 {
+		return out, ErrInvariant
+	}
+	for _, h := range rule.Hashes {
+		if !canonicalHash(h) {
+			return out, ErrInvariant
+		}
+	}
+	if len(rule.Hashes) > rule.MaxGroups {
+		return out, ErrInvariant
+	}
+
+	out.Items = []BatchCleanupItem{}
+	out.Skipped = []BatchCleanupSkip{}
+
+	roots, err := s.AuthorizedRoots(ctx)
+	if err != nil {
+		return out, err
+	}
+	rootByID := make(map[ID]AuthorizedRoot, len(roots))
+	for _, r := range roots {
+		rootByID[r.ID] = r
+	}
+
+	var hashes []string
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := db.QueryRowContext(ctx, "SELECT revision FROM catalog_clock WHERE singleton=1").Scan(&out.CatalogRevision); err != nil {
+			return err
+		}
+		if len(rule.Hashes) > 0 {
+			seen := map[string]bool{}
+			for _, h := range rule.Hashes {
+				if !seen[h] {
+					seen[h] = true
+					hashes = append(hashes, h)
+				}
+			}
+			return nil
+		}
+		q := rule.Query
+		if q.Sort == "" {
+			q.Sort = "reclaimable_desc"
+		}
+		cte, baseArgs, err := buildExactGroupsCTE(q, privateAccess(ctx))
+		if err != nil {
+			return err
+		}
+		orderBy := "ORDER BY reclaimable DESC, sha256 ASC"
+		switch q.Sort {
+		case "copies_desc":
+			orderBy = "ORDER BY copies DESC, reclaimable DESC, sha256 ASC"
+		case "sha256_asc":
+			orderBy = "ORDER BY sha256 ASC"
+		}
+		args := append(append([]any{}, baseArgs...), rule.MaxGroups+1)
+		rows, err := db.QueryContext(ctx, cte+" SELECT sha256 FROM exact_groups "+orderBy+" LIMIT ?", args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var h string
+			if err := rows.Scan(&h); err != nil {
+				return err
+			}
+			if len(hashes) == rule.MaxGroups {
+				out.Truncated = true
+				break
+			}
+			hashes = append(hashes, h)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return out, err
+	}
+
+	fpCache := map[ID]photoFingerprint{}
+	verCountCache := map[ID]int{}
+	loadPhotoInfo := func(db *sql.DB, pid ID) (photoFingerprint, int, error) {
+		fp, ok := fpCache[pid]
+		if !ok {
+			var e error
+			fp, e = readPhotoFingerprint(ctx, db, pid)
+			if e != nil {
+				return fp, 0, e
+			}
+			fpCache[pid] = fp
+		}
+		vc, ok := verCountCache[pid]
+		if !ok {
+			if e := db.QueryRowContext(ctx, "SELECT count(*) FROM photo_versions WHERE photo_id=?", pid).Scan(&vc); e != nil {
+				return fp, 0, e
+			}
+			verCountCache[pid] = vc
+		}
+		return fp, vc, nil
+	}
+
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		for _, hash := range hashes {
+			if len(out.Items) >= rule.MaxFiles {
+				out.Truncated = true
+				break
+			}
+			members, err := s.ExactMembers(ctx, hash, 0, 100)
+			if err != nil {
+				return err
+			}
+			if len(members) < 2 {
+				continue
+			}
+			out.TotalGroupsExamined++
+
+			var eligible []ExactMember
+			for _, m := range members {
+				r, ok := rootByID[m.File.RootID]
+				if m.File.Status == "present" && ok && r.Active && len(m.File.Extraction.Warnings) == 0 {
+					eligible = append(eligible, m)
+				}
+			}
+			if len(eligible) == 0 {
+				for _, m := range members {
+					out.Skipped = append(out.Skipped, BatchCleanupSkip{
+						SHA256: hash,
+						File:   m,
+						Reason: "no_keeper",
+						Detail: "No present, active, warning-free keeper is available in this group",
+					})
+				}
+				continue
+			}
+
+			sort.SliceStable(eligible, func(i, j int) bool {
+				a, b := eligible[i], eligible[j]
+				switch rule.Strategy {
+				case "prefer_root":
+					am := a.File.RootID == rule.PreferredRootID
+					bm := b.File.RootID == rule.PreferredRootID
+					if am != bm {
+						return am
+					}
+				case "prefer_prefix":
+					am := hasRelativePrefix(a.File.RelativePath, preferredPrefix)
+					bm := hasRelativePrefix(b.File.RelativePath, preferredPrefix)
+					if am != bm {
+						return am
+					}
+				case "shortest_path":
+					if len(a.File.RelativePath) != len(b.File.RelativePath) {
+						return len(a.File.RelativePath) < len(b.File.RelativePath)
+					}
+				}
+				if a.Score != b.Score {
+					return a.Score > b.Score
+				}
+				return a.File.ID < b.File.ID
+			})
+			keeper := eligible[0]
+			keeperFP, _, err := loadPhotoInfo(db, keeper.File.PhotoID)
+			if err != nil {
+				return err
+			}
+
+			for _, m := range members {
+				if m.File.ID == keeper.File.ID {
+					continue
+				}
+				r, ok := rootByID[m.File.RootID]
+				if m.File.Status != "present" || !ok || !r.Active {
+					out.Skipped = append(out.Skipped, BatchCleanupSkip{
+						SHA256: hash,
+						File:   m,
+						Reason: "unavailable",
+						Detail: "File or authorized root is currently unavailable",
+					})
+					continue
+				}
+				if r.Kind != "managed" {
+					out.Skipped = append(out.Skipped, BatchCleanupSkip{
+						SHA256: hash,
+						File:   m,
+						Reason: "unmanaged_root",
+						Detail: "Unmanaged copies are read-only and cannot be retired",
+					})
+					continue
+				}
+				if source.SameObject(keeper.File.Signature, m.File.Signature) {
+					out.Skipped = append(out.Skipped, BatchCleanupSkip{
+						SHA256: hash,
+						File:   m,
+						Reason: "shared_inode",
+						Detail: "Shares a physical inode (hard link) with the chosen keeper",
+					})
+					continue
+				}
+				if len(m.File.Extraction.Warnings) > 0 {
+					out.Skipped = append(out.Skipped, BatchCleanupSkip{
+						SHA256: hash,
+						File:   m,
+						Reason: "extraction_warnings",
+						Detail: "Copy has extraction warnings and requires manual inspection",
+					})
+					continue
+				}
+				srcFP, srcVerCount, err := loadPhotoInfo(db, m.File.PhotoID)
+				if err != nil {
+					return err
+				}
+				if !rule.AllowVersionRemoval && (m.Number > 1 || srcVerCount > 1) {
+					out.Skipped = append(out.Skipped, BatchCleanupSkip{
+						SHA256: hash,
+						File:   m,
+						Reason: "version_member",
+						Detail: "Copy belongs to a multi-version photo; opt in to version removal to include",
+					})
+					continue
+				}
+				if m.File.PhotoID != keeper.File.PhotoID && !srcFP.metadataSubsetOf(keeperFP) {
+					out.Skipped = append(out.Skipped, BatchCleanupSkip{
+						SHA256: hash,
+						File:   m,
+						Reason: "metadata_differs",
+						Detail: "Copy has metadata, tags, albums, or comments not present on the keeper",
+					})
+					continue
+				}
+				if len(out.Items) >= rule.MaxFiles {
+					out.Truncated = true
+					break
+				}
+				out.Items = append(out.Items, BatchCleanupItem{
+					SHA256: hash,
+					Bytes:  m.File.SizeBytes,
+					Keeper: keeper,
+					Remove: m,
+				})
+				out.TotalReclaimableBytes += m.File.SizeBytes
+			}
+		}
+		return nil
+	})
+	return out, err
 }

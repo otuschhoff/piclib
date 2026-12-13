@@ -2,22 +2,47 @@ import {render} from 'svelte/server';
 import {describe,it,expect} from 'vitest';
 import {Client} from './api';
 import DuplicateReview from './DuplicateReview.svelte';
-import {parseExactPage} from './contracts';
+import {parseExactPage,parseBatchCleanupPreviewDTO} from './contracts';
 describe('duplicate review safeguards',()=>{
   it('distinguishes content, representations and versions without automatic removal',()=>{
     const body=render(DuplicateReview,{props:{client:new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;
-    for(const text of ['Exact content copies','full SHA-256','RAW/JPEG','not removal permission','Refresh exact-copy groups','Start / recheck similarity analysis','permission to remove anything','not global score order'])expect(body).toContain(text);
+    for(const text of ['Exact content copies','full SHA-256','RAW/JPEG','not removal permission','Refresh exact-copy groups','Start / recheck similarity analysis','permission to remove anything','not global score order','Largest space savings','Managed actionable only'])expect(body).toContain(text);
     expect(body).not.toContain('Delete all duplicates');
+    const viewer=new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'});
+    viewer.setCapabilities({accessRole:'viewer',principalId:'v1'});
+    const viewerBody=render(DuplicateReview,{props:{client:viewer,onfailure:()=>{},onchanged:()=>{}}}).body;
+    expect(viewerBody).not.toContain('data-batch-cleanup-planner');
   });
   it('validates string revisions and bounded typed group results',()=>{
-    expect(parseExactPage({revision:'9223372036854775807',groups:[{sha256:'a'.repeat(64),bytes:'8589934592',copies:3}],members:[],more:false}).groups[0]?.bytes).toBe('8589934592');
+    const page=parseExactPage({
+      revision:'9223372036854775807',
+      summary:{totalGroups:1,totalExtraCopies:2,totalReclaimableBytes:'17179869184',actionableManagedBytes:'8589934592'},
+      groups:[{sha256:'a'.repeat(64),bytes:'8589934592',copies:3,reclaimableBytes:'17179869184',managedCopies:2,actionableCopies:1}],
+      members:[],
+      more:false
+    });
+    expect(page.groups[0]?.bytes).toBe('8589934592');
+    expect(page.groups[0]?.reclaimableBytes).toBe('17179869184');
+    expect(page.summary.actionableManagedBytes).toBe('8589934592');
     expect(()=>parseExactPage({revision:2,groups:[],members:[],more:false})).toThrow();
+    const preview=parseBatchCleanupPreviewDTO({
+      revision:'42',
+      items:[{sha256:'b'.repeat(64),bytes:'4096',keeper:'1',keeperPath:'Archive/a.jpg',keeperRootName:'Main',keeperRevision:'rev-k',remove:'2',removePath:'Inbox/a.jpg',removeRootName:'Main',removeRevision:'rev-r'}],
+      skipped:[{sha256:'c'.repeat(64),fileId:'3',path:'Old/c.jpg',rootName:'ReadOnly',reason:'unmanaged_root',detail:'Unmanaged copies are read-only'}],
+      totalGroupsExamined:2,
+      totalReclaimableBytes:'4096',
+      truncated:false
+    });
+    expect(preview.items).toHaveLength(1);
+    expect(preview.skipped[0]?.reason).toBe('unmanaged_root');
   });
-  it('starts with exact copies and retains separate similarity and version entry points',()=>{
+  it('starts with exact copies, renders owner batch planner, and retains separate similarity and version entry points',()=>{
     const body=render(DuplicateReview,{props:{client:new Client({role:'desktop',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;
     expect(body).toContain('data-review-mode="exact" aria-pressed="true"');
     expect(body).toContain('data-review-mode="similar" aria-pressed="false"');
     expect(body).toContain('data-review-mode="versions"');
+    expect(body).toContain('data-batch-cleanup-planner');
+    expect(body).toContain('Preview batch retirement plan');
     expect(body).toContain('Open File recovery');
     expect(body).not.toContain('No exact-copy groups on this catalog page');
   });

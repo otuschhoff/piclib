@@ -181,24 +181,51 @@ func validateOperation(op Operation) error {
 			return err
 		}
 	}
-	if op.Plan.Cleanup != nil {
-		if op.Mode != "move" || len(op.Plan.Files) != 1 || op.Plan.Files[0].SourceFile == nil {
-			return ErrInvariant
-		}
-		g, f := op.Plan.Cleanup, op.Plan.Files[0]
-		if source.SameObject(g.File.Signature, f.Signature) {
-			return fmt.Errorf("%w: hard-linked locations need an independent keeper", ErrConflict)
-		}
-		if g.File.ID == *f.SourceFile || g.File.SHA256 != f.SHA256 || g.File.SizeBytes != f.Signature.Size ||
-			g.File.RootID != op.Plan.Destination.ID || g.File.RelativePath != f.Destination {
-			return ErrInvariant
-		}
-	}
 	if len(op.Plan.Files) < 1 || len(op.Plan.Files) > 1000 {
 		return ErrInvariant
 	}
+	if op.Plan.Cleanup != nil {
+		g := op.Plan.Cleanup
+		if op.Mode != "move" {
+			return ErrInvariant
+		}
+		if len(g.Items) > 0 {
+			if len(g.Items) != len(op.Plan.Files) {
+				return ErrInvariant
+			}
+		} else if len(op.Plan.Files) != 1 {
+			return ErrInvariant
+		}
+		retiredIDs := map[ID]bool{}
+		for _, f := range op.Plan.Files {
+			if f.SourceFile == nil {
+				return ErrInvariant
+			}
+			if retiredIDs[*f.SourceFile] {
+				return fmt.Errorf("%w: a cleanup cannot retire one file twice", ErrInvariant)
+			}
+			retiredIDs[*f.SourceFile] = true
+		}
+		for i, f := range op.Plan.Files {
+			keeper, keeperRoot, ok := g.KeeperFor(i, op.Plan.Destination)
+			if !ok {
+				return ErrInvariant
+			}
+			if source.SameObject(keeper.Signature, f.Signature) {
+				return fmt.Errorf("%w: hard-linked locations need an independent keeper", ErrConflict)
+			}
+			if keeper.ID == *f.SourceFile || retiredIDs[keeper.ID] {
+				return fmt.Errorf("%w: keeper cannot be retired in the same cleanup batch", ErrInvariant)
+			}
+			if keeper.SHA256 != f.SHA256 || keeper.SizeBytes != f.Signature.Size ||
+				keeper.RootID != keeperRoot.ID || keeper.RelativePath != f.Destination {
+				return ErrInvariant
+			}
+		}
+	}
 	destinations := map[string]bool{}
 	sources := map[string]bool{}
+	recoveries := map[string]bool{}
 	for _, f := range op.Plan.Files {
 		if f.Reuse && (op.Mode != "copy" || !f.Sidecar && (f.SourceFile == nil || f.ReuseFile == nil)) {
 			return ErrInvariant
@@ -214,14 +241,26 @@ func validateOperation(op Operation) error {
 		if path.Dir(f.Destination) != path.Dir(f.Temporary) || f.SourceRoot == nil && f.Upload == "" || op.Mode == "move" && f.SourceRoot == nil {
 			return ErrInvariant
 		}
-		key, err := pathKey(f.Destination, false, "NFC")
-		if err != nil {
-			return err
+		if op.Plan.Cleanup == nil {
+			key, err := pathKey(f.Destination, false, "NFC")
+			if err != nil {
+				return err
+			}
+			if destinations[key] {
+				return fmt.Errorf("%w: duplicate publication destination", ErrInvariant)
+			}
+			destinations[key] = true
+		} else if f.SourceRoot != nil {
+			rkey, err := pathKey(f.Recovery, false, "NFC")
+			if err != nil {
+				return err
+			}
+			rkey = string(*f.SourceRoot) + ":" + rkey
+			if recoveries[rkey] {
+				return fmt.Errorf("%w: duplicate cleanup recovery path", ErrInvariant)
+			}
+			recoveries[rkey] = true
 		}
-		if destinations[key] {
-			return fmt.Errorf("%w: duplicate publication destination", ErrInvariant)
-		}
-		destinations[key] = true
 		if op.Mode == "move" && f.SourceRoot != nil {
 			key, err := pathKey(f.Source, false, "NFC")
 			if err != nil {

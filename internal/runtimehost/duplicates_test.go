@@ -172,3 +172,143 @@ func TestDuplicateReviewMergeCleanupAndRestoreAPI(t *testing.T) {
 		t.Fatal("undo lost copy", err)
 	}
 }
+
+func TestBatchDuplicateCleanupHTTP(t *testing.T) {
+	h, s, c, _, original, file := productionMediaHost(t)
+	ctx := context.Background()
+	managedRootID(t, s, file.RootID)
+	id, err := catalog.ParseID(file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.ObservedFile(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(original)
+	for _, name := range []string{"dup1.jpg", "dup2.jpg"} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, err := h.scanner.Start(ctx, first.RootID, "batch-dup-"+uuid.NewString(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		scan, err := s.Scan(ctx, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scan.State == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("scan stalled", scan)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	body := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	// Ranked exact list returns summary and reclaimable bytes.
+	page := decodeResponse[ExactPage](t, c.call("POST", "/api/v1/duplicates/exact", body(ExactCommand{Sort: "reclaimable_desc", ManagedOnly: true}), 200))
+	if len(page.Groups) != 1 || page.Groups[0].Copies != 3 || page.Summary.TotalGroups != 1 || page.Summary.TotalExtraCopies != 2 {
+		t.Fatalf("unexpected ranked exact page: %+v", page)
+	}
+	wantReclaimable := strconv.FormatInt(int64(len(data)*2), 10)
+	if page.Groups[0].ReclaimableBytes != wantReclaimable || page.Summary.ActionableManagedBytes != wantReclaimable {
+		t.Fatalf("unexpected reclaimable bytes: %+v", page)
+	}
+
+	// Preview batch cleanup plan.
+	preview := decodeResponse[BatchCleanupPreviewDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/preview", body(BatchCleanupPreviewCommand{
+		Strategy:    "score",
+		ManagedOnly: true,
+	}), 200))
+	if len(preview.Items) != 2 || preview.TotalReclaimableBytes != wantReclaimable {
+		t.Fatalf("unexpected batch preview: %+v", preview)
+	}
+
+	// Enable write approval on managed root.
+	root, err := s.AuthorizedRoot(ctx, first.RootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.call("POST", "/api/v1/operations/approval", body(WriteApprovalCommand{RootID: string(root.ID), ExpectedRevision: strconv.FormatInt(root.Revision, 10), Approved: true}), 200).Body.Close()
+
+	pairs := make([]BatchCleanupPairCommand, 0, len(preview.Items))
+	for _, it := range preview.Items {
+		pairs = append(pairs, BatchCleanupPairCommand{
+			Keeper:         it.Keeper,
+			KeeperRevision: it.KeeperRevision,
+			Remove:         it.Remove,
+			RemoveRevision: it.RemoveRevision,
+		})
+	}
+	reqID := uuid.NewString()
+	cmd := BatchDuplicateCleanupCommand{
+		RequestID:               reqID,
+		ExpectedRevision:        preview.Revision,
+		Items:                   pairs,
+		Confirmed:               true,
+		VersionRemovalConfirmed: true,
+		ByteCompare:             true,
+	}
+	// Missing confirmation is rejected.
+	bad := cmd
+	bad.Confirmed = false
+	c.call("POST", "/api/v1/duplicates/cleanup/batch", body(bad), 400).Body.Close()
+
+	// Stale catalog revision is rejected.
+	stale := cmd
+	stale.ExpectedRevision = "1"
+	if stale.ExpectedRevision == preview.Revision {
+		stale.ExpectedRevision = "999999"
+	}
+	c.call("POST", "/api/v1/duplicates/cleanup/batch", body(stale), 409).Body.Close()
+
+	// Valid batch cleanup executes and retires both copies.
+	op := decodeResponse[OperationDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/batch", body(cmd), 200))
+	if op.Mode != "exact-cleanup" || op.Total != 2 {
+		t.Fatalf("unexpected batch op: %+v", op)
+	}
+	// Idempotent replay succeeds; mismatched payload with same requestId returns 409.
+	c.call("POST", "/api/v1/duplicates/cleanup/batch", body(cmd), 200).Body.Close()
+	mismatch := cmd
+	mismatch.ByteCompare = false
+	c.call("POST", "/api/v1/duplicates/cleanup/batch", body(mismatch), 409).Body.Close()
+
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		current, err := s.Operation(ctx, op.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.State == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("batch cleanup stalled: %+v", current)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, it := range preview.Items {
+		if _, err := os.Stat(filepath.Join(dir, it.RemovePath)); !os.IsNotExist(err) {
+			t.Fatalf("retired copy %s still exists: %v", it.RemovePath, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, preview.Items[0].KeeperPath)); err != nil {
+		t.Fatalf("keeper missing after batch cleanup: %v", err)
+	}
+}

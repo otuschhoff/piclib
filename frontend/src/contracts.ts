@@ -3145,6 +3145,9 @@ export interface ExactGroupDTO {
   sha256: string;
   bytes: string;
   copies: number;
+  reclaimableBytes: string;
+  managedCopies: number;
+  actionableCopies: number;
 }
 
 export function parseExactGroupDTO(value: unknown): ExactGroupDTO {
@@ -3153,6 +3156,26 @@ export function parseExactGroupDTO(value: unknown): ExactGroupDTO {
     sha256: stringValue(data.sha256),
     bytes: stringValue(data.bytes),
     copies: integerValue(data.copies),
+    reclaimableBytes: stringValue(data.reclaimableBytes),
+    managedCopies: integerValue(data.managedCopies),
+    actionableCopies: integerValue(data.actionableCopies),
+  };
+}
+
+export interface ExactSummaryDTO {
+  totalGroups: number;
+  totalExtraCopies: number;
+  totalReclaimableBytes: string;
+  actionableManagedBytes: string;
+}
+
+export function parseExactSummaryDTO(value: unknown): ExactSummaryDTO {
+  const data = objectValue(value);
+  return {
+    totalGroups: integerValue(data.totalGroups),
+    totalExtraCopies: integerValue(data.totalExtraCopies),
+    totalReclaimableBytes: stringValue(data.totalReclaimableBytes),
+    actionableManagedBytes: stringValue(data.actionableManagedBytes),
   };
 }
 
@@ -3204,6 +3227,11 @@ export interface ExactCommand {
   sha256: string;
   offset: number;
   expectedRevision: string;
+  sort: string;
+  managedOnly: boolean;
+  rootId: string;
+  pathPrefix: string;
+  minBytes: string;
 }
 
 export function parseExactCommand(value: unknown): ExactCommand {
@@ -3213,11 +3241,17 @@ export function parseExactCommand(value: unknown): ExactCommand {
     sha256: stringValue(data.sha256),
     offset: integerValue(data.offset),
     expectedRevision: stringValue(data.expectedRevision),
+    sort: stringValue(data.sort),
+    managedOnly: booleanValue(data.managedOnly),
+    rootId: stringValue(data.rootId),
+    pathPrefix: stringValue(data.pathPrefix),
+    minBytes: stringValue(data.minBytes),
   };
 }
 
 export interface ExactPage {
   revision: string;
+  summary: ExactSummaryDTO;
   groups: ExactGroupDTO[];
   members: ExactMemberDTO[];
   more: boolean;
@@ -3227,6 +3261,7 @@ export function parseExactPage(value: unknown): ExactPage {
   const data = objectValue(value);
   return {
     revision: stringValue(data.revision),
+    summary: parseExactSummaryDTO(data.summary),
     groups: arrayValue(data.groups).map((item) => parseExactGroupDTO(item)),
     members: arrayValue(data.members).map((item) => parseExactMemberDTO(item)),
     more: booleanValue(data.more),
@@ -3254,6 +3289,148 @@ export function parseDuplicateCleanupCommand(value: unknown): DuplicateCleanupCo
     keeperRevision: stringValue(data.keeperRevision),
     removeRevision: stringValue(data.removeRevision),
     expectedRevision: stringValue(data.expectedRevision),
+    confirmed: booleanValue(data.confirmed),
+    versionRemovalConfirmed: booleanValue(data.versionRemovalConfirmed),
+    byteCompare: booleanValue(data.byteCompare),
+  };
+}
+
+export interface BatchCleanupPreviewCommand {
+  strategy: string;
+  preferredRootId: string;
+  preferredPrefix: string;
+  allowVersionRemoval: boolean;
+  hashes: string[];
+  sort: string;
+  managedOnly: boolean;
+  rootId: string;
+  pathPrefix: string;
+  minBytes: string;
+  maxGroups: number;
+  maxFiles: number;
+}
+
+export function parseBatchCleanupPreviewCommand(value: unknown): BatchCleanupPreviewCommand {
+  const data = objectValue(value);
+  return {
+    strategy: stringValue(data.strategy),
+    preferredRootId: stringValue(data.preferredRootId),
+    preferredPrefix: stringValue(data.preferredPrefix),
+    allowVersionRemoval: booleanValue(data.allowVersionRemoval),
+    hashes: arrayValue(data.hashes).map((item) => stringValue(item)),
+    sort: stringValue(data.sort),
+    managedOnly: booleanValue(data.managedOnly),
+    rootId: stringValue(data.rootId),
+    pathPrefix: stringValue(data.pathPrefix),
+    minBytes: stringValue(data.minBytes),
+    maxGroups: integerValue(data.maxGroups),
+    maxFiles: integerValue(data.maxFiles),
+  };
+}
+
+export interface BatchCleanupItemDTO {
+  sha256: string;
+  bytes: string;
+  keeper: string;
+  keeperPath: string;
+  keeperRootName: string;
+  keeperRevision: string;
+  remove: string;
+  removePath: string;
+  removeRootName: string;
+  removeRevision: string;
+}
+
+export function parseBatchCleanupItemDTO(value: unknown): BatchCleanupItemDTO {
+  const data = objectValue(value);
+  return {
+    sha256: stringValue(data.sha256),
+    bytes: stringValue(data.bytes),
+    keeper: stringValue(data.keeper),
+    keeperPath: stringValue(data.keeperPath),
+    keeperRootName: stringValue(data.keeperRootName),
+    keeperRevision: stringValue(data.keeperRevision),
+    remove: stringValue(data.remove),
+    removePath: stringValue(data.removePath),
+    removeRootName: stringValue(data.removeRootName),
+    removeRevision: stringValue(data.removeRevision),
+  };
+}
+
+export interface BatchCleanupSkipDTO {
+  sha256: string;
+  fileId: string;
+  path: string;
+  rootName: string;
+  reason: string;
+  detail: string;
+}
+
+export function parseBatchCleanupSkipDTO(value: unknown): BatchCleanupSkipDTO {
+  const data = objectValue(value);
+  return {
+    sha256: stringValue(data.sha256),
+    fileId: stringValue(data.fileId),
+    path: stringValue(data.path),
+    rootName: stringValue(data.rootName),
+    reason: stringValue(data.reason),
+    detail: stringValue(data.detail),
+  };
+}
+
+export interface BatchCleanupPreviewDTO {
+  revision: string;
+  items: BatchCleanupItemDTO[];
+  skipped: BatchCleanupSkipDTO[];
+  totalGroupsExamined: number;
+  totalReclaimableBytes: string;
+  truncated: boolean;
+}
+
+export function parseBatchCleanupPreviewDTO(value: unknown): BatchCleanupPreviewDTO {
+  const data = objectValue(value);
+  return {
+    revision: stringValue(data.revision),
+    items: arrayValue(data.items).map((item) => parseBatchCleanupItemDTO(item)),
+    skipped: arrayValue(data.skipped).map((item) => parseBatchCleanupSkipDTO(item)),
+    totalGroupsExamined: integerValue(data.totalGroupsExamined),
+    totalReclaimableBytes: stringValue(data.totalReclaimableBytes),
+    truncated: booleanValue(data.truncated),
+  };
+}
+
+export interface BatchCleanupPairCommand {
+  keeper: string;
+  keeperRevision: string;
+  remove: string;
+  removeRevision: string;
+}
+
+export function parseBatchCleanupPairCommand(value: unknown): BatchCleanupPairCommand {
+  const data = objectValue(value);
+  return {
+    keeper: stringValue(data.keeper),
+    keeperRevision: stringValue(data.keeperRevision),
+    remove: stringValue(data.remove),
+    removeRevision: stringValue(data.removeRevision),
+  };
+}
+
+export interface BatchDuplicateCleanupCommand {
+  requestId: string;
+  expectedRevision: string;
+  items: BatchCleanupPairCommand[];
+  confirmed: boolean;
+  versionRemovalConfirmed: boolean;
+  byteCompare: boolean;
+}
+
+export function parseBatchDuplicateCleanupCommand(value: unknown): BatchDuplicateCleanupCommand {
+  const data = objectValue(value);
+  return {
+    requestId: stringValue(data.requestId),
+    expectedRevision: stringValue(data.expectedRevision),
+    items: arrayValue(data.items).map((item) => parseBatchCleanupPairCommand(item)),
     confirmed: booleanValue(data.confirmed),
     versionRemovalConfirmed: booleanValue(data.versionRemovalConfirmed),
     byteCompare: booleanValue(data.byteCompare),
@@ -5182,6 +5359,8 @@ export class LibraryClient {
   async reviewSimilarity(input:SimilarityReviewCommand):Promise<SimilarityReviewDTO>{return parseSimilarityReviewDTO(await this.transport('duplicates/review','POST',input));}
   async exactCopies(input:ExactCommand):Promise<ExactPage>{return parseExactPage(await this.transport('duplicates/exact','POST',input));}
   async cleanupDuplicate(input:DuplicateCleanupCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('duplicates/cleanup','POST',input));}
+  async previewBatchCleanup(input:BatchCleanupPreviewCommand):Promise<BatchCleanupPreviewDTO>{return parseBatchCleanupPreviewDTO(await this.transport('duplicates/cleanup/preview','POST',input));}
+  async batchCleanupDuplicates(input:BatchDuplicateCleanupCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('duplicates/cleanup/batch','POST',input));}
   async compareDuplicates(input:DuplicateCompareCommand):Promise<DuplicateComparison>{return parseDuplicateComparison(await this.transport('duplicates/compare','POST',input));}
   async mergeDuplicateMetadata(input:DuplicateMergeCommand):Promise<OK>{return parseOK(await this.transport('duplicates/merge','POST',input));}
   async comments(photo:string):Promise<CommentList>{return parseCommentList(await this.transport('annotations/photos/'+encodeURIComponent(photo)));}

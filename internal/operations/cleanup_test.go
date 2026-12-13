@@ -218,6 +218,152 @@ func TestExactCleanupChangedKeeperAfterRenameRetainsRecoverableCopy(t *testing.T
 	}
 }
 
+func TestBatchExactCleanupCrashRecoveryAndUndo(t *testing.T) {
+	ctx := context.Background()
+	e, first, _ := operationFixture(t, "copy")
+	if _, err := e.run(ctx, source.Root{}, catalog.JobItem{JobID: *first.Job}, nil); err != nil {
+		t.Fatal(err)
+	}
+	first, err := e.Store.Operation(ctx, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := e.Store.ObservedFile(ctx, *first.Plan.Files[0].File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest, err := e.Store.AuthorizedRoot(ctx, *first.Plan.Files[0].SourceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create 2 extra copies of keeper k in dest.
+	var copies []catalog.ObservedFile
+	for _, name := range []string{"dup-a.jpg", "dup-b.jpg"} {
+		id := uuid.NewString()
+		item := catalog.OperationFile{
+			SourceRoot:         &k.RootID,
+			SourceRevision:     first.Plan.Destination.Revision,
+			Source:             k.RelativePath,
+			Signature:          k.Signature,
+			SHA256:             k.SHA256,
+			SourceFile:         &k.ID,
+			SourceFileRevision: k.Revision,
+			Destination:        name,
+			Temporary:          catalog.OperationTemporary(name, id, 1),
+			Recovery:           ".piclib-recovery/" + id + "/source.jpg",
+			UndoRecovery:       ".piclib-recovery/" + id + "/undo.jpg",
+		}
+		rev, err := e.Store.CatalogRevision(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copyOp, err := e.Store.CreateOperation(ctx, catalog.Operation{
+			ID:          id,
+			RequestHash: fixtureHash(id),
+			Mode:        "copy",
+			Plan:        catalog.OperationPlan{Destination: dest, Files: []catalog.OperationFile{item}},
+		}, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.run(ctx, source.Root{}, catalog.JobItem{JobID: *copyOp.Job}, nil); err != nil {
+			t.Fatal(err)
+		}
+		copyOp, err = e.Store.Operation(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := e.Store.ObservedFile(ctx, *copyOp.Plan.Files[0].File)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copies = append(copies, f)
+	}
+
+	batchID := uuid.NewString()
+	var files []catalog.OperationFile
+	var guardItems []catalog.CleanupItem
+	for i, f := range copies {
+		rid := f.ID
+		rootID := f.RootID
+		files = append(files, catalog.OperationFile{
+			SourceRoot:         &rootID,
+			SourceRevision:     dest.Revision,
+			Source:             f.RelativePath,
+			Signature:          f.Signature,
+			SHA256:             f.SHA256,
+			SourceFile:         &rid,
+			SourceFileRevision: f.Revision,
+			Destination:        k.RelativePath,
+			Temporary:          catalog.OperationTemporary(k.RelativePath, batchID, i+1),
+			Recovery:           ".piclib-recovery/" + batchID + "/exact/" + f.RelativePath,
+			UndoRecovery:       ".piclib-recovery/" + batchID + "/unused",
+		})
+		guardItems = append(guardItems, catalog.CleanupItem{File: k, Root: first.Plan.Destination})
+	}
+	rev, err := e.Store.CatalogRevision(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := e.Store.CreateOperation(ctx, catalog.Operation{
+		ID:          batchID,
+		RequestHash: fixtureHash(batchID),
+		Mode:        "move",
+		Plan: catalog.OperationPlan{
+			Destination: first.Plan.Destination,
+			Files:       files,
+			Cleanup:     &catalog.CleanupGuard{File: k, Items: guardItems, ByteCompare: true},
+		},
+	}, rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate interruption right before retiring ordinal 2, then resume cleanly.
+	injected := false
+	e.Fault = func(stage string, ordinal int) error {
+		if stage == "before_retire" && ordinal == 2 && !injected {
+			injected = true
+			return errors.New("simulated interruption at ordinal 2")
+		}
+		return nil
+	}
+	if _, err := e.run(ctx, source.Root{}, catalog.JobItem{JobID: *op.Job}, nil); err == nil {
+		t.Fatal("expected simulated interruption")
+	}
+	e.Fault = nil
+	if _, err := e.run(ctx, source.Root{}, catalog.JobItem{JobID: *op.Job}, nil); err != nil {
+		t.Fatalf("resume after ordinal-2 interruption failed: %v", err)
+	}
+
+	for _, f := range copies {
+		if _, err := os.Stat(filepath.Join(dest.Source.Path, f.RelativePath)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("batch copy %s not retired: %v", f.RelativePath, err)
+		}
+	}
+	keeperPath := filepath.Join(first.Plan.Destination.Source.Path, k.RelativePath)
+	keeperBytes, err := os.ReadFile(keeperPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Full batch undo restores all retired copies.
+	current, err := e.Store.Operation(ctx, op.ID)
+	if err != nil || current.State != "completed" {
+		t.Fatalf("expected completed batch op, got %+v %v", current, err)
+	}
+	current.Mode = "undo"
+	if _, err := e.undo(ctx, current); err != nil {
+		t.Fatalf("batch undo failed: %v", err)
+	}
+	for _, f := range copies {
+		restored, err := os.ReadFile(filepath.Join(dest.Source.Path, f.RelativePath))
+		if err != nil || string(restored) != string(keeperBytes) {
+			t.Fatalf("batch undo lost bytes for %s: %v", f.RelativePath, err)
+		}
+	}
+}
+
 func TestExactCleanupRejectsSharedIdentityBeforeQueuing(t *testing.T) {
 	e, op, removed, keeper := cleanupFixture(t)
 	op.ID = uuid.NewString()

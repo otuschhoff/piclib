@@ -2,10 +2,13 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"piclib/internal/source"
 )
 
 func TestExactGroupsPaginateAllLocationsAndKeepVersionsDistinct(t *testing.T) {
@@ -113,5 +116,139 @@ func TestDuplicateMetadataMergeExplicitAtomicAndPreservesHistory(t *testing.T) {
 	after, err := s.Photo(ctx, b.ID)
 	if err != nil || after.Revision != b.Revision {
 		t.Fatal("failed merge changed keeper", after, err)
+	}
+}
+
+func TestExactGroupsPageSortFilterAndBatchPreview(t *testing.T) {
+	ctx := context.Background()
+	s, _ := testStore(t)
+
+	managedDir := t.TempDir()
+	unmanagedDir := t.TempDir()
+	managedRoot, err := s.AuthorizeRoot(ctx, source.Root{Path: managedDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE roots SET kind='managed' WHERE id=?", managedRoot.ID); err != nil {
+		t.Fatal(err)
+	}
+	unmanagedRoot, err := s.AuthorizeRoot(ctx, source.Root{Path: unmanagedDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	addCopy := func(root ID, rel, hash string, size int64, ino uint64, warnings []string) (Photo, ObservedFile) {
+		t.Helper()
+		p, err := s.CreatePhoto(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.AddVersion(ctx, p.ID, p.Revision, 1, "original")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.AddRepresentation(ctx, v.ID, v.Revision, Representation{Role: "original", Format: "jpeg", Width: 100, Height: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := s.AddFile(ctx, r.ID, r.Revision, FileInstance{
+			RootID:       root,
+			RelativePath: rel,
+			Status:       "present",
+			SizeBytes:    size,
+			ModifiedNS:   1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sigJSON, err := json.Marshal(source.Signature{Identity: source.Identity{Device: 1, Inode: ino}, Size: size, Modified: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		extJSON, err := json.Marshal(Extraction{Format: "jpeg", Width: 100, Height: 100, Warnings: warnings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO file_observations VALUES(?,1,1,1,?,?,'test',?)`, f.ID, string(sigJSON), hash, string(extJSON)); err != nil {
+			t.Fatal(err)
+		}
+		obs, err := s.ObservedFile(ctx, f.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, obs
+	}
+
+	hashBig := strings.Repeat("b", 64)
+	hashSmall := strings.Repeat("a", 64)
+	hashUnmanaged := strings.Repeat("c", 64)
+
+	// Big group: 2 managed copies (10000 bytes -> 10000 reclaimable)
+	_, bigKeep := addCopy(managedRoot.ID, "Archive/big.jpg", hashBig, 10000, 10, nil)
+	_, bigDup := addCopy(managedRoot.ID, "Inbox/big.jpg", hashBig, 10000, 11, nil)
+
+	// Small group: 4 copies (1000 bytes -> 3000 reclaimable):
+	// 1 Archive keeper, 1 clean Inbox dup, 1 dup with differing metadata, 1 dup with extraction warning
+	_, _ = addCopy(managedRoot.ID, "Archive/small.jpg", hashSmall, 1000, 20, nil)
+	_, _ = addCopy(managedRoot.ID, "Inbox/small-clean.jpg", hashSmall, 1000, 21, nil)
+	metaPhoto, _ := addCopy(managedRoot.ID, "Inbox/small-meta.jpg", hashSmall, 1000, 22, nil)
+	putTestMetadata(t, s, Metadata{Subject: Subject{Photo: metaPhoto.ID}, Field: "rating", Value: []byte("5"), SourceKind: "user", SourceRef: "u", SourceRevision: "1", Accepted: true})
+	_, _ = addCopy(managedRoot.ID, "Inbox/small-warn.jpg", hashSmall, 1000, 23, []string{"truncated-exif"})
+
+	// Unmanaged-only group: 2 copies in unmanaged root (50000 bytes, 0 actionable managed)
+	_, _ = addCopy(unmanagedRoot.ID, "Old/a.jpg", hashUnmanaged, 50000, 30, nil)
+	_, _ = addCopy(unmanagedRoot.ID, "Old/b.jpg", hashUnmanaged, 50000, 31, nil)
+
+	// Sort by reclaimable_desc: hashUnmanaged (50000) > hashBig (10000) > hashSmall (3000)
+	groups, summary, more, err := s.ExactGroupsPage(ctx, ExactGroupQuery{Limit: 50, Sort: "reclaimable_desc"})
+	if err != nil || more || len(groups) != 3 {
+		t.Fatal(groups, summary, more, err)
+	}
+	if groups[0].SHA256 != hashUnmanaged || groups[1].SHA256 != hashBig || groups[2].SHA256 != hashSmall {
+		t.Fatalf("unexpected reclaimable_desc order: %+v", groups)
+	}
+	if summary.TotalGroups != 3 || summary.TotalExtraCopies != 5 || summary.TotalReclaimableBytes != 63000 || summary.ActionableManagedBytes != 13000 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+
+	// Sort by copies_desc: hashSmall (4) first
+	groups, _, _, err = s.ExactGroupsPage(ctx, ExactGroupQuery{Limit: 50, Sort: "copies_desc"})
+	if err != nil || groups[0].SHA256 != hashSmall {
+		t.Fatalf("unexpected copies_desc order: %+v %v", groups, err)
+	}
+
+	// Filter ManagedOnly: excludes hashUnmanaged
+	groups, summary, _, err = s.ExactGroupsPage(ctx, ExactGroupQuery{Limit: 50, Sort: "reclaimable_desc", ManagedOnly: true})
+	if err != nil || len(groups) != 2 || summary.TotalGroups != 2 || summary.ActionableManagedBytes != 13000 {
+		t.Fatalf("managedOnly filter failed: %+v %+v %v", groups, summary, err)
+	}
+
+	// Filter PathPrefix + MinBytes
+	groups, _, _, err = s.ExactGroupsPage(ctx, ExactGroupQuery{Limit: 50, Sort: "reclaimable_desc", PathPrefix: "Inbox", MinBytes: 5000})
+	if err != nil || len(groups) != 1 || groups[0].SHA256 != hashBig {
+		t.Fatalf("prefix+minBytes filter failed: %+v %v", groups, err)
+	}
+
+	// Batch preview with prefer_prefix="Archive"
+	preview, err := s.PreviewBatchExactCleanup(ctx, BatchCleanupRule{
+		Strategy:        "prefer_prefix",
+		PreferredPrefix: "Archive",
+		Query:           ExactGroupQuery{Sort: "reclaimable_desc"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Items) != 2 || preview.TotalReclaimableBytes != 11000 {
+		t.Fatalf("expected 2 clean managed retirements (11000 bytes), got %+v", preview)
+	}
+	if preview.Items[0].Keeper.File.ID != bigKeep.ID || preview.Items[0].Remove.File.ID != bigDup.ID {
+		t.Fatalf("expected Archive/big.jpg kept and Inbox/big.jpg retired, got %+v", preview.Items[0])
+	}
+	reasons := map[string]int{}
+	for _, sk := range preview.Skipped {
+		reasons[sk.Reason]++
+	}
+	if reasons["unmanaged_root"] != 1 || reasons["metadata_differs"] != 1 || reasons["extraction_warnings"] != 1 {
+		t.Fatalf("expected unmanaged_root, metadata_differs, extraction_warnings skips, got %+v", reasons)
 	}
 }

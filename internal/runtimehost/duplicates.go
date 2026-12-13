@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"path"
 	"strconv"
@@ -17,9 +18,18 @@ import (
 )
 
 type ExactGroupDTO struct {
-	SHA256 string `json:"sha256"`
-	Bytes  string `json:"bytes"`
-	Copies int64  `json:"copies"`
+	SHA256           string `json:"sha256"`
+	Bytes            string `json:"bytes"`
+	Copies           int64  `json:"copies"`
+	ReclaimableBytes string `json:"reclaimableBytes"`
+	ManagedCopies    int64  `json:"managedCopies"`
+	ActionableCopies int64  `json:"actionableCopies"`
+}
+type ExactSummaryDTO struct {
+	TotalGroups            int64  `json:"totalGroups"`
+	TotalExtraCopies       int64  `json:"totalExtraCopies"`
+	TotalReclaimableBytes  string `json:"totalReclaimableBytes"`
+	ActionableManagedBytes string `json:"actionableManagedBytes"`
 }
 type ExactMemberDTO struct {
 	FileID         string   `json:"fileId"`
@@ -45,12 +55,74 @@ type ExactCommand struct {
 	SHA256           string `json:"sha256"`
 	Offset           int    `json:"offset"`
 	ExpectedRevision string `json:"expectedRevision"`
+	Sort             string `json:"sort"`
+	ManagedOnly      bool   `json:"managedOnly"`
+	RootID           string `json:"rootId"`
+	PathPrefix       string `json:"pathPrefix"`
+	MinBytes         string `json:"minBytes"`
 }
 type ExactPage struct {
 	Revision string           `json:"revision"`
+	Summary  ExactSummaryDTO  `json:"summary"`
 	Groups   []ExactGroupDTO  `json:"groups"`
 	Members  []ExactMemberDTO `json:"members"`
 	More     bool             `json:"more"`
+}
+type BatchCleanupPreviewCommand struct {
+	Strategy            string   `json:"strategy"`
+	PreferredRootID     string   `json:"preferredRootId"`
+	PreferredPrefix     string   `json:"preferredPrefix"`
+	AllowVersionRemoval bool     `json:"allowVersionRemoval"`
+	Hashes              []string `json:"hashes"`
+	Sort                string   `json:"sort"`
+	ManagedOnly         bool     `json:"managedOnly"`
+	RootID              string   `json:"rootId"`
+	PathPrefix          string   `json:"pathPrefix"`
+	MinBytes            string   `json:"minBytes"`
+	MaxGroups           int      `json:"maxGroups"`
+	MaxFiles            int      `json:"maxFiles"`
+}
+type BatchCleanupItemDTO struct {
+	SHA256         string `json:"sha256"`
+	Bytes          string `json:"bytes"`
+	Keeper         string `json:"keeper"`
+	KeeperPath     string `json:"keeperPath"`
+	KeeperRootName string `json:"keeperRootName"`
+	KeeperRevision string `json:"keeperRevision"`
+	Remove         string `json:"remove"`
+	RemovePath     string `json:"removePath"`
+	RemoveRootName string `json:"removeRootName"`
+	RemoveRevision string `json:"removeRevision"`
+}
+type BatchCleanupSkipDTO struct {
+	SHA256   string `json:"sha256"`
+	FileID   string `json:"fileId"`
+	Path     string `json:"path"`
+	RootName string `json:"rootName"`
+	Reason   string `json:"reason"`
+	Detail   string `json:"detail"`
+}
+type BatchCleanupPreviewDTO struct {
+	Revision              string                `json:"revision"`
+	Items                 []BatchCleanupItemDTO `json:"items"`
+	Skipped               []BatchCleanupSkipDTO `json:"skipped"`
+	TotalGroupsExamined   int                   `json:"totalGroupsExamined"`
+	TotalReclaimableBytes string                `json:"totalReclaimableBytes"`
+	Truncated             bool                  `json:"truncated"`
+}
+type BatchCleanupPairCommand struct {
+	Keeper         string `json:"keeper"`
+	KeeperRevision string `json:"keeperRevision"`
+	Remove         string `json:"remove"`
+	RemoveRevision string `json:"removeRevision"`
+}
+type BatchDuplicateCleanupCommand struct {
+	RequestID               string                    `json:"requestId"`
+	ExpectedRevision        string                    `json:"expectedRevision"`
+	Items                   []BatchCleanupPairCommand `json:"items"`
+	Confirmed               bool                      `json:"confirmed"`
+	VersionRemovalConfirmed bool                      `json:"versionRemovalConfirmed"`
+	ByteCompare             bool                      `json:"byteCompare"`
 }
 type DuplicateCleanupCommand struct {
 	RequestID               string `json:"requestId"`
@@ -99,6 +171,10 @@ func (l *listener) duplicatesRequest(w http.ResponseWriter, r *http.Request) {
 		l.exactDuplicates(w, r)
 	case "/api/v1/duplicates/cleanup":
 		l.cleanupDuplicate(w, r)
+	case "/api/v1/duplicates/cleanup/preview":
+		l.previewBatchCleanup(w, r)
+	case "/api/v1/duplicates/cleanup/batch":
+		l.batchCleanupDuplicates(w, r)
 	case "/api/v1/duplicates/compare":
 		l.compareDuplicate(w, r)
 	case "/api/v1/duplicates/merge":
@@ -135,17 +211,60 @@ func (l *listener) exactDuplicates(w http.ResponseWriter, r *http.Request) {
 		l.jobProblem(w, catalog.ErrConflict)
 		return
 	}
-	out := ExactPage{Revision: rev, Groups: []ExactGroupDTO{}, Members: []ExactMemberDTO{}}
+	out := ExactPage{
+		Revision: rev,
+		Summary:  ExactSummaryDTO{TotalReclaimableBytes: "0", ActionableManagedBytes: "0"},
+		Groups:   []ExactGroupDTO{},
+		Members:  []ExactMemberDTO{},
+	}
 	if input.SHA256 == "" {
-		groups, err := l.host.store.ExactGroups(r.Context(), input.After, 50)
+		var rootID catalog.ID
+		if input.RootID != "" {
+			rootID, err = catalog.ParseID(input.RootID)
+			if err != nil {
+				problem(w, 400, "Invalid root ID")
+				return
+			}
+		}
+		var minBytes int64
+		if input.MinBytes != "" {
+			minBytes, err = strconv.ParseInt(input.MinBytes, 10, 64)
+			if err != nil || minBytes < 0 {
+				problem(w, 400, "Nonnegative minimum byte size required")
+				return
+			}
+		}
+		groups, summary, more, err := l.host.store.ExactGroupsPage(r.Context(), catalog.ExactGroupQuery{
+			After:       input.After,
+			Offset:      input.Offset,
+			Limit:       50,
+			Sort:        input.Sort,
+			ManagedOnly: input.ManagedOnly,
+			RootID:      rootID,
+			PathPrefix:  input.PathPrefix,
+			MinBytes:    minBytes,
+		})
 		if err != nil {
 			l.jobProblem(w, err)
 			return
 		}
-		for _, g := range groups {
-			out.Groups = append(out.Groups, ExactGroupDTO{g.SHA256, strconv.FormatInt(g.Bytes, 10), g.Copies})
+		out.Summary = ExactSummaryDTO{
+			TotalGroups:            summary.TotalGroups,
+			TotalExtraCopies:       summary.TotalExtraCopies,
+			TotalReclaimableBytes:  strconv.FormatInt(summary.TotalReclaimableBytes, 10),
+			ActionableManagedBytes: strconv.FormatInt(summary.ActionableManagedBytes, 10),
 		}
-		out.More = len(groups) == 50
+		for _, g := range groups {
+			out.Groups = append(out.Groups, ExactGroupDTO{
+				SHA256:           g.SHA256,
+				Bytes:            strconv.FormatInt(g.Bytes, 10),
+				Copies:           g.Copies,
+				ReclaimableBytes: strconv.FormatInt(g.ReclaimableBytes, 10),
+				ManagedCopies:    g.ManagedCopies,
+				ActionableCopies: g.ActionableCopies,
+			})
+		}
+		out.More = more
 	} else {
 		members, err := l.host.store.ExactMembers(r.Context(), input.SHA256, input.Offset, 100)
 		if err != nil {
@@ -275,6 +394,249 @@ func (l *listener) cleanupDuplicate(w http.ResponseWriter, r *http.Request) {
 	item := catalog.OperationFile{SourceRoot: &root, SourceRevision: src.Revision, Source: f.RelativePath, Signature: f.Signature, SHA256: f.SHA256, SourceFile: &remove, SourceFileRevision: f.Revision, Destination: k.RelativePath,
 		Temporary: catalog.OperationTemporary(k.RelativePath, input.RequestID, 1), Recovery: path.Join(".piclib-recovery", input.RequestID, "exact", path.Base(f.RelativePath)), UndoRecovery: path.Join(".piclib-recovery", input.RequestID, "unused")}
 	op, err := l.host.store.CreateOperation(r.Context(), catalog.Operation{ID: input.RequestID, RequestHash: hash, Mode: "move", Plan: catalog.OperationPlan{Destination: destination, Files: []catalog.OperationFile{item}, Cleanup: &catalog.CleanupGuard{File: k, ByteCompare: input.ByteCompare}}}, expected)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	l.host.jobs.Notify()
+	l.host.Invalidate()
+	reply(w, 200, operationDTO(op))
+}
+func (l *listener) previewBatchCleanup(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+	var input BatchCleanupPreviewCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	var rootID, prefRootID catalog.ID
+	var err error
+	if input.RootID != "" {
+		rootID, err = catalog.ParseID(input.RootID)
+		if err != nil {
+			problem(w, 400, "Invalid root ID")
+			return
+		}
+	}
+	if input.PreferredRootID != "" {
+		prefRootID, err = catalog.ParseID(input.PreferredRootID)
+		if err != nil {
+			problem(w, 400, "Invalid preferred root ID")
+			return
+		}
+	}
+	var minBytes int64
+	if input.MinBytes != "" {
+		minBytes, err = strconv.ParseInt(input.MinBytes, 10, 64)
+		if err != nil || minBytes < 0 {
+			problem(w, 400, "Nonnegative minimum byte size required")
+			return
+		}
+	}
+	for _, h := range input.Hashes {
+		if !reviewHash(h) {
+			problem(w, 400, "Canonical SHA-256 hashes required")
+			return
+		}
+	}
+	preview, err := l.host.store.PreviewBatchExactCleanup(r.Context(), catalog.BatchCleanupRule{
+		Strategy:            input.Strategy,
+		PreferredRootID:     prefRootID,
+		PreferredPrefix:     input.PreferredPrefix,
+		AllowVersionRemoval: input.AllowVersionRemoval,
+		Hashes:              input.Hashes,
+		Query: catalog.ExactGroupQuery{
+			Sort:        input.Sort,
+			ManagedOnly: input.ManagedOnly,
+			RootID:      rootID,
+			PathPrefix:  input.PathPrefix,
+			MinBytes:    minBytes,
+		},
+		MaxGroups: input.MaxGroups,
+		MaxFiles:  input.MaxFiles,
+	})
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	roots, err := l.host.store.AuthorizedRoots(r.Context())
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	names := map[catalog.ID]string{}
+	for _, root := range roots {
+		names[root.ID] = jobs.RootName(root)
+	}
+	out := BatchCleanupPreviewDTO{
+		Revision:              strconv.FormatInt(preview.CatalogRevision, 10),
+		Items:                 make([]BatchCleanupItemDTO, 0, len(preview.Items)),
+		Skipped:               make([]BatchCleanupSkipDTO, 0, len(preview.Skipped)),
+		TotalGroupsExamined:   preview.TotalGroupsExamined,
+		TotalReclaimableBytes: strconv.FormatInt(preview.TotalReclaimableBytes, 10),
+		Truncated:             preview.Truncated,
+	}
+	for _, item := range preview.Items {
+		out.Items = append(out.Items, BatchCleanupItemDTO{
+			SHA256:         item.SHA256,
+			Bytes:          strconv.FormatInt(item.Bytes, 10),
+			Keeper:         string(item.Keeper.File.ID),
+			KeeperPath:     item.Keeper.File.RelativePath,
+			KeeperRootName: names[item.Keeper.File.RootID],
+			KeeperRevision: scanning.SourceRevision(item.Keeper.File),
+			Remove:         string(item.Remove.File.ID),
+			RemovePath:     item.Remove.File.RelativePath,
+			RemoveRootName: names[item.Remove.File.RootID],
+			RemoveRevision: scanning.SourceRevision(item.Remove.File),
+		})
+	}
+	for _, skip := range preview.Skipped {
+		out.Skipped = append(out.Skipped, BatchCleanupSkipDTO{
+			SHA256:   skip.SHA256,
+			FileID:   string(skip.File.File.ID),
+			Path:     skip.File.File.RelativePath,
+			RootName: names[skip.File.File.RootID],
+			Reason:   skip.Reason,
+			Detail:   skip.Detail,
+		})
+	}
+	reply(w, 200, out)
+}
+func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request) {
+	if l.host.operations == nil || l.host.jobs == nil {
+		problem(w, 503, "Verified operations unavailable")
+		return
+	}
+	var input BatchDuplicateCleanupCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	id, err := uuid.Parse(input.RequestID)
+	if err != nil || id.String() != input.RequestID || !input.Confirmed || !input.VersionRemovalConfirmed {
+		problem(w, 400, "Canonical request ID and separate exact-file/version removal approval required")
+		return
+	}
+	if len(input.Items) < 1 || len(input.Items) > 1000 {
+		problem(w, 400, "Between 1 and 1000 exact duplicate pairs required")
+		return
+	}
+	hash, err := digest(input)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if existing, err := l.host.store.Operation(r.Context(), input.RequestID); err == nil {
+		if existing.RequestHash != hash {
+			l.jobProblem(w, catalog.ErrConflict)
+			return
+		}
+		reply(w, 200, operationDTO(existing))
+		return
+	} else if !errorsNotFound(err) {
+		l.jobProblem(w, err)
+		return
+	}
+	expected, err := jobRevision(input.ExpectedRevision)
+	if err != nil {
+		problem(w, 400, "Current catalog revision required")
+		return
+	}
+	files := make([]catalog.OperationFile, 0, len(input.Items))
+	cleanupItems := make([]catalog.CleanupItem, 0, len(input.Items))
+	rootCache := map[catalog.ID]catalog.AuthorizedRoot{}
+	loadRoot := func(rid catalog.ID) (catalog.AuthorizedRoot, error) {
+		if root, ok := rootCache[rid]; ok {
+			return root, nil
+		}
+		root, err := l.host.store.AuthorizedRoot(r.Context(), rid)
+		if err != nil {
+			return catalog.AuthorizedRoot{}, err
+		}
+		rootCache[rid] = root
+		return root, nil
+	}
+	retiredIDs := map[catalog.ID]bool{}
+	keeperIDs := map[catalog.ID]bool{}
+	for i, pair := range input.Items {
+		keeperID, err := catalog.ParseID(pair.Keeper)
+		if err != nil {
+			problem(w, 400, "Invalid keeper ID")
+			return
+		}
+		removeID, err := catalog.ParseID(pair.Remove)
+		if err != nil || removeID == keeperID {
+			problem(w, 400, "Choose two distinct exact files for every pair")
+			return
+		}
+		if retiredIDs[removeID] {
+			problem(w, 400, "Duplicate removed file ID in batch")
+			return
+		}
+		retiredIDs[removeID] = true
+		keeperIDs[keeperID] = true
+		k, err := l.host.store.ObservedFile(r.Context(), keeperID)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		f, err := l.host.store.ObservedFile(r.Context(), removeID)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		if k.Status != "present" || f.Status != "present" || k.SHA256 != f.SHA256 || k.SizeBytes != f.SizeBytes || scanning.SourceRevision(k) != pair.KeeperRevision || scanning.SourceRevision(f) != pair.RemoveRevision {
+			l.jobProblem(w, catalog.ErrConflict)
+			return
+		}
+		if source.SameObject(k.Signature, f.Signature) {
+			problemCode(w, 409, "shared_inode", "These locations are hard links to one physical file; choose an independent keeper. No paths were moved.")
+			return
+		}
+		kRoot, err := loadRoot(k.RootID)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		srcRoot, err := loadRoot(f.RootID)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		ordinal := i + 1
+		root := f.RootID
+		rem := removeID
+		files = append(files, catalog.OperationFile{
+			SourceRoot:         &root,
+			SourceRevision:     srcRoot.Revision,
+			Source:             f.RelativePath,
+			Signature:          f.Signature,
+			SHA256:             f.SHA256,
+			SourceFile:         &rem,
+			SourceFileRevision: f.Revision,
+			Destination:        k.RelativePath,
+			Temporary:          catalog.OperationTemporary(k.RelativePath, input.RequestID, ordinal),
+			Recovery:           path.Join(".piclib-recovery", input.RequestID, "exact", fmt.Sprintf("%04d-%s", ordinal, path.Base(f.RelativePath))),
+			UndoRecovery:       path.Join(".piclib-recovery", input.RequestID, "unused"),
+		})
+		cleanupItems = append(cleanupItems, catalog.CleanupItem{File: k, Root: kRoot})
+	}
+	for kid := range keeperIDs {
+		if retiredIDs[kid] {
+			problem(w, 400, "A keeper file cannot also be retired in the same batch")
+			return
+		}
+	}
+	op, err := l.host.store.CreateOperation(r.Context(), catalog.Operation{
+		ID:          input.RequestID,
+		RequestHash: hash,
+		Mode:        "move",
+		Plan: catalog.OperationPlan{
+			Destination: cleanupItems[0].Root,
+			Files:       files,
+			Cleanup:     &catalog.CleanupGuard{File: cleanupItems[0].File, Items: cleanupItems, ByteCompare: input.ByteCompare},
+		},
+	}, expected)
 	if err != nil {
 		l.jobProblem(w, err)
 		return
