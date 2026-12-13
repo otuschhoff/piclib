@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const thumbnailQuietPeriod = 2 * time.Second

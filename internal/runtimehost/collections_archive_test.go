@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/importers/migration"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/importers/migration"
 )
 
 func uploadArchiveHTTP(t *testing.T, c *testClient, id string, number int, data []byte, csrf string, want int) ArchiveDTO {

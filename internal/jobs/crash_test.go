@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestKilledWorkerResumesCommittedItems(t *testing.T) {

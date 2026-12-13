@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/statistics/testfixture"
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/statistics/testfixture"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func maintenanceFixture(t *testing.T) (*catalog.Store, *Service, context.Context, *atomic.Int64, *atomic.Int64) {

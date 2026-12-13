@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func planDocument(p *Plan) planDisk {

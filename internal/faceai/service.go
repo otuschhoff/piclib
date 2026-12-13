@@ -21,11 +21,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/geometry"
-	"piclib/internal/jobs"
-	"piclib/internal/scanning"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const JobKind = "face-analysis-v1"

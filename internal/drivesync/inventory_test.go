@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 type tokenlessListing struct{ *immutableFake }

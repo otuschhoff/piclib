@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"piclib/internal/bootstrap"
-	"piclib/internal/preservation"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/preservation"
 )
 
 func restore(options bootstrap.Options) (result error) {

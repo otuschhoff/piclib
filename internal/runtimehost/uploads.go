@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type UploadCommand struct {

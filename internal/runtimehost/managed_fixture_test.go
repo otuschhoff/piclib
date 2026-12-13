@@ -2,7 +2,7 @@ package runtimehost
 
 import (
 	"context"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 	"testing"
 )
 

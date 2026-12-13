@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"slices"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 var ErrPlanningInput = errors.New("invalid organization selection")

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 type CloneDedupePair struct {

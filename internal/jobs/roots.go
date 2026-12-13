@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func Authorize(ctx context.Context, store *catalog.Store, library, path string) (catalog.AuthorizedRoot, error) {

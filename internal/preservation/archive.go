@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 const MaxArchiveBytes int64 = 64 << 30

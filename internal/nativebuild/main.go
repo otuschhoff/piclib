@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"strings"
 
-	"piclib/internal/fixturedata"
-	"piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/fixturedata"
+	"github.com/otuschhoff/piclib/internal/imaging"
 )
 
 func main() {

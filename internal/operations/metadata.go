@@ -7,10 +7,10 @@ import (
 	"io"
 	"os"
 
-	"piclib/internal/catalog"
-	"piclib/internal/metasync"
-	"piclib/internal/orientation"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/metasync"
+	"github.com/otuschhoff/piclib/internal/orientation"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func (e *Engine) metadata(ctx context.Context, op catalog.Operation) (source.Result, error) {

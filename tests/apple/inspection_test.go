@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/importers/apple"
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/importers/apple"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func packageHashes(t *testing.T, root string) map[string]string {

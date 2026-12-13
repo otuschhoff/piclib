@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func (s *Store) CommitReuse(ctx context.Context, op Operation, ordinal int, sig source.Signature) error {

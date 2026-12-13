@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type CollectionScope struct {

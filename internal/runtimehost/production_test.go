@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/bootstrap"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 const testPassword = "public fixture password, not a production credential"

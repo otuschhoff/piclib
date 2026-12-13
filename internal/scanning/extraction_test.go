@@ -9,9 +9,9 @@ import (
 	"slices"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/metadata"
-	"piclib/internal/metasync"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/metadata"
+	"github.com/otuschhoff/piclib/internal/metasync"
 )
 
 func TestAuthorizedScanImportsScopedXMPKeywordsPreservesOverrideAndOriginal(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"io"
 	"testing"
 
-	"piclib/internal/orientation"
+	"github.com/otuschhoff/piclib/internal/orientation"
 )
 
 func tiffFixture(order binary.ByteOrder, magic uint16) []byte {

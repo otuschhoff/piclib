@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
-	"piclib/internal/organize"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/organize"
 )
 
 // New requires trusted local OAuth configuration and a private credential

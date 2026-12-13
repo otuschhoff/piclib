@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

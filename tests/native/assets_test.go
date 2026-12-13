@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"piclib"
-	"piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
 )
 
 func TestEmbeddedHTTPAssets(t *testing.T) {

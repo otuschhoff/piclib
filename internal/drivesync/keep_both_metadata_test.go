@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestKeepBothClonesAnnotationIdentitiesAndDoesNotRegroupOriginal(t *testing.T) {

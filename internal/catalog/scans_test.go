@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestDiscoveryPrivacyIdentityPathHashAndRootScope(t *testing.T) {

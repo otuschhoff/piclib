@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"piclib/internal/metasync"
+	"github.com/otuschhoff/piclib/internal/metasync"
 )
 
 // Inspect the existing bounded JPEG container, including legal XMP packets

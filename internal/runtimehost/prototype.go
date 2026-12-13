@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"piclib/internal/prototype"
+	"github.com/otuschhoff/piclib/internal/prototype"
 )
 
 type GridReport struct {

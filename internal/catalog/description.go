@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"piclib/internal/annotations"
+	"github.com/otuschhoff/piclib/internal/annotations"
 )
 
 const descriptionMarkdownRevision = "description-markdown:"

@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/importers/migration"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/importers/migration"
 )
 
 func TestMigrationPreservesUnavailableIdentity(t *testing.T) {

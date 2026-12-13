@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 // LibraryAuxiliary observes app-owned cache/staging/preservation storage and,

@@ -1,6 +1,6 @@
 package drivesync
 
-import "piclib/internal/catalog"
+import "github.com/otuschhoff/piclib/internal/catalog"
 
 func adjustRelatedVersions(p *Plan, photo, version, file catalog.ID, in SyncVersion) {
 	adjust := func(b *Baseline, m *Metadata) {

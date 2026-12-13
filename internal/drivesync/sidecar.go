@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/metasync"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/metasync"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func (s *Service) downloadSidecar(ctx context.Context, p *Plan, sel Selection, i Item, provider Provider, permit func() error) (Baseline, bool, error) {

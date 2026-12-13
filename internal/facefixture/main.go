@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"piclib/internal/faceai"
+	"github.com/otuschhoff/piclib/internal/faceai"
 )
 
 func main() {

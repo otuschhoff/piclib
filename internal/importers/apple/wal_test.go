@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func TestCommittedWALIsInspectedWithoutTouchingSource(t *testing.T) {

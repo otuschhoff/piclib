@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 type immutableFake struct {

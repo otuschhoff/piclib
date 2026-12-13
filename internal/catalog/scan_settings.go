@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const DefaultScanWorkers = 4

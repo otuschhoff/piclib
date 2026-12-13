@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 type ScanSettingsDTO struct {

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 func (s *Service) recordRunFailure(ctx context.Context, p *Plan, result error) {

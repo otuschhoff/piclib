@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func testStore(t *testing.T) (*Store, string) {

@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/preservation"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/preservation"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestPrivateBackupCompletedUploadAndFreshRestoredSignature(t *testing.T) {

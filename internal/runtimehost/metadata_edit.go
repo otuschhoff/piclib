@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"piclib/internal/catalog"
-	"piclib/internal/geography"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/geography"
 )
 
 type MetadataDate struct {

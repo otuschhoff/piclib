@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 func competingGeneration(t *testing.T, f *syncFixture, parent string) {

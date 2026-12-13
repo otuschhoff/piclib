@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestDurableLeaseRecoveryAndCompletedCheckpoints(t *testing.T) {

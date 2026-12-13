@@ -3,7 +3,7 @@ package drivesync
 import (
 	"testing"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 func TestManifestCacheRevalidatesGetEvenWhenListSnapshotIsStale(t *testing.T) {

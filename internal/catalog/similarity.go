@@ -12,12 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/similarity"
+	"github.com/otuschhoff/piclib/internal/similarity"
 )
 
 // Changing either the descriptor or render recipe invalidates prior evidence.
-const SimilarityRecipe = similarity.Recipe + ":" + ThumbnailRecipe
-const SimilarityMaxPage = 128
+const (
+	SimilarityRecipe  = similarity.Recipe + ":" + ThumbnailRecipe
+	SimilarityMaxPage = 128
+)
 
 type SimilaritySourcePage struct {
 	Files      []SimilaritySource `json:"files"`
@@ -120,8 +122,10 @@ func similarityVisibility(ctx context.Context) string {
 	return " AND p.private=0"
 }
 
-const similarityFresh = `d.recipe=? AND d.file_revision=f.revision AND d.source_hash=o.sha256 AND d.source_signature=o.signature AND d.source_pipeline=o.pipeline`
-const similarityJoins = observedJoin + ` JOIN photos p ON p.id=v.photo_id JOIN authorized_roots a ON a.root_id=f.root_id`
+const (
+	similarityFresh = `d.recipe=? AND d.file_revision=f.revision AND d.source_hash=o.sha256 AND d.source_signature=o.signature AND d.source_pipeline=o.pipeline`
+	similarityJoins = observedJoin + ` JOIN photos p ON p.id=v.photo_id JOIN authorized_roots a ON a.root_id=f.root_id`
+)
 
 func similarityPageArgs(after ID, limit int) (int64, error) {
 	if limit < 1 || limit > SimilarityMaxPage {
@@ -243,12 +247,15 @@ func scanSimilarityRecord(row scanner) (r similarityRecord, err error) {
 	return
 }
 
-const similarityRecordColumns = observedColumns + `,d.source_revision,d.descriptor,r.format,r.role,v.id`
-const similarityRecordJoin = similarityJoins + ` JOIN similarity_descriptors d ON d.file_id=f.id`
+const (
+	similarityRecordColumns = observedColumns + `,d.source_revision,d.descriptor,r.format,r.role,v.id`
+	similarityRecordJoin    = similarityJoins + ` JOIN similarity_descriptors d ON d.file_id=f.id`
+)
 
 func similarityCurrent(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, id ID) (similarityRecord, error) {
+}, id ID,
+) (similarityRecord, error) {
 	if err := requireFileAccess(ctx, q, id); err != nil {
 		return similarityRecord{}, err
 	}
@@ -357,11 +364,13 @@ func (s *Store) SimilarityCandidates(ctx context.Context, file ID, after ID, lim
 			if err != nil {
 				return err
 			}
-			file := SimilarityFile{ID: record.file.ID, PhotoID: record.file.PhotoID, VersionID: record.version,
+			file := SimilarityFile{
+				ID: record.file.ID, PhotoID: record.file.PhotoID, VersionID: record.version,
 				RepresentationID: record.file.RepresentationID, RootID: record.file.RootID,
 				RelativePath: record.file.RelativePath, Format: record.format, Role: record.role,
 				Width: record.file.Extraction.Width, Height: record.file.Extraction.Height,
-				Revision: record.file.Revision, SizeBytes: record.file.SizeBytes, SHA256: record.file.SHA256}
+				Revision: record.file.Revision, SizeBytes: record.file.SizeBytes, SHA256: record.file.SHA256,
+			}
 			page.Candidates = append(page.Candidates, SimilarityCandidate{File: file, SourceRevision: anchor.revision, CandidateRevision: record.revision, Match: match, Evidence: evidence, Review: review})
 		}
 		sort.SliceStable(page.Candidates, func(i, j int) bool {
@@ -561,6 +570,14 @@ ON CONFLICT(file_a,file_b,recipe) DO UPDATE SET revision_a=excluded.revision_a,r
 	return
 }
 
+const (
+	nearBandKeyShift          = 16
+	minClusterMembers         = 2
+	maxSimilarityClusterLimit = 50
+	clusterKindResized        = "resized_recompressed"
+	clusterKindNearIdentical  = "near_identical"
+)
+
 type SimilarityClusterMember struct {
 	File         ObservedFile
 	Version      ID
@@ -582,184 +599,227 @@ type SimilarityCluster struct {
 	Members          []SimilarityClusterMember
 }
 
+type similarityPairKey struct{ a, b ID }
+
+type disjointSet struct{ parent []int }
+
+func newDisjointSet(n int) *disjointSet {
+	p := make([]int, n)
+	for i := range p {
+		p[i] = i
+	}
+	return &disjointSet{parent: p}
+}
+
+func (d *disjointSet) find(x int) int {
+	for d.parent[x] != x {
+		d.parent[x] = d.parent[d.parent[x]]
+		x = d.parent[x]
+	}
+	return x
+}
+
+func (d *disjointSet) union(a, b int) {
+	ra, rb := d.find(a), d.find(b)
+	if ra == rb {
+		return
+	}
+	if ra < rb {
+		d.parent[rb] = ra
+	} else {
+		d.parent[ra] = rb
+	}
+}
+
+func loadFreshSimilarityRecords(ctx context.Context, tx *sql.Tx) ([]similarityRecord, map[ID]int, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT "+similarityRecordColumns+similarityRecordJoin+
+		" WHERE "+similarityLive+" AND "+similarityFresh+" ORDER BY f.id", SimilarityRecipe)
+	if err != nil {
+		return nil, nil, err
+	}
+	var records []similarityRecord
+	index := map[ID]int{}
+	for rows.Next() {
+		rec, e := scanSimilarityRecord(rows)
+		if e != nil {
+			return nil, nil, errors.Join(e, rows.Close())
+		}
+		index[rec.file.ID] = len(records)
+		records = append(records, rec)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, nil, err
+	}
+	return records, index, nil
+}
+
+func loadRejectedSimilarityPairs(ctx context.Context, tx *sql.Tx, records []similarityRecord, index map[ID]int) (map[similarityPairKey]bool, error) {
+	rejected := map[similarityPairKey]bool{}
+	rows, err := tx.QueryContext(ctx, "SELECT file_a,file_b,revision_a,revision_b FROM similarity_reviews WHERE recipe=? AND decision='rejected'", SimilarityRecipe)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var a, b ID
+		var ra, rb string
+		if err := rows.Scan(&a, &b, &ra, &rb); err != nil {
+			return nil, errors.Join(err, rows.Close())
+		}
+		ai, aok := index[a]
+		bi, bok := index[b]
+		if aok && bok && records[ai].revision == ra && records[bi].revision == rb {
+			rejected[similarityPairKey{a, b}] = true
+		}
+	}
+	return rejected, errors.Join(rows.Err(), rows.Close())
+}
+
+func isClusterableNearMatch(a, b similarityRecord, match similarity.Match) bool {
+	if match.Kind == clusterKindResized {
+		return true
+	}
+	if match.Kind == "different" || !match.NearIdentical() {
+		return false
+	}
+	if similarityCaptureTimesDiffer(a.file.Extraction, b.file.Extraction) {
+		return false
+	}
+	rawJPEG := (a.format == "orf" && b.format == "jpeg") || (a.format == "jpeg" && b.format == "orf")
+	return !rawJPEG
+}
+
+func clusterNearDuplicates(records []similarityRecord, rejected map[similarityPairKey]bool) (map[int][]int, []bool) {
+	buckets := map[uint32]map[string][]int{}
+	for i, rec := range records {
+		for band, val := range rec.pixels.BandsNear() {
+			key := uint32(band)<<nearBandKeyShift | uint32(val)
+			if buckets[key] == nil {
+				buckets[key] = map[string][]int{}
+			}
+			buckets[key][rec.file.SHA256] = append(buckets[key][rec.file.SHA256], i)
+		}
+	}
+	ds := newDisjointSet(len(records))
+	resizedEdge := make([]bool, len(records))
+	seenStamp := make([]int, len(records))
+	for ai, a := range records {
+		stamp := ai + 1
+		for band, val := range a.pixels.BandsNear() {
+			key := uint32(band)<<nearBandKeyShift | uint32(val)
+			for hash, list := range buckets[key] {
+				if hash == a.file.SHA256 {
+					continue
+				}
+				for _, bi := range list {
+					if bi <= ai || seenStamp[bi] == stamp {
+						continue
+					}
+					seenStamp[bi] = stamp
+					b := records[bi]
+					if rejected[similarityPairKey{a.file.ID, b.file.ID}] {
+						continue
+					}
+					match, _ := classifySimilarity(a, b)
+					if !isClusterableNearMatch(a, b, match) {
+						continue
+					}
+					ds.union(ai, bi)
+					if match.Kind == clusterKindResized {
+						resizedEdge[ai] = true
+						resizedEdge[bi] = true
+					}
+				}
+			}
+		}
+	}
+	components := map[int][]int{}
+	for i := range records {
+		r := ds.find(i)
+		components[r] = append(components[r], i)
+	}
+	return components, resizedEdge
+}
+
+func persistSimilarityCluster(ctx context.Context, tx *sql.Tx, records []similarityRecord, comp []int, resizedEdge []bool, now int64) error {
+	best := 0
+	var bestArea, bestBytes int64
+	hasResized := false
+	for idx, ri := range comp {
+		if resizedEdge[ri] {
+			hasResized = true
+		}
+		rec := records[ri]
+		area := int64(rec.file.Extraction.Width) * int64(rec.file.Extraction.Height)
+		if idx == 0 || area > bestArea || (area == bestArea && rec.file.SizeBytes > bestBytes) {
+			best = idx
+			bestArea = area
+			bestBytes = rec.file.SizeBytes
+		}
+	}
+	var reclaimable int64
+	for idx, ri := range comp {
+		if idx != best {
+			reclaimable += records[ri].file.SizeBytes
+		}
+	}
+	kind := clusterKindNearIdentical
+	if hasResized {
+		kind = clusterKindResized
+	}
+	res, err := tx.ExecContext(ctx,
+		"INSERT INTO similarity_clusters(recipe,kind,member_count,max_pixels,reclaimable_bytes,updated_ns) VALUES(?,?,?,?,?,?)",
+		SimilarityRecipe, kind, len(comp), bestArea, reclaimable, now)
+	if err != nil {
+		return err
+	}
+	cid, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	for idx, ri := range comp {
+		rec := records[ri]
+		area := int64(rec.file.Extraction.Width) * int64(rec.file.Extraction.Height)
+		hi := 0
+		if idx == best {
+			hi = 1
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO similarity_cluster_members(cluster_id,file_id,pixel_area,size_bytes,is_highest_res) VALUES(?,?,?,?,?)",
+			cid, rec.file.ID, area, rec.file.SizeBytes, hi); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RebuildSimilarityClusters uses 5 disjoint 13/12-bit bands (BandsNear) to
 // materialize connected components of near-identical and resized/recompressed
 // non-exact duplicates ranked by reclaimable bytes.
-func (s *Store) RebuildSimilarityClusters(ctx context.Context) (count int, err error) {
-	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, "SELECT "+similarityRecordColumns+similarityRecordJoin+
-			" WHERE "+similarityLive+" AND "+similarityFresh+" ORDER BY f.id", SimilarityRecipe)
+func (s *Store) RebuildSimilarityClusters(ctx context.Context) (int, error) {
+	count := 0
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		records, index, err := loadFreshSimilarityRecords(ctx, tx)
 		if err != nil {
-			return err
-		}
-		var records []similarityRecord
-		index := map[ID]int{}
-		for rows.Next() {
-			rec, e := scanSimilarityRecord(rows)
-			if e != nil {
-				err = e
-				break
-			}
-			index[rec.file.ID] = len(records)
-			records = append(records, rec)
-		}
-		if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM similarity_clusters WHERE recipe=?", SimilarityRecipe); err != nil {
 			return err
 		}
-		if len(records) < 2 {
+		if len(records) < minClusterMembers {
 			return nil
 		}
-
-		type pair struct{ a, b ID }
-		rejected := map[pair]bool{}
-		rrows, err := tx.QueryContext(ctx, "SELECT file_a,file_b,revision_a,revision_b FROM similarity_reviews WHERE recipe=? AND decision='rejected'", SimilarityRecipe)
+		rejected, err := loadRejectedSimilarityPairs(ctx, tx, records, index)
 		if err != nil {
 			return err
 		}
-		for rrows.Next() {
-			var a, b ID
-			var ra, rb string
-			if err = rrows.Scan(&a, &b, &ra, &rb); err != nil {
-				break
-			}
-			ai, aok := index[a]
-			bi, bok := index[b]
-			if aok && bok && records[ai].revision == ra && records[bi].revision == rb {
-				rejected[pair{a, b}] = true
-			}
-		}
-		if err = errors.Join(err, rrows.Err(), rrows.Close()); err != nil {
-			return err
-		}
-
-		// Bucket by BandsNear() grouped by SHA256 so exact duplicates do not
-		// expand into quadratic candidate graphs.
-		buckets := map[uint32]map[string][]int{}
-		for i, rec := range records {
-			for band, val := range rec.pixels.BandsNear() {
-				key := uint32(band)<<16 | uint32(val)
-				if buckets[key] == nil {
-					buckets[key] = map[string][]int{}
-				}
-				buckets[key][rec.file.SHA256] = append(buckets[key][rec.file.SHA256], i)
-			}
-		}
-
-		parent := make([]int, len(records))
-		for i := range parent {
-			parent[i] = i
-		}
-		var find func(int) int
-		find = func(x int) int {
-			for parent[x] != x {
-				parent[x] = parent[parent[x]]
-				x = parent[x]
-			}
-			return x
-		}
-		union := func(a, b int) {
-			ra, rb := find(a), find(b)
-			if ra != rb {
-				if ra < rb {
-					parent[rb] = ra
-				} else {
-					parent[ra] = rb
-				}
-			}
-		}
-
-		resizedEdge := make([]bool, len(records))
-		for ai, a := range records {
-			seen := map[int]bool{}
-			for band, val := range a.pixels.BandsNear() {
-				key := uint32(band)<<16 | uint32(val)
-				for hash, list := range buckets[key] {
-					if hash == a.file.SHA256 {
-						continue
-					}
-					for _, bi := range list {
-						if bi <= ai || seen[bi] {
-							continue
-						}
-						seen[bi] = true
-						b := records[bi]
-						if rejected[pair{a.file.ID, b.file.ID}] {
-							continue
-						}
-						match, _ := classifySimilarity(a, b)
-						if match.Kind == "resized_recompressed" || (match.Kind != "different" && match.NearIdentical() && !similarityCaptureTimesDiffer(a.file.Extraction, b.file.Extraction) && !((a.format == "orf" && b.format == "jpeg") || (a.format == "jpeg" && b.format == "orf"))) {
-							union(ai, bi)
-							if match.Kind == "resized_recompressed" {
-								resizedEdge[ai] = true
-								resizedEdge[bi] = true
-							}
-						}
-					}
-				}
-			}
-		}
-
-		components := map[int][]int{}
-		for i := range records {
-			r := find(i)
-			components[r] = append(components[r], i)
-		}
+		components, resizedEdge := clusterNearDuplicates(records, rejected)
 		now := time.Now().UnixNano()
 		for _, comp := range components {
-			if len(comp) < 2 {
+			if len(comp) < minClusterMembers {
 				continue
 			}
-			// Pick highest-resolution keeper (largest pixel area, then largest bytes, then lowest file ID).
-			best := 0
-			var bestArea, bestBytes int64
-			hasResized := false
-			for idx, ri := range comp {
-				if resizedEdge[ri] {
-					hasResized = true
-				}
-				rec := records[ri]
-				area := int64(rec.file.Extraction.Width) * int64(rec.file.Extraction.Height)
-				if idx == 0 || area > bestArea || (area == bestArea && rec.file.SizeBytes > bestBytes) {
-					best = idx
-					bestArea = area
-					bestBytes = rec.file.SizeBytes
-				}
-			}
-			var reclaimable int64
-			for idx, ri := range comp {
-				if idx != best {
-					reclaimable += records[ri].file.SizeBytes
-				}
-			}
-			kind := "near_identical"
-			if hasResized {
-				kind = "resized_recompressed"
-			}
-			res, err := tx.ExecContext(ctx,
-				"INSERT INTO similarity_clusters(recipe,kind,member_count,max_pixels,reclaimable_bytes,updated_ns) VALUES(?,?,?,?,?,?)",
-				SimilarityRecipe, kind, len(comp), bestArea, reclaimable, now)
-			if err != nil {
+			if err := persistSimilarityCluster(ctx, tx, records, comp, resizedEdge, now); err != nil {
 				return err
-			}
-			cid, err := res.LastInsertId()
-			if err != nil {
-				return err
-			}
-			for idx, ri := range comp {
-				rec := records[ri]
-				area := int64(rec.file.Extraction.Width) * int64(rec.file.Extraction.Height)
-				hi := 0
-				if idx == best {
-					hi = 1
-				}
-				if _, err := tx.ExecContext(ctx,
-					"INSERT INTO similarity_cluster_members(cluster_id,file_id,pixel_area,size_bytes,is_highest_res) VALUES(?,?,?,?,?)",
-					cid, rec.file.ID, area, rec.file.SizeBytes, hi); err != nil {
-					return err
-				}
 			}
 			count++
 		}
@@ -768,12 +828,51 @@ func (s *Store) RebuildSimilarityClusters(ctx context.Context) (count int, err e
 	return count, err
 }
 
-func (s *Store) SimilarityClusters(ctx context.Context, offset, limit int) (out []SimilarityCluster, total int, more bool, err error) {
-	if offset < 0 || offset > 10000000 || limit < 1 || limit > 50 {
+const similarityClusterMembersQuery = `SELECT ` + observedColumns + `,v.id,v.number,r.format,r.role,m.pixel_area,m.is_highest_res,rt.kind,coalesce(d.source_revision,'')
+FROM similarity_cluster_members m
+JOIN file_instances f ON f.id=m.file_id
+JOIN file_observations o ON o.file_id=f.id
+JOIN roots rt ON rt.id=f.root_id
+JOIN authorized_roots a ON a.root_id=f.root_id
+JOIN representations r ON r.id=f.representation_id
+JOIN photo_versions v ON v.id=r.version_id
+JOIN photos p ON p.id=v.photo_id
+LEFT JOIN similarity_descriptors d ON d.file_id=f.id AND d.recipe=?
+WHERE m.cluster_id=? AND ` + similarityLive + ` AND (p.private=0 OR ?)
+ORDER BY m.is_highest_res DESC, m.pixel_area DESC, f.size_bytes DESC, f.id ASC`
+
+func loadClusterMembers(ctx context.Context, db *sql.DB, clusterID int64) ([]SimilarityClusterMember, error) {
+	mrows, err := db.QueryContext(ctx, similarityClusterMembersQuery, SimilarityRecipe, clusterID, privateAccess(ctx))
+	if err != nil {
+		return nil, err
+	}
+	var members []SimilarityClusterMember
+	for mrows.Next() {
+		var mem SimilarityClusterMember
+		var sig, data string
+		f := &mem.File
+		if err := mrows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &mem.Version, &mem.Number, &mem.Format, &mem.Role, &mem.PixelArea, &mem.IsHighestRes, &mem.RootKind, &mem.Revision); err != nil {
+			return nil, errors.Join(err, mrows.Close())
+		}
+		if err := json.Unmarshal([]byte(sig), &f.Signature); err != nil {
+			return nil, errors.Join(err, mrows.Close())
+		}
+		if err := json.Unmarshal([]byte(data), &f.Extraction); err != nil {
+			return nil, errors.Join(err, mrows.Close())
+		}
+		members = append(members, mem)
+	}
+	return members, errors.Join(mrows.Err(), mrows.Close())
+}
+
+func (s *Store) SimilarityClusters(ctx context.Context, offset, limit int) ([]SimilarityCluster, int, bool, error) {
+	if offset < 0 || offset > 10000000 || limit < 1 || limit > maxSimilarityClusterLimit {
 		return nil, 0, false, ErrInvariant
 	}
-	out = []SimilarityCluster{}
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+	out := []SimilarityCluster{}
+	total := 0
+	more := false
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM similarity_clusters WHERE recipe=?", SimilarityRecipe).Scan(&total); err != nil {
 			return err
 		}
@@ -786,8 +885,7 @@ func (s *Store) SimilarityClusters(ctx context.Context, offset, limit int) (out 
 		for rows.Next() {
 			var c SimilarityCluster
 			if err := rows.Scan(&c.ClusterID, &c.Kind, &c.MemberCount, &c.MaxPixels, &c.ReclaimableBytes); err != nil {
-				rows.Close()
-				return err
+				return errors.Join(err, rows.Close())
 			}
 			if len(out) == limit {
 				more = true
@@ -799,44 +897,11 @@ func (s *Store) SimilarityClusters(ctx context.Context, offset, limit int) (out 
 			return err
 		}
 		for i := range out {
-			mrows, err := db.QueryContext(ctx,
-				"SELECT "+observedColumns+",v.id,v.number,r.format,r.role,m.pixel_area,m.is_highest_res,rt.kind,coalesce(d.source_revision,'') "+
-					"FROM similarity_cluster_members m "+
-					"JOIN file_instances f ON f.id=m.file_id "+
-					"JOIN file_observations o ON o.file_id=f.id "+
-					"JOIN roots rt ON rt.id=f.root_id "+
-					"JOIN authorized_roots a ON a.root_id=f.root_id "+
-					"JOIN representations r ON r.id=f.representation_id "+
-					"JOIN photo_versions v ON v.id=r.version_id "+
-					"JOIN photos p ON p.id=v.photo_id "+
-					"LEFT JOIN similarity_descriptors d ON d.file_id=f.id AND d.recipe=? "+
-					"WHERE m.cluster_id=? AND "+similarityLive+similarityVisibility(ctx)+
-					" ORDER BY m.is_highest_res DESC, m.pixel_area DESC, f.size_bytes DESC, f.id ASC",
-				SimilarityRecipe, out[i].ClusterID)
+			members, err := loadClusterMembers(ctx, db, out[i].ClusterID)
 			if err != nil {
 				return err
 			}
-			for mrows.Next() {
-				var mem SimilarityClusterMember
-				var sig, data string
-				f := &mem.File
-				if err := mrows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &mem.Version, &mem.Number, &mem.Format, &mem.Role, &mem.PixelArea, &mem.IsHighestRes, &mem.RootKind, &mem.Revision); err != nil {
-					mrows.Close()
-					return err
-				}
-				if err := json.Unmarshal([]byte(sig), &f.Signature); err != nil {
-					mrows.Close()
-					return err
-				}
-				if err := json.Unmarshal([]byte(data), &f.Extraction); err != nil {
-					mrows.Close()
-					return err
-				}
-				out[i].Members = append(out[i].Members, mem)
-			}
-			if err := errors.Join(mrows.Err(), mrows.Close()); err != nil {
-				return err
-			}
+			out[i].Members = members
 		}
 		return nil
 	})

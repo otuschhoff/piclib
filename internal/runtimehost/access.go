@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func (h *Host) now() time.Time {

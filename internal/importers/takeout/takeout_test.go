@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/importers/migration"
+	"github.com/otuschhoff/piclib/internal/importers/migration"
 )
 
 func request(files ...File) Request {

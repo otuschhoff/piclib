@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestServiceAutomaticSQLMaintenanceRestartRetainsAuxiliary(t *testing.T) {

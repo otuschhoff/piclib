@@ -12,9 +12,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/operations"
+
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/operations"
 )
 
 type WriteApprovalCommand struct {
@@ -150,6 +151,7 @@ func operationDTO(op catalog.Operation) OperationDTO {
 	}
 	return OperationDTO{ID: op.ID, JobID: job, Mode: mode, State: op.State, JobState: op.JobState, Processed: op.Processed, Total: op.Total, Error: op.Error, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt}
 }
+
 func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {
 	if l.host.operations == nil || l.host.jobs == nil {
 		problem(w, 503, "Verified file operations unavailable")
@@ -450,6 +452,7 @@ func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {
 		}{op, entries})
 	}
 }
+
 func operationPaths(f *catalog.OperationFile, id string, ordinal int) {
 	if f.OriginalName == "" {
 		f.OriginalName = f.Source
@@ -459,6 +462,7 @@ func operationPaths(f *catalog.OperationFile, id string, ordinal int) {
 	f.Recovery = ".piclib-recovery/" + id + "/source/" + suffix
 	f.UndoRecovery = ".piclib-recovery/" + id + "/undo/" + suffix
 }
+
 func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, session ownerSession) {
 	if l.host.operations == nil || l.host.jobs == nil {
 		problem(w, 503, "Verified file operations unavailable")

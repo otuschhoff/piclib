@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/imaging"
-	"piclib/internal/jobs"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 // Extractor must support concurrent calls with independently opened files.

@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/preservation"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/preservation"
 )
 
 func TestPortableFrozenExportCancelRetryAndChangedSources(t *testing.T) {

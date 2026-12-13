@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 type PairMemberDTO struct {

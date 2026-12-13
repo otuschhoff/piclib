@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"github.com/alexedwards/argon2id"
-	"piclib/internal/catalog"
+
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 type PrincipalDTO struct {
@@ -47,6 +48,7 @@ type PrincipalCommand struct {
 func principalDTO(p catalog.Principal) PrincipalDTO {
 	return PrincipalDTO{string(p.ID), p.Username, p.Role, p.Disabled, strconv.FormatInt(p.Revision, 10)}
 }
+
 func (l *listener) usersRequest(w http.ResponseWriter, r *http.Request) {
 	if l.host.store == nil {
 		problem(w, 503, "Catalog unavailable")

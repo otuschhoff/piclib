@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"golang.org/x/image/tiff"
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func generatedRaster(t *testing.T, format string) []byte {

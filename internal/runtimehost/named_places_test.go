@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestNamedPlacesSharedWithEditors(t *testing.T) {

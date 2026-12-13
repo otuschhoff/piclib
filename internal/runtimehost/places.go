@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 type PlaceChoicesDTO struct {

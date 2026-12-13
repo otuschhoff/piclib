@@ -13,7 +13,7 @@ import (
 	"sort"
 
 	ort "github.com/benedoc-inc/onnxer/onnxruntime"
-	"piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/geometry"
 )
 
 const MaxFaces = 32

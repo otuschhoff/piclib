@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import {APIError,type Client} from './api';
+  import {formatBytes} from './format';
   import type {ExactGroupDTO,ExactSummaryDTO,ExactMemberDTO,DuplicateComparison,DuplicateCleanupCommand,BatchCleanupPreviewDTO,BatchDuplicateCleanupCommand,BrowseItem,RootDTO} from './contracts';
   import SimilarityReview from './SimilarityReview.svelte';
   let {client,onfailure,onchanged,onrecovery=()=>{},onversions=()=>{},selected=[]}:{client:Client;onfailure:(cause:unknown)=>void;onchanged:()=>void;onrecovery?:()=>void;onversions?:()=>void;selected?:BrowseItem[]}=$props();
@@ -18,13 +19,6 @@
   function fail(cause:unknown):void{if(cause instanceof APIError&&[403,409,410].includes(cause.status)){changed();clearBatch()}error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function changed():void{approved=false;versionApproved=false;comparison=null;values=[];mergeApproved=false;pending=null}
   function clearBatch():void{batchPreview=null;batchApproved=false;batchVersionApproved=false;batchPending=null}
-  function formatBytes(raw:string):string{
-    const n=Number(raw);if(!Number.isFinite(n)||n<0)return raw+' B';
-    if(n<1024)return `${n} B`;
-    const units=['KiB','MiB','GiB','TiB'];let v=n/1024,u=0;
-    while(v>=1024&&u<units.length-1){v/=1024;u++}
-    return `${v.toFixed(v>=100?0:v>=10?1:2)} ${units[u]}`;
-  }
   function minBytesValue():string{
     const t=minMB.trim();if(!t)return '';
     const n=Number(t);if(!Number.isFinite(n)||n<=0)return '';

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestRenderedFrontend(t *testing.T) {

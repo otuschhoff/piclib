@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func writeFixture(t *testing.T, root, name string, data []byte) string {

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 type Config struct {

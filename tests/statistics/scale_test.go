@@ -20,12 +20,12 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/runtimehost"
-	"piclib/internal/source"
-	"piclib/internal/statistics/testfixture"
-	"piclib/internal/storage"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/statistics/testfixture"
+	"github.com/otuschhoff/piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestRealBrowserProductionScale(t *testing.T) {

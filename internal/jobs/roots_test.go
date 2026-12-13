@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestStartupRevocationAndReauthorization(t *testing.T) {

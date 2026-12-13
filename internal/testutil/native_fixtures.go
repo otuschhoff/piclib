@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/fixturedata"
+	"github.com/otuschhoff/piclib/internal/fixturedata"
 )
 
 func NativeFixture(t testing.TB, name string) string {

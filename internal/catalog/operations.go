@@ -12,7 +12,8 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
-	"piclib/internal/source"
+
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const OperationKind = "verified-publication-v1"
@@ -96,6 +97,7 @@ func (s *Store) SetWriteAuthority(ctx context.Context, root ID, revision int64, 
 		return err
 	})
 }
+
 func writeAuthority(ctx context.Context, tx *sql.Tx, id ID, revision int64) error {
 	if err := managedRoot(ctx, tx, id); err != nil {
 		return err
@@ -109,6 +111,7 @@ func writeAuthority(ctx context.Context, tx *sql.Tx, id ID, revision int64) erro
 	}
 	return nil
 }
+
 func scanOperation(row scanner) (out Operation, err error) {
 	var job sql.NullInt64
 	var plan string
@@ -140,6 +143,7 @@ func (s *Store) Operation(ctx context.Context, id string) (out Operation, err er
 	})
 	return
 }
+
 func (s *Store) Operations(ctx context.Context) (out []Operation, err error) {
 	out = []Operation{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
@@ -171,6 +175,7 @@ func (s *Store) Operations(ctx context.Context) (out []Operation, err error) {
 	})
 	return
 }
+
 func validateOperation(op Operation) error {
 	if id, err := uuid.Parse(op.ID); err != nil || id.String() != op.ID || !canonicalHash(op.RequestHash) {
 		return ErrInvariant
@@ -281,6 +286,7 @@ func validateOperation(op Operation) error {
 	}
 	return nil
 }
+
 func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int64) (Operation, error) {
 	if err := validateOperation(op); err != nil {
 		return Operation{}, err
@@ -397,6 +403,7 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 	}
 	return s.Operation(ctx, op.ID)
 }
+
 func (s *Store) OperationEntries(ctx context.Context, id string) (out []OperationEntry, err error) {
 	out = []OperationEntry{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
@@ -432,6 +439,7 @@ func (s *Store) OperationEntries(ctx context.Context, id string) (out []Operatio
 	})
 	return
 }
+
 func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 	return s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
 		if err := requireOperationAccess(ctx, db, op); err != nil {
@@ -490,6 +498,7 @@ func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 		return tx.Commit()
 	})
 }
+
 func (s *Store) OperationCheckpoint(ctx context.Context, id string, ordinal int, state string, sig source.Signature) error {
 	column := ""
 	switch state {
@@ -524,6 +533,7 @@ func (s *Store) OperationCheckpoint(ctx context.Context, id string, ordinal int,
 		return changed(tx.ExecContext(ctx, "UPDATE operation_entries SET state=?,error='',"+column+"=?"+stamp+" WHERE operation_id=? AND ordinal=?", state, string(encoded), id, ordinal))
 	})
 }
+
 func (s *Store) OperationStatus(ctx context.Context, id, state, detail string) error {
 	if !text(detail, 4096) {
 		return ErrInvariant
@@ -710,6 +720,7 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 	})
 	return file, err
 }
+
 func (s *Store) RetireOperationSource(ctx context.Context, op Operation, ordinal int) error {
 	f := op.Plan.Files[ordinal-1]
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
@@ -735,6 +746,7 @@ func (s *Store) RetireOperationSource(ctx context.Context, op Operation, ordinal
 		return changed(tx.ExecContext(ctx, "UPDATE operation_entries SET state='retired' WHERE operation_id=? AND ordinal=?", op.ID, ordinal))
 	})
 }
+
 func (s *Store) ReserveImport(ctx context.Context, destination ID, description string, x Extraction, target *ID) (OperationFile, error) {
 	var f OperationFile
 	if !text(description, 65536) || x.Width <= 0 || x.Height <= 0 {
@@ -789,6 +801,7 @@ func (s *Store) ReserveImport(ctx context.Context, destination ID, description s
 	})
 	return f, err
 }
+
 func (s *Store) ExactFiles(ctx context.Context, hash string) (out []ObservedFile, err error) {
 	if !canonicalHash(hash) {
 		return nil, ErrInvariant
@@ -811,6 +824,7 @@ func (s *Store) ExactFiles(ctx context.Context, hash string) (out []ObservedFile
 	})
 	return
 }
+
 func (s *Store) OperationForJob(ctx context.Context, job ID) (Operation, error) {
 	var id string
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
@@ -821,6 +835,7 @@ func (s *Store) OperationForJob(ctx context.Context, job ID) (Operation, error) 
 	}
 	return s.Operation(ctx, id)
 }
+
 func OperationTemporary(destination, id string, ordinal int) string {
 	return path.Join(path.Dir(destination), ".piclib-copy-"+id+"-"+strconv.Itoa(ordinal))
 }
@@ -922,6 +937,7 @@ func checkUndoAssociation(ctx context.Context, tx *sql.Tx, f OperationFile) erro
 	}
 	return nil
 }
+
 func (s *Store) CheckOperationUndoFile(ctx context.Context, op Operation, f OperationFile) error {
 	return s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
 		if err := requireOperationAccess(ctx, db, op); err != nil {
@@ -941,6 +957,7 @@ func (s *Store) CheckOperationUndoFile(ctx context.Context, op Operation, f Oper
 		return tx.Commit()
 	})
 }
+
 func (s *Store) CommitOperationUndo(ctx context.Context, op Operation, ordinal int, restored *source.Signature) error {
 	f := op.Plan.Files[ordinal-1]
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {

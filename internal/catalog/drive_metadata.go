@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"piclib/internal/annotations"
-	"piclib/internal/geometry"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/annotations"
+	"github.com/otuschhoff/piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type DriveComment struct {

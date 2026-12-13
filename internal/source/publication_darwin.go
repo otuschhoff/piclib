@@ -53,7 +53,7 @@ func (root Root) writeParent(name string, create bool) (_ *os.File, result error
 	parts := strings.Split(name, "/")
 	for _, part := range parts[:len(parts)-1] {
 		if create {
-			err := unix.Mkdirat(int(dir.Fd()), part, 0700)
+			err := unix.Mkdirat(int(dir.Fd()), part, 0o700)
 			if err != nil && !errors.Is(err, unix.EEXIST) {
 				return nil, err
 			}
@@ -171,7 +171,7 @@ func (root Root) Publish(ctx context.Context, src Root, name string, expected Si
 	if owned == nil {
 		flags |= unix.O_CREAT | unix.O_EXCL
 	}
-	fd, err := unix.Openat(int(parent.Fd()), path.Base(temporary), flags, 0600)
+	fd, err := unix.Openat(int(parent.Fd()), path.Base(temporary), flags, 0o600)
 	if err != nil {
 		return result, err
 	}
@@ -316,17 +316,24 @@ func (root Root) RecoverRename(ctx context.Context, from, to string, expected Si
 	return result, nil
 }
 
+const (
+	recoveryDirPrefix = ".piclib-recovery/"
+	purgeModeUnlink   = "unlink"
+	purgeModeTrash    = "trash"
+)
+
 // RemoveRecovered permanently unlinks or moves to OS Trash a verified file
-// strictly inside the root-local .piclib-recovery/ directory.
-func (root Root) RemoveRecovered(ctx context.Context, relPath string, expected Signature, hash, mode, tag string, permit func() error) (err error) {
-	if mode != "unlink" && mode != "trash" {
+// strictly inside the root-local .piclib-recovery/ directory. When mode is
+// "trash" and trashDir is empty, the user's ~/.Trash directory is used.
+func (root Root) RemoveRecovered(ctx context.Context, relPath string, expected Signature, hash, mode, tag, trashDir string, permit func() error) error {
+	if mode != purgeModeUnlink && mode != purgeModeTrash {
 		return fmt.Errorf("unsupported recovery purge mode %q", mode)
 	}
 	if err := Relative(relPath); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(relPath, ".piclib-recovery/") {
-		return fmt.Errorf("refusing to purge path outside .piclib-recovery/: %s", relPath)
+	if !strings.HasPrefix(relPath, recoveryDirPrefix) {
+		return fmt.Errorf("refusing to purge path outside %s: %s", recoveryDirPrefix, relPath)
 	}
 	if err := permit(); err != nil {
 		return err
@@ -342,22 +349,25 @@ func (root Root) RemoveRecovered(ctx context.Context, relPath string, expected S
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, parent.Close()) }()
 	actual, err := root.Inspect(relPath)
 	if err != nil || !SameObject(actual, expected) {
-		return errors.Join(err, fail("recovery_identity_changed", false))
+		return errors.Join(err, fail("recovery_identity_changed", false), parent.Close())
 	}
 	if err := permit(); err != nil {
-		return err
+		return errors.Join(err, parent.Close())
 	}
 	base := path.Base(relPath)
-	if mode == "unlink" {
+	if mode == purgeModeUnlink {
 		if err := unix.Unlinkat(int(parent.Fd()), base, 0); err != nil {
-			return err
+			return errors.Join(err, parent.Close())
 		}
-		return parent.Sync()
+		return errors.Join(parent.Sync(), parent.Close())
 	}
-	trashPath := os.Getenv("PICLIB_TRASH_DIR")
+	moveErr := moveRecoveredToTrash(parent, base, expected.Size, tag, trashDir, permit)
+	return errors.Join(moveErr, parent.Close())
+}
+
+func moveRecoveredToTrash(parent *os.File, base string, expectedSize int64, tag, trashPath string, permit func() error) error {
 	if trashPath == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -365,14 +375,18 @@ func (root Root) RemoveRecovered(ctx context.Context, relPath string, expected S
 		}
 		trashPath = filepath.Join(home, ".Trash")
 	}
-	if err := os.MkdirAll(trashPath, 0700); err != nil {
+	trashPath = filepath.Clean(trashPath)
+	if !filepath.IsAbs(trashPath) {
+		return errors.New("trash directory must be an absolute path")
+	}
+	if err := os.MkdirAll(trashPath, 0o700); err != nil {
 		return fmt.Errorf("prepare OS Trash directory: %w", err)
 	}
-	trashDir, err := os.Open(trashPath)
+	trashFD, err := unix.Open(trashPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("open OS Trash directory: %w", err)
 	}
-	defer func() { err = errors.Join(err, trashDir.Close()) }()
+	trashDir := os.NewFile(uintptr(trashFD), trashPath)
 	prefix := tag
 	if len(prefix) > 8 {
 		prefix = prefix[:8]
@@ -387,33 +401,36 @@ func (root Root) RemoveRecovered(ctx context.Context, relPath string, expected S
 		renameErr = unix.RenameatxNp(int(parent.Fd()), base, int(trashDir.Fd()), targetName, unix.RENAME_EXCL)
 	}
 	if renameErr == nil {
-		return errors.Join(parent.Sync(), trashDir.Sync())
+		return errors.Join(parent.Sync(), trashDir.Sync(), trashDir.Close())
 	}
 	if !errors.Is(renameErr, unix.EXDEV) {
-		return renameErr
+		return errors.Join(renameErr, trashDir.Close())
 	}
-	// Cross-volume Trash fallback: exclusive copy + fsync + verified unlink.
+	copyErr := copyToTrashAndUnlink(parent, trashDir, base, targetName, expectedSize, permit)
+	return errors.Join(copyErr, trashDir.Close())
+}
+
+func copyToTrashAndUnlink(parent, trashDir *os.File, base, targetName string, expectedSize int64, permit func() error) error {
 	srcFD, err := unix.Openat(int(parent.Fd()), base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
 	srcFile := os.NewFile(uintptr(srcFD), base)
-	defer func() { err = errors.Join(err, srcFile.Close()) }()
-	dstPath := filepath.Join(trashPath, targetName)
-	dstFile, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	dstFD, err := unix.Openat(int(trashDir.Fd()), targetName, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
-		return err
+		return errors.Join(err, srcFile.Close())
 	}
+	dstFile := os.NewFile(uintptr(dstFD), targetName)
 	n, copyErr := io.Copy(dstFile, srcFile)
 	syncErr := dstFile.Sync()
-	closeErr := dstFile.Close()
+	closeErr := errors.Join(dstFile.Close(), srcFile.Close())
 	if err := errors.Join(copyErr, syncErr, closeErr); err != nil {
-		_ = os.Remove(dstPath)
+		_ = unix.Unlinkat(int(trashDir.Fd()), targetName, 0)
 		return err
 	}
-	if n != expected.Size {
-		_ = os.Remove(dstPath)
-		return fmt.Errorf("trash copy size mismatch: got %d want %d", n, expected.Size)
+	if n != expectedSize {
+		_ = unix.Unlinkat(int(trashDir.Fd()), targetName, 0)
+		return fmt.Errorf("trash copy size mismatch: got %d want %d", n, expectedSize)
 	}
 	if err := permit(); err != nil {
 		return err

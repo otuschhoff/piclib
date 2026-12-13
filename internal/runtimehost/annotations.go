@@ -4,8 +4,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"piclib/internal/annotations"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/annotations"
+	"github.com/otuschhoff/piclib/internal/catalog"
 	"strconv"
 	"strings"
 )

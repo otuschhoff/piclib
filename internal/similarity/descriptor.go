@@ -12,15 +12,26 @@ import (
 	"image/jpeg"
 	"math"
 	"math/bits"
+	"sync"
 )
 
 const (
 	Recipe       = "rgb24-area-dhash64-v2"
 	Grid         = 24
-	EncodedSize  = 16 + Grid*Grid*3
+	rgbChannels  = 3
+	hashGridW    = 9
+	hashGridH    = 8
+	EncodedSize  = 16 + Grid*Grid*rgbChannels
 	MaxJPEGBytes = 2 << 20
 	MaxPixels    = 320 * 320
 )
+
+var rgbScratchPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, MaxPixels*rgbChannels)
+		return &buf
+	},
+}
 
 type Descriptor struct {
 	Width, Height uint32
@@ -60,79 +71,34 @@ func FromImage(ctx context.Context, img image.Image) (Descriptor, error) {
 		return Descriptor{}, errors.New("similarity: normalized image must be at most 320 pixels per edge")
 	}
 	d := Descriptor{Width: uint32(b.Dx()), Height: uint32(b.Dy())}
-	// Pre-extract 8-bit RGB once using direct pixel slices for common decoded
-	// JPEG/PNG image types so area integration avoids per-pixel interface calls.
+	// Pre-extract 8-bit RGB once using a pooled buffer and direct pixel slices
+	// so area integration avoids per-pixel interface calls and heap churn.
 	w, h := b.Dx(), b.Dy()
-	srcRGB := make([]byte, w*h*3)
-	switch im := img.(type) {
-	case *image.RGBA:
-		for y := 0; y < h; y++ {
-			row := im.Pix[(b.Min.Y+y-im.Rect.Min.Y)*im.Stride:]
-			dst := y * w * 3
-			for x := 0; x < w; x++ {
-				off := (b.Min.X + x - im.Rect.Min.X) * 4
-				srcRGB[dst+x*3] = row[off]
-				srcRGB[dst+x*3+1] = row[off+1]
-				srcRGB[dst+x*3+2] = row[off+2]
-			}
-		}
-	case *image.NRGBA:
-		for y := 0; y < h; y++ {
-			row := im.Pix[(b.Min.Y+y-im.Rect.Min.Y)*im.Stride:]
-			dst := y * w * 3
-			for x := 0; x < w; x++ {
-				off := (b.Min.X + x - im.Rect.Min.X) * 4
-				a := uint32(row[off+3])
-				r := uint32(row[off]) * a / 0xff
-				g := uint32(row[off+1]) * a / 0xff
-				bl := uint32(row[off+2]) * a / 0xff
-				srcRGB[dst+x*3] = byte(r)
-				srcRGB[dst+x*3+1] = byte(g)
-				srcRGB[dst+x*3+2] = byte(bl)
-			}
-		}
-	case *image.YCbCr:
-		for y := 0; y < h; y++ {
-			py := b.Min.Y + y
-			dst := y * w * 3
-			for x := 0; x < w; x++ {
-				px := b.Min.X + x
-				yi := im.YOffset(px, py)
-				ci := im.COffset(px, py)
-				r, g, bl := color.YCbCrToRGB(im.Y[yi], im.Cb[ci], im.Cr[ci])
-				srcRGB[dst+x*3] = r
-				srcRGB[dst+x*3+1] = g
-				srcRGB[dst+x*3+2] = bl
-			}
-		}
-	default:
-		for y := 0; y < h; y++ {
-			dst := y * w * 3
-			for x := 0; x < w; x++ {
-				r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
-				srcRGB[dst+x*3] = byte(r >> 8)
-				srcRGB[dst+x*3+1] = byte(g >> 8)
-				srcRGB[dst+x*3+2] = byte(bl >> 8)
-			}
-		}
+	pooled, _ := rgbScratchPool.Get().(*[]byte)
+	if pooled == nil {
+		buf := make([]byte, MaxPixels*rgbChannels)
+		pooled = &buf
 	}
+	defer rgbScratchPool.Put(pooled)
+	srcRGB := (*pooled)[:w*h*rgbChannels]
+	extractRGB(img, b, w, h, srcRGB)
 	// Fractional area integration keeps the recipe stable across resizes and
 	// avoids nearest-neighbor aliasing, even for images smaller than the grid.
 	sample := func(gw, gh int, output []float64) error {
-		for gy := 0; gy < gh; gy++ {
+		for gy := range gh {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			y0, y1 := float64(gy*h)/float64(gh), float64((gy+1)*h)/float64(gh)
-			for gx := 0; gx < gw; gx++ {
+			for gx := range gw {
 				x0, x1 := float64(gx*w)/float64(gw), float64((gx+1)*w)/float64(gw)
-				var rgb [3]float64
+				var rgb [rgbChannels]float64
 				for y := int(y0); y < int(math.Ceil(y1)); y++ {
 					wy := math.Min(float64(y+1), y1) - math.Max(float64(y), y0)
-					row := y * w * 3
+					row := y * w * rgbChannels
 					for x := int(x0); x < int(math.Ceil(x1)); x++ {
 						weight := wy * (math.Min(float64(x+1), x1) - math.Max(float64(x), x0))
-						off := row + x*3
+						off := row + x*rgbChannels
 						rgb[0] += float64(srcRGB[off]) * weight
 						rgb[1] += float64(srcRGB[off+1]) * weight
 						rgb[2] += float64(srcRGB[off+2]) * weight
@@ -140,32 +106,86 @@ func FromImage(ctx context.Context, img image.Image) (Descriptor, error) {
 				}
 				inv := 1.0 / ((x1 - x0) * (y1 - y0))
 				for c := range rgb {
-					output[(gy*gw+gx)*3+c] = rgb[c] * inv
+					output[(gy*gw+gx)*rgbChannels+c] = rgb[c] * inv
 				}
 			}
 		}
 		return nil
 	}
-	grid := make([]float64, len(d.RGB))
-	if err := sample(Grid, Grid, grid); err != nil {
+	var grid [Grid * Grid * rgbChannels]float64
+	if err := sample(Grid, Grid, grid[:]); err != nil {
 		return Descriptor{}, err
 	}
 	for i, v := range grid {
 		d.RGB[i] = byte(math.Round(v))
 	}
-	hashGrid := make([]float64, 9*8*3)
-	if err := sample(9, 8, hashGrid); err != nil {
+	var hashGrid [hashGridW * hashGridH * rgbChannels]float64
+	if err := sample(hashGridW, hashGridH, hashGrid[:]); err != nil {
 		return Descriptor{}, err
 	}
-	luma := func(i int) float64 { return .299*hashGrid[i*3] + .587*hashGrid[i*3+1] + .114*hashGrid[i*3+2] }
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
-			if luma(y*9+x) > luma(y*9+x+1) {
-				d.Hash |= uint64(1) << uint(y*8+x)
+	luma := func(i int) float64 {
+		return .299*hashGrid[i*rgbChannels] + .587*hashGrid[i*rgbChannels+1] + .114*hashGrid[i*rgbChannels+2]
+	}
+	for y := range hashGridH {
+		for x := range hashGridH {
+			if luma(y*hashGridW+x) > luma(y*hashGridW+x+1) {
+				d.Hash |= uint64(1) << uint(y*hashGridH+x)
 			}
 		}
 	}
 	return d, nil
+}
+
+func extractRGB(img image.Image, b image.Rectangle, w, h int, dstRGB []byte) {
+	switch im := img.(type) {
+	case *image.RGBA:
+		for y := range h {
+			row := im.Pix[(b.Min.Y+y-im.Rect.Min.Y)*im.Stride:]
+			dst := y * w * rgbChannels
+			for x := range w {
+				off := (b.Min.X + x - im.Rect.Min.X) * 4
+				dstRGB[dst+x*rgbChannels] = row[off]
+				dstRGB[dst+x*rgbChannels+1] = row[off+1]
+				dstRGB[dst+x*rgbChannels+2] = row[off+2]
+			}
+		}
+	case *image.NRGBA:
+		for y := range h {
+			row := im.Pix[(b.Min.Y+y-im.Rect.Min.Y)*im.Stride:]
+			dst := y * w * rgbChannels
+			for x := range w {
+				off := (b.Min.X + x - im.Rect.Min.X) * 4
+				a := uint32(row[off+3])
+				dstRGB[dst+x*rgbChannels] = uint8((uint32(row[off]) * a / 0xff) & 0xff)
+				dstRGB[dst+x*rgbChannels+1] = uint8((uint32(row[off+1]) * a / 0xff) & 0xff)
+				dstRGB[dst+x*rgbChannels+2] = uint8((uint32(row[off+2]) * a / 0xff) & 0xff)
+			}
+		}
+	case *image.YCbCr:
+		for y := range h {
+			py := b.Min.Y + y
+			dst := y * w * rgbChannels
+			for x := range w {
+				px := b.Min.X + x
+				yi := im.YOffset(px, py)
+				ci := im.COffset(px, py)
+				r, g, bl := color.YCbCrToRGB(im.Y[yi], im.Cb[ci], im.Cr[ci])
+				dstRGB[dst+x*rgbChannels] = r
+				dstRGB[dst+x*rgbChannels+1] = g
+				dstRGB[dst+x*rgbChannels+2] = bl
+			}
+		}
+	default:
+		for y := range h {
+			dst := y * w * rgbChannels
+			for x := range w {
+				r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+				dstRGB[dst+x*rgbChannels] = uint8((r >> 8) & 0xff)
+				dstRGB[dst+x*rgbChannels+1] = uint8((g >> 8) & 0xff)
+				dstRGB[dst+x*rgbChannels+2] = uint8((bl >> 8) & 0xff)
+			}
+		}
+	}
 }
 
 func (d Descriptor) Bands() [8]byte {

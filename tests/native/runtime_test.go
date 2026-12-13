@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/runtimehost"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestSameExecutableServerWithoutDesktop(t *testing.T) {

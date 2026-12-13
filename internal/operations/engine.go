@@ -10,14 +10,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type Engine struct {
 	Store   *catalog.Store
 	Library string
+	// TrashDir overrides OS Trash destination in tests; production leaves it empty.
+	TrashDir string
 	// Fault is used by boundary tests; production leaves it nil.
 	Fault func(string, int) error
 }
@@ -25,12 +27,14 @@ type Engine struct {
 func (e *Engine) Handler() jobs.Handler {
 	return jobs.Handler{Kind: catalog.OperationKind, Pool: "io", Timeout: 24 * time.Hour, Run: e.run}
 }
+
 func (e *Engine) point(stage string, ordinal int) error {
 	if e.Fault != nil {
 		return e.Fault(stage, ordinal)
 	}
 	return nil
 }
+
 func (e *Engine) Source(ctx context.Context, f catalog.OperationFile) (source.Root, error) {
 	if f.SourceRoot == nil {
 		if f.Upload == "" {
@@ -47,6 +51,7 @@ func (e *Engine) Source(ctx context.Context, f catalog.OperationFile) (source.Ro
 	}
 	return g.Source, nil
 }
+
 func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _ func(int64) error) (result source.Result, err error) {
 	op, err := e.Store.OperationForJob(ctx, item.JobID)
 	if err != nil {
@@ -310,6 +315,7 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 	}
 	return operationResult(), nil
 }
+
 func (e *Engine) completeMigration(ctx context.Context, op catalog.Operation) error {
 	run, err := e.Store.MigrationRun(ctx, op.Plan.Migration)
 	if err != nil {
@@ -356,6 +362,7 @@ func (e *Engine) completeMigration(ctx context.Context, op catalog.Operation) er
 	}
 	return e.Store.CompleteMigration(ctx, op.Plan.Migration)
 }
+
 func operationResult() source.Result {
 	sum := sha256.Sum256(nil)
 	return source.Result{SHA256: hex.EncodeToString(sum[:]), Bytes: 0}

@@ -12,9 +12,9 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/faceai"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/faceai"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type Service struct {

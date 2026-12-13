@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type AuthorizedRoot struct {

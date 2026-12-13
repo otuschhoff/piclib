@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestOperationRejectsBoundaryChangesWithoutRetiringOriginal(t *testing.T) {

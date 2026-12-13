@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"piclib/internal/catalog"
-	"piclib/internal/preservation"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/preservation"
 )
 
 type PortableExportCommand struct {

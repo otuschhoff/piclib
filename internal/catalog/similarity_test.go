@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/similarity"
+	"github.com/otuschhoff/piclib/internal/similarity"
 )
 
 func similarityPixels(t *testing.T, shift byte) similarity.Descriptor {

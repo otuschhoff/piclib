@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestPhotoDescriptionHTTPRolesVisibilityCSRFAndRevision(t *testing.T) {

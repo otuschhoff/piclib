@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onMount} from 'svelte';
   import {APIError,type Client} from './api';
+  import {formatBytes} from './format';
   import {createRefresh} from './refresh';
   import type {OperationRootDTO,OperationDTO,ImportCommand,ImportPreviewDTO,RecoveryDTO,RecoveryItemDTO,RecoveryPurgeCommand,RecoveryPurgeDTO,OperationItemsDTO,JobDTO} from './contracts';
   import JobActions from './JobActions.svelte';
@@ -20,13 +21,6 @@
   function changed():void{prepared=null;approved=false;requestID=''}
   function clearPurge():void{purgeApproved=false;purgePending=null}
   function recoveryKey(item:RecoveryItemDTO):string{return `${item.operationId}:${item.ordinal}`}
-  function formatBytes(raw:string):string{
-    const n=Number(raw);if(!Number.isFinite(n)||n<0)return raw+' B';
-    if(n<1024)return `${n} B`;
-    const units=['KiB','MiB','GiB','TiB'];let v=n/1024,u=0;
-    while(v>=1024&&u<units.length-1){v/=1024;u++}
-    return `${v.toFixed(v>=100?0:v>=10?1:2)} ${units[u]}`;
-  }
   const chosenRecovery=$derived(recoveryList.filter(it=>selectedRecovery.includes(recoveryKey(it))));
   const chosenBytes=$derived(chosenRecovery.reduce((sum,it)=>sum+Number(it.bytes),0));
   const chosenNeedsCoolingOverride=$derived(chosenRecovery.some(it=>!it.eligible30d));

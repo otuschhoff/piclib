@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"piclib/internal/drivesync"
-	"piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/drivesync"
+	"github.com/otuschhoff/piclib/internal/geometry"
 )
 
 // Drive DTOs deliberately copy only display fields. Operational records cannot

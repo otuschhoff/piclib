@@ -12,8 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestEventsCoalesceBurstsWithoutIdleCallbacksAndStop(t *testing.T) {

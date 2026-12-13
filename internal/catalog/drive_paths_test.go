@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestDriveProtectedDirectoryBlocksCurrentAndFutureRootGrants(t *testing.T) {

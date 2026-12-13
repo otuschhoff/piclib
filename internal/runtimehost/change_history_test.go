@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestChangeHistoryHTTPAcrossEditorSessions(t *testing.T) {

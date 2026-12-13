@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"piclib/internal/metasync"
+	"github.com/otuschhoff/piclib/internal/metasync"
 )
 
 func TestReaderPreservesStandardXMPKeywordsWithoutWritingOriginal(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/imaging"
-	"piclib/internal/orientation"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/orientation"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestRealORFCatalogRotationAndOrientationCommit(t *testing.T) {

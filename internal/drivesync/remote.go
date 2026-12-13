@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 type revisionDownloader interface {

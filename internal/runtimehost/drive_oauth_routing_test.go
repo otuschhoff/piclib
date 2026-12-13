@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"piclib/internal/driveprovider"
-	"piclib/internal/drivesync"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/drivesync"
 )
 
 type driveOAuthTransport struct{ exchanges atomic.Int64 }

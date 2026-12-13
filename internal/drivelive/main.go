@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 func main() {

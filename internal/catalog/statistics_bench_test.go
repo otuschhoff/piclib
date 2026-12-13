@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/statistics/testfixture"
+	"github.com/otuschhoff/piclib/internal/statistics/testfixture"
 )
 
 func statisticsReferenceCatalog(t testing.TB, photos int) *Store {

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 // Drive's v3 list omits the native-v2 conditional validator. Bind a Get token

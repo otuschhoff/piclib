@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"piclib/internal/source"
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 type SnapshotUpload struct {

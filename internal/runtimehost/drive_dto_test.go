@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/drivesync"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/drivesync"
 )
 
 func TestDriveDTOsAreExplicitFlatSafeContracts(t *testing.T) {

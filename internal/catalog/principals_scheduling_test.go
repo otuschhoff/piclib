@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestPrincipalWorkersAreBoundedAndScheduledBetweenActors(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/driveprovider"
-	"piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/jobs"
 )
 
 func TestRealSchedulerRunsDriveAndRecoverableNativeImportJobs(t *testing.T) {

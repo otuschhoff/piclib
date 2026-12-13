@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"piclib/internal/bootstrap"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func reply(w http.ResponseWriter, status int, value any) {

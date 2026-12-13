@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/jobs"
 )
 
 type reportedDecodeFailure struct{}

@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/imaging"
 )
 
 func TestThumbnailCandidateWakesBatchWithoutIdlePolling(t *testing.T) {

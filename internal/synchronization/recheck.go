@@ -3,8 +3,8 @@ package synchronization
 import (
 	"context"
 	"fmt"
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func Recheck(ctx context.Context, store *catalog.Store, p catalog.ImportPreview) error {

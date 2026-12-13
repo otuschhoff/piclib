@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestTagAPIMergeLatestHistoryRecoveryWithSharedAndExclusiveMembership(t *testing.T) {

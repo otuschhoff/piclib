@@ -40,7 +40,7 @@ func sourceArchive(root, destination string) (result error) {
 		if err != nil {
 			return err
 		}
-		header.Name = "piclib/" + filepath.ToSlash(relative)
+		header.Name = "github.com/otuschhoff/piclib/" + filepath.ToSlash(relative)
 		if err := archive.WriteHeader(header); err != nil {
 			return err
 		}

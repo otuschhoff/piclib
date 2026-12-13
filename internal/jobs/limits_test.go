@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestActiveJobLimitAlsoAppliesToManualRetry(t *testing.T) {

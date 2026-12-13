@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/importers/migration"
-	"piclib/internal/importers/takeout"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/importers/migration"
+	"github.com/otuschhoff/piclib/internal/importers/takeout"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type CollectionDTO struct {

@@ -21,10 +21,10 @@ func TestAPFSCloneDeduplicateAndMutationGuard(t *testing.T) {
 	sum := sha256.Sum256(payload)
 	hash := hex.EncodeToString(sum[:])
 
-	if err := os.WriteFile(filepath.Join(dir, "keeper.jpg"), payload, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "keeper.jpg"), payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "dup.jpg"), payload, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "dup.jpg"), payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	kSig, err := root.Inspect("keeper.jpg")
@@ -58,7 +58,7 @@ func TestAPFSCloneDeduplicateAndMutationGuard(t *testing.T) {
 	// Mutating target after inspection must abort clone deduplication.
 	altered := append([]byte(nil), payload...)
 	altered[0] ^= 0xff
-	if err := os.WriteFile(filepath.Join(dir, "dup.jpg"), altered, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "dup.jpg"), altered, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.CloneDeduplicate(ctx, root, "keeper.jpg", kSig, "dup.jpg", newSig, hash, "test-mut", func() error { return nil }); err == nil {

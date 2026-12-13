@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/preservation"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/preservation"
 )
 
 func TestPrivateBackupProtectedTransportAndOfflineRestore(t *testing.T) {

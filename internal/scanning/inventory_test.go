@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func inventoryFixture(t *testing.T, count int) (*Service, catalog.AuthorizedRoot, catalog.Scan, []source.Entry) {

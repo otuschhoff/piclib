@@ -7,8 +7,8 @@ import (
 	"os"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func verifiedObject(ctx context.Context, root source.Root, name string, expected source.Signature, hash string) (source.Signature, error) {
@@ -28,6 +28,7 @@ func verifiedObject(ctx context.Context, root source.Root, name string, expected
 	}
 	return current, nil
 }
+
 func (e *Engine) undo(ctx context.Context, op catalog.Operation) (result source.Result, resultErr error) {
 	activeOrdinal := 0
 	defer func() {

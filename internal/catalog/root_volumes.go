@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func (s *Store) refreshRootVolumes(ctx context.Context) error {

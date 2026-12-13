@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/scanning"
 )
 
 func TestDerivativeDoesNotOutliveBrowserAuthorization(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestExactGroupsPaginateAllLocationsAndKeepVersionsDistinct(t *testing.T) {

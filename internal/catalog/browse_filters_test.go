@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/geometry"
 )
 
 func TestBrowseRadiusGreatCircleAndSQLiteMath(t *testing.T) {

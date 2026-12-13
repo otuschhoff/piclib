@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestExplicitReplacementRelinkPreservesChosenAnnotations(t *testing.T) {

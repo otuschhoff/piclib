@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type RootManageCommand struct {

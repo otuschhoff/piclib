@@ -1,6 +1,6 @@
 package runtimehost
 
-import "piclib/internal/storage"
+import "github.com/otuschhoff/piclib/internal/storage"
 
 type LibraryLock = storage.LibraryLock
 

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/geometry"
 )
 
 func TestConsentedNativePeopleRoundtripRetainsIdentitiesAndMarksGeometryStale(t *testing.T) {

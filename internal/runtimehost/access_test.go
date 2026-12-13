@@ -16,7 +16,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func controlledClock(h *Host) (time.Time, func(time.Duration)) {

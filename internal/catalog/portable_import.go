@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 // ImportPortable imports only into an otherwise-empty, current-schema native

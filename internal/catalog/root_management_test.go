@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestDiscoveryRootConfigurationBoundaries(t *testing.T) {

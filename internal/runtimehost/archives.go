@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/importers/takeoutarchive"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/importers/takeoutarchive"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type ArchiveStartCommand struct {

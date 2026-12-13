@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func accessTestVerifier(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }

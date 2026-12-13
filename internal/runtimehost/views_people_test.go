@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/imaging"
 )
 
 func TestPhase14RealCatalogViewsAndManualPeopleAPI(t *testing.T) {

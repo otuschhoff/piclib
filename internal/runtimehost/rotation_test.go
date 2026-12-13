@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/imaging"
-	"piclib/internal/metadata"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/metadata"
 )
 
 func TestViewerRotationCatalogCommitAndUndo(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
 )
 
 func (h *Host) ServerConfig() bootstrap.ServerConfig {

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const VerifyKind = "verify-sha256-v1"

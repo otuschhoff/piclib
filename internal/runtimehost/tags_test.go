@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestProtectedTagAPIRevisionedSelectionCollisionAndViewerDenial(t *testing.T) {

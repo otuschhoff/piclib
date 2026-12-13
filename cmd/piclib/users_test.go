@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/bootstrap"
-	"piclib/internal/catalog"
-	"piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
 )
 
 func TestOfflineUserAdministrationPersistsAndLocks(t *testing.T) {

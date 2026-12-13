@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func syncInitial(t *testing.T, f *syncFixture) Plan {

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/sessions"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 type connectionEventWriter struct {

@@ -5,8 +5,8 @@ import (
 	"image"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/similarity"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/similarity"
 )
 
 func TestServiceAutomaticSQLMaintenanceSimilarityEvidenceAndReview(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 // Keep each ready entry outside the indexed identity lookup. Reversing these

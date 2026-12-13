@@ -18,9 +18,9 @@ import (
 
 	"golang.org/x/image/draw"
 
-	"piclib/internal/catalog"
-	"piclib/internal/imaging"
-	"piclib/internal/similarity"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/similarity"
 )
 
 func similarityScene(shift byte) *image.NRGBA {

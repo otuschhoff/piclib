@@ -9,8 +9,8 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
-	"piclib/internal/importers/migration"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/importers/migration"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type MigrationConflict struct {

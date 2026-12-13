@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 func cacheFixture(t *testing.T) (string, *driveprovider.OAuth, *driveprovider.Session) {

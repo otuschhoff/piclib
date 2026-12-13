@@ -6,9 +6,9 @@ import (
 	"os"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/imaging"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const ThumbnailRecipe = catalog.ThumbnailRecipe

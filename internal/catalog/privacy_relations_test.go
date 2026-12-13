@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/geometry"
 )
 
 func TestPhotoPrivacyRelationalCountsAndEdits(t *testing.T) {

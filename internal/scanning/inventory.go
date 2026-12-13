@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func (s *Service) processInventory(ctx context.Context, root source.Root, run catalog.Scan, workers int, walk func(context.Context, func(source.Entry) error) error) ([]source.Collection, error) {

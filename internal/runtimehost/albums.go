@@ -2,7 +2,7 @@ package runtimehost
 
 import (
 	"net/http"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 	"strconv"
 	"strings"
 )

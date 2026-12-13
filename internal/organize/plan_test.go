@@ -6,8 +6,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func testFile() File {

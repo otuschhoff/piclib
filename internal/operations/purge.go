@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type PurgeRecoveryItemRequest struct {
@@ -147,7 +147,7 @@ func (e *Engine) PurgeRecovery(ctx context.Context, req PurgeRecoveryRequest) (P
 			_, err := e.Store.CheckRootWriteAuthority(ctx, item.RootID)
 			return err
 		}
-		if err := root.Source.RemoveRecovered(ctx, item.RecoveryPath, item.RecoveredSignature, item.SHA256, req.Mode, req.RequestID, permit); err != nil {
+		if err := root.Source.RemoveRecovered(ctx, item.RecoveryPath, item.RecoveredSignature, item.SHA256, req.Mode, req.RequestID, e.TrashDir, permit); err != nil {
 			outcome.Error = operationDetail(err)
 			res.FailedCount++
 			res.Items = append(res.Items, outcome)

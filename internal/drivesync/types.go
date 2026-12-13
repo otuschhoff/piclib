@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
-	"piclib/internal/operations"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/operations"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const (

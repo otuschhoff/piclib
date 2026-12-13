@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/operations"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/operations"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestQueuedMetadataCatalogChangeFencesBeforeFilesystemWrite(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestBaselineAndVerifiedJournalCommitIsAtomic(t *testing.T) {

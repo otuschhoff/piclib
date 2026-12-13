@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"piclib/internal/bootstrap"
-	"piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/imaging"
 )
 
 func inspect(ctx context.Context, options bootstrap.Options) error {

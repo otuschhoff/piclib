@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const ScanKind = "scan-reference-v1"

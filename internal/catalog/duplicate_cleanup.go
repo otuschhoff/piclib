@@ -11,7 +11,7 @@ type CleanupItem struct {
 }
 
 type CleanupGuard struct {
-	File               ObservedFile  `json:",omitempty"`
+	File               ObservedFile
 	Items              []CleanupItem `json:",omitempty"`
 	ByteCompare        bool
 	AllowDifferentHash bool `json:",omitempty"`

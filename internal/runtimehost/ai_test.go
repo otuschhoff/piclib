@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"piclib/internal/faceai"
+	"github.com/otuschhoff/piclib/internal/faceai"
 )
 
 func TestOptionalAIProtectedConsentSettingsAndErasureAPI(t *testing.T) {

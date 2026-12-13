@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"piclib/internal/bootstrap"
-	"piclib/internal/catalog"
-	"piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
 )
 
 func administerUsers(options bootstrap.Options, input io.Reader, output io.Writer) (result error) {

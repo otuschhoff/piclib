@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/metadata"
-	"piclib/internal/metasync"
-	"piclib/internal/orientation"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/metadata"
+	"github.com/otuschhoff/piclib/internal/metasync"
+	"github.com/otuschhoff/piclib/internal/orientation"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type Request struct {

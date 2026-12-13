@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
 )
 
 func TestAnonymousStatisticsMetricsMatchWireFields(t *testing.T) {

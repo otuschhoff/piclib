@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 // grantCache is a protected credential-store record, never a report or DTO.

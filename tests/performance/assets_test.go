@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"piclib"
+	"github.com/otuschhoff/piclib"
 )
 
 func BenchmarkEmbeddedIndex(b *testing.B) {

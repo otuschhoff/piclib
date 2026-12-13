@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
 )
 
 func setup(t *testing.T) (*Service, *catalog.Store, *jobs.Engine, catalog.AuthorizedRoot, string) {

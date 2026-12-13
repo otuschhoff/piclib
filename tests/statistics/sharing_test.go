@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"testing"
 
-	"piclib"
-	"piclib/internal/catalog"
-	"piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
 )
 
 func isolatedDesktop(t *testing.T) (*runtimehost.Host, string) {

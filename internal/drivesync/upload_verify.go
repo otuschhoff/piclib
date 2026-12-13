@@ -7,8 +7,8 @@ import (
 	"path"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 // Newly allocated, unpublished intent IDs have no reviewed remote baseline.

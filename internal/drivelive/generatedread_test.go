@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 type settlingReader struct {

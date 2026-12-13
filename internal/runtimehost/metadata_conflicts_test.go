@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/metasync"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/metasync"
 )
 
 func TestMetadataSynchronizationExternalConflictAndExistingSidecarUndo(t *testing.T) {

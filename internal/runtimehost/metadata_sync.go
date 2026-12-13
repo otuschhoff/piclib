@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/metasync"
-	"piclib/internal/orientation"
-	"piclib/internal/synchronization"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/metasync"
+	"github.com/otuschhoff/piclib/internal/orientation"
+	"github.com/otuschhoff/piclib/internal/synchronization"
 )
 
 type MetadataSyncCommand struct {

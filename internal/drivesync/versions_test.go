@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 func TestMultipleRepresentationsAndVersionOrderSurviveRestart(t *testing.T) {

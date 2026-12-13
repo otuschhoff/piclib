@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/preservation"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/preservation"
 )
 
 type BackupCommand struct {

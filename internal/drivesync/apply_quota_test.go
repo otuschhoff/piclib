@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/driveprovider"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestQuotaBackoffSurvivesRestartWithoutNetworkRetry(t *testing.T) {

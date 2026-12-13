@@ -6,7 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"piclib/internal/prototype"
+	"github.com/otuschhoff/piclib/internal/prototype"
 )
 
 func TestPrototypeHTTPAccessAndValidation(t *testing.T) {

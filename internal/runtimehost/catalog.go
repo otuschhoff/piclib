@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 type APIProblem struct {

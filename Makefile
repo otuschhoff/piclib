@@ -7,7 +7,7 @@ BUILD_TAGS := purego,production
 NATIVE_DIR := $(CURDIR)/bin/native/$(shell $(GO) env GOOS)-$(shell $(GO) env GOARCH)
 export CGO_ENABLED := 0
 
-.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-statistics-browser test-usability-performance test-apple test-catalog test-operations test-preservation test-drive-live package-native target-check
+.PHONY: help setup frontend build check typecheck test test-unit test-native test-gui test-performance fmt-check contracts-check generate dev run setup-native setup-fixtures test-imaging test-grid test-browsing test-statistics-browser test-usability-performance test-apple test-catalog test-operations test-preservation test-drive-live package-native target-check lint-setup lint lint-report
 
 help:
 	@printf '%s\n' \
@@ -20,7 +20,10 @@ help:
 	  'make test-performance  Bootstrap asset benchmark, not photo-grid certification' \
 	  'make dev               Frontend-only Vite development server' \
 	  'make run               Build and open the desktop bootstrap'
-	@printf '%s\n' 'make generate          Regenerate the typed HTTP API contract'
+	@printf '%s\n' 'make generate          Regenerate the typed HTTP API contract' \
+	  'make lint-setup        Build custom golangci-lint binary with nilaway into bin/' \
+	  'make lint              Run golangci-lint (.golangci.yml) using the custom binary' \
+	  'make lint-report       Run golangci-lint (.golangci-report.yml) full report'
 	@printf '%s\n' 	'make setup-native      Stage verified Go RAW source/licenses (macOS ARM64)' \
 	  'make setup-fixtures    Download checksum-pinned CC0 Olympus test samples' \
 	  'make setup-ai-fixtures Download licensed CPU models and consented research pairs' \
@@ -40,6 +43,17 @@ help:
 setup:
 	$(GO) mod download
 	$(NPM) --prefix frontend ci
+
+lint-setup:
+	golangci-lint custom
+
+lint:
+	@test -x "$(CURDIR)/bin/golangci-lint-report" || $(MAKE) lint-setup
+	"$(CURDIR)/bin/golangci-lint-report" run ./...
+
+lint-report:
+	@test -x "$(CURDIR)/bin/golangci-lint-report" || $(MAKE) lint-setup
+	"$(CURDIR)/bin/golangci-lint-report" run -c .golangci-report.yml ./...
 
 target-check:
 	@test "$(shell $(GO) env GOOS)/$(shell $(GO) env GOARCH)" = darwin/arm64 || \

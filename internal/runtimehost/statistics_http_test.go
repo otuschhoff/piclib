@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/statistics"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/statistics"
 )
 
 func TestStatisticsRouterRolesOriginCSRFAndDurableRebuild(t *testing.T) {

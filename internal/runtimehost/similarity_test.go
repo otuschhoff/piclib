@@ -14,8 +14,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/imaging"
+
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/imaging"
 )
 
 func TestSimilarityAnalysisCandidatesReviewAndStaleAPI(t *testing.T) {
@@ -45,7 +46,7 @@ func TestSimilarityAnalysisCandidatesReviewAndStaleAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(original), "similar.jpg"), data, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(original), "similar.jpg"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	job, err := h.scanner.Start(ctx, first.RootID, "similarity-"+uuid.NewString(), false)
@@ -120,7 +121,7 @@ func TestSimilarityAnalysisCandidatesReviewAndStaleAPI(t *testing.T) {
 	request.ExpectedRevision = "1"
 	request.Decision = "rejected"
 	c.call("POST", "/api/v1/duplicates/review", body(request), 200).Body.Close()
-	if err := os.WriteFile(original, []byte("changed source"), 0600); err != nil {
+	if err := os.WriteFile(original, []byte("changed source"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	request.ExpectedRevision = "2"
@@ -174,10 +175,10 @@ func TestSimilarityBackgroundJobClustersAndLowResRetirement(t *testing.T) {
 	dir := filepath.Dir(original)
 	highRes := makeGradientJPEG(t, 400, 300, 92)
 	lowRes := makeGradientJPEG(t, 160, 120, 72)
-	if err := os.WriteFile(filepath.Join(dir, "highres.jpg"), highRes, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "highres.jpg"), highRes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "lowres.jpg"), lowRes, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "lowres.jpg"), lowRes, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	job, err := h.scanner.Start(ctx, first.RootID, "phase4-sim-"+uuid.NewString(), false)

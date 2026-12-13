@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
 )
 
 type processOutput struct {

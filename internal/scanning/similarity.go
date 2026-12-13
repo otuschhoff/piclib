@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/similarity"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/similarity"
 )
 
 const SimilarityAnalysisMaxPage = 32

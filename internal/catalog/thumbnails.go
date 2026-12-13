@@ -10,7 +10,7 @@ import (
 	"log/slog"
 	"time"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const ThumbnailRecipe = "orientation-320-jpeg90-v3:" + ScanPipeline

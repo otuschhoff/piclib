@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestDeviceRepairIntentAuthorityAndHashPolicy(t *testing.T) {

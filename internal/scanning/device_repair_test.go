@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestVerifiedLegacyDeviceChangeRequiresEveryOtherFieldAndHash(t *testing.T) {

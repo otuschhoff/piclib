@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"piclib/internal/geography"
+	"github.com/otuschhoff/piclib/internal/geography"
 )
 
 type PlaceFilter struct {

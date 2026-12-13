@@ -1,4 +1,4 @@
-module piclib
+module github.com/otuschhoff/piclib
 
 go 1.27.3
 

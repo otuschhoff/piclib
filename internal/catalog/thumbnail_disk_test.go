@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/source"
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func thumbnailFilename(t *testing.T, library, key, kind string) string {

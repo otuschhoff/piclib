@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/storage"
 
 	"modernc.org/sqlite"
 )

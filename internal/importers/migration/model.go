@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const Format = "piclib-normalized-v1"

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const browseColumns = "id,private,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place,catalog_orientation"

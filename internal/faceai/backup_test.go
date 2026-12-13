@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/catalog"
-	"piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/geometry"
 )
 
 func TestBackupValidatesRetainedCiphertextsAndKey(t *testing.T) {

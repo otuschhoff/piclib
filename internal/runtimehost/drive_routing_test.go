@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/drivesync"
+	"github.com/otuschhoff/piclib/internal/drivesync"
 )
 
 func TestDriveProductionRoutingRequiresOwnerOriginAndCSRF(t *testing.T) {

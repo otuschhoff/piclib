@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestThumbnailCacheParallelWritesAndHitsRespectCatalogBackpressure(t *testing.T) {

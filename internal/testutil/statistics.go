@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
 )
 
 func RebuildStatistics(t testing.TB, client *RuntimeClient) runtimehost.StatisticsDTO {

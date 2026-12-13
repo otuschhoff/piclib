@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/imaging"
-	jobqueue "piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	jobqueue "github.com/otuschhoff/piclib/internal/jobs"
 )
 
 func consentedImage(t *testing.T) []byte {

@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"piclib/internal/metadata"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/metadata"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestJPEGMetadataInProcess(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestMaintenanceWakeBatchesDirtyBurstsWithoutIdleTimer(t *testing.T) {

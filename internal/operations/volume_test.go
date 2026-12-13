@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestVolumeCrossDeviceMoveRestoreAndFullDisk(t *testing.T) {

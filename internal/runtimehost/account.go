@@ -15,7 +15,7 @@ import (
 
 	"github.com/alexedwards/argon2id"
 	"github.com/gorilla/sessions"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 var passwordParams = argon2id.Params{Memory: 65536, Iterations: 3, Parallelism: 2, SaltLength: 16, KeyLength: 32}

@@ -9,11 +9,12 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
-func completedCleanupFixture(t *testing.T) (*Engine, catalog.Operation, string, string) {
+func completedCleanupFixture(t *testing.T) (*Engine, catalog.Operation, string) {
 	t.Helper()
 	ctx := context.Background()
 	e, op, removed, keeper := cleanupFixture(t)
@@ -30,12 +31,12 @@ func completedCleanupFixture(t *testing.T) (*Engine, catalog.Operation, string, 
 	if _, err := os.Stat(removed); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected removed file retired, got %v", err)
 	}
-	return e, op, removed, keeper
+	return e, op, keeper
 }
 
 func TestRecoveryPurgeGuardsUnlinkAndUndoConflict(t *testing.T) {
 	ctx := context.Background()
-	e, op, _, keeper := completedCleanupFixture(t)
+	e, op, keeper := completedCleanupFixture(t)
 	f := op.Plan.Files[0]
 	srcRoot, err := e.Store.AuthorizedRoot(ctx, *f.SourceRoot)
 	if err != nil {
@@ -128,9 +129,9 @@ func TestRecoveryPurgeGuardsUnlinkAndUndoConflict(t *testing.T) {
 func TestRecoveryPurgeTrashModeMovesFileToTrash(t *testing.T) {
 	ctx := context.Background()
 	trashDir := t.TempDir()
-	t.Setenv("PICLIB_TRASH_DIR", trashDir)
 
-	e, op, _, _ := completedCleanupFixture(t)
+	e, op, _ := completedCleanupFixture(t)
+	e.TrashDir = trashDir
 	f := op.Plan.Files[0]
 	srcRoot, err := e.Store.AuthorizedRoot(ctx, *f.SourceRoot)
 	if err != nil {

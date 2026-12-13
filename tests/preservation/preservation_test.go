@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/preservation"
-	"piclib/internal/runtimehost"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/preservation"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestSameExecutableOfflineBackupAndPortableRestore(t *testing.T) {

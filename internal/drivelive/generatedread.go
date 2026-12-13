@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 type generatedReader interface {

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 	"strings"
 	"sync"
 	"testing"

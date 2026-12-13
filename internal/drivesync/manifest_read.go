@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
 // Manifest authority is its immutable body hash/parent chain, not a mutable

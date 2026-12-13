@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"golang.org/x/image/draw"
-	"piclib/internal/fixturedata"
+	"github.com/otuschhoff/piclib/internal/fixturedata"
 )
 
 type Photo struct {

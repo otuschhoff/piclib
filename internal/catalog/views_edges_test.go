@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/geometry"
 )
 
 func TestTimelineFractionalSecondsSortChronologically(t *testing.T) {

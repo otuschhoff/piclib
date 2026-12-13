@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"piclib/internal/runtimehost"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestRenderedGridDecision(t *testing.T) {

@@ -2,7 +2,7 @@ package operations
 
 import (
 	"context"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 	"testing"
 )
 

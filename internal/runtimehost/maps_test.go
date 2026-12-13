@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestOptionalMapProviderConsentCachingAndDisable(t *testing.T) {

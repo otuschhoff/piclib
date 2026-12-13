@@ -1,6 +1,7 @@
 <script lang="ts">
   import {tick} from 'svelte';
   import {APIError,type Client} from './api';
+  import {formatBytes} from './format';
   import {parseSimilarityAnalysisDTO,type BrowseItem,type SimilarityAnalysisDTO,type SimilarityFailureDTO,type SimilarityCandidatesDTO,type SimilarityCandidateDTO,type SimilarityJobDTO,type SimilarityClustersDTO,type SimilarityClusterMemberDTO} from './contracts';
   let {client,selected,onfailure}:{client:Client;selected:BrowseItem[];onfailure:(cause:unknown)=>void}=$props();
   let busy=$state(false),error=$state(''),message=$state(''),cursor=$state(''),more=$state(true),attempted=$state(0),stored=$state(0),recipe=$state('');
@@ -11,13 +12,6 @@
   let clusterPage=$state<SimilarityClustersDTO|null>(null),clusterOffset=$state(0),clusterConfirm=$state<Record<string,boolean>>({});
   let panel:HTMLElement;
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
-  function formatBytes(raw:string):string{
-    const n=Number(raw);if(!Number.isFinite(n)||n<0)return raw+' B';
-    if(n<1024)return `${n} B`;
-    const units=['KiB','MiB','GiB','TiB'];let v=n/1024,u=0;
-    while(v>=1024&&u<units.length-1){v/=1024;u++}
-    return `${v.toFixed(v>=100?0:v>=10?1:2)} ${units[u]}`;
-  }
   async function controlJob(action:'start'|'status'|'cancel'):Promise<void>{
     busy=true;error='';
     try{

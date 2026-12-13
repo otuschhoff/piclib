@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestCopyMoveHashReconciliationAndAmbiguity(t *testing.T) {

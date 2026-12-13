@@ -21,9 +21,9 @@ import (
 	"time"
 
 	"golang.org/x/image/tiff"
-	"piclib/internal/catalog"
-	"piclib/internal/runtimehost"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func responseJSON[T any](t *testing.T, c *testutil.RuntimeClient, path string) T {

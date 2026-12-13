@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestPrincipalMediaQueuesWithoutMonopolizingOtherUsers(t *testing.T) {

@@ -22,12 +22,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
-	"piclib/internal/imaging"
-	"piclib/internal/jobs"
-	"piclib/internal/operations"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/operations"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 // This opt-in gate restores an already-consented, expiring protected provider

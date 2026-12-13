@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/operations"
-	"piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/operations"
+	"github.com/otuschhoff/piclib/internal/scanning"
 )
 
 func productionMediaHost(t *testing.T, libraries ...string) (*Host, *catalog.Store, *testClient, *jobs.Engine, string, FileDTO) {

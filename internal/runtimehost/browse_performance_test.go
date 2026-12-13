@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/scanning"
-	"piclib/internal/statistics/testfixture"
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/statistics/testfixture"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func TestBrowseAuthorizedHTTPReferenceP95(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 	"os"
 	"testing"
 
-	"piclib/internal/geometry"
-	"piclib/internal/imaging"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestRegionsFollowActualRenderedEXIFPixels(t *testing.T) {

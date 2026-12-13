@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"piclib/internal/catalog"
-	"piclib/internal/scanning"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type ScanCommand struct {

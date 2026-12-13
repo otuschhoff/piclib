@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/scanning"
-	"piclib/internal/source"
+
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type SimilarityAnalysisCommand struct {
@@ -91,12 +92,14 @@ func analysisDTO(p scanning.SimilarityAnalysisPage) SimilarityAnalysisDTO {
 	}
 	return out
 }
+
 func cursorID(text string) (catalog.ID, error) {
 	if text == "" {
 		return "", nil
 	}
 	return catalog.ParseID(text)
 }
+
 func (l *listener) analyzeSimilarity(w http.ResponseWriter, r *http.Request) {
 	if l.host.scanner == nil {
 		problem(w, 503, "Production imaging unavailable")
@@ -132,6 +135,7 @@ func (l *listener) analyzeSimilarity(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, analysisDTO(page))
 }
+
 func (l *listener) similarityCandidates(w http.ResponseWriter, r *http.Request) {
 	var input SimilarityCandidatesCommand
 	if !decode(w, r, &input) {
@@ -193,6 +197,7 @@ func (l *listener) similarityCandidates(w http.ResponseWriter, r *http.Request) 
 	}
 	reply(w, 200, out)
 }
+
 func (l *listener) reviewSimilarity(w http.ResponseWriter, r *http.Request) {
 	var input SimilarityReviewCommand
 	if !decode(w, r, &input) {
@@ -408,13 +413,14 @@ func (l *listener) similarityJob(w http.ResponseWriter, r *http.Request) {
 			l.host.similarityJobMu.Lock()
 			l.host.similarityState.Running = false
 			l.host.similarityState.Clusters = clusters
-			if errors.Is(runErr, context.Canceled) {
+			switch {
+			case errors.Is(runErr, context.Canceled):
 				l.host.similarityState.State = "cancelled"
 				l.host.similarityState.Error = ""
-			} else if runErr != nil {
+			case runErr != nil:
 				l.host.similarityState.State = "failed"
 				l.host.similarityState.Error = runErr.Error()
-			} else {
+			default:
 				l.host.similarityState.State = "completed"
 				l.host.similarityState.Error = ""
 			}
@@ -543,39 +549,17 @@ func (l *listener) cleanupSimilar(w http.ResponseWriter, r *http.Request) {
 		l.jobProblem(w, err)
 		return
 	}
-	keeper, err := catalog.ParseID(input.Keeper)
-	if err != nil {
-		problem(w, 400, "Invalid keeper ID")
-		return
-	}
-	remove, err := catalog.ParseID(input.Remove)
-	if err != nil || remove == keeper {
-		problem(w, 400, "Choose two distinct files")
-		return
-	}
 	expected, err := jobRevision(input.ExpectedRevision)
 	if err != nil {
-		problem(w, 400, "Current catalog revision required")
+		problem(w, http.StatusBadRequest, "Current catalog revision required")
 		return
 	}
-	k, err := l.host.store.ObservedFile(r.Context(), keeper)
+	k, f, status, detail, err := resolveCleanupPair(r.Context(), l.host.store, input.Keeper, input.Remove, input.KeeperRevision, input.RemoveRevision, false)
 	if err != nil {
-		l.jobProblem(w, err)
+		l.writePairProblem(w, status, detail, err)
 		return
 	}
-	f, err := l.host.store.ObservedFile(r.Context(), remove)
-	if err != nil {
-		l.jobProblem(w, err)
-		return
-	}
-	if k.Status != "present" || f.Status != "present" || scanning.SourceRevision(k) != input.KeeperRevision || scanning.SourceRevision(f) != input.RemoveRevision {
-		l.jobProblem(w, catalog.ErrConflict)
-		return
-	}
-	if source.SameObject(k.Signature, f.Signature) {
-		problemCode(w, 409, "shared_inode", "These locations are hard links to one physical file; choose an independent keeper.")
-		return
-	}
+	remove := f.ID
 	destination, err := l.host.store.AuthorizedRoot(r.Context(), k.RootID)
 	if err != nil {
 		l.jobProblem(w, err)

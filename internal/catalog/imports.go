@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 	"time"
 )
 

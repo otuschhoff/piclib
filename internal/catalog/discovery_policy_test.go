@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestDiscoveryRootOverlapUsesCatalogUnicodeComparison(t *testing.T) {

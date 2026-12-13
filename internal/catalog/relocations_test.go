@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestStrongIdentityRelocationUsesIndexedPerEntryLookups(t *testing.T) {

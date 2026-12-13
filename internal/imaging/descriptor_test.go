@@ -19,7 +19,7 @@ import (
 
 	"golang.org/x/image/tiff"
 
-	"piclib/internal/metadata"
+	"github.com/otuschhoff/piclib/internal/metadata"
 )
 
 func TestConcurrentDescriptorRendersAreNotSerialized(t *testing.T) {

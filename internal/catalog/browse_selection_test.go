@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"piclib/internal/statistics/testfixture"
+	"github.com/otuschhoff/piclib/internal/statistics/testfixture"
 )
 
 func TestBrowsePreferredFileMatchesExhaustiveRanking(t *testing.T) {

@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/importers/migration"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/importers/migration"
 )
 
 const ownedTakeoutJSON = `{"title":"photo.jpg","description":"Owned Takeout source description","photoTakenTime":{"timestamp":"1388758853"},"creationTime":{"timestamp":"1515521977"},"geoDataExif":{"latitude":0,"longitude":15,"altitude":0},"opaqueFixture":{"must":"survive"}}`

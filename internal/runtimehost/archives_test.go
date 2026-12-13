@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/operations"
-	"piclib/internal/source"
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/operations"
+	"github.com/otuschhoff/piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 var archiveTestNumber atomic.Uint64

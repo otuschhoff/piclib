@@ -10,7 +10,7 @@ import (
 	"net/http/cookiejar"
 	"time"
 
-	"piclib/internal/runtimehost"
+	"github.com/otuschhoff/piclib/internal/runtimehost"
 )
 
 // The existing native smoke harness emulates the browser user's number choice

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/importers/takeoutarchive"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/importers/takeoutarchive"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const (

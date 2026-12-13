@@ -15,7 +15,7 @@ import (
 	"sort"
 	"time"
 
-	"piclib/internal/faceai"
+	"github.com/otuschhoff/piclib/internal/faceai"
 )
 
 type fixtureArchive struct {

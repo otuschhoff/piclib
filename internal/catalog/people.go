@@ -10,7 +10,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
-	"piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/geometry"
 )
 
 type Person struct {

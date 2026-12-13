@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func (s *Store) MetadataReplacementCheckpoint(ctx context.Context, id string, undo bool, checkpoint source.ReplacementCheckpoint) error {

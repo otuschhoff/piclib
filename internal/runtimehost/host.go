@@ -21,16 +21,16 @@ import (
 
 	"github.com/gorilla/sessions"
 
-	"piclib/internal/bootstrap"
-	"piclib/internal/catalog"
-	"piclib/internal/drivesync"
-	"piclib/internal/faceai"
-	"piclib/internal/jobs"
-	"piclib/internal/operations"
-	"piclib/internal/preservation"
-	"piclib/internal/prototype"
-	"piclib/internal/scanning"
-	"piclib/internal/statistics"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/drivesync"
+	"github.com/otuschhoff/piclib/internal/faceai"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/operations"
+	"github.com/otuschhoff/piclib/internal/preservation"
+	"github.com/otuschhoff/piclib/internal/prototype"
+	"github.com/otuschhoff/piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/statistics"
 )
 
 type Actions struct {

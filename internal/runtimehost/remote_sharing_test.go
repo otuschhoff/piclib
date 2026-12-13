@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/bootstrap"
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 const sharingPath = "/api/v1/desktop/browser/sharing"

@@ -4,13 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
-const RecoveryCoolingOffSeconds = 2592000 // 30 days
+const (
+	RecoveryCoolingOffSeconds = 2592000 // 30 days
+	secondsPerDay             = 86400
+	defaultRecoveryItemLimit  = 200
+	maxRecoveryItemLimit      = 1000
+	jsonNullLiteral           = "null"
+)
 
 type RecoverySummary struct {
 	TrackedBytes, EligibleBytes, PurgedBytes, StagingReservedBytes, StagingCommittedBytes int64
@@ -33,8 +41,9 @@ type RecoveryItem struct {
 	RecoveredSignature source.Signature
 }
 
-func (s *Store) RecoverySummary(ctx context.Context) (out RecoverySummary, err error) {
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+func (s *Store) RecoverySummary(ctx context.Context) (RecoverySummary, error) {
+	var out RecoverySummary
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		if err := db.QueryRowContext(ctx, `SELECT
 			coalesce(sum(CASE WHEN purged_at=0 THEN (CASE WHEN state IN ('retired','retiring') THEN coalesce(json_extract(recovered,'$.Size'),0) ELSE 0 END+coalesce(json_extract(undo_signature,'$.Size'),0)) ELSE 0 END),0),
 			coalesce(sum(CASE WHEN purged_at=0 THEN (CASE WHEN state IN ('retired','retiring') AND recovered_at>0 AND recovered_at<=unixepoch()-2592000 THEN coalesce(json_extract(recovered,'$.Size'),0) ELSE 0 END+
@@ -45,10 +54,10 @@ func (s *Store) RecoverySummary(ctx context.Context) (out RecoverySummary, err e
 		}
 		return db.QueryRowContext(ctx, "SELECT coalesce(sum(bytes),0),coalesce(sum(offset),0) FROM upload_sessions WHERE state!='expired'").Scan(&out.StagingReservedBytes, &out.StagingCommittedBytes)
 	})
-	return
+	return out, err
 }
 
-func scanRecoveryItemRow(ctx context.Context, db *sql.DB, opID string, ordinal int, mode, planJSON, recJSON string, recoveredAt, now int64) (RecoveryItem, bool, error) {
+func parseRecoveryItem(opID string, ordinal int, mode, planJSON, recJSON string, recoveredAt, now int64, liveCount int) (RecoveryItem, bool, error) {
 	var plan OperationPlan
 	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
 		return RecoveryItem{}, false, err
@@ -64,21 +73,10 @@ func scanRecoveryItemRow(ctx context.Context, db *sql.DB, opID string, ordinal i
 	if f.SourceRoot == nil {
 		return RecoveryItem{}, false, nil
 	}
-	var liveCount int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM file_instances f
-		JOIN file_observations o ON o.file_id=f.id
-		JOIN authorized_roots a ON a.root_id=f.root_id
-		JOIN representations r ON r.id=f.representation_id
-		JOIN photo_versions v ON v.id=r.version_id
-		JOIN photos p ON p.id=v.photo_id
-		WHERE o.sha256=? AND f.status='present' AND a.active=1 AND p.deleted=0`, f.SHA256).Scan(&liveCount); err != nil {
-		return RecoveryItem{}, false, err
-	}
 	age := int64(0)
 	if recoveredAt > 0 && now > recoveredAt {
-		age = (now - recoveredAt) / 86400
+		age = (now - recoveredAt) / secondsPerDay
 	}
-	eligible := recoveredAt > 0 && recoveredAt <= now-RecoveryCoolingOffSeconds
 	opMode := mode
 	if plan.Cleanup != nil {
 		opMode = "exact-cleanup"
@@ -95,32 +93,65 @@ func scanRecoveryItemRow(ctx context.Context, db *sql.DB, opID string, ordinal i
 		SizeBytes:          sig.Size,
 		RecoveredAt:        recoveredAt,
 		AgeDays:            age,
-		Eligible30d:        eligible,
+		Eligible30d:        recoveredAt > 0 && recoveredAt <= now-RecoveryCoolingOffSeconds,
 		LiveKeeperCount:    liveCount,
 		RecoveredSignature: *sig,
 	}, true, nil
 }
 
-func (s *Store) RecoveryItems(ctx context.Context, eligibleOnly bool, limit int) (out []RecoveryItem, err error) {
-	if limit <= 0 {
-		limit = 200
+// liveKeeperCountsByHash batches live-keeper counting into a single grouped query.
+func liveKeeperCountsByHash(ctx context.Context, db *sql.DB, hashes []string) (map[string]int, error) {
+	counts := make(map[string]int, len(hashes))
+	if len(hashes) == 0 {
+		return counts, nil
 	}
-	if limit > 1000 {
+	encoded, err := json.Marshal(hashes)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT o.sha256, count(*) FROM file_instances f
+		JOIN file_observations o ON o.file_id=f.id
+		JOIN authorized_roots a ON a.root_id=f.root_id
+		JOIN representations r ON r.id=f.representation_id
+		JOIN photo_versions v ON v.id=r.version_id
+		JOIN photos p ON p.id=v.photo_id
+		WHERE o.sha256 IN (SELECT value FROM json_each(?)) AND f.status='present' AND a.active=1 AND p.deleted=0
+		GROUP BY o.sha256`, string(encoded))
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var h string
+		var n int
+		if err := rows.Scan(&h, &n); err != nil {
+			return nil, errors.Join(err, rows.Close())
+		}
+		counts[h] = n
+	}
+	return counts, errors.Join(rows.Err(), rows.Close())
+}
+
+func (s *Store) RecoveryItems(ctx context.Context, eligibleOnly bool, limit int) ([]RecoveryItem, error) {
+	if limit <= 0 {
+		limit = defaultRecoveryItemLimit
+	}
+	if limit > maxRecoveryItemLimit {
 		return nil, ErrInvariant
 	}
-	out = []RecoveryItem{}
+	out := []RecoveryItem{}
 	now := time.Now().Unix()
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		where := "WHERE e.state IN ('retired','retiring') AND e.purged_at=0 AND e.recovered!='null'"
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		query := `SELECT e.operation_id,e.ordinal,o.mode,o.plan,e.recovered,e.recovered_at
+			FROM operation_entries e JOIN operations o ON o.id=e.operation_id
+			WHERE e.state IN ('retired','retiring') AND e.purged_at=0 AND e.recovered!='null'`
 		args := []any{}
 		if eligibleOnly {
-			where += " AND e.recovered_at>0 AND e.recovered_at<=?"
+			query += " AND e.recovered_at>0 AND e.recovered_at<=?"
 			args = append(args, now-RecoveryCoolingOffSeconds)
 		}
+		query += " ORDER BY coalesce(json_extract(e.recovered,'$.Size'),0) DESC, e.recovered_at ASC, e.operation_id ASC, e.ordinal ASC LIMIT ?"
 		args = append(args, limit)
-		rows, err := db.QueryContext(ctx, `SELECT e.operation_id,e.ordinal,o.mode,o.plan,e.recovered,e.recovered_at
-			FROM operation_entries e JOIN operations o ON o.id=e.operation_id
-			`+where+` ORDER BY coalesce(json_extract(e.recovered,'$.Size'),0) DESC, e.recovered_at ASC, e.operation_id ASC, e.ordinal ASC LIMIT ?`, args...)
+		rows, err := db.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -133,38 +164,50 @@ func (s *Store) RecoveryItems(ctx context.Context, eligibleOnly bool, limit int)
 		for rows.Next() {
 			var r rawRow
 			if err := rows.Scan(&r.opID, &r.ordinal, &r.mode, &r.plan, &r.rec, &r.recoveredAt); err != nil {
-				rows.Close()
-				return err
+				return errors.Join(err, rows.Close())
 			}
 			raw = append(raw, r)
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
+		seenHash := make(map[string]bool, len(raw))
+		hashes := make([]string, 0, len(raw))
+		parsed := make([]RecoveryItem, 0, len(raw))
 		for _, r := range raw {
-			item, ok, err := scanRecoveryItemRow(ctx, db, r.opID, r.ordinal, r.mode, r.plan, r.rec, r.recoveredAt, now)
+			item, ok, err := parseRecoveryItem(r.opID, r.ordinal, r.mode, r.plan, r.rec, r.recoveredAt, now, 0)
 			if err != nil {
 				return err
 			}
-			if ok {
-				out = append(out, item)
+			if !ok {
+				continue
+			}
+			parsed = append(parsed, item)
+			if !seenHash[item.SHA256] {
+				seenHash[item.SHA256] = true
+				hashes = append(hashes, item.SHA256)
 			}
 		}
+		counts, err := liveKeeperCountsByHash(ctx, db, hashes)
+		if err != nil {
+			return err
+		}
+		for i := range parsed {
+			parsed[i].LiveKeeperCount = counts[parsed[i].SHA256]
+		}
+		out = parsed
 		return nil
 	})
-	return
+	return out, err
 }
 
-func (s *Store) RecoveryItem(ctx context.Context, opID string, ordinal int) (out RecoveryItem, err error) {
+func (s *Store) RecoveryItem(ctx context.Context, opID string, ordinal int) (RecoveryItem, error) {
 	if ordinal < 1 {
-		return out, ErrInvariant
+		return RecoveryItem{}, ErrInvariant
 	}
+	var out RecoveryItem
 	now := time.Now().Unix()
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var mode, plan, rec, state string
 		var recoveredAt, purgedAt int64
 		if err := db.QueryRowContext(ctx, `SELECT o.mode,o.plan,e.recovered,e.recovered_at,e.state,e.purged_at
@@ -175,47 +218,51 @@ func (s *Store) RecoveryItem(ctx context.Context, opID string, ordinal int) (out
 		if purgedAt > 0 {
 			return fmt.Errorf("%w: recovery item already purged", ErrConflict)
 		}
-		if (state != "retired" && state != "retiring") || rec == "null" {
+		if (state != "retired" && state != "retiring") || rec == jsonNullLiteral {
 			return fmt.Errorf("%w: operation entry has no retained recovery file", ErrConflict)
 		}
-		item, ok, err := scanRecoveryItemRow(ctx, db, opID, ordinal, mode, plan, rec, recoveredAt, now)
+		item, ok, err := parseRecoveryItem(opID, ordinal, mode, plan, rec, recoveredAt, now, 0)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return ErrInvariant
 		}
+		counts, err := liveKeeperCountsByHash(ctx, db, []string{item.SHA256})
+		if err != nil {
+			return err
+		}
+		item.LiveKeeperCount = counts[item.SHA256]
 		out = item
 		return nil
 	})
-	return
+	return out, err
 }
 
-func (s *Store) LiveKeepersForHash(ctx context.Context, hash string) (out []ObservedFile, err error) {
+func (s *Store) LiveKeepersForHash(ctx context.Context, hash string) ([]ObservedFile, error) {
 	if !canonicalHash(hash) {
 		return nil, ErrInvariant
 	}
-	out = []ObservedFile{}
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+	out := []ObservedFile{}
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		rows, err := db.QueryContext(ctx, "SELECT "+observedColumns+observedJoin+" JOIN photos p ON p.id=v.photo_id JOIN authorized_roots a ON a.root_id=f.root_id WHERE o.sha256=? AND p.deleted=0 AND f.status='present' AND a.active=1 ORDER BY f.id LIMIT 20", hash)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		for rows.Next() {
 			f, err := scanObserved(rows)
 			if err != nil {
-				return err
+				return errors.Join(err, rows.Close())
 			}
 			out = append(out, f)
 		}
-		return rows.Err()
+		return errors.Join(rows.Err(), rows.Close())
 	})
-	return
+	return out, err
 }
 
-func (s *Store) CheckRootWriteAuthority(ctx context.Context, rootID ID) (out AuthorizedRoot, err error) {
-	out, err = s.AuthorizedRoot(ctx, rootID)
+func (s *Store) CheckRootWriteAuthority(ctx context.Context, rootID ID) (AuthorizedRoot, error) {
+	out, err := s.AuthorizedRoot(ctx, rootID)
 	if err != nil {
 		return out, err
 	}
@@ -224,7 +271,7 @@ func (s *Store) CheckRootWriteAuthority(ctx context.Context, rootID ID) (out Aut
 		if err != nil {
 			return err
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 		return writeAuthority(ctx, tx, out.ID, out.Revision)
 	})
 	return out, err
@@ -241,11 +288,12 @@ func (s *Store) MarkRecoveryPurged(ctx context.Context, opID string, ordinal int
 	})
 }
 
-func (s *Store) RecoveryPurgeRecord(ctx context.Context, id string) (requestHash, resultJSON string, err error) {
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+func (s *Store) RecoveryPurgeRecord(ctx context.Context, id string) (string, string, error) {
+	var requestHash, resultJSON string
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		return db.QueryRowContext(ctx, "SELECT request_hash,result_json FROM recovery_purges WHERE id=?", id).Scan(&requestHash, &resultJSON)
 	})
-	return
+	return requestHash, resultJSON, err
 }
 
 func (s *Store) SaveRecoveryPurge(ctx context.Context, id, requestHash, mode string, reclaimedBytes int64, purgedCount, failedCount int, resultJSON string) error {
@@ -268,20 +316,18 @@ func (s *Store) UpdateClonedFileSignature(ctx context.Context, fileID ID, expect
 			sig.Size, sig.Modified, fileID, expectedRevision)); err != nil {
 			return err
 		}
-		if err := changed(tx.ExecContext(ctx,
+		return changed(tx.ExecContext(ctx,
 			"UPDATE file_observations SET device=?,inode=?,birth=?,signature=? WHERE file_id=?",
-			fmt.Sprintf("%d", sig.Identity.Device), fmt.Sprintf("%d", sig.Identity.Inode), fmt.Sprintf("%d", sig.Birth), string(sigJSON), fileID)); err != nil {
-			return err
-		}
-		return nil
+			strconv.FormatUint(sig.Identity.Device, 10), strconv.FormatUint(sig.Identity.Inode, 10), strconv.FormatInt(sig.Birth, 10), string(sigJSON), fileID))
 	})
 }
 
-func (s *Store) CloneDedupeRecord(ctx context.Context, id string) (requestHash, resultJSON string, err error) {
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+func (s *Store) CloneDedupeRecord(ctx context.Context, id string) (string, string, error) {
+	var requestHash, resultJSON string
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		return db.QueryRowContext(ctx, "SELECT request_hash,result_json FROM clone_dedupes WHERE id=?", id).Scan(&requestHash, &resultJSON)
 	})
-	return
+	return requestHash, resultJSON, err
 }
 
 func (s *Store) SaveCloneDedupe(ctx context.Context, id, requestHash string, reclaimedBytes int64, clonedCount, failedCount int, resultJSON string) error {

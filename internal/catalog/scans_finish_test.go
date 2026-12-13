@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func finishingFixture(t *testing.T, photos int) (*Store, AuthorizedRoot, Scan) {

@@ -11,8 +11,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func cleanupFixture(t *testing.T) (*Engine, catalog.Operation, string, string) {
@@ -132,11 +133,11 @@ func TestExactCleanupRefusesChangedKeeperOrRemovedBytes(t *testing.T) {
 			e, op, removed, keeper := cleanupFixture(t)
 			switch which {
 			case "keeper":
-				if err := os.WriteFile(keeper, []byte("external edit"), 0600); err != nil {
+				if err := os.WriteFile(keeper, []byte("external edit"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "removed":
-				if err := os.WriteFile(removed, []byte("external edit"), 0600); err != nil {
+				if err := os.WriteFile(removed, []byte("external edit"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "catalog":
@@ -146,7 +147,7 @@ func TestExactCleanupRefusesChangedKeeperOrRemovedBytes(t *testing.T) {
 			case "late-keeper":
 				e.Fault = func(stage string, _ int) error {
 					if stage == "before_retire" {
-						return os.WriteFile(keeper, []byte("late edit"), 0600)
+						return os.WriteFile(keeper, []byte("late edit"), 0o600)
 					}
 					return nil
 				}
@@ -188,7 +189,7 @@ func TestExactCleanupChangedKeeperAfterRenameRetainsRecoverableCopy(t *testing.T
 	ctx := context.Background()
 	e.Fault = func(stage string, _ int) error {
 		if stage == "source_renamed" {
-			return os.WriteFile(keeper, []byte("external keeper revision"), 0600)
+			return os.WriteFile(keeper, []byte("external keeper revision"), 0o600)
 		}
 		return nil
 	}

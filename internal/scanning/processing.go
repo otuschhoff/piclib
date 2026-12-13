@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func parallel(ctx context.Context, count, workers int, work func(context.Context, int) error) error {

@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
+
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestDuplicateReviewMergeCleanupAndRestoreAPI(t *testing.T) {
@@ -29,7 +30,7 @@ func TestDuplicateReviewMergeCleanupAndRestoreAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(original), "copy.jpg"), data, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(original), "copy.jpg"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	job, err := h.scanner.Start(ctx, first.RootID, "phase13-"+uuid.NewString(), false)
@@ -191,7 +192,7 @@ func TestBatchDuplicateCleanupHTTP(t *testing.T) {
 	}
 	dir := filepath.Dir(original)
 	for _, name := range []string{"dup1.jpg", "dup2.jpg"} {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -372,7 +373,7 @@ func TestBatchDuplicateCleanupConsolidationHTTP(t *testing.T) {
 	}
 	dir := filepath.Dir(original)
 	for _, name := range []string{"dup-merge.jpg", "dup-conflict.jpg"} {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -533,7 +534,7 @@ func TestCloneDeduplicateHTTPAndRescanClean(t *testing.T) {
 	}
 	dir := filepath.Dir(original)
 	copyPath := filepath.Join(dir, "clone-copy.jpg")
-	if err := os.WriteFile(copyPath, data, 0600); err != nil {
+	if err := os.WriteFile(copyPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runScan := func(key string) {

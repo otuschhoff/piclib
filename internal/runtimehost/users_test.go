@@ -15,6 +15,7 @@ func namedLogin(t *testing.T, c *testClient, name string) {
 	c.call("POST", "/api/v1/session/login", encoded(t, map[string]string{"username": name, "password": testPassword}), 200).Body.Close()
 	c.session = decodeResponse[Session](t, c.call("GET", "/api/v1/session", "", 200))
 }
+
 func createNamed(t *testing.T, c *testClient, name, role string) PrincipalDTO {
 	t.Helper()
 	return decodeResponse[PrincipalDTO](t, c.call("POST", "/api/v1/users", encoded(t, PrincipalCommand{Username: name, Role: role, Password: testPassword}), 200))

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func (s *Service) ResumeExport(ctx context.Context, id string, consent bool) (ExportStatus, error) {

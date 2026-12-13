@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/importers/migration"
+	"github.com/otuschhoff/piclib/internal/importers/migration"
 )
 
 type metadata struct {

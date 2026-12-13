@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/operations"
-	"piclib/internal/scanning"
-	"piclib/internal/source"
+
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/operations"
+	"github.com/otuschhoff/piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type ExactGroupDTO struct {
@@ -217,6 +218,7 @@ func (l *listener) duplicatesRequest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "Duplicate review route not found")
 	}
 }
+
 func (l *listener) exactDuplicates(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
@@ -345,6 +347,7 @@ func (l *listener) exactDuplicates(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, out)
 }
+
 func (l *listener) cleanupDuplicate(w http.ResponseWriter, r *http.Request) {
 	if l.host.operations == nil || l.host.jobs == nil {
 		problem(w, 503, "Verified operations unavailable")
@@ -419,8 +422,10 @@ func (l *listener) cleanupDuplicate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root := f.RootID
-	item := catalog.OperationFile{SourceRoot: &root, SourceRevision: src.Revision, Source: f.RelativePath, Signature: f.Signature, SHA256: f.SHA256, SourceFile: &remove, SourceFileRevision: f.Revision, Destination: k.RelativePath,
-		Temporary: catalog.OperationTemporary(k.RelativePath, input.RequestID, 1), Recovery: path.Join(".piclib-recovery", input.RequestID, "exact", path.Base(f.RelativePath)), UndoRecovery: path.Join(".piclib-recovery", input.RequestID, "unused")}
+	item := catalog.OperationFile{
+		SourceRoot: &root, SourceRevision: src.Revision, Source: f.RelativePath, Signature: f.Signature, SHA256: f.SHA256, SourceFile: &remove, SourceFileRevision: f.Revision, Destination: k.RelativePath,
+		Temporary: catalog.OperationTemporary(k.RelativePath, input.RequestID, 1), Recovery: path.Join(".piclib-recovery", input.RequestID, "exact", path.Base(f.RelativePath)), UndoRecovery: path.Join(".piclib-recovery", input.RequestID, "unused"),
+	}
 	op, err := l.host.store.CreateOperation(r.Context(), catalog.Operation{ID: input.RequestID, RequestHash: hash, Mode: "move", Plan: catalog.OperationPlan{Destination: destination, Files: []catalog.OperationFile{item}, Cleanup: &catalog.CleanupGuard{File: k, ByteCompare: input.ByteCompare}}}, expected)
 	if err != nil {
 		l.jobProblem(w, err)
@@ -430,6 +435,7 @@ func (l *listener) cleanupDuplicate(w http.ResponseWriter, r *http.Request) {
 	l.host.Invalidate()
 	reply(w, 200, operationDTO(op))
 }
+
 func (l *listener) previewBatchCleanup(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
@@ -533,9 +539,123 @@ func (l *listener) previewBatchCleanup(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, out)
 }
+
+var errSharedInode = errors.New("shared_inode")
+
+func (l *listener) writePairProblem(w http.ResponseWriter, status int, detail string, err error) {
+	switch {
+	case errors.Is(err, errSharedInode):
+		problemCode(w, http.StatusConflict, "shared_inode", detail)
+	case status != 0:
+		problem(w, status, detail)
+	default:
+		l.jobProblem(w, err)
+	}
+}
+
+func resolveCleanupPair(ctx context.Context, store *catalog.Store, keeperRaw, removeRaw, kRev, rRev string, requireEqualHash bool) (catalog.ObservedFile, catalog.ObservedFile, int, string, error) {
+	keeperID, err := catalog.ParseID(keeperRaw)
+	if err != nil {
+		return catalog.ObservedFile{}, catalog.ObservedFile{}, http.StatusBadRequest, "Invalid keeper ID", err
+	}
+	removeID, err := catalog.ParseID(removeRaw)
+	if err != nil || removeID == keeperID {
+		return catalog.ObservedFile{}, catalog.ObservedFile{}, http.StatusBadRequest, "Choose two distinct files for every pair", catalog.ErrInvariant
+	}
+	k, err := store.ObservedFile(ctx, keeperID)
+	if err != nil {
+		return catalog.ObservedFile{}, catalog.ObservedFile{}, 0, "", err
+	}
+	f, err := store.ObservedFile(ctx, removeID)
+	if err != nil {
+		return catalog.ObservedFile{}, catalog.ObservedFile{}, 0, "", err
+	}
+	if k.Status != "present" || f.Status != "present" || scanning.SourceRevision(k) != kRev || scanning.SourceRevision(f) != rRev {
+		return catalog.ObservedFile{}, catalog.ObservedFile{}, 0, "", catalog.ErrConflict
+	}
+	if requireEqualHash && (k.SHA256 != f.SHA256 || k.SizeBytes != f.SizeBytes) {
+		return catalog.ObservedFile{}, catalog.ObservedFile{}, 0, "", catalog.ErrConflict
+	}
+	if source.SameObject(k.Signature, f.Signature) {
+		return catalog.ObservedFile{}, catalog.ObservedFile{}, http.StatusConflict, "These locations are hard links to one physical file; choose an independent keeper. No paths were moved.", errSharedInode
+	}
+	return k, f, 0, "", nil
+}
+
+func consolidateBatchPairs(ctx context.Context, store *catalog.Store, files []catalog.OperationFile, cleanupItems []catalog.CleanupItem, expected int64) (int64, error) {
+	currentRev, err := store.CatalogRevision(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if currentRev != expected {
+		return 0, catalog.ErrConflict
+	}
+	// Pre-check write authority on every retired file's managed root before
+	// committing any metadata consolidations so a rejected batch leaves no
+	// partial metadata edits behind.
+	checkedRoots := map[catalog.ID]bool{}
+	for _, f := range files {
+		if f.SourceRoot == nil || checkedRoots[*f.SourceRoot] {
+			continue
+		}
+		if _, err := store.CheckRootWriteAuthority(ctx, *f.SourceRoot); err != nil {
+			return 0, err
+		}
+		checkedRoots[*f.SourceRoot] = true
+	}
+	type photoPair struct{ from, to catalog.ID }
+	seenPairs := map[photoPair]bool{}
+	var pairsToConsolidate []photoPair
+	for i, f := range files {
+		if f.SourceFile == nil {
+			continue
+		}
+		obs, err := store.ObservedFile(ctx, *f.SourceFile)
+		if err != nil {
+			return 0, err
+		}
+		fromPhoto, toPhoto := obs.PhotoID, cleanupItems[i].File.PhotoID
+		if fromPhoto == toPhoto {
+			continue
+		}
+		p := photoPair{from: fromPhoto, to: toPhoto}
+		if seenPairs[p] {
+			continue
+		}
+		seenPairs[p] = true
+		analysis, err := store.AnalyzeDuplicateMetadata(ctx, fromPhoto, toPhoto)
+		if err != nil {
+			return 0, err
+		}
+		if analysis.Status == catalog.ConsolidationConflict {
+			return 0, catalog.ErrConflict
+		}
+		if analysis.Status == catalog.ConsolidationAuto {
+			pairsToConsolidate = append(pairsToConsolidate, p)
+		}
+	}
+	for _, p := range pairsToConsolidate {
+		fromPhoto, err := store.Photo(ctx, p.from)
+		if err != nil {
+			return 0, err
+		}
+		toPhoto, err := store.Photo(ctx, p.to)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := store.ConsolidateDuplicatePhoto(ctx, p.from, p.to, fromPhoto.Revision, toPhoto.Revision); err != nil {
+			return 0, err
+		}
+	}
+	if len(pairsToConsolidate) == 0 {
+		return expected, nil
+	}
+	return store.CatalogRevision(ctx)
+}
+
 func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request) {
 	if l.host.operations == nil || l.host.jobs == nil {
-		problem(w, 503, "Verified operations unavailable")
+		problem(w, http.StatusServiceUnavailable, "Verified operations unavailable")
 		return
 	}
 	var input BatchDuplicateCleanupCommand
@@ -544,11 +664,11 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 	}
 	id, err := uuid.Parse(input.RequestID)
 	if err != nil || id.String() != input.RequestID || !input.Confirmed || !input.VersionRemovalConfirmed {
-		problem(w, 400, "Canonical request ID and separate exact-file/version removal approval required")
+		problem(w, http.StatusBadRequest, "Canonical request ID and separate exact-file/version removal approval required")
 		return
 	}
 	if len(input.Items) < 1 || len(input.Items) > 1000 {
-		problem(w, 400, "Between 1 and 1000 exact duplicate pairs required")
+		problem(w, http.StatusBadRequest, "Between 1 and 1000 exact duplicate pairs required")
 		return
 	}
 	hash, err := digest(input)
@@ -561,7 +681,7 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 			l.jobProblem(w, catalog.ErrConflict)
 			return
 		}
-		reply(w, 200, operationDTO(existing))
+		reply(w, http.StatusOK, operationDTO(existing))
 		return
 	} else if !errorsNotFound(err) {
 		l.jobProblem(w, err)
@@ -569,7 +689,7 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 	}
 	expected, err := jobRevision(input.ExpectedRevision)
 	if err != nil {
-		problem(w, 400, "Current catalog revision required")
+		problem(w, http.StatusBadRequest, "Current catalog revision required")
 		return
 	}
 	files := make([]catalog.OperationFile, 0, len(input.Items))
@@ -589,40 +709,17 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 	retiredIDs := map[catalog.ID]bool{}
 	keeperIDs := map[catalog.ID]bool{}
 	for i, pair := range input.Items {
-		keeperID, err := catalog.ParseID(pair.Keeper)
+		k, f, status, detail, err := resolveCleanupPair(r.Context(), l.host.store, pair.Keeper, pair.Remove, pair.KeeperRevision, pair.RemoveRevision, true)
 		if err != nil {
-			problem(w, 400, "Invalid keeper ID")
+			l.writePairProblem(w, status, detail, err)
 			return
 		}
-		removeID, err := catalog.ParseID(pair.Remove)
-		if err != nil || removeID == keeperID {
-			problem(w, 400, "Choose two distinct exact files for every pair")
+		if retiredIDs[f.ID] {
+			problem(w, http.StatusBadRequest, "Duplicate removed file ID in batch")
 			return
 		}
-		if retiredIDs[removeID] {
-			problem(w, 400, "Duplicate removed file ID in batch")
-			return
-		}
-		retiredIDs[removeID] = true
-		keeperIDs[keeperID] = true
-		k, err := l.host.store.ObservedFile(r.Context(), keeperID)
-		if err != nil {
-			l.jobProblem(w, err)
-			return
-		}
-		f, err := l.host.store.ObservedFile(r.Context(), removeID)
-		if err != nil {
-			l.jobProblem(w, err)
-			return
-		}
-		if k.Status != "present" || f.Status != "present" || k.SHA256 != f.SHA256 || k.SizeBytes != f.SizeBytes || scanning.SourceRevision(k) != pair.KeeperRevision || scanning.SourceRevision(f) != pair.RemoveRevision {
-			l.jobProblem(w, catalog.ErrConflict)
-			return
-		}
-		if source.SameObject(k.Signature, f.Signature) {
-			problemCode(w, 409, "shared_inode", "These locations are hard links to one physical file; choose an independent keeper. No paths were moved.")
-			return
-		}
+		retiredIDs[f.ID] = true
+		keeperIDs[k.ID] = true
 		kRoot, err := loadRoot(k.RootID)
 		if err != nil {
 			l.jobProblem(w, err)
@@ -635,7 +732,7 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 		}
 		ordinal := i + 1
 		root := f.RootID
-		rem := removeID
+		rem := f.ID
 		files = append(files, catalog.OperationFile{
 			SourceRoot:         &root,
 			SourceRevision:     srcRoot.Revision,
@@ -653,77 +750,15 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 	}
 	for kid := range keeperIDs {
 		if retiredIDs[kid] {
-			problem(w, 400, "A keeper file cannot also be retired in the same batch")
+			problem(w, http.StatusBadRequest, "A keeper file cannot also be retired in the same batch")
 			return
 		}
 	}
 	if input.ConsolidateNonConflicting {
-		currentRev, err := l.host.store.CatalogRevision(r.Context())
+		expected, err = consolidateBatchPairs(r.Context(), l.host.store, files, cleanupItems, expected)
 		if err != nil {
 			l.jobProblem(w, err)
 			return
-		}
-		if currentRev != expected {
-			l.jobProblem(w, catalog.ErrConflict)
-			return
-		}
-		type photoPair struct{ from, to catalog.ID }
-		seenPairs := map[photoPair]bool{}
-		var pairsToConsolidate []photoPair
-		for i, f := range files {
-			if f.SourceFile == nil {
-				continue
-			}
-			obs, err := l.host.store.ObservedFile(r.Context(), *f.SourceFile)
-			if err != nil {
-				l.jobProblem(w, err)
-				return
-			}
-			fromPhoto := obs.PhotoID
-			toPhoto := cleanupItems[i].File.PhotoID
-			if fromPhoto == toPhoto {
-				continue
-			}
-			p := photoPair{from: fromPhoto, to: toPhoto}
-			if seenPairs[p] {
-				continue
-			}
-			seenPairs[p] = true
-			analysis, err := l.host.store.AnalyzeDuplicateMetadata(r.Context(), fromPhoto, toPhoto)
-			if err != nil {
-				l.jobProblem(w, err)
-				return
-			}
-			if analysis.Status == "has_conflicts" {
-				l.jobProblem(w, catalog.ErrConflict)
-				return
-			}
-			if analysis.Status == "auto_consolidatable" {
-				pairsToConsolidate = append(pairsToConsolidate, p)
-			}
-		}
-		for _, p := range pairsToConsolidate {
-			fromPhoto, err := l.host.store.Photo(r.Context(), p.from)
-			if err != nil {
-				l.jobProblem(w, err)
-				return
-			}
-			toPhoto, err := l.host.store.Photo(r.Context(), p.to)
-			if err != nil {
-				l.jobProblem(w, err)
-				return
-			}
-			if _, err := l.host.store.ConsolidateDuplicatePhoto(r.Context(), p.from, p.to, fromPhoto.Revision, toPhoto.Revision); err != nil {
-				l.jobProblem(w, err)
-				return
-			}
-		}
-		if len(pairsToConsolidate) > 0 {
-			expected, err = l.host.store.CatalogRevision(r.Context())
-			if err != nil {
-				l.jobProblem(w, err)
-				return
-			}
 		}
 	}
 	op, err := l.host.store.CreateOperation(r.Context(), catalog.Operation{
@@ -742,11 +777,12 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 	}
 	l.host.jobs.Notify()
 	l.host.Invalidate()
-	reply(w, 200, operationDTO(op))
+	reply(w, http.StatusOK, operationDTO(op))
 }
+
 func (l *listener) cloneDeduplicate(w http.ResponseWriter, r *http.Request) {
 	if l.host.operations == nil {
-		problem(w, 503, "Verified operations unavailable")
+		problem(w, http.StatusServiceUnavailable, "Verified operations unavailable")
 		return
 	}
 	var input BatchDuplicateCleanupCommand
@@ -755,11 +791,11 @@ func (l *listener) cloneDeduplicate(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := uuid.Parse(input.RequestID)
 	if err != nil || id.String() != input.RequestID || !input.Confirmed {
-		problem(w, 400, "Canonical request ID and explicit clone-deduplication confirmation required")
+		problem(w, http.StatusBadRequest, "Canonical request ID and explicit clone-deduplication confirmation required")
 		return
 	}
 	if len(input.Items) < 1 || len(input.Items) > 1000 {
-		problem(w, 400, "Between 1 and 1000 exact duplicate pairs required")
+		problem(w, http.StatusBadRequest, "Between 1 and 1000 exact duplicate pairs required")
 		return
 	}
 	hash, err := digest(input)
@@ -777,7 +813,7 @@ func (l *listener) cloneDeduplicate(w http.ResponseWriter, r *http.Request) {
 			l.jobProblem(w, err)
 			return
 		}
-		reply(w, 200, cached)
+		reply(w, http.StatusOK, cached)
 		return
 	} else if !errorsNotFound(err) {
 		l.jobProblem(w, err)
@@ -785,7 +821,7 @@ func (l *listener) cloneDeduplicate(w http.ResponseWriter, r *http.Request) {
 	}
 	expected, err := jobRevision(input.ExpectedRevision)
 	if err != nil {
-		problem(w, 400, "Current catalog revision required")
+		problem(w, http.StatusBadRequest, "Current catalog revision required")
 		return
 	}
 	currentRev, err := l.host.store.CatalogRevision(r.Context())
@@ -800,39 +836,16 @@ func (l *listener) cloneDeduplicate(w http.ResponseWriter, r *http.Request) {
 	pairs := make([]operations.CloneDedupePair, 0, len(input.Items))
 	seenTargets := map[catalog.ID]bool{}
 	for _, item := range input.Items {
-		keeperID, err := catalog.ParseID(item.Keeper)
+		k, f, status, detail, err := resolveCleanupPair(r.Context(), l.host.store, item.Keeper, item.Remove, item.KeeperRevision, item.RemoveRevision, true)
 		if err != nil {
-			problem(w, 400, "Invalid keeper ID")
+			l.writePairProblem(w, status, detail, err)
 			return
 		}
-		targetID, err := catalog.ParseID(item.Remove)
-		if err != nil || targetID == keeperID {
-			problem(w, 400, "Choose two distinct exact files for every pair")
+		if seenTargets[f.ID] {
+			problem(w, http.StatusBadRequest, "Duplicate target file ID in clone batch")
 			return
 		}
-		if seenTargets[targetID] {
-			problem(w, 400, "Duplicate target file ID in clone batch")
-			return
-		}
-		seenTargets[targetID] = true
-		k, err := l.host.store.ObservedFile(r.Context(), keeperID)
-		if err != nil {
-			l.jobProblem(w, err)
-			return
-		}
-		f, err := l.host.store.ObservedFile(r.Context(), targetID)
-		if err != nil {
-			l.jobProblem(w, err)
-			return
-		}
-		if k.Status != "present" || f.Status != "present" || k.SHA256 != f.SHA256 || k.SizeBytes != f.SizeBytes || scanning.SourceRevision(k) != item.KeeperRevision || scanning.SourceRevision(f) != item.RemoveRevision {
-			l.jobProblem(w, catalog.ErrConflict)
-			return
-		}
-		if source.SameObject(k.Signature, f.Signature) {
-			problemCode(w, 409, "shared_inode", "These locations already share one physical inode.")
-			return
-		}
+		seenTargets[f.ID] = true
 		pairs = append(pairs, operations.CloneDedupePair{Keeper: k, Target: f})
 	}
 	res, err := l.host.operations.CloneDeduplicate(r.Context(), operations.CloneDedupeRequest{
@@ -871,8 +884,9 @@ func (l *listener) cloneDeduplicate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.host.Invalidate()
-	reply(w, 200, out)
+	reply(w, http.StatusOK, out)
 }
+
 func (l *listener) compareDuplicate(w http.ResponseWriter, r *http.Request) {
 	var input DuplicateCompareCommand
 	if !decode(w, r, &input) {
@@ -914,6 +928,7 @@ func (l *listener) compareDuplicate(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, DuplicateComparison{metadataDTO(fm), metadataDTO(tm)})
 }
+
 func (l *listener) mergeDuplicate(w http.ResponseWriter, r *http.Request) {
 	var input DuplicateMergeCommand
 	if !decode(w, r, &input) {

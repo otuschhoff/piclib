@@ -3,8 +3,8 @@ package faceai
 import (
 	"context"
 	"errors"
-	"piclib/internal/catalog"
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 // WithBackupState freezes settings/erasure and key publication while a private

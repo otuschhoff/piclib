@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"piclib/internal/geometry"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func aiFixture(t *testing.T, s *Store) (Photo, Representation, AIAnalysis) {

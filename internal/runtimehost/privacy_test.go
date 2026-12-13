@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestPhotoPrivacyHTTPRolesDirectMediaAndCache(t *testing.T) {

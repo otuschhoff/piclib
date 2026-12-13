@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/similarity"
-	"piclib/internal/statistics"
-	"piclib/internal/statistics/testfixture"
-	"piclib/internal/storage"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/similarity"
+	"github.com/otuschhoff/piclib/internal/statistics"
+	"github.com/otuschhoff/piclib/internal/statistics/testfixture"
+	"github.com/otuschhoff/piclib/internal/storage"
 )
 
 func TestStatisticsAuthorizedHTTPReferenceP95(t *testing.T) {

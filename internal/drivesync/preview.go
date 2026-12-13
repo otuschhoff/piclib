@@ -15,11 +15,11 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
-	"piclib/internal/geometry"
-	"piclib/internal/organize"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/geometry"
+	"github.com/otuschhoff/piclib/internal/organize"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func sourcePath(name string) error {

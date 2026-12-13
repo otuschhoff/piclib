@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
-	"piclib/internal/jobs"
-	"piclib/internal/scanning"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
+	"github.com/otuschhoff/piclib/internal/scanning"
 )
 
 func TestScansAuthenticationPagingAndSourceRevision(t *testing.T) {

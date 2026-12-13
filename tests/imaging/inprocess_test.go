@@ -15,8 +15,8 @@ import (
 	"time"
 
 	libraw "github.com/otuschhoff/libraw-go"
-	"piclib/internal/imaging"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func budgetIdle(t *testing.T, tools *imaging.Tools) {

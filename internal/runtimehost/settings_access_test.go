@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestSettingsStatisticsRoutesDoNotElevateReaders(t *testing.T) {

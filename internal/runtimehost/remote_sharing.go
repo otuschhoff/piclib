@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
 )
 
 type RemoteSharingConfig struct {

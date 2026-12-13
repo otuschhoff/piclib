@@ -18,8 +18,8 @@ import (
 	"golang.org/x/image/tiff"
 	"golang.org/x/sync/semaphore"
 
-	"piclib/internal/metadata"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/metadata"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 const MaxPixels = 64_000_000

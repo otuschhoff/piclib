@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	"piclib/internal/catalog"
-	"piclib/internal/driveprovider"
-	"piclib/internal/drivesync"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+	"github.com/otuschhoff/piclib/internal/drivesync"
 )
 
 type DriveSelectionCommand struct {

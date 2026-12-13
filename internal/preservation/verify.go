@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"piclib/internal/catalog"
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type Verification struct {

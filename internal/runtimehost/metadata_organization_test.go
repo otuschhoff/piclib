@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func encoded(t *testing.T, v any) string {

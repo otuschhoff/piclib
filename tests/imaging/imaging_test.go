@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"piclib/internal/imaging"
-	"piclib/internal/metadata"
-	"piclib/internal/testutil"
+	"github.com/otuschhoff/piclib/internal/imaging"
+	"github.com/otuschhoff/piclib/internal/metadata"
+	"github.com/otuschhoff/piclib/internal/testutil"
 )
 
 func TestBundleContents(t *testing.T) {
@@ -68,12 +68,12 @@ func TestBundleContents(t *testing.T) {
 			t.Fatal(err)
 		}
 		names[header.Name] = true
-		if !strings.HasPrefix(header.Name, "piclib/") || strings.Contains(header.Name, "node_modules/") || strings.Contains(header.Name, ".native-cache/") || strings.HasSuffix(strings.ToLower(header.Name), ".orf") || strings.HasSuffix(header.Name, "raw_worker.cpp") {
+		if !strings.HasPrefix(header.Name, "github.com/otuschhoff/piclib/") || strings.Contains(header.Name, "node_modules/") || strings.Contains(header.Name, ".native-cache/") || strings.HasSuffix(strings.ToLower(header.Name), ".orf") || strings.HasSuffix(header.Name, "raw_worker.cpp") {
 			t.Fatalf("unintended package source: %s", header.Name)
 		}
 	}
 	for _, name := range []string{"go.mod", "go.sum", "Makefile", "assets.go", "internal/imaging/raw.go", "frontend/dist/index.html", "frontend/src/LibraryBrowser.svelte", "frontend/src/Comments.svelte", "internal/annotations/markdown.go", "internal/catalog/migrations/008_organization.sql", "native/LICENSE.goldmark", "native/NOTICE.txt"} {
-		if !names["piclib/"+name] {
+		if !names["github.com/otuschhoff/piclib/"+name] {
 			t.Fatalf("rebuild archive lacks %s", name)
 		}
 	}

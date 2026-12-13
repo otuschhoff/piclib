@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type pairingFixture struct {

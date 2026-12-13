@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"piclib/internal/source"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 type MetadataBaseline struct {

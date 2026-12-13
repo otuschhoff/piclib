@@ -9,7 +9,7 @@ import (
 	"os"
 	"testing"
 
-	"piclib/internal/bootstrap"
+	"github.com/otuschhoff/piclib/internal/bootstrap"
 )
 
 func TestCatalogCancellationIsAnExplicitNonSuccess(t *testing.T) {

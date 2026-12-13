@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
 func TestApprovedTagsActualServiceRemovalHistoryRestoresOnlyLogicalEdges(t *testing.T) {
