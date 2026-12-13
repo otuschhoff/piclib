@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/image/tiff"
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/driveprovider"
 	"github.com/otuschhoff/piclib/internal/source"
+	"golang.org/x/image/tiff"
 )
 
 func generatedRaster(t *testing.T, format string) []byte {

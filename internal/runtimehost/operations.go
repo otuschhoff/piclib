@@ -31,10 +31,11 @@ type OperationRoots struct {
 	Roots []OperationRootDTO `json:"roots"`
 }
 type OrganizationApplyCommand struct {
-	Preview   OrganizationCommand `json:"preview"`
-	RequestID string              `json:"requestId"`
-	Mode      string              `json:"mode"`
-	Confirmed bool                `json:"confirmed"`
+	Preview         OrganizationCommand `json:"preview"`
+	RequestID       string              `json:"requestId"`
+	Mode            string              `json:"mode"`
+	Confirmed       bool                `json:"confirmed"`
+	RetireUnmanaged bool                `json:"retireUnmanaged"`
 }
 type OperationDTO struct {
 	ID        string `json:"id"`
@@ -563,7 +564,7 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 		l.jobProblem(w, err)
 		return
 	}
-	op := catalog.Operation{ID: command.RequestID, RequestHash: intent, Mode: command.Mode, Plan: catalog.OperationPlan{Destination: dest}}
+	op := catalog.Operation{ID: command.RequestID, RequestHash: intent, Mode: command.Mode, Plan: catalog.OperationPlan{Destination: dest, AllowUnmanagedMove: command.Mode == "move" && command.RetireUnmanaged}}
 	for _, item := range out.Items {
 		if len(item.Errors) > 0 {
 			problem(w, 409, "Preview contains blocking file issues")
@@ -584,7 +585,7 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 			l.jobProblem(w, err)
 			return
 		}
-		if command.Mode == "move" && sourceRoot.Kind != "managed" {
+		if command.Mode == "move" && sourceRoot.Kind != "managed" && !command.RetireUnmanaged {
 			problem(w, 409, "Unmanaged originals stay in place; import a verified managed copy first")
 			return
 		}

@@ -4,7 +4,7 @@ import {browsePageSize,resolveGridSelection,selectionChanged} from './gridSelect
 
 const snapshot = {total:2501, revision:'17'};
 function photo(id:string):BrowseItem {
-  return {id,fileId:id,description:'',revision:'1',private:false,fileRevision:'1',rootId:'root',
+  return {id,fileId:id,description:'',revision:'1',private:false,managed:false,fileRevision:'1',rootId:'root',
     path:id+'.jpg',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'source',
     dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',
     place:'',coalesced:false,variants:[]};

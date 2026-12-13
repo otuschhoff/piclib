@@ -170,6 +170,18 @@
     <h3>Recent operations and recovery manifests</h3>
     {#if recovery}<p>Journal-tracked recovery: {formatBytes(recovery.trackedBytes)} ({recovery.trackedBytes} bytes); 30-day eligible: {formatBytes(recovery.eligibleBytes)} ({recovery.eligibleBytes} bytes); previously reclaimed: {formatBytes(recovery.purgedBytes)}. Staging reserved: {recovery.stagingReservedBytes} / 17179869184 bytes; committed: {recovery.stagingCommittedBytes} bytes. These are journal counts, not a physical disk-usage scan.</p>{/if}
     <p>Recovery is retained without automatic deletion. After 30 days it is eligible for explicit guarded purge (with live-keeper re-verification before removal). A manifest records original paths, hashes, owned inodes, checkpoints and retained recovery paths. Undo is conditional on unchanged files/catalog and unpurged recovery; conflicts retain all bytes for review.</p>
+    <label><input type="checkbox" bind:checked={undoApproved}/> Approve conditional undo of the next chosen operation, restoring moved originals and retaining publications in destination recovery.</label>
+    {#each operations as op(op.id)}
+      <details><summary>{op.mode} {op.state}: {op.id}</summary>
+        <p>Job: {op.jobState}; checkpoints: {op.processed} / {op.total}. {op.error||'No operation error reported.'} Created {op.createdAt}; updated {op.updatedAt}.</p>
+        <a href={'/api/v1/operations/'+encodeURIComponent(op.id)+'/manifest'} download={'piclib-operation-'+op.id+'.json'}>Export recovery manifest</a>
+        <button disabled={busy} onclick={()=>{void client.library.operationItems(op.id).then(result=>{items=result}).catch(fail)}}>Show per-file outcomes</button>
+        {#if items?.id===op.id}<ul aria-label="Per-file operation outcomes">{#each items.items as item(item.ordinal)}<li>{item.source} to {item.destination}: {item.reuse?'verified reuse':item.sidecar?'sidecar copy':'verified copy'} · {item.state} {item.error}</li>{/each}</ul>{/if}
+        <button disabled={busy} onclick={()=>void control(op,'cancel')}>Request safe cancellation</button>
+        <button disabled={busy} onclick={()=>void control(op,'retry')}>Resume / retry after resolving errors</button>
+        <button disabled={busy||!undoApproved||op.state==='undone'||op.mode==='migration-copy'} onclick={()=>void undo(op)}>Queue conditional undo / restore</button>
+      </details>
+    {/each}
     <details data-recovery-purge>
       <summary>Reclaim disk space from recovery (guarded purge)</summary>
       <p>Export operation manifests before purging if you want an offline audit record. Every item is re-verified against its live SHA-256 and requires a reachable live keeper on disk unless explicitly overridden.</p>
@@ -222,18 +234,6 @@
         {/if}
       {/if}
     </details>
-    <label><input type="checkbox" bind:checked={undoApproved}/> Approve conditional undo of the next chosen operation, restoring moved originals and retaining publications in destination recovery.</label>
-    {#each operations as op(op.id)}
-      <details><summary>{op.mode} {op.state}: {op.id}</summary>
-        <p>Job: {op.jobState}; checkpoints: {op.processed} / {op.total}. {op.error||'No operation error reported.'} Created {op.createdAt}; updated {op.updatedAt}.</p>
-        <a href={'/api/v1/operations/'+encodeURIComponent(op.id)+'/manifest'} download={'piclib-operation-'+op.id+'.json'}>Export recovery manifest</a>
-        <button disabled={busy} onclick={()=>{void client.library.operationItems(op.id).then(result=>{items=result}).catch(fail)}}>Show per-file outcomes</button>
-        {#if items?.id===op.id}<ul aria-label="Per-file operation outcomes">{#each items.items as item(item.ordinal)}<li>{item.source} to {item.destination}: {item.reuse?'verified reuse':item.sidecar?'sidecar copy':'verified copy'} · {item.state} {item.error}</li>{/each}</ul>{/if}
-        <button disabled={busy} onclick={()=>void control(op,'cancel')}>Request safe cancellation</button>
-        <button disabled={busy} onclick={()=>void control(op,'retry')}>Resume / retry after resolving errors</button>
-        <button disabled={busy||!undoApproved||op.state==='undone'||op.mode==='migration-copy'} onclick={()=>void undo(op)}>Queue conditional undo / restore</button>
-      </details>
-    {/each}
     <button disabled={busy} onclick={()=>void refresh()}>Refresh operations and write grants</button>
   </section></details>{:else}<p>Your submitted copy jobs remain in Activity, including partial results and permission-scoped cancellation/retry. Only the owner can administer root consent, recovery manifests and private staging cleanup.</p>{/if}
 </details>

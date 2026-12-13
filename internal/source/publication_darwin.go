@@ -167,9 +167,22 @@ func (root Root) Publish(ctx context.Context, src Root, name string, expected Si
 		return result, err
 	}
 	defer func() { err = errors.Join(err, parent.Close()) }()
-	flags := unix.O_RDWR | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC
+	cloned := false
 	if owned == nil {
-		flags |= unix.O_CREAT | unix.O_EXCL
+		if ok, cloneErr := tryCloneToTemporary(src, name, expected, parent, path.Base(temporary)); cloneErr != nil {
+			return result, cloneErr
+		} else if ok {
+			cloned = true
+		}
+	}
+	flags := unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC
+	if cloned {
+		flags |= unix.O_RDONLY
+	} else {
+		flags |= unix.O_RDWR
+		if owned == nil {
+			flags |= unix.O_CREAT | unix.O_EXCL
+		}
 	}
 	fd, err := unix.Openat(int(parent.Fd()), path.Base(temporary), flags, 0o600)
 	if err != nil {
@@ -194,27 +207,29 @@ func (root Root) Publish(ctx context.Context, src Root, name string, expected Si
 	if err := checkpoint("temporary", initial); err != nil {
 		return result, err
 	}
-	if err := file.Truncate(0); err != nil {
-		return result, err
-	}
-	err = (&Verifier{}).WithFile(ctx, src, name, expected, func(input *os.File) error {
-		actual, err := hashStream(ctx, file, input, expected.Size)
+	if !cloned {
+		if err := file.Truncate(0); err != nil {
+			return result, err
+		}
+		err = (&Verifier{}).WithFile(ctx, src, name, expected, func(input *os.File) error {
+			actual, err := hashStream(ctx, file, input, expected.Size)
+			if err != nil {
+				return err
+			}
+			if actual != hash {
+				return fail("source_hash_changed", false)
+			}
+			return nil
+		})
 		if err != nil {
-			return err
+			return result, err
 		}
-		if actual != hash {
-			return fail("source_hash_changed", false)
+		if err := durableFile(file); err != nil {
+			return result, err
 		}
-		return nil
-	})
-	if err != nil {
-		return result, err
-	}
-	if err := durableFile(file); err != nil {
-		return result, err
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return result, err
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return result, err
+		}
 	}
 	verified, err := hashStream(ctx, nil, file, expected.Size)
 	if err != nil {

@@ -2,6 +2,7 @@ import {render} from 'svelte/server';
 import {describe,it,expect} from 'vitest';
 import {Client} from './api';
 import DuplicateReview from './DuplicateReview.svelte';
+import {parseMinMiBToBytes} from './format';
 import {parseExactPage,parseBatchCleanupPreviewDTO,parseCloneDedupeDTO,parseSimilarityJobDTO,parseSimilarityClustersDTO} from './contracts';
 describe('duplicate review safeguards',()=>{
   it('distinguishes content, representations and versions without automatic removal',()=>{
@@ -42,6 +43,12 @@ describe('duplicate review safeguards',()=>{
     expect(simClusters.clusters[0]?.kind).toBe('resized_recompressed');
     const cloneRes=parseCloneDedupeDTO({id:'11111111-1111-4111-8111-111111111111',clonedCount:2,failedCount:0,reclaimedBytes:'8192',items:[{keeperId:'1',targetId:'2',path:'Inbox/a.jpg',bytes:'4096',status:'cloned',error:''}]});
     expect(cloneRes.clonedCount).toBe(2);
+    expect(parseMinMiBToBytes(null)).toBe('');
+    expect(parseMinMiBToBytes(undefined)).toBe('');
+    expect(parseMinMiBToBytes('')).toBe('');
+    expect(parseMinMiBToBytes(0)).toBe('');
+    expect(parseMinMiBToBytes(2.5)).toBe(String(Math.floor(2.5*1024*1024)));
+    expect(parseMinMiBToBytes(' 1.5 ')).toBe(String(Math.floor(1.5*1024*1024)));
   });
   it('starts with exact copies, renders owner batch planner, and retains separate similarity and version entry points',()=>{
     const body=render(DuplicateReview,{props:{client:new Client({role:'desktop',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;

@@ -9,14 +9,14 @@ import (
 	"github.com/otuschhoff/piclib/internal/source"
 )
 
-const browseColumns = "id,private,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place,catalog_orientation"
+const browseColumns = "id,private,managed,description,revision,file_id,root_id,path,status,format,width,height,capture_date,camera,signature,sha256,file_revision,date_key,date_bucket,date_precision,date_state,latitude,longitude,location_state,place,catalog_orientation"
 
 func scanBrowseRecord(row scanner, prefix ...any) (item BrowseRecord, err error) {
 	var file, root sql.NullInt64
 	var signature, hash string
 	var revision int64
 	var orientation int
-	err = row.Scan(append(prefix, &item.Photo, &item.Private, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place, &orientation)...)
+	err = row.Scan(append(prefix, &item.Photo, &item.Private, &item.Managed, &item.Description, &item.Revision, &file, &root, &item.Path, &item.Status, &item.Format, &item.Width, &item.Height, &item.CaptureDate, &item.Camera, &signature, &hash, &revision, &item.View.DateKey, &item.View.Bucket, &item.View.Precision, &item.View.DateState, &item.View.Latitude, &item.View.Longitude, &item.View.LocationState, &item.View.Place, &orientation)...)
 	if err != nil {
 		return
 	}

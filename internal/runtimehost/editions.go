@@ -1,9 +1,9 @@
 package runtimehost
 
 import (
-	"net/http"
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/scanning"
+	"net/http"
 	"strconv"
 	"strings"
 )

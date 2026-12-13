@@ -19,9 +19,9 @@ func TestChecksumDownloadAndCache(t *testing.T) {
 		w.Write(payload)
 	}))
 	defer server.Close()
-	original := http.DefaultClient
-	http.DefaultClient = server.Client()
-	t.Cleanup(func() { http.DefaultClient = original })
+	original := downloadClient
+	downloadClient = server.Client()
+	t.Cleanup(func() { downloadClient = original })
 	path := filepath.Join(t.TempDir(), "source.tar.gz")
 	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
 	for range 2 {

@@ -170,3 +170,38 @@ func swapCloneInPlace(
 	}
 	return result, nil
 }
+
+// tryCloneToTemporary attempts a same-volume APFS copy-on-write clone of src/name
+// into dstParent/tmpBase. It returns (false, nil) when APFS cloning is unavailable
+// (different volume, non-APFS filesystem, or source changed) so Publish seamlessly
+// falls back to verified byte-streaming copy.
+func tryCloneToTemporary(src Root, name string, expected Signature, dstParent interface{ Fd() uintptr }, tmpBase string) (bool, error) {
+	if !isAPFS(int(dstParent.Fd())) {
+		return false, nil
+	}
+	var dstStat unix.Stat_t
+	if err := unix.Fstat(int(dstParent.Fd()), &dstStat); err != nil {
+		return false, nil
+	}
+	if uint64(uint32(dstStat.Dev)) != expected.Identity.Device {
+		return false, nil
+	}
+	srcParent, err := src.writeParent(name, false)
+	if err != nil {
+		return false, nil
+	}
+	defer func() { _ = srcParent.Close() }()
+	if !isAPFS(int(srcParent.Fd())) {
+		return false, nil
+	}
+	if err := unix.Clonefileat(int(srcParent.Fd()), path.Base(name), int(dstParent.Fd()), tmpBase, unix.CLONE_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.EXDEV) || errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
+			return false, nil
+		}
+		if errors.Is(err, unix.EEXIST) {
+			return false, err
+		}
+		return false, nil
+	}
+	return true, nil
+}

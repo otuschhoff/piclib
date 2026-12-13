@@ -3,7 +3,7 @@ import type {BrowseItem,BrowseVariant} from './contracts';
 import {photoFilename,photoType,photoVariant,viewedVariant,refreshVariantSource,refreshViewerTile} from './photoVariants';
 import {refreshViewedPhoto,viewerFilmstrip,viewerSourceKey} from './viewerState';
 
-const jpeg:BrowseVariant={id:'jpeg',fileId:'j',description:'My caption',revision:'1',private:false,fileRevision:'1',rootId:'one',path:'jpeg/IMG.001.JPG',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'jpeg-source',dateKey:'',bucket:'unknown',precision:'second',dateState:'utc',latitude:0,longitude:0,locationState:'no_location',place:''};
+const jpeg:BrowseVariant={id:'jpeg',fileId:'j',description:'My caption',revision:'1',private:false,managed:false,fileRevision:'1',rootId:'one',path:'jpeg/IMG.001.JPG',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'jpeg-source',dateKey:'',bucket:'unknown',precision:'second',dateState:'utc',latitude:0,longitude:0,locationState:'no_location',place:''};
 const raw:BrowseVariant={...jpeg,id:'raw',fileId:'r',rootId:'two',path:'raw/IMG.001.ORF',format:'orf',sourceRevision:'raw-source'};
 const tile:BrowseItem={...jpeg,coalesced:true,variants:[jpeg,raw]};
 

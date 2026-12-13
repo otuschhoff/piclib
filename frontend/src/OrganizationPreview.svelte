@@ -21,7 +21,7 @@
   async function apply():Promise<void>{
     if(!saved||!plan||!approved||stale||mode==='move'&&!moveApproved)return;
     busy=true;error='';if(!requestID)requestID=crypto.randomUUID();
-    try{const op=await client.library.applyOrganization({preview:{...saved,token:plan.token},requestId:requestID,mode,confirmed:true});status=`Verified ${mode} queued: ${op.id}. Track or undo it under recovery.`;stale=true;approved=false;moveApproved=false}
+    try{const op=await client.library.applyOrganization({preview:{...saved,token:plan.token},requestId:requestID,mode,confirmed:true,retireUnmanaged:false});status=`Verified ${mode} queued: ${op.id}. Track or undo it under recovery.`;stale=true;approved=false;moveApproved=false}
     catch(cause){fail(cause)}finally{busy=false}
   }
   $effect(()=>{const stamp=photos.join(',');untrack(()=>{if(stamp!==selectionStamp){selectionStamp=stamp;if(mounted)changed()}})});

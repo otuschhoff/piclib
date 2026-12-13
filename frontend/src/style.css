@@ -308,6 +308,8 @@ pre { max-width:100%;overflow:auto }
 .photo-app .photo-caption-row { display:flex;align-items:baseline;gap:8px;min-width:0 }
 .photo-app .photo-caption-row .photo-title { flex:1;min-width:0;text-align:left }
 .photo-app .photo-type { flex-shrink:0;text-align:right;font-size:11px }
+.photo-app .photo-storage { flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;padding:0 4px;border-radius:4px;font-size:10px;font-weight:600;line-height:1.4;border:1px solid var(--line);opacity:.72 }
+.photo-app .photo-storage.managed { border-color:color-mix(in srgb, var(--accent,#2d8a4e) 55%, transparent);background:color-mix(in srgb, var(--accent,#2d8a4e) 16%, transparent);color:var(--accent,#2d8a4e);opacity:1 }
 .photo-app .photo-button,.production-viewer .filmstrip button { position:relative }
 .photo-lock { position:absolute;top:6px;right:6px;display:inline-flex;align-items:center;justify-content:center;padding:4px;border-radius:4px;background:rgb(0 0 0 / 75%);color:#fff;pointer-events:none }
 .photo-lock .icon { width:14px;height:14px;margin:0 }

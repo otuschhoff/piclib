@@ -2,10 +2,10 @@ package runtimehost
 
 import (
 	"errors"
-	"log/slog"
-	"net/http"
 	"github.com/otuschhoff/piclib/internal/annotations"
 	"github.com/otuschhoff/piclib/internal/catalog"
+	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 )

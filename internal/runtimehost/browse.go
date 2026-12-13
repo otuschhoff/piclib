@@ -14,6 +14,7 @@ import (
 
 type BrowseVariant struct {
 	Private        bool    `json:"private"`
+	Managed        bool    `json:"managed"`
 	ID             string  `json:"id"`
 	Description    string  `json:"description"`
 	Revision       string  `json:"revision"`
@@ -267,7 +268,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *listener) browseVariant(ctx context.Context, p catalog.BrowseRecord, rootStates map[catalog.ID]string) (BrowseVariant, error) {
-	item := BrowseVariant{Private: p.Private, ID: string(p.Photo), Description: p.Description, Revision: strconv.FormatInt(p.Revision, 10), Path: p.Path, Status: p.Status, Format: p.Format, Width: int64(p.Width), Height: int64(p.Height), Date: p.CaptureDate, Camera: p.Camera}
+	item := BrowseVariant{Private: p.Private, Managed: p.Managed, ID: string(p.Photo), Description: p.Description, Revision: strconv.FormatInt(p.Revision, 10), Path: p.Path, Status: p.Status, Format: p.Format, Width: int64(p.Width), Height: int64(p.Height), Date: p.CaptureDate, Camera: p.Camera}
 	item.DateKey, item.Bucket, item.Precision, item.DateState = p.View.DateKey, p.View.Bucket, p.View.Precision, p.View.DateState
 	item.Latitude, item.Longitude, item.LocationState, item.Place = p.View.Latitude, p.View.Longitude, p.View.LocationState, p.View.Place
 	if p.File != nil {

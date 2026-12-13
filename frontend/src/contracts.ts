@@ -3871,6 +3871,7 @@ export interface OrganizationApplyCommand {
   requestId: string;
   mode: string;
   confirmed: boolean;
+  retireUnmanaged: boolean;
 }
 
 export function parseOrganizationApplyCommand(value: unknown): OrganizationApplyCommand {
@@ -3880,6 +3881,7 @@ export function parseOrganizationApplyCommand(value: unknown): OrganizationApply
     requestId: stringValue(data.requestId),
     mode: stringValue(data.mode),
     confirmed: booleanValue(data.confirmed),
+    retireUnmanaged: booleanValue(data.retireUnmanaged),
   };
 }
 
@@ -4852,6 +4854,7 @@ export function parsePairCommand(value: unknown): PairCommand {
 
 export interface BrowseVariant {
   private: boolean;
+  managed: boolean;
   id: string;
   description: string;
   revision: string;
@@ -4880,6 +4883,7 @@ export function parseBrowseVariant(value: unknown): BrowseVariant {
   const data = objectValue(value);
   return {
     private: booleanValue(data.private),
+    managed: booleanValue(data.managed),
     id: stringValue(data.id),
     description: stringValue(data.description),
     revision: stringValue(data.revision),
@@ -4907,6 +4911,7 @@ export function parseBrowseVariant(value: unknown): BrowseVariant {
 
 export interface BrowseItem {
   private: boolean;
+  managed: boolean;
   id: string;
   description: string;
   revision: string;
@@ -4937,6 +4942,7 @@ export function parseBrowseItem(value: unknown): BrowseItem {
   const data = objectValue(value);
   return {
     private: booleanValue(data.private),
+    managed: booleanValue(data.managed),
     id: stringValue(data.id),
     description: stringValue(data.description),
     revision: stringValue(data.revision),

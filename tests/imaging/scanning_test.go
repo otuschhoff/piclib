@@ -20,10 +20,10 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/image/tiff"
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/runtimehost"
 	"github.com/otuschhoff/piclib/internal/testutil"
+	"golang.org/x/image/tiff"
 )
 
 func responseJSON[T any](t *testing.T, c *testutil.RuntimeClient, path string) T {

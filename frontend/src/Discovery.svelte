@@ -15,6 +15,7 @@
   let approvedRoots=$state<string[]>([]);
   let chosen=$state<string[]>([]),path=$state(''),destination=$state(''),prefix=$state('Imported');
   let busy=$state(false),error=$state(''),status=$state(''),confirmed=$state(false),roleApproved=$state(false),writeApproved=$state(false);
+  let transferMode=$state<'copy'|'move'>('copy'),retireUnmanagedApproved=$state(false);
   let plan=$state<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),open=$state(false);
   let scanRoot=$state(''),scanID=$state(''),job=$state<JobDTO|null>(null),managerOpen=$state(false),copySubmitted=$state(false);
   let runs=$state<ScanDTO[]>([]),startingRoot=$state('');
@@ -28,7 +29,7 @@
   let mounted=false,generation=0,selection='',saved:OrganizationCommand|null=null,requestID='',grantStamp='';
   let pendingScan:{root:string;repair:boolean;key:string}|null=null;
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
-  function invalidate():void{plan=null;saved=null;confirmed=false;writeApproved=false;requestID='';copySubmitted=false}
+  function invalidate():void{plan=null;saved=null;confirmed=false;retireUnmanagedApproved=false;writeApproved=false;requestID='';copySubmitted=false}
   function intentStamp():string{return JSON.stringify([photos,chosen,destination,prefix,grantStamp])}
   async function showRepair(rootID=''):Promise<void>{
     workspace='repair';repairRootID=rootID;repairApprovedFor='';
@@ -106,10 +107,14 @@
   }
   async function apply():Promise<void>{
     if(!plan||!saved||!confirmed||loadError||!plan.canApply||!approvedRoots.includes(destination))return;
+    if(transferMode==='move'&&(!client.isOwner||!retireUnmanagedApproved))return;
     const preview={...saved,token:plan.token},id=requestID;
+    const mode=transferMode,retireUnmanaged=transferMode==='move'&&retireUnmanagedApproved;
     await act(async()=>{
-      operation=await client.library.applyOrganization({preview,requestId:id,mode:'copy',confirmed:true});
-      status=`Managed import accepted (${operation.id}). Originals stay unchanged. Follow current job status below; Activity retains partial results.`;
+      operation=await client.library.applyOrganization({preview,requestId:id,mode,confirmed:true,retireUnmanaged});
+      status=mode==='move'
+        ? `Managed move accepted (${operation.id}). Verified managed files will be created (via APFS clone when on the same volume) and unmanaged originals retired to source-local .piclib-recovery/ (reversible via Undo).`
+        : `Managed import accepted (${operation.id}). Uses APFS copy-on-write clone when on the same volume (verified copy otherwise); originals stay unchanged.`;
       invalidate();
       copySubmitted=true;
     });
@@ -261,9 +266,18 @@
       {#if !approvedRoots.includes(destination)}<p>Approve managed destination writes separately above before importing. A preview never grants filesystem authority.</p>{/if}
       {#each plan.errors as issue}<p role="alert">{issue}</p>{/each}
       {#each plan.warnings as warning}<p>{warning}</p>{/each}
-      {#each plan.items as item}<p>File {item.fileId}: {item.source} to {item.destination}. {item.reuseFileId?`Reuse verified managed file ${item.reuseFileId}`:'Copy and verify; retain original'}.</p>{#each item.errors as issue}<p role="alert">{issue}</p>{/each}{#each item.warnings as warning}<p>{warning}</p>{/each}{/each}
-      <label><input type="checkbox" bind:checked={confirmed}/> I approve these exact copies/reuses and unchanged source sidecars. No unmanaged original will move or be deleted.</label>
-      <button disabled={busy||!!loadError||!confirmed||!plan.canApply||!approvedRoots.includes(destination)} onclick={()=>void apply()}>Import selected discoveries into managed storage</button>
+      {#each plan.items as item}<p>File {item.fileId}: {item.source} to {item.destination}. {item.reuseFileId?`Reuse verified managed file ${item.reuseFileId}`:(transferMode==='move'?'Clone/copy, verify, and retire unmanaged original to recovery':'Clone (APFS) or copy and verify; retain original')}.</p>{#each item.errors as issue}<p role="alert">{issue}</p>{/each}{#each item.warnings as warning}<p>{warning}</p>{/each}{/each}
+      <label>Transfer mode
+        <select data-migrate-mode bind:value={transferMode} onchange={()=>{confirmed=false;retireUnmanagedApproved=false}} disabled={busy}>
+          <option value="copy">Clone into managed storage (APFS copy-on-write when available, verified copy otherwise — keeps originals)</option>
+          {#if client.isOwner}<option value="move">Move into managed storage (retire unmanaged originals to source-local recovery)</option>{/if}
+        </select>
+      </label>
+      <label><input type="checkbox" bind:checked={confirmed}/> I approve these exact {transferMode==='move'?'managed files':'copies/reuses'} and unchanged source sidecars.{transferMode==='copy'?' No unmanaged original will move or be deleted.':''}</label>
+      {#if transferMode==='move' && client.isOwner}
+        <label><input type="checkbox" data-retire-unmanaged bind:checked={retireUnmanagedApproved}/> I separately approve retiring the unmanaged originals into their source folder's .piclib-recovery/ area after the managed files are verified (reversible via Undo).</label>
+      {/if}
+      <button disabled={busy||!!loadError||!confirmed||!plan.canApply||!approvedRoots.includes(destination)||(transferMode==='move'&&(!client.isOwner||!retireUnmanagedApproved))} onclick={()=>void apply()}>{transferMode==='move'?'Move selected discoveries into managed storage':'Import selected discoveries into managed storage'}</button>
     </section>
   {/if}
   {#if operation}{#if client.isOwner}<p>Import {operation.id}: {operation.state}; {operation.processed}/{operation.total} file checkpoints, job {operation.jobState}. {operation.error}</p>{:else}<p>Copy submitted ({operation.id}). Follow the current job status below or inspect your file outcomes in Activity.</p>{/if}{/if}

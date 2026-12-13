@@ -81,6 +81,7 @@ export async function checkCatalogViews(client:Client,until:(test:()=>boolean)=>
   document.querySelector<HTMLButtonElement>('[data-filter-chip="location"]')!.click();
   document.querySelector<HTMLButtonElement>('[data-show-filtered-photos]')!.click();
   await until(()=>document.querySelector<HTMLElement>('.browse-filters')?.hidden===true);
+  await until(()=>!!document.querySelector<HTMLButtonElement>(`.photo-button[data-photo-id="${photo.id}"]`));
   const selectedPhoto=document.querySelector<HTMLButtonElement>(`.photo-button[data-photo-id="${photo.id}"]`);
   if(!selectedPhoto)throw Error('Native people fixture missing from filtered grid');
   selectedPhoto.click();

@@ -4,7 +4,7 @@ import PhotoContextMenu from './PhotoContextMenu.svelte';
 import {Client} from './api';
 import type {BrowseItem} from './contracts';
 
-const photo:BrowseItem={id:'1',fileId:'2',description:'',revision:'3',private:false,fileRevision:'4',rootId:'5',path:'image.jpg',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'jpeg',dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:'',coalesced:false,variants:[]};
+const photo:BrowseItem={id:'1',fileId:'2',description:'',revision:'3',private:false,managed:false,fileRevision:'4',rootId:'5',path:'image.jpg',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'jpeg',dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:'',coalesced:false,variants:[]};
 
 describe('photo context-menu semantics',()=>{
   it.each([['owner',true,true],['editor',true,false],['viewer',false,false]] as const)(

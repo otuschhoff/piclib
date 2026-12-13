@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/source"
+	"golang.org/x/sys/unix"
 )
 
 func TestVolumeCrossDeviceMoveRestoreAndFullDisk(t *testing.T) {

@@ -18,6 +18,8 @@ func verified(path, digest string) bool {
 	return err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == digest
 }
 
+var downloadClient = &http.Client{Timeout: 3 * time.Minute}
+
 func download(address, digest, path string) error {
 	if verified(path, digest) {
 		return nil
@@ -31,8 +33,7 @@ func download(address, digest, path string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 3 * time.Minute}
-	response, err := client.Do(request)
+	response, err := downloadClient.Do(request)
 	if err != nil {
 		return err
 	}

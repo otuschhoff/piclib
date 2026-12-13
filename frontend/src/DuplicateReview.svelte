@@ -1,13 +1,13 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import {APIError,type Client} from './api';
-  import {formatBytes} from './format';
+  import {formatBytes,parseMinMiBToBytes} from './format';
   import type {ExactGroupDTO,ExactSummaryDTO,ExactMemberDTO,DuplicateComparison,DuplicateCleanupCommand,BatchCleanupPreviewDTO,BatchDuplicateCleanupCommand,BrowseItem,RootDTO} from './contracts';
   import SimilarityReview from './SimilarityReview.svelte';
   let {client,onfailure,onchanged,onrecovery=()=>{},onversions=()=>{},selected=[]}:{client:Client;onfailure:(cause:unknown)=>void;onchanged:()=>void;onrecovery?:()=>void;onversions?:()=>void;selected?:BrowseItem[]}=$props();
   let mode=$state('exact'),loaded=$state(false),previewErrors=$state<string[]>([]);
   let groups=$state<ExactGroupDTO[]>([]),summary=$state<ExactSummaryDTO|null>(null),members=$state<ExactMemberDTO[]>([]),revision=$state(''),hash=$state(''),offset=$state(0),groupOffset=$state(0),more=$state(false),groupMore=$state(false);
-  let sort=$state<'reclaimable_desc'|'copies_desc'|'sha256_asc'>('reclaimable_desc'),managedOnly=$state(false),rootId=$state(''),pathPrefix=$state(''),minMB=$state('');
+  let sort=$state<'reclaimable_desc'|'copies_desc'|'sha256_asc'>('reclaimable_desc'),managedOnly=$state(false),rootId=$state(''),pathPrefix=$state(''),minMB=$state<string|number|null>('');
   let roots=$state<RootDTO[]>([]);
   let busy=$state(false),error=$state(''),message=$state(''),keeper=$state(''),remove=$state(''),approved=$state(false),versionApproved=$state(false),byteCompare=$state(true);
   let comparison=$state<DuplicateComparison|null>(null),values=$state<string[]>([]),mergeApproved=$state(false);
@@ -19,11 +19,7 @@
   function fail(cause:unknown):void{if(cause instanceof APIError&&[403,409,410].includes(cause.status)){changed();clearBatch()}error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function changed():void{approved=false;versionApproved=false;comparison=null;values=[];mergeApproved=false;pending=null}
   function clearBatch():void{batchPreview=null;batchApproved=false;batchVersionApproved=false;batchPending=null}
-  function minBytesValue():string{
-    const t=minMB.trim();if(!t)return '';
-    const n=Number(t);if(!Number.isFinite(n)||n<=0)return '';
-    return String(Math.floor(n*1024*1024));
-  }
+  function minBytesValue():string{return parseMinMiBToBytes(minMB)}
   async function loadRoots():Promise<void>{
     if(roots.length)return;
     try{roots=(await client.library.roots()).roots}catch{}

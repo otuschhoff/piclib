@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestDuplicateReviewMergeCleanupAndRestoreAPI(t *testing.T) {
@@ -619,4 +620,107 @@ func TestCloneDeduplicateHTTPAndRescanClean(t *testing.T) {
 		t.Fatalf("cloned copy unreadable or altered: %v", err)
 	}
 	runScan("phase5-rescan-" + uuid.NewString())
+}
+
+func TestUnmanagedToManagedMoveWithRetireUnmanagedAndUndo(t *testing.T) {
+	h, s, c, _, original, file := productionMediaHost(t)
+	ctx := context.Background()
+
+	// Unmanaged photo initially reports Managed == false in browse.
+	beforeBrowse := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20", "", 200))
+	if len(beforeBrowse.Items) != 1 || beforeBrowse.Items[0].Managed {
+		t.Fatalf("expected unmanaged photo before migration, got %+v", beforeBrowse.Items)
+	}
+	photoID := beforeBrowse.Items[0].ID
+
+	// Create and approve a separate managed destination root.
+	managedDir := t.TempDir()
+	authorizedDest, err := source.Authorize(managedDir, h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destRoot, err := s.AuthorizeRoot(ctx, authorizedDest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedRootID(t, s, string(destRoot.ID))
+	destRoot, err = s.AuthorizedRoot(ctx, destRoot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	c.call("POST", "/api/v1/operations/approval", body(WriteApprovalCommand{RootID: string(destRoot.ID), ExpectedRevision: strconv.FormatInt(destRoot.Revision, 10), Approved: true}), 200).Body.Close()
+
+	previewCmd := OrganizationCommand{Photos: []string{photoID}, Files: []string{file.ID}, RootID: string(destRoot.ID), Prefix: "Migrated"}
+	plan := decodeResponse[OrganizationResult](t, c.call("POST", "/api/v1/organization/preview", body(previewCmd), 200))
+	if !plan.CanApply || len(plan.Items) != 1 {
+		t.Fatalf("unexpected migration preview: %+v", plan)
+	}
+	previewCmd.Token = plan.Token
+
+	// Move without RetireUnmanaged is still rejected with 409.
+	c.call("POST", "/api/v1/organization/apply", body(OrganizationApplyCommand{
+		Preview:         previewCmd,
+		RequestID:       uuid.NewString(),
+		Mode:            "move",
+		Confirmed:       true,
+		RetireUnmanaged: false,
+	}), 409).Body.Close()
+
+	// Move with RetireUnmanaged == true succeeds, retires unmanaged original to recovery, and marks photo Managed == true.
+	op := decodeResponse[OperationDTO](t, c.call("POST", "/api/v1/organization/apply", body(OrganizationApplyCommand{
+		Preview:         previewCmd,
+		RequestID:       uuid.NewString(),
+		Mode:            "move",
+		Confirmed:       true,
+		RetireUnmanaged: true,
+	}), 200))
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		current, err := s.Operation(ctx, op.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.State == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("unmanaged-to-managed move stalled: %+v", current)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(original); !os.IsNotExist(err) {
+		t.Fatalf("unmanaged original not retired to recovery: %v", err)
+	}
+	afterBrowse := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20", "", 200))
+	if len(afterBrowse.Items) != 1 || !afterBrowse.Items[0].Managed {
+		t.Fatalf("expected Managed == true after migration, got %+v", afterBrowse.Items)
+	}
+
+	// Conditional undo restores the unmanaged original cleanly.
+	c.call("POST", "/api/v1/operations/undo", body(OperationCommand{ID: op.ID, Confirmed: true}), 200).Body.Close()
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		current, err := s.Operation(ctx, op.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.State == "undone" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("unmanaged move undo stalled: %+v", current)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(original); err != nil {
+		t.Fatalf("unmanaged original not restored by undo: %v", err)
+	}
 }

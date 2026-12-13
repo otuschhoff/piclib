@@ -75,10 +75,10 @@ export async function checkProductionLibrary(client:Client):Promise<void>{
   click('Pair these independent pictures');
   await until(()=>[...document.querySelectorAll('button')].some(x=>x.innerText.startsWith('Open RAW:')));
   const openRaw=[...document.querySelectorAll('button')].find(x=>x.innerText.startsWith('Open RAW:'));
-  if(!openRaw)throw Error('Paired RAW missing');openRaw.click();
-  await until(()=>!!picture()?.naturalWidth&&document.body.innerText.includes('RAW preview'));
+  if(!openRaw)throw Error('Paired RAW missing');step='Open RAW';openRaw.click();
+  await until(()=>!!picture()?.naturalWidth&&(document.querySelector('[data-photo-overview]')?.textContent?.includes('ORF')??false));
   await client.command('probe');
-  click('Zoom in');await until(()=>document.body.innerText.includes('Zoom 150%'));
+  click('Zoom in');await until(()=>document.querySelector('.viewer-zoom-level')?.textContent?.trim()==='150%');
   const original=document.querySelector<HTMLAnchorElement>('dialog a[download]');
   if(!original)throw Error('Original link absent');
   const response=await fetch(original.href);
@@ -377,15 +377,16 @@ async function checkCatalogOrganization(client:Client,photo:string,until:(test:(
   await until(()=>(panel.querySelectorAll('select').item(0)?.querySelectorAll('option').length??0)>1);
   panel.querySelector<HTMLButtonElement>('[data-comment-source]')!.click();await until(()=>!!panel.querySelector('textarea'));
   field(panel,'Comment source','**Native expedition** ![blocked](https://example.test/tracker.png)');
-  await wait(50);click('Preview comment');await until(()=>!!panel.querySelector('.comment-preview strong'));
-  if(panel.querySelector('.comment-preview img'))throw Error('Markdown loaded a remote image');
+  await wait(50);
   await client.command('probe');
   click('Save comment');
   await until(()=>panel.textContent?.includes('Comment saved to catalog.')===true&&!!panel.querySelector('.comment strong'));
+  if(panel.querySelector('.comment img'))throw Error('Markdown loaded a remote image');
   await client.command('probe');
   const state=await client.library.comments(photo);
   const saved=state.comments.find(c=>c.source.includes('Native expedition'));if(!saved)throw Error('Native comment missing');
   const edit=[...panel.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Edit comment');if(!edit)throw Error('Comment edit missing');edit.click();
+  await until(()=>panel.querySelector('h3')?.textContent==='Edit comment');
   panel.querySelector<HTMLButtonElement>('[data-comment-source]')!.click();await until(()=>!!panel.querySelector('textarea'));
   field(panel,'Comment source','Native retained comment draft');
   await client.library.comment({id:saved.id,photoId:photo,versionId:saved.versionId,source:'Concurrent native comment',format:'plain',expectedRevision:saved.revision,action:'edit'});
@@ -401,8 +402,8 @@ async function checkCatalogOrganization(client:Client,photo:string,until:(test:(
   await client.command('probe');
   click('Close viewer');
   const album=await client.library.saveAlbum({id:'',parentId:'',kind:'manual',name:'Native album',description:'',rule:{search:'',format:'',year:'',minRating:null},position:0,expectedRevision:'',action:'save',photos:[]});
-  click('Refresh albums');await until(()=>document.body.innerText.includes('Native album'));
-  const target=[...document.querySelectorAll<HTMLButtonElement>('.albums-panel button')].find(x=>x.innerText==='Native album');if(!target)throw Error('Native album target absent');
+  client.invalidate();await until(()=>document.body.innerText.includes('Native album'));
+  const target=document.querySelector<HTMLButtonElement>(`.albums-panel button[data-album-id="${CSS.escape(album.id)}"]`);if(!target)throw Error('Native album target absent');
   const transfer=new DataTransfer();transfer.setData('application/x-piclib-photo-ids',JSON.stringify([photo]));
   target.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
   await until(()=>{

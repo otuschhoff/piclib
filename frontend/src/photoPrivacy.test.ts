@@ -3,7 +3,7 @@ import type {BrowseItem,BrowseVariant} from './contracts';
 import {privacySelection,privacyPhotos,privacyState,privacyLabel,refreshPrivacy} from './photoPrivacy';
 import {refreshViewedPhoto} from './viewerState';
 
-const jpeg:BrowseVariant={id:'1',fileId:'2',description:'',revision:'3',private:false,fileRevision:'4',rootId:'5',path:'image.jpg',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'jpeg',dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:''};
+const jpeg:BrowseVariant={id:'1',fileId:'2',description:'',revision:'3',private:false,managed:false,fileRevision:'4',rootId:'5',path:'image.jpg',status:'present',format:'jpeg',width:64,height:48,date:'',camera:'',sourceRevision:'jpeg',dateKey:'',bucket:'unknown',precision:'',dateState:'unknown',latitude:0,longitude:0,locationState:'no_location',place:''};
 const raw:BrowseVariant={...jpeg,id:'6',fileId:'7',revision:'8',path:'image.ORF',format:'orf',sourceRevision:'raw'};
 const tile:BrowseItem={...jpeg,coalesced:true,variants:[jpeg,raw]};
 

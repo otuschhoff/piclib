@@ -176,6 +176,7 @@ func (q BrowseQuery) Validate() error {
 type BrowseRecord struct {
 	Photo                                     ID
 	Private                                   bool
+	Managed                                   bool
 	Description                               string
 	Revision                                  int64
 	File                                      *ID
@@ -212,7 +213,8 @@ ranked AS (SELECT * FROM current WHERE ordinal=1),
 chosen AS (SELECT value_json FROM ranked WHERE priority=(SELECT min(priority) FROM ranked))
 SELECT CASE WHEN count(DISTINCT value_json)=1 AND (SELECT count(*) FROM ranked)<=128 THEN json_extract(min(value_json),'$.local') ELSE '' END FROM chosen),'') AS capture_date,
 coalesce((SELECT coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Make"'),'')||' '||coalesce(json_extract(o.extraction,'$.metadata.tags."IFD0:Model"'),'') FROM file_observations o WHERE o.file_id=f.id),' ') AS camera,
-` + browseViewColumns + `,` + orientationExpression + ` AS catalog_orientation`
+` + browseViewColumns + `,` + orientationExpression + ` AS catalog_orientation,
+EXISTS(SELECT 1 FROM file_instances mf JOIN representations mr ON mr.id=mf.representation_id JOIN photo_versions mv ON mv.id=mr.version_id JOIN roots mrt ON mrt.id=mf.root_id WHERE mv.photo_id=p.id AND mf.status!='retired' AND mrt.kind='managed' AND mrt.forgotten=0) AS managed`
 
 const browseProjectionFrom = `
 FROM photos p

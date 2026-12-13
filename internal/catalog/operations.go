@@ -52,15 +52,16 @@ type OperationFile struct {
 	ReuseFile              *ID  `json:",omitempty"`
 }
 type OperationPlan struct {
-	Migration       string           `json:",omitempty"`
-	MigrationChecks []MigrationCheck `json:",omitempty"`
-	Destination     AuthorizedRoot
-	Files           []OperationFile
-	RetireSources   bool
-	CatalogRevision int64
-	Warnings        []string
-	Cleanup         *CleanupGuard      `json:",omitempty"`
-	Metadata        *MetadataSyncGuard `json:",omitempty"`
+	Migration          string           `json:",omitempty"`
+	MigrationChecks    []MigrationCheck `json:",omitempty"`
+	Destination        AuthorizedRoot
+	Files              []OperationFile
+	RetireSources      bool
+	AllowUnmanagedMove bool `json:",omitempty"`
+	CatalogRevision    int64
+	Warnings           []string
+	Cleanup            *CleanupGuard      `json:",omitempty"`
+	Metadata           *MetadataSyncGuard `json:",omitempty"`
 }
 type Operation struct {
 	ID, RequestHash, Mode, State, Error, CreatedAt, UpdatedAt string
@@ -351,7 +352,7 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 				if revision != f.SourceRevision {
 					return ErrConflict
 				}
-				if op.Mode == "move" {
+				if op.Mode == "move" && !op.Plan.AllowUnmanagedMove {
 					if err := writeAuthority(ctx, tx, *f.SourceRoot, revision); err != nil {
 						return err
 					}
@@ -469,7 +470,7 @@ func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 				if revision != f.SourceRevision {
 					return ErrConflict
 				}
-				if op.Mode == "move" || op.Mode == "undo" && op.Plan.RetireSources {
+				if (op.Mode == "move" || op.Mode == "undo" && op.Plan.RetireSources) && !op.Plan.AllowUnmanagedMove {
 					if err := writeAuthority(ctx, tx, *f.SourceRoot, revision); err != nil {
 						return err
 					}
@@ -882,7 +883,7 @@ func (s *Store) QueueOperationUndo(ctx context.Context, id string) (Operation, e
 					root ID
 					name string
 				}{*f.SourceRoot, f.Source})
-				if op.Plan.RetireSources {
+				if op.Plan.RetireSources && !op.Plan.AllowUnmanagedMove {
 					if err := writeAuthority(ctx, tx, *f.SourceRoot, f.SourceRevision); err != nil {
 						return err
 					}
