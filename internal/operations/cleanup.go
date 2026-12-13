@@ -75,7 +75,7 @@ func (e *Engine) cleanup(ctx context.Context, op catalog.Operation, activeOrdina
 			if err != nil {
 				return err
 			}
-			if v.SHA256 != f.SHA256 {
+			if v.SHA256 != keeperFile.SHA256 {
 				return fmt.Errorf("keeper bytes changed")
 			}
 			verifiedKeepers[keeperFile.ID] = true

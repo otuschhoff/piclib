@@ -219,7 +219,11 @@ func validateOperation(op Operation) error {
 			if keeper.ID == *f.SourceFile || retiredIDs[keeper.ID] {
 				return fmt.Errorf("%w: keeper cannot be retired in the same cleanup batch", ErrInvariant)
 			}
-			if keeper.SHA256 != f.SHA256 || keeper.SizeBytes != f.Signature.Size ||
+			if g.AllowDifferentHash {
+				if g.ByteCompare || keeper.RootID != keeperRoot.ID || keeper.RelativePath != f.Destination {
+					return ErrInvariant
+				}
+			} else if keeper.SHA256 != f.SHA256 || keeper.SizeBytes != f.Signature.Size ||
 				keeper.RootID != keeperRoot.ID || keeper.RelativePath != f.Destination {
 				return ErrInvariant
 			}

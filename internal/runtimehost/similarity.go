@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path"
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"piclib/internal/catalog"
+	"piclib/internal/jobs"
 	"piclib/internal/scanning"
 	"piclib/internal/source"
 )
@@ -246,4 +249,372 @@ func (l *listener) reviewSimilarity(w http.ResponseWriter, r *http.Request) {
 	}
 	l.host.Invalidate()
 	reply(w, 200, SimilarityReviewDTO{review.State, review.Decision, strconv.FormatInt(review.Revision, 10)})
+}
+
+type SimilarityJobCommand struct {
+	Action string `json:"action"`
+}
+type SimilarityJobDTO struct {
+	Running   bool   `json:"running"`
+	State     string `json:"state"`
+	Attempted int    `json:"attempted"`
+	Stored    int    `json:"stored"`
+	Clusters  int    `json:"clusters"`
+	Failures  int    `json:"failures"`
+	Error     string `json:"error"`
+	Recipe    string `json:"recipe"`
+}
+type SimilarityClustersCommand struct {
+	Offset  int  `json:"offset"`
+	Limit   int  `json:"limit"`
+	Rebuild bool `json:"rebuild"`
+}
+type SimilarityClusterMemberDTO struct {
+	FileID            string `json:"fileId"`
+	PhotoID           string `json:"photoId"`
+	VersionID         string `json:"versionId"`
+	Version           int    `json:"version"`
+	Format            string `json:"format"`
+	Role              string `json:"role"`
+	Path              string `json:"path"`
+	RootID            string `json:"rootId"`
+	RootName          string `json:"rootName"`
+	RootKind          string `json:"rootKind"`
+	Bytes             string `json:"bytes"`
+	Width             int    `json:"width"`
+	Height            int    `json:"height"`
+	PixelArea         string `json:"pixelArea"`
+	IsHighestRes      bool   `json:"isHighestRes"`
+	SourceRevision    string `json:"sourceRevision"`
+	CandidateRevision string `json:"candidateRevision"`
+}
+type SimilarityClusterDTO struct {
+	ClusterID        string                       `json:"clusterId"`
+	Kind             string                       `json:"kind"`
+	MemberCount      int                          `json:"memberCount"`
+	MaxPixels        string                       `json:"maxPixels"`
+	ReclaimableBytes string                       `json:"reclaimableBytes"`
+	Members          []SimilarityClusterMemberDTO `json:"members"`
+}
+type SimilarityClustersDTO struct {
+	Revision string                 `json:"revision"`
+	Recipe   string                 `json:"recipe"`
+	Total    int                    `json:"total"`
+	More     bool                   `json:"more"`
+	Clusters []SimilarityClusterDTO `json:"clusters"`
+}
+type SimilarCleanupCommand struct {
+	RequestID               string `json:"requestId"`
+	Keeper                  string `json:"keeper"`
+	Remove                  string `json:"remove"`
+	KeeperRevision          string `json:"keeperRevision"`
+	RemoveRevision          string `json:"removeRevision"`
+	ExpectedRevision        string `json:"expectedRevision"`
+	Confirmed               bool   `json:"confirmed"`
+	VersionRemovalConfirmed bool   `json:"versionRemovalConfirmed"`
+}
+
+func (l *listener) similarityJob(w http.ResponseWriter, r *http.Request) {
+	if l.host.scanner == nil {
+		problem(w, 503, "Production imaging unavailable")
+		return
+	}
+	var input SimilarityJobCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	action := input.Action
+	if action == "" {
+		action = "status"
+	}
+	switch action {
+	case "status":
+		l.host.similarityJobMu.Lock()
+		state := l.host.similarityState
+		if state.State == "" {
+			state.State = "idle"
+			state.Recipe = catalog.SimilarityRecipe
+		}
+		l.host.similarityJobMu.Unlock()
+		reply(w, 200, state)
+	case "cancel":
+		l.host.similarityJobMu.Lock()
+		if l.host.similarityCancel != nil {
+			l.host.similarityCancel()
+		}
+		state := l.host.similarityState
+		if state.State == "" {
+			state.State = "idle"
+			state.Recipe = catalog.SimilarityRecipe
+		}
+		l.host.similarityJobMu.Unlock()
+		reply(w, 200, state)
+	case "start":
+		l.host.similarityJobMu.Lock()
+		if l.host.similarityState.Running {
+			state := l.host.similarityState
+			l.host.similarityJobMu.Unlock()
+			reply(w, 200, state)
+			return
+		}
+		if !l.host.similarityMu.TryLock() {
+			l.host.similarityJobMu.Unlock()
+			problem(w, 409, "Another similarity analysis page is running")
+			return
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		l.host.similarityCancel = cancel
+		l.host.similarityDone = done
+		l.host.similarityState = SimilarityJobDTO{Running: true, State: "running", Recipe: catalog.SimilarityRecipe}
+		state := l.host.similarityState
+		l.host.similarityJobMu.Unlock()
+
+		go func() {
+			defer close(done)
+			defer cancel()
+			defer l.host.similarityMu.Unlock()
+			var after catalog.ID
+			var attempted, stored, failures int
+			var runErr error
+			for {
+				if err := ctx.Err(); err != nil {
+					runErr = err
+					break
+				}
+				page, err := l.host.scanner.AnalyzeSimilarity(ctx, scanning.SimilarityAnalysisRequest{After: after, Limit: 16, Timeout: 60 * time.Second})
+				attempted += page.Attempted
+				stored += page.Stored
+				failures += len(page.Failures)
+				l.host.similarityJobMu.Lock()
+				l.host.similarityState.Attempted = attempted
+				l.host.similarityState.Stored = stored
+				l.host.similarityState.Failures = failures
+				l.host.similarityJobMu.Unlock()
+				l.host.Invalidate()
+				if err != nil {
+					runErr = err
+					break
+				}
+				if !page.HasMore || page.NextCursor == after {
+					break
+				}
+				after = page.NextCursor
+			}
+			var clusters int
+			if runErr == nil {
+				clusters, runErr = l.host.store.RebuildSimilarityClusters(ctx)
+			}
+			l.host.similarityJobMu.Lock()
+			l.host.similarityState.Running = false
+			l.host.similarityState.Clusters = clusters
+			if errors.Is(runErr, context.Canceled) {
+				l.host.similarityState.State = "cancelled"
+				l.host.similarityState.Error = ""
+			} else if runErr != nil {
+				l.host.similarityState.State = "failed"
+				l.host.similarityState.Error = runErr.Error()
+			} else {
+				l.host.similarityState.State = "completed"
+				l.host.similarityState.Error = ""
+			}
+			l.host.similarityCancel = nil
+			l.host.similarityJobMu.Unlock()
+			l.host.Invalidate()
+		}()
+		reply(w, 200, state)
+	default:
+		problem(w, 400, "Action must be start, status, or cancel")
+	}
+}
+
+func (l *listener) similarityClusters(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	var input SimilarityClustersCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	limit := input.Limit
+	if limit == 0 {
+		limit = 20
+	}
+	if input.Offset < 0 || limit < 1 || limit > 50 {
+		problem(w, 400, "Valid offset and limit 1–50 required")
+		return
+	}
+	if input.Rebuild {
+		if _, err := l.host.store.RebuildSimilarityClusters(ctx); err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+	}
+	rev, err := l.host.store.CatalogRevision(ctx)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	clusters, total, more, err := l.host.store.SimilarityClusters(ctx, input.Offset, limit)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	roots, err := l.host.store.AuthorizedRoots(ctx)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	names := map[catalog.ID]string{}
+	for _, root := range roots {
+		names[root.ID] = jobs.RootName(root)
+	}
+	out := SimilarityClustersDTO{
+		Revision: strconv.FormatInt(rev, 10),
+		Recipe:   catalog.SimilarityRecipe,
+		Total:    total,
+		More:     more,
+		Clusters: make([]SimilarityClusterDTO, 0, len(clusters)),
+	}
+	for _, c := range clusters {
+		if len(c.Members) < 2 {
+			continue
+		}
+		dto := SimilarityClusterDTO{
+			ClusterID:        strconv.FormatInt(c.ClusterID, 10),
+			Kind:             c.Kind,
+			MemberCount:      len(c.Members),
+			MaxPixels:        strconv.FormatInt(c.MaxPixels, 10),
+			ReclaimableBytes: strconv.FormatInt(c.ReclaimableBytes, 10),
+			Members:          make([]SimilarityClusterMemberDTO, 0, len(c.Members)),
+		}
+		for _, m := range c.Members {
+			dto.Members = append(dto.Members, SimilarityClusterMemberDTO{
+				FileID:            string(m.File.ID),
+				PhotoID:           string(m.File.PhotoID),
+				VersionID:         string(m.Version),
+				Version:           m.Number,
+				Format:            m.Format,
+				Role:              m.Role,
+				Path:              m.File.RelativePath,
+				RootID:            string(m.File.RootID),
+				RootName:          names[m.File.RootID],
+				RootKind:          m.RootKind,
+				Bytes:             strconv.FormatInt(m.File.SizeBytes, 10),
+				Width:             m.File.Extraction.Width,
+				Height:            m.File.Extraction.Height,
+				PixelArea:         strconv.FormatInt(m.PixelArea, 10),
+				IsHighestRes:      m.IsHighestRes,
+				SourceRevision:    scanning.SourceRevision(m.File),
+				CandidateRevision: m.Revision,
+			})
+		}
+		out.Clusters = append(out.Clusters, dto)
+	}
+	reply(w, 200, out)
+}
+
+func (l *listener) cleanupSimilar(w http.ResponseWriter, r *http.Request) {
+	if l.host.operations == nil || l.host.jobs == nil {
+		problem(w, 503, "Verified operations unavailable")
+		return
+	}
+	var input SimilarCleanupCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	id, err := uuid.Parse(input.RequestID)
+	if err != nil || id.String() != input.RequestID || !input.Confirmed || !input.VersionRemovalConfirmed {
+		problem(w, 400, "Canonical request ID and separate near-duplicate/version removal approval required")
+		return
+	}
+	hash, err := digest(input)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if existing, err := l.host.store.Operation(r.Context(), input.RequestID); err == nil {
+		if existing.RequestHash != hash {
+			l.jobProblem(w, catalog.ErrConflict)
+			return
+		}
+		reply(w, 200, operationDTO(existing))
+		return
+	} else if !errorsNotFound(err) {
+		l.jobProblem(w, err)
+		return
+	}
+	keeper, err := catalog.ParseID(input.Keeper)
+	if err != nil {
+		problem(w, 400, "Invalid keeper ID")
+		return
+	}
+	remove, err := catalog.ParseID(input.Remove)
+	if err != nil || remove == keeper {
+		problem(w, 400, "Choose two distinct files")
+		return
+	}
+	expected, err := jobRevision(input.ExpectedRevision)
+	if err != nil {
+		problem(w, 400, "Current catalog revision required")
+		return
+	}
+	k, err := l.host.store.ObservedFile(r.Context(), keeper)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	f, err := l.host.store.ObservedFile(r.Context(), remove)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if k.Status != "present" || f.Status != "present" || scanning.SourceRevision(k) != input.KeeperRevision || scanning.SourceRevision(f) != input.RemoveRevision {
+		l.jobProblem(w, catalog.ErrConflict)
+		return
+	}
+	if source.SameObject(k.Signature, f.Signature) {
+		problemCode(w, 409, "shared_inode", "These locations are hard links to one physical file; choose an independent keeper.")
+		return
+	}
+	destination, err := l.host.store.AuthorizedRoot(r.Context(), k.RootID)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	src, err := l.host.store.AuthorizedRoot(r.Context(), f.RootID)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	root := f.RootID
+	item := catalog.OperationFile{
+		SourceRoot:         &root,
+		SourceRevision:     src.Revision,
+		Source:             f.RelativePath,
+		Signature:          f.Signature,
+		SHA256:             f.SHA256,
+		SourceFile:         &remove,
+		SourceFileRevision: f.Revision,
+		Destination:        k.RelativePath,
+		Temporary:          catalog.OperationTemporary(k.RelativePath, input.RequestID, 1),
+		Recovery:           path.Join(".piclib-recovery", input.RequestID, "similar", path.Base(f.RelativePath)),
+		UndoRecovery:       path.Join(".piclib-recovery", input.RequestID, "unused"),
+	}
+	op, err := l.host.store.CreateOperation(r.Context(), catalog.Operation{
+		ID:          input.RequestID,
+		RequestHash: hash,
+		Mode:        "move",
+		Plan: catalog.OperationPlan{
+			Destination: destination,
+			Files:       []catalog.OperationFile{item},
+			Cleanup:     &catalog.CleanupGuard{File: k, ByteCompare: false, AllowDifferentHash: true},
+		},
+	}, expected)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	l.host.jobs.Notify()
+	l.host.Invalidate()
+	reply(w, 200, operationDTO(op))
 }

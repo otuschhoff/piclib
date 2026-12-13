@@ -129,6 +129,57 @@ func TestDescriptorBoundsAndCancellation(t *testing.T) {
 	if _, err := Decode(make([]byte, EncodedSize)); err == nil {
 		t.Fatal("zero dimensions accepted")
 	}
+}
+
+type genericImage struct{ image.Image }
+
+func TestFromImageFastPathsBitExactAndBandsNearRecall(t *testing.T) {
+	ctx := context.Background()
+	nrgba := synthetic()
+	rgba := image.NewRGBA(nrgba.Bounds())
+	draw.Copy(rgba, rgba.Bounds().Min, nrgba, nrgba.Bounds(), draw.Src, nil)
+	ycbcr, err := jpeg.Decode(bytes.NewReader(encoded(t, nrgba, 90)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, img := range map[string]image.Image{"nrgba": nrgba, "rgba": rgba, "ycbcr": ycbcr} {
+		fast, err := FromImage(ctx, img)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		slow, err := FromImage(ctx, genericImage{img})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if fast != slow {
+			t.Fatalf("%s fast-path diverged from generic At(): hash %x vs %x", name, fast.Hash, slow.Hash)
+		}
+	}
+
+	// Pigeonhole guarantee: any 4-bit perturbation of a 64-bit hash must share
+	// at least one of the 5 disjoint BandsNear() buckets.
+	base := Descriptor{Hash: 0x0123456789abcdef}
+	bb := base.BandsNear()
+	for _, mask := range []uint64{
+		1 << 0,
+		(1 << 0) | (1 << 13),
+		(1 << 0) | (1 << 13) | (1 << 26),
+		(1 << 0) | (1 << 13) | (1 << 26) | (1 << 39),
+		(1 << 5) | (1 << 18) | (1 << 31) | (1 << 55),
+	} {
+		other := Descriptor{Hash: base.Hash ^ mask}
+		ob := other.BandsNear()
+		matched := false
+		for i := range bb {
+			if bb[i] == ob[i] {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("BandsNear missed Hamming<=4 mask %016x", mask)
+		}
+	}
 	if _, err := Decode([]byte{1}); err == nil {
 		t.Fatal("short descriptor accepted")
 	}

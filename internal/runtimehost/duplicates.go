@@ -184,6 +184,12 @@ func (l *listener) duplicatesRequest(w http.ResponseWriter, r *http.Request) {
 		l.mergeDuplicate(w, r)
 	case "/api/v1/duplicates/analyze":
 		l.analyzeSimilarity(w, r)
+	case "/api/v1/duplicates/analyze/job":
+		l.similarityJob(w, r)
+	case "/api/v1/duplicates/clusters":
+		l.similarityClusters(w, r)
+	case "/api/v1/duplicates/cleanup/similar":
+		l.cleanupSimilar(w, r)
 	case "/api/v1/duplicates/candidates":
 		l.similarityCandidates(w, r)
 	case "/api/v1/duplicates/review":

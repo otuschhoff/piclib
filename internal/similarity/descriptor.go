@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
+	"image/color"
 	"image/jpeg"
 	"math"
 	"math/bits"
@@ -59,6 +60,62 @@ func FromImage(ctx context.Context, img image.Image) (Descriptor, error) {
 		return Descriptor{}, errors.New("similarity: normalized image must be at most 320 pixels per edge")
 	}
 	d := Descriptor{Width: uint32(b.Dx()), Height: uint32(b.Dy())}
+	// Pre-extract 8-bit RGB once using direct pixel slices for common decoded
+	// JPEG/PNG image types so area integration avoids per-pixel interface calls.
+	w, h := b.Dx(), b.Dy()
+	srcRGB := make([]byte, w*h*3)
+	switch im := img.(type) {
+	case *image.RGBA:
+		for y := 0; y < h; y++ {
+			row := im.Pix[(b.Min.Y+y-im.Rect.Min.Y)*im.Stride:]
+			dst := y * w * 3
+			for x := 0; x < w; x++ {
+				off := (b.Min.X + x - im.Rect.Min.X) * 4
+				srcRGB[dst+x*3] = row[off]
+				srcRGB[dst+x*3+1] = row[off+1]
+				srcRGB[dst+x*3+2] = row[off+2]
+			}
+		}
+	case *image.NRGBA:
+		for y := 0; y < h; y++ {
+			row := im.Pix[(b.Min.Y+y-im.Rect.Min.Y)*im.Stride:]
+			dst := y * w * 3
+			for x := 0; x < w; x++ {
+				off := (b.Min.X + x - im.Rect.Min.X) * 4
+				a := uint32(row[off+3])
+				r := uint32(row[off]) * a / 0xff
+				g := uint32(row[off+1]) * a / 0xff
+				bl := uint32(row[off+2]) * a / 0xff
+				srcRGB[dst+x*3] = byte(r)
+				srcRGB[dst+x*3+1] = byte(g)
+				srcRGB[dst+x*3+2] = byte(bl)
+			}
+		}
+	case *image.YCbCr:
+		for y := 0; y < h; y++ {
+			py := b.Min.Y + y
+			dst := y * w * 3
+			for x := 0; x < w; x++ {
+				px := b.Min.X + x
+				yi := im.YOffset(px, py)
+				ci := im.COffset(px, py)
+				r, g, bl := color.YCbCrToRGB(im.Y[yi], im.Cb[ci], im.Cr[ci])
+				srcRGB[dst+x*3] = r
+				srcRGB[dst+x*3+1] = g
+				srcRGB[dst+x*3+2] = bl
+			}
+		}
+	default:
+		for y := 0; y < h; y++ {
+			dst := y * w * 3
+			for x := 0; x < w; x++ {
+				r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+				srcRGB[dst+x*3] = byte(r >> 8)
+				srcRGB[dst+x*3+1] = byte(g >> 8)
+				srcRGB[dst+x*3+2] = byte(bl >> 8)
+			}
+		}
+	}
 	// Fractional area integration keeps the recipe stable across resizes and
 	// avoids nearest-neighbor aliasing, even for images smaller than the grid.
 	sample := func(gw, gh int, output []float64) error {
@@ -66,22 +123,24 @@ func FromImage(ctx context.Context, img image.Image) (Descriptor, error) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			y0, y1 := float64(gy*b.Dy())/float64(gh), float64((gy+1)*b.Dy())/float64(gh)
+			y0, y1 := float64(gy*h)/float64(gh), float64((gy+1)*h)/float64(gh)
 			for gx := 0; gx < gw; gx++ {
-				x0, x1 := float64(gx*b.Dx())/float64(gw), float64((gx+1)*b.Dx())/float64(gw)
+				x0, x1 := float64(gx*w)/float64(gw), float64((gx+1)*w)/float64(gw)
 				var rgb [3]float64
 				for y := int(y0); y < int(math.Ceil(y1)); y++ {
 					wy := math.Min(float64(y+1), y1) - math.Max(float64(y), y0)
+					row := y * w * 3
 					for x := int(x0); x < int(math.Ceil(x1)); x++ {
 						weight := wy * (math.Min(float64(x+1), x1) - math.Max(float64(x), x0))
-						r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
-						rgb[0] += float64(r>>8) * weight
-						rgb[1] += float64(g>>8) * weight
-						rgb[2] += float64(bl>>8) * weight
+						off := row + x*3
+						rgb[0] += float64(srcRGB[off]) * weight
+						rgb[1] += float64(srcRGB[off+1]) * weight
+						rgb[2] += float64(srcRGB[off+2]) * weight
 					}
 				}
+				inv := 1.0 / ((x1 - x0) * (y1 - y0))
 				for c := range rgb {
-					output[(gy*gw+gx)*3+c] = rgb[c] / ((x1 - x0) * (y1 - y0))
+					output[(gy*gw+gx)*3+c] = rgb[c] * inv
 				}
 			}
 		}
@@ -113,6 +172,19 @@ func (d Descriptor) Bands() [8]byte {
 	var b [8]byte
 	binary.LittleEndian.PutUint64(b[:], d.Hash)
 	return b
+}
+
+// BandsNear partitions the 64-bit dHash into 5 disjoint bands (13+13+13+13+12
+// bits). By the pigeonhole principle, any two hashes with Hamming distance <= 4
+// share at least one band while shrinking average bucket sizes 32x vs 8-bit bands.
+func (d Descriptor) BandsNear() [5]uint16 {
+	return [5]uint16{
+		uint16(d.Hash & 0x1fff),
+		uint16((d.Hash >> 13) & 0x1fff),
+		uint16((d.Hash >> 26) & 0x1fff),
+		uint16((d.Hash >> 39) & 0x1fff),
+		uint16((d.Hash >> 52) & 0x0fff),
+	}
 }
 
 func (d Descriptor) Encode() []byte {

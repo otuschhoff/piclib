@@ -69,6 +69,10 @@ type Host struct {
 	importMu            sync.Mutex
 	namedPlacesMu       sync.Mutex
 	similarityMu        sync.Mutex
+	similarityJobMu     sync.Mutex
+	similarityCancel    context.CancelFunc
+	similarityDone      chan struct{}
+	similarityState     SimilarityJobDTO
 	originalSlots       chan struct{}
 	importIntent        ImportIntent
 	intentRevision      int64
@@ -302,11 +306,21 @@ func (h *Host) Close() error {
 		h.catalogCancel = nil
 	}
 	catalogDone := h.catalogDone
+	h.similarityJobMu.Lock()
+	if h.similarityCancel != nil {
+		h.similarityCancel()
+		h.similarityCancel = nil
+	}
+	simDone := h.similarityDone
+	h.similarityJobMu.Unlock()
 	desktop := h.desktop
 	sharing := h.sharing
 	h.mu.Unlock()
 	if catalogDone != nil {
 		<-catalogDone
+	}
+	if simDone != nil {
+		<-simDone
 	}
 	err := h.stopBrowserMode(sharing)
 	h.opMu.Unlock()

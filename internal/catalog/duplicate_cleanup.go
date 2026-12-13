@@ -11,9 +11,10 @@ type CleanupItem struct {
 }
 
 type CleanupGuard struct {
-	File        ObservedFile  `json:",omitempty"`
-	Items       []CleanupItem `json:",omitempty"`
-	ByteCompare bool
+	File               ObservedFile  `json:",omitempty"`
+	Items              []CleanupItem `json:",omitempty"`
+	ByteCompare        bool
+	AllowDifferentHash bool `json:",omitempty"`
 }
 
 func (g *CleanupGuard) KeeperFor(index int, fallbackRoot AuthorizedRoot) (ObservedFile, AuthorizedRoot, bool) {

@@ -2,7 +2,7 @@ import {render} from 'svelte/server';
 import {describe,it,expect} from 'vitest';
 import {Client} from './api';
 import DuplicateReview from './DuplicateReview.svelte';
-import {parseExactPage,parseBatchCleanupPreviewDTO} from './contracts';
+import {parseExactPage,parseBatchCleanupPreviewDTO,parseSimilarityJobDTO,parseSimilarityClustersDTO} from './contracts';
 describe('duplicate review safeguards',()=>{
   it('distinguishes content, representations and versions without automatic removal',()=>{
     const body=render(DuplicateReview,{props:{client:new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;
@@ -36,6 +36,10 @@ describe('duplicate review safeguards',()=>{
     expect(preview.items).toHaveLength(1);
     expect(preview.items[0]?.consolidationSummary).toBe('+2 tags, +1 album');
     expect(preview.skipped[0]?.reason).toBe('unmanaged_root');
+    const simJob=parseSimilarityJobDTO({running:false,state:'completed',attempted:10,stored:10,clusters:2,failures:0,error:'',recipe:'v2'});
+    expect(simJob.clusters).toBe(2);
+    const simClusters=parseSimilarityClustersDTO({revision:'9',recipe:'v2',total:1,more:false,clusters:[{clusterId:'1',kind:'resized_recompressed',memberCount:2,maxPixels:'120000',reclaimableBytes:'2048',members:[]}]});
+    expect(simClusters.clusters[0]?.kind).toBe('resized_recompressed');
   });
   it('starts with exact copies, renders owner batch planner, and retains separate similarity and version entry points',()=>{
     const body=render(DuplicateReview,{props:{client:new Client({role:'desktop',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;
@@ -45,6 +49,8 @@ describe('duplicate review safeguards',()=>{
     expect(body).toContain('data-batch-cleanup-planner');
     expect(body).toContain('Automatically copy missing metadata, tags, and album memberships');
     expect(body).toContain('Preview batch retirement plan');
+    expect(body).toContain('Run background similarity scan');
+    expect(body).toContain('data-similarity-clusters');
     expect(body).toContain('Open File recovery');
     expect(body).not.toContain('No exact-copy groups on this catalog page');
   });
