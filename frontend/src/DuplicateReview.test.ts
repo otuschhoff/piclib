@@ -27,13 +27,14 @@ describe('duplicate review safeguards',()=>{
     expect(()=>parseExactPage({revision:2,groups:[],members:[],more:false})).toThrow();
     const preview=parseBatchCleanupPreviewDTO({
       revision:'42',
-      items:[{sha256:'b'.repeat(64),bytes:'4096',keeper:'1',keeperPath:'Archive/a.jpg',keeperRootName:'Main',keeperRevision:'rev-k',remove:'2',removePath:'Inbox/a.jpg',removeRootName:'Main',removeRevision:'rev-r'}],
+      items:[{sha256:'b'.repeat(64),bytes:'4096',keeper:'1',keeperPath:'Archive/a.jpg',keeperRootName:'Main',keeperRevision:'rev-k',remove:'2',removePath:'Inbox/a.jpg',removeRootName:'Main',removeRevision:'rev-r',consolidationSummary:'+2 tags, +1 album'}],
       skipped:[{sha256:'c'.repeat(64),fileId:'3',path:'Old/c.jpg',rootName:'ReadOnly',reason:'unmanaged_root',detail:'Unmanaged copies are read-only'}],
       totalGroupsExamined:2,
       totalReclaimableBytes:'4096',
       truncated:false
     });
     expect(preview.items).toHaveLength(1);
+    expect(preview.items[0]?.consolidationSummary).toBe('+2 tags, +1 album');
     expect(preview.skipped[0]?.reason).toBe('unmanaged_root');
   });
   it('starts with exact copies, renders owner batch planner, and retains separate similarity and version entry points',()=>{
@@ -42,6 +43,7 @@ describe('duplicate review safeguards',()=>{
     expect(body).toContain('data-review-mode="similar" aria-pressed="false"');
     expect(body).toContain('data-review-mode="versions"');
     expect(body).toContain('data-batch-cleanup-planner');
+    expect(body).toContain('Automatically copy missing metadata, tags, and album memberships');
     expect(body).toContain('Preview batch retirement plan');
     expect(body).toContain('Open File recovery');
     expect(body).not.toContain('No exact-copy groups on this catalog page');

@@ -3300,6 +3300,7 @@ export interface BatchCleanupPreviewCommand {
   preferredRootId: string;
   preferredPrefix: string;
   allowVersionRemoval: boolean;
+  consolidateNonConflicting: boolean;
   hashes: string[];
   sort: string;
   managedOnly: boolean;
@@ -3317,6 +3318,7 @@ export function parseBatchCleanupPreviewCommand(value: unknown): BatchCleanupPre
     preferredRootId: stringValue(data.preferredRootId),
     preferredPrefix: stringValue(data.preferredPrefix),
     allowVersionRemoval: booleanValue(data.allowVersionRemoval),
+    consolidateNonConflicting: booleanValue(data.consolidateNonConflicting),
     hashes: arrayValue(data.hashes).map((item) => stringValue(item)),
     sort: stringValue(data.sort),
     managedOnly: booleanValue(data.managedOnly),
@@ -3339,6 +3341,7 @@ export interface BatchCleanupItemDTO {
   removePath: string;
   removeRootName: string;
   removeRevision: string;
+  consolidationSummary: string;
 }
 
 export function parseBatchCleanupItemDTO(value: unknown): BatchCleanupItemDTO {
@@ -3354,6 +3357,7 @@ export function parseBatchCleanupItemDTO(value: unknown): BatchCleanupItemDTO {
     removePath: stringValue(data.removePath),
     removeRootName: stringValue(data.removeRootName),
     removeRevision: stringValue(data.removeRevision),
+    consolidationSummary: stringValue(data.consolidationSummary),
   };
 }
 
@@ -3420,6 +3424,7 @@ export interface BatchDuplicateCleanupCommand {
   requestId: string;
   expectedRevision: string;
   items: BatchCleanupPairCommand[];
+  consolidateNonConflicting: boolean;
   confirmed: boolean;
   versionRemovalConfirmed: boolean;
   byteCompare: boolean;
@@ -3431,6 +3436,7 @@ export function parseBatchDuplicateCleanupCommand(value: unknown): BatchDuplicat
     requestId: stringValue(data.requestId),
     expectedRevision: stringValue(data.expectedRevision),
     items: arrayValue(data.items).map((item) => parseBatchCleanupPairCommand(item)),
+    consolidateNonConflicting: booleanValue(data.consolidateNonConflicting),
     confirmed: booleanValue(data.confirmed),
     versionRemovalConfirmed: booleanValue(data.versionRemovalConfirmed),
     byteCompare: booleanValue(data.byteCompare),

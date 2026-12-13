@@ -252,3 +252,97 @@ func TestExactGroupsPageSortFilterAndBatchPreview(t *testing.T) {
 		t.Fatalf("expected unmanaged_root, metadata_differs, extraction_warnings skips, got %+v", reasons)
 	}
 }
+
+func TestConsolidateDuplicatePhotoTagsAlbumsMissingFieldsPrivacyAndConflicts(t *testing.T) {
+	ctx := context.Background()
+	s, _ := testStore(t)
+
+	keeper, _, _, _, _ := testGraph(t, s)
+	sourcePhoto, _, _, _, _ := testGraph(t, s)
+	keeper, _ = s.Photo(ctx, keeper.ID)
+	sourcePhoto, _ = s.Photo(ctx, sourcePhoto.ID)
+
+	// Keeper has tag "sunset"; source has tags ["sunset", "beach"], rating 5, album "Trips", and private=1.
+	keeperTags := []string{"sunset"}
+	if err := s.EditMetadata(ctx, keeper.ID, keeper.Revision, MetadataEdit{Tags: &keeperTags}); err != nil {
+		t.Fatal(err)
+	}
+	srcTags := []string{"sunset", "beach"}
+	rating5 := 5
+	if err := s.EditMetadata(ctx, sourcePhoto.ID, sourcePhoto.Revision, MetadataEdit{Tags: &srcTags, Rating: &rating5}); err != nil {
+		t.Fatal(err)
+	}
+	album, err := s.SaveAlbum(ctx, Album{Kind: "manual", Name: "Trips"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditAlbumMembers(ctx, album.ID, album.Revision, []ID{sourcePhoto.ID}, "add"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE photos SET private=1 WHERE id=?", sourcePhoto.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	analysis, err := s.AnalyzeDuplicateMetadata(ctx, sourcePhoto.ID, keeper.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if analysis.Status != "auto_consolidatable" || len(analysis.AddedTags) != 1 || analysis.AddedTags[0] != "beach" || len(analysis.AddedAlbums) != 1 || len(analysis.MissingFields) != 1 || analysis.MissingFields[0] != "rating" {
+		t.Fatalf("unexpected analysis: %+v", analysis)
+	}
+	if !strings.Contains(analysis.Summary, "+1 tag") || !strings.Contains(analysis.Summary, "+1 album") || !strings.Contains(analysis.Summary, "+rating") {
+		t.Fatalf("unexpected consolidation summary: %q", analysis.Summary)
+	}
+
+	sourcePhoto, _ = s.Photo(ctx, sourcePhoto.ID)
+	keeper, _ = s.Photo(ctx, keeper.ID)
+	if _, err := s.ConsolidateDuplicatePhoto(ctx, sourcePhoto.ID, keeper.ID, sourcePhoto.Revision, keeper.Revision); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify keeper got unioned tags, rating=5, album membership, and private=1.
+	gotRating, err := s.EffectiveMetadata(ctx, Subject{Photo: keeper.ID}, "rating")
+	if err != nil || string(gotRating.Value.Value) != "5" || !strings.Contains(gotRating.Value.SourceRevision, "duplicate-consolidate:") {
+		t.Fatalf("rating not consolidated: %+v %v", gotRating, err)
+	}
+	gotTags, err := s.EffectiveMetadata(ctx, Subject{Photo: keeper.ID}, "tags")
+	if err != nil || !strings.Contains(string(gotTags.Value.Value), "sunset") || !strings.Contains(string(gotTags.Value.Value), "beach") {
+		t.Fatalf("tags not unioned: %+v %v", gotTags, err)
+	}
+	var inAlbum int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM album_photos WHERE album_id=? AND photo_id=?", album.ID, keeper.ID).Scan(&inAlbum); err != nil || inAlbum != 1 {
+		t.Fatalf("album membership not transferred: %d %v", inAlbum, err)
+	}
+	var keeperPrivate bool
+	if err := s.db.QueryRowContext(ctx, "SELECT private FROM photos WHERE id=?", keeper.ID).Scan(&keeperPrivate); err != nil || !keeperPrivate {
+		t.Fatalf("privacy not propagated: %v %v", keeperPrivate, err)
+	}
+
+	// Scalar conflict (source rating=2 vs keeper rating=5) must be rejected with ErrConflict.
+	conflictPhoto, _, _, _, _ := testGraph(t, s)
+	conflictPhoto, _ = s.Photo(ctx, conflictPhoto.ID)
+	rating2 := 2
+	if err := s.EditMetadata(ctx, conflictPhoto.ID, conflictPhoto.Revision, MetadataEdit{Rating: &rating2}); err != nil {
+		t.Fatal(err)
+	}
+	conflictPhoto, _ = s.Photo(ctx, conflictPhoto.ID)
+	keeper, _ = s.Photo(ctx, keeper.ID)
+	if _, err := s.ConsolidateDuplicatePhoto(ctx, conflictPhoto.ID, keeper.ID, conflictPhoto.Revision, keeper.Revision); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict on scalar conflict, got %v", err)
+	}
+
+	// Comment holdout: source with a comment must be classified as has_conflicts and rejected.
+	commentPhoto, _, _, _, _ := testGraph(t, s)
+	commentPhoto, _ = s.Photo(ctx, commentPhoto.ID)
+	if _, err := s.CreateComment(ctx, commentPhoto.ID, commentPhoto.Revision, CommentInput{Source: "Keep this note", Format: "plain", Author: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	commentAnalysis, err := s.AnalyzeDuplicateMetadata(ctx, commentPhoto.ID, keeper.ID)
+	if err != nil || commentAnalysis.Status != "has_conflicts" {
+		t.Fatalf("expected has_conflicts for photo with comment, got %+v %v", commentAnalysis, err)
+	}
+	commentPhoto, _ = s.Photo(ctx, commentPhoto.ID)
+	if _, err := s.ConsolidateDuplicatePhoto(ctx, commentPhoto.ID, keeper.ID, commentPhoto.Revision, keeper.Revision); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict on comment holdout, got %v", err)
+	}
+}

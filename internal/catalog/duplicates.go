@@ -408,21 +408,32 @@ func (s *Store) MergeDuplicateMetadata(ctx context.Context, from, to ID, fromRev
 }
 
 type BatchCleanupRule struct {
-	Strategy            string
-	PreferredRootID     ID
-	PreferredPrefix     string
-	AllowVersionRemoval bool
-	Hashes              []string
-	Query               ExactGroupQuery
-	MaxGroups           int
-	MaxFiles            int
+	Strategy                  string
+	PreferredRootID           ID
+	PreferredPrefix           string
+	AllowVersionRemoval       bool
+	ConsolidateNonConflicting bool
+	Hashes                    []string
+	Query                     ExactGroupQuery
+	MaxGroups                 int
+	MaxFiles                  int
 }
 
 type BatchCleanupItem struct {
-	SHA256 string
-	Bytes  int64
-	Keeper ExactMember
-	Remove ExactMember
+	SHA256               string
+	Bytes                int64
+	Keeper               ExactMember
+	Remove               ExactMember
+	ConsolidationSummary string
+}
+
+type DuplicateConsolidationAnalysis struct {
+	Status        string
+	MissingFields []string
+	AddedTags     []string
+	AddedAlbums   []ID
+	Conflicts     []string
+	Summary       string
 }
 
 type BatchCleanupSkip struct {
@@ -444,53 +455,88 @@ type BatchCleanupPreview struct {
 type photoFingerprint struct {
 	description string
 	fields      map[string]string
+	fieldIDs    map[string]int64
+	fieldMeta   map[string][2]string // [source_ref, source_revision]
 	tags        map[ID]bool
+	tagNames    []string
+	tagKeys     map[string]bool
 	albums      map[ID]bool
 	comments    int
 }
 
-func readPhotoFingerprint(ctx context.Context, db *sql.DB, id ID) (photoFingerprint, error) {
+type fingerprintQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func readPhotoFingerprint(ctx context.Context, db fingerprintQueryer, id ID) (photoFingerprint, error) {
 	fp := photoFingerprint{
-		fields: map[string]string{},
-		tags:   map[ID]bool{},
-		albums: map[ID]bool{},
+		fields:    map[string]string{},
+		fieldIDs:  map[string]int64{},
+		fieldMeta: map[string][2]string{},
+		tags:      map[ID]bool{},
+		tagKeys:   map[string]bool{},
+		albums:    map[ID]bool{},
 	}
 	if err := db.QueryRowContext(ctx, "SELECT description FROM photos WHERE id=? AND deleted=0", id).Scan(&fp.description); err != nil {
 		return fp, err
 	}
-	rows, err := db.QueryContext(ctx, "SELECT field,value_json FROM metadata_values WHERE photo_id=? AND accepted=1 ORDER BY id ASC", id)
+	rows, err := db.QueryContext(ctx, "SELECT id,field,value_json,source_ref,source_revision FROM metadata_values WHERE photo_id=? AND accepted=1 ORDER BY id ASC", id)
 	if err != nil {
 		return fp, err
 	}
 	for rows.Next() {
-		var field, val string
-		if err := rows.Scan(&field, &val); err != nil {
+		var mid int64
+		var field, val, sref, srev string
+		if err := rows.Scan(&mid, &field, &val, &sref, &srev); err != nil {
 			rows.Close()
 			return fp, err
 		}
 		if val != "" && val != "null" && val != "[]" && val != `""` {
 			fp.fields[field] = val
+			fp.fieldIDs[field] = mid
+			fp.fieldMeta[field] = [2]string{sref, srev}
 		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fp, err
 	}
-	rows, err = db.QueryContext(ctx, "SELECT tag_id FROM photo_tags WHERE photo_id=?", id)
+	if rawTags, ok := fp.fields["tags"]; ok {
+		var list []string
+		if err := json.Unmarshal([]byte(rawTags), &list); err == nil {
+			for _, t := range list {
+				trimmed := strings.TrimSpace(t)
+				key := strings.ToLower(trimmed)
+				if trimmed != "" && !fp.tagKeys[key] {
+					fp.tagKeys[key] = true
+					fp.tagNames = append(fp.tagNames, trimmed)
+				}
+			}
+		}
+	}
+	rows, err = db.QueryContext(ctx, "SELECT pt.tag_id,t.label FROM photo_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.photo_id=? AND t.deleted=0 ORDER BY t.label ASC", id)
 	if err != nil {
 		return fp, err
 	}
 	for rows.Next() {
 		var tid ID
-		if err := rows.Scan(&tid); err != nil {
+		var label string
+		if err := rows.Scan(&tid, &label); err != nil {
 			rows.Close()
 			return fp, err
 		}
 		fp.tags[tid] = true
+		trimmed := strings.TrimSpace(label)
+		key := strings.ToLower(trimmed)
+		if trimmed != "" && !fp.tagKeys[key] {
+			fp.tagKeys[key] = true
+			fp.tagNames = append(fp.tagNames, trimmed)
+		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fp, err
 	}
-	rows, err = db.QueryContext(ctx, "SELECT album_id FROM album_photos WHERE photo_id=?", id)
+	rows, err = db.QueryContext(ctx, "SELECT album_id FROM album_photos WHERE photo_id=? ORDER BY album_id ASC", id)
 	if err != nil {
 		return fp, err
 	}
@@ -509,6 +555,263 @@ func readPhotoFingerprint(ctx context.Context, db *sql.DB, id ID) (photoFingerpr
 		return fp, err
 	}
 	return fp, nil
+}
+
+func analyzePhotoConsolidation(src, dst photoFingerprint) DuplicateConsolidationAnalysis {
+	var out DuplicateConsolidationAnalysis
+	if src.comments > 0 {
+		out.Conflicts = append(out.Conflicts, "comments")
+	}
+	srcDesc := strings.TrimSpace(src.description)
+	dstDesc := strings.TrimSpace(dst.description)
+	if srcDesc != "" {
+		if dstDesc == "" {
+			out.MissingFields = append(out.MissingFields, "description")
+		} else if srcDesc != dstDesc {
+			out.Conflicts = append(out.Conflicts, "description")
+		}
+	}
+	for _, field := range []string{"rating", "capture_date", "location"} {
+		sv := src.fields[field]
+		dv := dst.fields[field]
+		if sv == "" {
+			continue
+		}
+		if dv == "" {
+			out.MissingFields = append(out.MissingFields, field)
+		} else if sv != dv {
+			out.Conflicts = append(out.Conflicts, field)
+		}
+	}
+	for _, t := range src.tagNames {
+		if !dst.tagKeys[strings.ToLower(t)] {
+			out.AddedTags = append(out.AddedTags, t)
+		}
+	}
+	for aid := range src.albums {
+		if !dst.albums[aid] {
+			out.AddedAlbums = append(out.AddedAlbums, aid)
+		}
+	}
+	sort.Slice(out.AddedAlbums, func(i, j int) bool { return out.AddedAlbums[i] < out.AddedAlbums[j] })
+
+	if len(out.Conflicts) > 0 {
+		out.Status = "has_conflicts"
+		return out
+	}
+	if len(out.MissingFields) == 0 && len(out.AddedTags) == 0 && len(out.AddedAlbums) == 0 {
+		out.Status = "identical"
+		return out
+	}
+	out.Status = "auto_consolidatable"
+	var parts []string
+	if len(out.AddedTags) == 1 {
+		parts = append(parts, "+1 tag")
+	} else if len(out.AddedTags) > 1 {
+		parts = append(parts, fmt.Sprintf("+%d tags", len(out.AddedTags)))
+	}
+	if len(out.AddedAlbums) == 1 {
+		parts = append(parts, "+1 album")
+	} else if len(out.AddedAlbums) > 1 {
+		parts = append(parts, fmt.Sprintf("+%d albums", len(out.AddedAlbums)))
+	}
+	for _, f := range out.MissingFields {
+		parts = append(parts, "+"+f)
+	}
+	out.Summary = strings.Join(parts, ", ")
+	return out
+}
+
+func (s *Store) AnalyzeDuplicateMetadata(ctx context.Context, from, to ID) (out DuplicateConsolidationAnalysis, err error) {
+	if from == to {
+		return DuplicateConsolidationAnalysis{Status: "identical"}, nil
+	}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		src, err := readPhotoFingerprint(ctx, db, from)
+		if err != nil {
+			return err
+		}
+		dst, err := readPhotoFingerprint(ctx, db, to)
+		if err != nil {
+			return err
+		}
+		out = analyzePhotoConsolidation(src, dst)
+		return nil
+	})
+	return out, err
+}
+
+// ConsolidateDuplicatePhoto copies non-conflicting tags, album memberships, and
+// missing scalar metadata from `from` onto `to` in a single atomic transaction.
+// It returns ErrConflict if any scalar field conflicts or `from` has comments.
+func (s *Store) ConsolidateDuplicatePhoto(ctx context.Context, from, to ID, fromRevision, toRevision int64) (out DuplicateConsolidationAnalysis, err error) {
+	if from == to {
+		return DuplicateConsolidationAnalysis{Status: "identical"}, nil
+	}
+	if fromRevision <= 0 || toRevision <= 0 {
+		return out, ErrInvariant
+	}
+	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := requirePhotoAccess(ctx, tx, from, to); err != nil {
+			return err
+		}
+		var curFrom, curTo int64
+		var fromPrivate bool
+		if err := tx.QueryRowContext(ctx, "SELECT revision,private FROM photos WHERE id=? AND deleted=0", from).Scan(&curFrom, &fromPrivate); err != nil {
+			return err
+		}
+		if curFrom != fromRevision {
+			return ErrConflict
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT revision FROM photos WHERE id=? AND deleted=0", to).Scan(&curTo); err != nil {
+			return err
+		}
+		if curTo != toRevision {
+			return ErrConflict
+		}
+		src, err := readPhotoFingerprint(ctx, tx, from)
+		if err != nil {
+			return err
+		}
+		dst, err := readPhotoFingerprint(ctx, tx, to)
+		if err != nil {
+			return err
+		}
+		out = analyzePhotoConsolidation(src, dst)
+		if out.Status == "has_conflicts" {
+			return fmt.Errorf("%w: conflicting duplicate metadata (%s)", ErrConflict, strings.Join(out.Conflicts, ", "))
+		}
+		privacyChanged := false
+		if fromPrivate {
+			result, err := tx.ExecContext(ctx, "UPDATE photos SET private=1 WHERE id=? AND private=0", to)
+			if err != nil {
+				return err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if count != 0 {
+				privacyChanged = true
+				if _, err := tx.ExecContext(ctx, "UPDATE library_info SET privacy_revision=privacy_revision+1 WHERE singleton=1"); err != nil {
+					return err
+				}
+			}
+		}
+		if out.Status == "identical" && !privacyChanged {
+			return nil
+		}
+		var zone string
+		if err := tx.QueryRowContext(ctx, "SELECT timezone FROM library_info WHERE singleton=1").Scan(&zone); err != nil {
+			return err
+		}
+		var tagBefore tagSnapshot
+		var priorTags []ID
+		if len(out.AddedTags) > 0 {
+			tagBefore, err = captureTagState(ctx, tx, nil, []ID{to})
+			if err != nil {
+				return err
+			}
+			priorTags, err = tagPhotoIDs(ctx, tx, to)
+			if err != nil {
+				return err
+			}
+		}
+		// Copy missing scalar fields.
+		for _, field := range out.MissingFields {
+			if field == "description" {
+				meta := src.fieldMeta["description"]
+				markdown := meta[0] == overrideRef && strings.HasPrefix(meta[1], descriptionMarkdownRevision)
+				if !markdown && !text(src.description, 2048) {
+					return ErrInvalidMetadata
+				}
+				prior, rev, err := readPhotoDescription(ctx, tx, to)
+				if err != nil {
+					return err
+				}
+				next := changeState{Text: src.description, Markdown: markdown}
+				_, caption, err := renderDescription(next)
+				if err != nil {
+					return err
+				}
+				if err := writePhotoDescription(ctx, tx, to, rev+1, next, caption); err != nil {
+					return err
+				}
+				if err := recordDescriptionChange(ctx, tx, to, rev+1, prior, next); err != nil {
+					return err
+				}
+				continue
+			}
+			raw := src.fields[field]
+			var edit MetadataEdit
+			switch field {
+			case "rating":
+				var v int
+				if err := json.Unmarshal([]byte(raw), &v); err != nil {
+					return errors.Join(ErrInvalidMetadata, err)
+				}
+				edit.Rating = &v
+			case "capture_date":
+				var v DateInput
+				if err := json.Unmarshal([]byte(raw), &v); err != nil {
+					return errors.Join(ErrInvalidMetadata, err)
+				}
+				edit.Date = &v
+			case "location":
+				var v Location
+				if err := json.Unmarshal([]byte(raw), &v); err != nil {
+					return errors.Join(ErrInvalidMetadata, err)
+				}
+				edit.Location = &v
+			default:
+				return ErrInvariant
+			}
+			values, err := edit.values(zone)
+			if err != nil {
+				return errors.Join(ErrInvalidMetadata, err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE metadata_values SET accepted=0 WHERE photo_id=? AND version_id IS NULL AND representation_id IS NULL AND field=? AND source_kind='user' AND source_ref=? AND accepted=1`, to, field, overrideRef); err != nil {
+				return err
+			}
+			srcValID := src.fieldIDs[field]
+			if _, err := tx.ExecContext(ctx, `INSERT INTO metadata_values(photo_id,field,value_json,source_kind,source_ref,source_revision,accepted) VALUES(?,?,?,'user',?,?,1)`, to, field, string(values[field]), overrideRef, "duplicate-consolidate:"+string(from)+":"+strconv.FormatInt(srcValID, 10)); err != nil {
+				return err
+			}
+		}
+		// Union tags.
+		if len(out.AddedTags) > 0 {
+			union := append(append([]string{}, dst.tagNames...), out.AddedTags...)
+			edit := MetadataEdit{Tags: &union}
+			values, err := edit.values(zone)
+			if err != nil {
+				return errors.Join(ErrInvalidMetadata, err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE metadata_values SET accepted=0 WHERE photo_id=? AND version_id IS NULL AND representation_id IS NULL AND field='tags' AND source_kind='user' AND source_ref=? AND accepted=1`, to, overrideRef); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO metadata_values(photo_id,field,value_json,source_kind,source_ref,source_revision,accepted) VALUES(?,'tags',?,'user',?,?,1)`, to, string(values["tags"]), overrideRef, "duplicate-consolidate:"+string(from)+":tags"); err != nil {
+				return err
+			}
+		}
+		// Union album memberships.
+		for _, aid := range out.AddedAlbums {
+			var nextPos int
+			if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(position),0)+1 FROM album_photos WHERE album_id=?", aid).Scan(&nextPos); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO album_photos(album_id,photo_id,position) VALUES(?,?,?) ON CONFLICT(album_id,photo_id) DO NOTHING", aid, to, nextPos); err != nil {
+				return err
+			}
+		}
+		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", to, toRevision)); err != nil {
+			return err
+		}
+		if len(out.AddedTags) > 0 {
+			return recordMetadataTagHistory(ctx, tx, to, tagBefore, priorTags, "replace")
+		}
+		return nil
+	})
+	return out, err
 }
 
 // metadataSubsetOf reports whether retiring source would lose no metadata,
@@ -791,24 +1094,40 @@ func (s *Store) PreviewBatchExactCleanup(ctx context.Context, rule BatchCleanupR
 					})
 					continue
 				}
-				if m.File.PhotoID != keeper.File.PhotoID && !srcFP.metadataSubsetOf(keeperFP) {
-					out.Skipped = append(out.Skipped, BatchCleanupSkip{
-						SHA256: hash,
-						File:   m,
-						Reason: "metadata_differs",
-						Detail: "Copy has metadata, tags, albums, or comments not present on the keeper",
-					})
-					continue
+				consolidationSummary := ""
+				if m.File.PhotoID != keeper.File.PhotoID {
+					if rule.ConsolidateNonConflicting {
+						analysis := analyzePhotoConsolidation(srcFP, keeperFP)
+						if analysis.Status == "has_conflicts" {
+							out.Skipped = append(out.Skipped, BatchCleanupSkip{
+								SHA256: hash,
+								File:   m,
+								Reason: "metadata_conflict",
+								Detail: fmt.Sprintf("Conflicting metadata (%s) requires manual review before retiring", strings.Join(analysis.Conflicts, ", ")),
+							})
+							continue
+						}
+						consolidationSummary = analysis.Summary
+					} else if !srcFP.metadataSubsetOf(keeperFP) {
+						out.Skipped = append(out.Skipped, BatchCleanupSkip{
+							SHA256: hash,
+							File:   m,
+							Reason: "metadata_differs",
+							Detail: "Copy has metadata, tags, albums, or comments not present on the keeper",
+						})
+						continue
+					}
 				}
 				if len(out.Items) >= rule.MaxFiles {
 					out.Truncated = true
 					break
 				}
 				out.Items = append(out.Items, BatchCleanupItem{
-					SHA256: hash,
-					Bytes:  m.File.SizeBytes,
-					Keeper: keeper,
-					Remove: m,
+					SHA256:               hash,
+					Bytes:                m.File.SizeBytes,
+					Keeper:               keeper,
+					Remove:               m,
+					ConsolidationSummary: consolidationSummary,
 				})
 				out.TotalReclaimableBytes += m.File.SizeBytes
 			}

@@ -353,3 +353,164 @@ func TestBatchDuplicateCleanupHTTP(t *testing.T) {
 	// Undo after purge is rejected with 409 Conflict.
 	c.call("POST", "/api/v1/operations/undo", body(OperationCommand{ID: op.ID, Confirmed: true}), 409).Body.Close()
 }
+
+func TestBatchDuplicateCleanupConsolidationHTTP(t *testing.T) {
+	h, s, c, _, original, file := productionMediaHost(t)
+	ctx := context.Background()
+	managedRootID(t, s, file.RootID)
+	id, err := catalog.ParseID(file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeperFile, err := s.ObservedFile(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(original)
+	for _, name := range []string{"dup-merge.jpg", "dup-conflict.jpg"} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, err := h.scanner.Start(ctx, keeperFile.RootID, "phase3-cons-"+uuid.NewString(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		scan, err := s.Scan(ctx, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scan.State == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("scan stalled", scan)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Give keeper tag "kept" + rating=4.
+	kp, err := s.Photo(ctx, keeperFile.PhotoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kTags := []string{"kept"}
+	rating4 := 4
+	if err := s.EditMetadata(ctx, kp.ID, kp.Revision, catalog.MetadataEdit{Tags: &kTags, Rating: &rating4}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Give dup-merge.jpg extra tag "beach" + manual album "Trips" (non-conflicting!).
+	mergeFile, err := s.ObservedPath(ctx, keeperFile.RootID, "dup-merge.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mp, err := s.Photo(ctx, mergeFile.PhotoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mTags := []string{"beach"}
+	if err := s.EditMetadata(ctx, mp.ID, mp.Revision, catalog.MetadataEdit{Tags: &mTags}); err != nil {
+		t.Fatal(err)
+	}
+	album, err := s.SaveAlbum(ctx, catalog.Album{Kind: "manual", Name: "Trips"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditAlbumMembers(ctx, album.ID, album.Revision, []catalog.ID{mp.ID}, "add"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Give dup-conflict.jpg rating=2 (conflicts with keeper's rating=4!).
+	conflictFile, err := s.ObservedPath(ctx, keeperFile.RootID, "dup-conflict.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp, err := s.Photo(ctx, conflictFile.PhotoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rating2 := 2
+	if err := s.EditMetadata(ctx, cp.ID, cp.Revision, catalog.MetadataEdit{Rating: &rating2}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	preview := decodeResponse[BatchCleanupPreviewDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/preview", body(BatchCleanupPreviewCommand{
+		Strategy:                  "score",
+		ManagedOnly:               true,
+		ConsolidateNonConflicting: true,
+	}), 200))
+	if len(preview.Items) != 1 || preview.Items[0].RemovePath != "dup-merge.jpg" {
+		t.Fatalf("expected only dup-merge.jpg planned, got %+v", preview)
+	}
+	if preview.Items[0].ConsolidationSummary != "+1 tag, +1 album" {
+		t.Fatalf("unexpected consolidation summary: %+v", preview.Items[0])
+	}
+	if len(preview.Skipped) != 1 || preview.Skipped[0].Reason != "metadata_conflict" || preview.Skipped[0].Path != "dup-conflict.jpg" {
+		t.Fatalf("expected dup-conflict.jpg skipped with metadata_conflict, got %+v", preview.Skipped)
+	}
+
+	root, err := s.AuthorizedRoot(ctx, keeperFile.RootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.call("POST", "/api/v1/operations/approval", body(WriteApprovalCommand{RootID: string(root.ID), ExpectedRevision: strconv.FormatInt(root.Revision, 10), Approved: true}), 200).Body.Close()
+
+	op := decodeResponse[OperationDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/batch", body(BatchDuplicateCleanupCommand{
+		RequestID:                 uuid.NewString(),
+		ExpectedRevision:          preview.Revision,
+		Items:                     []BatchCleanupPairCommand{{Keeper: preview.Items[0].Keeper, KeeperRevision: preview.Items[0].KeeperRevision, Remove: preview.Items[0].Remove, RemoveRevision: preview.Items[0].RemoveRevision}},
+		ConsolidateNonConflicting: true,
+		Confirmed:                 true,
+		VersionRemovalConfirmed:   true,
+		ByteCompare:               true,
+	}), 200))
+
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		current, err := s.Operation(ctx, op.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.State == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("consolidated batch cleanup stalled: %+v", current)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Verify keeper retained both tags and joined "Trips".
+	gotTags, err := s.EffectiveMetadata(ctx, catalog.Subject{Photo: keeperFile.PhotoID}, "tags")
+	if err != nil || string(gotTags.Value.Value) != `["kept","beach"]` {
+		t.Fatalf("keeper tags not unioned: %+v %v", gotTags, err)
+	}
+	members, err := s.AlbumMembers(ctx, album.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundKeeper := false
+	for _, pid := range members {
+		if pid == keeperFile.PhotoID {
+			foundKeeper = true
+		}
+	}
+	if !foundKeeper {
+		t.Fatalf("keeper not added to Trips album: %+v", members)
+	}
+}

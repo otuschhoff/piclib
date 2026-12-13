@@ -12,7 +12,7 @@
   let comparison=$state<DuplicateComparison|null>(null),values=$state<string[]>([]),mergeApproved=$state(false);
   let kept=$state<ExactMemberDTO|null>(null);
   let pending:DuplicateCleanupCommand|null=null;
-  let batchStrategy=$state<'score'|'prefer_root'|'prefer_prefix'|'shortest_path'>('score'),batchPreferredRoot=$state(''),batchPreferredPrefix=$state(''),batchAllowVersions=$state(false);
+  let batchStrategy=$state<'score'|'prefer_root'|'prefer_prefix'|'shortest_path'>('score'),batchPreferredRoot=$state(''),batchPreferredPrefix=$state(''),batchAllowVersions=$state(false),batchConsolidate=$state(true);
   let batchPreview=$state<BatchCleanupPreviewDTO|null>(null),batchApproved=$state(false),batchVersionApproved=$state(false),batchByteCompare=$state(true);
   let batchPending:BatchDuplicateCleanupCommand|null=null;
   function fail(cause:unknown):void{if(cause instanceof APIError&&[403,409,410].includes(cause.status)){changed();clearBatch()}error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
@@ -80,6 +80,7 @@
         preferredRootId:batchStrategy==='prefer_root'?batchPreferredRoot:'',
         preferredPrefix:batchStrategy==='prefer_prefix'?batchPreferredPrefix.trim():'',
         allowVersionRemoval:batchAllowVersions,
+        consolidateNonConflicting:batchConsolidate,
         hashes:[],
         sort,
         managedOnly,
@@ -100,6 +101,7 @@
         requestId:crypto.randomUUID(),
         expectedRevision:batchPreview.revision,
         items:batchPreview.items.map(item=>({keeper:item.keeper,keeperRevision:item.keeperRevision,remove:item.remove,removeRevision:item.removeRevision})),
+        consolidateNonConflicting:batchConsolidate,
         confirmed:true,
         versionRemovalConfirmed:true,
         byteCompare:batchByteCompare
@@ -171,6 +173,7 @@
         {#if batchStrategy==='prefer_prefix'}
           <label>Preferred folder prefix <input type="text" bind:value={batchPreferredPrefix} oninput={clearBatch} placeholder="e.g. Archive"/></label>
         {/if}
+        <label><input type="checkbox" bind:checked={batchConsolidate} onchange={clearBatch}/> Automatically copy missing metadata, tags, and album memberships to the keeper when there are no conflicts (conflicting groups stay skipped for manual review)</label>
         <label><input type="checkbox" bind:checked={batchAllowVersions} onchange={clearBatch}/> Include copies belonging to multi-version photos (requires separate version-removal approval)</label>
         <button disabled={busy||(batchStrategy==='prefer_root'&&!batchPreferredRoot)||(batchStrategy==='prefer_prefix'&&!batchPreferredPrefix.trim())} onclick={()=>void previewBatch()}>Preview batch retirement plan</button>
       </fieldset>
@@ -180,7 +183,7 @@
           {#if batchPreview.items.length}
             <ul class="batch-items">
               {#each batchPreview.items as item(item.remove)}
-                <li>Retire <strong>{item.removePath}</strong> ({item.removeRootName}) · keep <strong>{item.keeperPath}</strong> ({item.keeperRootName}) · {formatBytes(item.bytes)}</li>
+                <li>Retire <strong>{item.removePath}</strong> ({item.removeRootName}) · keep <strong>{item.keeperPath}</strong> ({item.keeperRootName}) · {formatBytes(item.bytes)}{#if item.consolidationSummary}{' '}· <em>consolidate: {item.consolidationSummary}</em>{/if}</li>
               {/each}
             </ul>
             <label><input type="checkbox" bind:checked={batchByteCompare} onchange={()=>batchPending=null} disabled={busy}/> Compare each keeper and retired copy byte-for-byte in a single streaming pass</label>

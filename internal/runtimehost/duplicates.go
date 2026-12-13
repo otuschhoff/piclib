@@ -69,30 +69,32 @@ type ExactPage struct {
 	More     bool             `json:"more"`
 }
 type BatchCleanupPreviewCommand struct {
-	Strategy            string   `json:"strategy"`
-	PreferredRootID     string   `json:"preferredRootId"`
-	PreferredPrefix     string   `json:"preferredPrefix"`
-	AllowVersionRemoval bool     `json:"allowVersionRemoval"`
-	Hashes              []string `json:"hashes"`
-	Sort                string   `json:"sort"`
-	ManagedOnly         bool     `json:"managedOnly"`
-	RootID              string   `json:"rootId"`
-	PathPrefix          string   `json:"pathPrefix"`
-	MinBytes            string   `json:"minBytes"`
-	MaxGroups           int      `json:"maxGroups"`
-	MaxFiles            int      `json:"maxFiles"`
+	Strategy                  string   `json:"strategy"`
+	PreferredRootID           string   `json:"preferredRootId"`
+	PreferredPrefix           string   `json:"preferredPrefix"`
+	AllowVersionRemoval       bool     `json:"allowVersionRemoval"`
+	ConsolidateNonConflicting bool     `json:"consolidateNonConflicting"`
+	Hashes                    []string `json:"hashes"`
+	Sort                      string   `json:"sort"`
+	ManagedOnly               bool     `json:"managedOnly"`
+	RootID                    string   `json:"rootId"`
+	PathPrefix                string   `json:"pathPrefix"`
+	MinBytes                  string   `json:"minBytes"`
+	MaxGroups                 int      `json:"maxGroups"`
+	MaxFiles                  int      `json:"maxFiles"`
 }
 type BatchCleanupItemDTO struct {
-	SHA256         string `json:"sha256"`
-	Bytes          string `json:"bytes"`
-	Keeper         string `json:"keeper"`
-	KeeperPath     string `json:"keeperPath"`
-	KeeperRootName string `json:"keeperRootName"`
-	KeeperRevision string `json:"keeperRevision"`
-	Remove         string `json:"remove"`
-	RemovePath     string `json:"removePath"`
-	RemoveRootName string `json:"removeRootName"`
-	RemoveRevision string `json:"removeRevision"`
+	SHA256               string `json:"sha256"`
+	Bytes                string `json:"bytes"`
+	Keeper               string `json:"keeper"`
+	KeeperPath           string `json:"keeperPath"`
+	KeeperRootName       string `json:"keeperRootName"`
+	KeeperRevision       string `json:"keeperRevision"`
+	Remove               string `json:"remove"`
+	RemovePath           string `json:"removePath"`
+	RemoveRootName       string `json:"removeRootName"`
+	RemoveRevision       string `json:"removeRevision"`
+	ConsolidationSummary string `json:"consolidationSummary"`
 }
 type BatchCleanupSkipDTO struct {
 	SHA256   string `json:"sha256"`
@@ -117,12 +119,13 @@ type BatchCleanupPairCommand struct {
 	RemoveRevision string `json:"removeRevision"`
 }
 type BatchDuplicateCleanupCommand struct {
-	RequestID               string                    `json:"requestId"`
-	ExpectedRevision        string                    `json:"expectedRevision"`
-	Items                   []BatchCleanupPairCommand `json:"items"`
-	Confirmed               bool                      `json:"confirmed"`
-	VersionRemovalConfirmed bool                      `json:"versionRemovalConfirmed"`
-	ByteCompare             bool                      `json:"byteCompare"`
+	RequestID                 string                    `json:"requestId"`
+	ExpectedRevision          string                    `json:"expectedRevision"`
+	Items                     []BatchCleanupPairCommand `json:"items"`
+	ConsolidateNonConflicting bool                      `json:"consolidateNonConflicting"`
+	Confirmed                 bool                      `json:"confirmed"`
+	VersionRemovalConfirmed   bool                      `json:"versionRemovalConfirmed"`
+	ByteCompare               bool                      `json:"byteCompare"`
 }
 type DuplicateCleanupCommand struct {
 	RequestID               string `json:"requestId"`
@@ -441,11 +444,12 @@ func (l *listener) previewBatchCleanup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	preview, err := l.host.store.PreviewBatchExactCleanup(r.Context(), catalog.BatchCleanupRule{
-		Strategy:            input.Strategy,
-		PreferredRootID:     prefRootID,
-		PreferredPrefix:     input.PreferredPrefix,
-		AllowVersionRemoval: input.AllowVersionRemoval,
-		Hashes:              input.Hashes,
+		Strategy:                  input.Strategy,
+		PreferredRootID:           prefRootID,
+		PreferredPrefix:           input.PreferredPrefix,
+		AllowVersionRemoval:       input.AllowVersionRemoval,
+		ConsolidateNonConflicting: input.ConsolidateNonConflicting,
+		Hashes:                    input.Hashes,
 		Query: catalog.ExactGroupQuery{
 			Sort:        input.Sort,
 			ManagedOnly: input.ManagedOnly,
@@ -479,16 +483,17 @@ func (l *listener) previewBatchCleanup(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, item := range preview.Items {
 		out.Items = append(out.Items, BatchCleanupItemDTO{
-			SHA256:         item.SHA256,
-			Bytes:          strconv.FormatInt(item.Bytes, 10),
-			Keeper:         string(item.Keeper.File.ID),
-			KeeperPath:     item.Keeper.File.RelativePath,
-			KeeperRootName: names[item.Keeper.File.RootID],
-			KeeperRevision: scanning.SourceRevision(item.Keeper.File),
-			Remove:         string(item.Remove.File.ID),
-			RemovePath:     item.Remove.File.RelativePath,
-			RemoveRootName: names[item.Remove.File.RootID],
-			RemoveRevision: scanning.SourceRevision(item.Remove.File),
+			SHA256:               item.SHA256,
+			Bytes:                strconv.FormatInt(item.Bytes, 10),
+			Keeper:               string(item.Keeper.File.ID),
+			KeeperPath:           item.Keeper.File.RelativePath,
+			KeeperRootName:       names[item.Keeper.File.RootID],
+			KeeperRevision:       scanning.SourceRevision(item.Keeper.File),
+			Remove:               string(item.Remove.File.ID),
+			RemovePath:           item.Remove.File.RelativePath,
+			RemoveRootName:       names[item.Remove.File.RootID],
+			RemoveRevision:       scanning.SourceRevision(item.Remove.File),
+			ConsolidationSummary: item.ConsolidationSummary,
 		})
 	}
 	for _, skip := range preview.Skipped {
@@ -625,6 +630,75 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 		if retiredIDs[kid] {
 			problem(w, 400, "A keeper file cannot also be retired in the same batch")
 			return
+		}
+	}
+	if input.ConsolidateNonConflicting {
+		currentRev, err := l.host.store.CatalogRevision(r.Context())
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		if currentRev != expected {
+			l.jobProblem(w, catalog.ErrConflict)
+			return
+		}
+		type photoPair struct{ from, to catalog.ID }
+		seenPairs := map[photoPair]bool{}
+		var pairsToConsolidate []photoPair
+		for i, f := range files {
+			if f.SourceFile == nil {
+				continue
+			}
+			obs, err := l.host.store.ObservedFile(r.Context(), *f.SourceFile)
+			if err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+			fromPhoto := obs.PhotoID
+			toPhoto := cleanupItems[i].File.PhotoID
+			if fromPhoto == toPhoto {
+				continue
+			}
+			p := photoPair{from: fromPhoto, to: toPhoto}
+			if seenPairs[p] {
+				continue
+			}
+			seenPairs[p] = true
+			analysis, err := l.host.store.AnalyzeDuplicateMetadata(r.Context(), fromPhoto, toPhoto)
+			if err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+			if analysis.Status == "has_conflicts" {
+				l.jobProblem(w, catalog.ErrConflict)
+				return
+			}
+			if analysis.Status == "auto_consolidatable" {
+				pairsToConsolidate = append(pairsToConsolidate, p)
+			}
+		}
+		for _, p := range pairsToConsolidate {
+			fromPhoto, err := l.host.store.Photo(r.Context(), p.from)
+			if err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+			toPhoto, err := l.host.store.Photo(r.Context(), p.to)
+			if err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+			if _, err := l.host.store.ConsolidateDuplicatePhoto(r.Context(), p.from, p.to, fromPhoto.Revision, toPhoto.Revision); err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+		}
+		if len(pairsToConsolidate) > 0 {
+			expected, err = l.host.store.CatalogRevision(r.Context())
+			if err != nil {
+				l.jobProblem(w, err)
+				return
+			}
 		}
 	}
 	op, err := l.host.store.CreateOperation(r.Context(), catalog.Operation{
