@@ -48,7 +48,7 @@ func (s *Store) PlaceChoices(ctx context.Context, filter PlaceFilter) (PlaceChoi
 	filter = filter.normalized()
 	countries, cities, places := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return visitPhotoPlaces(ctx, db, true, func(_ ID, labels PlaceFilter) {
+		return visitPhotoPlaces(ctx, db, true, func(_ int64, labels PlaceFilter) {
 			if labels.Country != "" {
 				countries[labels.Country] = true
 			}
@@ -79,11 +79,10 @@ func sortedPlaceLabels(labels map[string]bool) []string {
 }
 
 func matchingPlaceIDs(ctx context.Context, tx *sql.Tx, filter PlaceFilter) (string, error) {
-	// One bound JSON parameter avoids SQLite's variable limit even when many
-	// photos match. The browse relation applies it before totals and pagination.
-	var ids strings.Builder
-	ids.WriteByte('[')
-	err := visitPhotoPlaces(ctx, tx, filter.Country != "" || filter.City != "", func(id ID, labels PlaceFilter) {
+	// Bind SQLite's integer IDs, not the public base-32 tokens, in a single
+	// JSON parameter so large result sets do not hit SQLite's variable limit.
+	ids := []int64{}
+	err := visitPhotoPlaces(ctx, tx, filter.Country != "" || filter.City != "", func(id int64, labels PlaceFilter) {
 		if filter.Country != "" && filter.Country != labels.Country {
 			return
 		}
@@ -93,13 +92,16 @@ func matchingPlaceIDs(ctx context.Context, tx *sql.Tx, filter PlaceFilter) (stri
 		if filter.Name != "" && filter.Name != labels.Name {
 			return
 		}
-		if ids.Len() > 1 {
-			ids.WriteByte(',')
-		}
-		ids.WriteString(string(id))
+		ids = append(ids, id)
 	})
-	ids.WriteByte(']')
-	return ids.String(), err
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return "", fmt.Errorf("encode matching photo IDs: %w", err)
+	}
+	return string(data), nil
 }
 
 type placeQueryer interface {
@@ -143,7 +145,7 @@ func visitPhotoPlaces(
 	ctx context.Context,
 	q placeQueryer,
 	infer bool,
-	visit func(ID, PlaceFilter),
+	visit func(int64, PlaceFilter),
 ) error {
 	rows, err := q.QueryContext(ctx, visiblePhotoLocations, privateAccess(ctx))
 	if err != nil {
@@ -151,7 +153,7 @@ func visitPhotoPlaces(
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id ID
+		var id int64
 		var raw sql.NullString
 		if err := rows.Scan(&id, &raw); err != nil {
 			return fmt.Errorf("scan visible photo location: %w", err)

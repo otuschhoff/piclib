@@ -17,6 +17,12 @@ func TestSidebarPlaces(t *testing.T) {
 
 	const library = "/api/v1/library"
 	policy := decodeResponse[LibraryInfo](t, owner.call("GET", library, "", 200)).Revision
+	// Exercise IDs whose public base-32 tokens differ from their SQLite integers.
+	for range 41 {
+		if _, err := store.CreatePhoto(t.Context(), "photo without location"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	add := func(label string, location MetadataLocation) (string, MetadataResult) {
 		t.Helper()
 		p, err := store.CreatePhoto(t.Context(), label)

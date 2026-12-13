@@ -1645,7 +1645,8 @@ can also focus either divider and use the arrow keys. Resizing and
 collapsing don't clear active photo filters.
 
 Use **Places** to filter by **Country**, **City**, or a named **Place** such
-as a beach or flat. These filters combine with the other grid filters.
+as a beach or flat. These filters combine with the other grid filters and
+apply before the grid counts and pages the matching photos.
 Country and city inferred from GPS use offline data. The city is the nearest
 listed locality in the inferred country within 10 km, not a municipal
 boundary match. Some photos will have no inferred city or country.
