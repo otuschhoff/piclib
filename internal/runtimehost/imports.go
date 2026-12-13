@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/organize"
 	"github.com/otuschhoff/piclib/internal/source"
@@ -56,7 +57,7 @@ type ImportApplyCommand struct {
 
 func errorsNotFound(err error) bool { return errors.Is(err, catalog.ErrNotFound) }
 func stableDestination(ctx context.Context, p catalog.OperationPlan) (string, error) {
-	names := []string{}
+	names := make([]string, 0, len(p.Files))
 	var bytes int64
 	for _, f := range p.Files {
 		names = append(names, f.Destination)
@@ -72,6 +73,7 @@ func stableDestination(ctx context.Context, p catalog.OperationPlan) (string, er
 	state.AvailableBytes = 0
 	return digest(state)
 }
+
 func (l *listener) importPreviewDTO(ctx context.Context, p catalog.ImportPreview, session ownerSession) (out ImportPreviewDTO, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -92,6 +94,7 @@ func (l *listener) importPreviewDTO(ctx context.Context, p catalog.ImportPreview
 	out.Token, err = l.host.signPlan(planToken{Request: p.ID, Snapshot: snapshot, Session: hash, Expires: p.Expires})
 	return
 }
+
 func (l *listener) importsRequest(w http.ResponseWriter, r *http.Request, session ownerSession) {
 	if l.host.operations == nil || l.host.jobs == nil || l.host.scanner == nil {
 		problem(w, 503, "Verified imports unavailable")
@@ -110,6 +113,7 @@ func (l *listener) importsRequest(w http.ResponseWriter, r *http.Request, sessio
 		problem(w, 404, "Import command unavailable")
 	}
 }
+
 func (l *listener) prepareImport(w http.ResponseWriter, r *http.Request, session ownerSession) {
 	l.host.importMu.Lock()
 	defer l.host.importMu.Unlock()
@@ -376,6 +380,7 @@ func (l *listener) prepareImport(w http.ResponseWriter, r *http.Request, session
 	}
 	reply(w, 200, out)
 }
+
 func (l *listener) applyImport(w http.ResponseWriter, r *http.Request, session ownerSession) {
 	var input ImportApplyCommand
 	if !decode(w, r, &input) {

@@ -84,7 +84,7 @@ func run() error {
 		return fmt.Errorf("verify module sources: %w: %s", err, output)
 	}
 	bundle := filepath.Join(root, "bin", "native", strings.ReplaceAll(*target, "/", "-"))
-	if err := os.MkdirAll(bundle, 0755); err != nil {
+	if err := os.MkdirAll(bundle, 0o750); err != nil {
 		return err
 	}
 	for _, name := range []string{"piclib-raw-worker", "raw_worker.cpp", "raw_worker.o", "libraw_r.a", "LibRaw-source.tar.gz", "LICENSE.LibRaw.LGPL", "LICENSE.LibRaw.CDDL", "COPYRIGHT.LibRaw", "build-stamp"} {
@@ -118,7 +118,7 @@ func run() error {
 		if len(content) == 0 {
 			return fmt.Errorf("empty package component %s", from)
 		}
-		if err := os.WriteFile(filepath.Join(bundle, to), content, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(bundle, to), content, 0o644); err != nil {
 			return err
 		}
 	}

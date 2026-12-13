@@ -78,9 +78,11 @@ func SyntheticJPEG(t testing.TB, orientation uint16) string {
 	binary.LittleEndian.PutUint16(exif[18:], 3)
 	binary.LittleEndian.PutUint32(exif[20:], 1)
 	binary.LittleEndian.PutUint16(exif[24:], orientation)
-	result := []byte{0xff, 0xd8, 0xff, 0xe1, 0, byte(len(exif) + 2)}
+	body := encoded.Bytes()[2:]
+	result := make([]byte, 0, 6+len(exif)+len(body))
+	result = append(result, 0xff, 0xd8, 0xff, 0xe1, 0, byte(len(exif)+2))
 	result = append(result, exif...)
-	result = append(result, encoded.Bytes()[2:]...)
+	result = append(result, body...)
 	path := filepath.Join(t.TempDir(), "synthetic.jpg")
 	if err := os.WriteFile(path, result, 0o444); err != nil {
 		t.Fatal(err)

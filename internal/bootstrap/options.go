@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const Version = "0.0.1"
+const Version = "0.0.2"
 
 type Options struct {
 	DriveSecretDirectory  string       `json:"-"`

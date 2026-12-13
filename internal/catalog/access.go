@@ -31,8 +31,10 @@ type RemoteSession struct {
 	TokenRevision, CreatedAt, ExpiresAt, LastSeen int64
 }
 
-const remoteDefaultAge int64 = 30 * 24 * 3600
-const remoteMaximumAge int64 = 90 * 24 * 3600
+const (
+	remoteDefaultAge int64 = 30 * 24 * 3600
+	remoteMaximumAge int64 = 90 * 24 * 3600
+)
 
 func accessAdmin(ctx context.Context, q principalQuery) error {
 	a, ok := ContextAuthority(ctx)
@@ -488,7 +490,7 @@ func (s *Store) RemoteSessions(ctx context.Context, now int64) (out []RemoteSess
 		}
 		for _, r := range records {
 			r, _, err = validateRemoteSession(ctx, db, r, now)
-			if err == ErrForbidden {
+			if errors.Is(err, ErrForbidden) {
 				continue
 			}
 			if err != nil {
@@ -517,6 +519,7 @@ func (s *Store) RevokeRemoteSession(ctx context.Context, id string) error {
 		return changed(tx.ExecContext(ctx, "DELETE FROM remote_sessions WHERE id=?", id))
 	})
 }
+
 func (s *Store) RevokeRemoteSessions(ctx context.Context, origin string) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if err := accessAdmin(ctx, tx); err != nil {
@@ -526,6 +529,7 @@ func (s *Store) RevokeRemoteSessions(ctx context.Context, origin string) error {
 		return err
 	})
 }
+
 func (s *Store) TouchRemoteSession(ctx context.Context, id string, now int64) error {
 	if !accessNow(now) {
 		return ErrInvariant

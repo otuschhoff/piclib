@@ -37,6 +37,8 @@ func (s *Service) recordRunFailure(ctx context.Context, p *Plan, result error) {
 		case driveprovider.Transport:
 			p.State = "offline"
 			p.RetryAt = time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
+		case driveprovider.Conflict, driveprovider.NotFound, driveprovider.Incomplete, driveprovider.Unsupported, driveprovider.Invalid, driveprovider.Integrity:
+			// Keep p.State = "needs_review".
 		}
 	}
 	// Provider errors can contain credential-bearing upload-session URLs.

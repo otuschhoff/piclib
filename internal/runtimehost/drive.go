@@ -71,6 +71,7 @@ func (h *Host) SetDrive(service *drivesync.Service) {
 	defer h.driveMu.Unlock()
 	h.drive = service
 }
+
 func (h *Host) driveService() *drivesync.Service {
 	h.driveMu.Lock()
 	defer h.driveMu.Unlock()
@@ -123,6 +124,7 @@ func (h *Host) DriveCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	problem(w, 403, "Original active owner session required for Drive callback")
 }
+
 func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 	var provider *driveprovider.Error
 	switch {
@@ -144,6 +146,8 @@ func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 			problem(w, 409, "Drive revision changed; prepare a new plan")
 		case driveprovider.NotFound:
 			problem(w, 404, "Drive object unavailable; absence is not deletion permission")
+		case driveprovider.Incomplete, driveprovider.Unsupported, driveprovider.Invalid, driveprovider.Transport, driveprovider.Integrity:
+			problem(w, 502, "Drive request could not be verified; no complete baseline advanced")
 		default:
 			problem(w, 502, "Drive request could not be verified; no complete baseline advanced")
 		}
@@ -151,6 +155,7 @@ func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 		l.jobProblem(w, err)
 	}
 }
+
 func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session ownerSession) {
 	service := l.host.driveService()
 	route := strings.TrimPrefix(r.URL.Path, "/api/v1/drive/")

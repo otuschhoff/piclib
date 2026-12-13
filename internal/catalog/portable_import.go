@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/otuschhoff/piclib/internal/source"
@@ -33,7 +33,7 @@ func (s *Store) ImportPortable(ctx context.Context, g *PortableGraph, options Po
 		f, ok := files[id]
 		if !ok || !f.Payload || source.Relative(b.RelativePath) != nil || !canonicalHash(b.SHA256) || !canonicalHash(b.SourceRevision) || f.SHA256 != "" && f.SHA256 != b.SHA256 ||
 			b.Signature.Size != f.SizeBytes || b.Signature.Identity.Inode == 0 || b.Root.Identity.Inode == 0 || b.Signature.Identity.Device != b.Root.Identity.Device ||
-			b.Signature.Mode&0170000 != 0100000 || !filepath.IsAbs(b.Root.Path) || filepath.Clean(b.Root.Path) != b.Root.Path || b.Root.Path == "/" || !text(b.Root.Path, 32768) {
+			b.Signature.Mode&0o170000 != 0o100000 || !filepath.IsAbs(b.Root.Path) || filepath.Clean(b.Root.Path) != b.Root.Path || b.Root.Path == "/" || !text(b.Root.Path, 32768) {
 			return portableError("verified file binding mismatch")
 		}
 		if previous, ok := rootBindings[f.RootID]; ok && previous != b.Root {
@@ -135,7 +135,7 @@ VALUES(?,?,?,?,?,?,?,?,?)`, f.ID, f.RepresentationID, f.RootID, relative, key, s
 					return err
 				}
 				if err := exec(`INSERT INTO file_observations(file_id,device,inode,birth,signature,sha256,pipeline,extraction)
-VALUES(?,?,?,?,?,?,?,?)`, f.ID, fmt.Sprint(b.Signature.Identity.Device), fmt.Sprint(b.Signature.Identity.Inode), fmt.Sprint(b.Signature.Birth), string(signature), b.SHA256, PortableObservationPipeline, string(extraction)); err != nil {
+VALUES(?,?,?,?,?,?,?,?)`, f.ID, strconv.FormatUint(b.Signature.Identity.Device, 10), strconv.FormatUint(b.Signature.Identity.Inode, 10), strconv.FormatInt(b.Signature.Birth, 10), string(signature), b.SHA256, PortableObservationPipeline, string(extraction)); err != nil {
 					return err
 				}
 			}

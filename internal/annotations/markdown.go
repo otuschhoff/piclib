@@ -29,7 +29,10 @@ func (safeMedia) RegisterFuncs(r renderer.NodeRendererFuncRegisterer) {
 		return ast.WalkContinue, nil
 	})
 	r.Register(ast.KindLink, func(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
-		link := n.(*ast.Link)
+		link, ok := n.(*ast.Link)
+		if !ok {
+			return ast.WalkContinue, nil
+		}
 		destination := string(link.Destination)
 		u, err := url.Parse(destination)
 		allowed := err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "mailto")

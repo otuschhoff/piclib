@@ -34,7 +34,7 @@ func ArchiveStagingRoot(library string, create bool) (Root, error) {
 	if err != nil {
 		return Root{}, err
 	}
-	if info.Mode().Perm() != 0700 {
+	if info.Mode().Perm() != 0o700 {
 		return Root{}, fmt.Errorf("archive staging must be private")
 	}
 	return PrivateRoot(filepath.Join(base, "staging", "archives"))
@@ -73,7 +73,7 @@ func (base Root) CreateArchiveStage(id string) (Root, DirectoryStamp, error) {
 		return Root{}, DirectoryStamp{}, err
 	}
 	defer parent.Close()
-	if err := unix.Mkdirat(int(parent.Fd()), id, 0700); err != nil {
+	if err := unix.Mkdirat(int(parent.Fd()), id, 0o700); err != nil {
 		return Root{}, DirectoryStamp{}, err
 	}
 	if err := parent.Sync(); err != nil {
@@ -106,7 +106,7 @@ func (base Root) OpenArchiveStage(id string, owned DirectoryStamp) (Root, *os.Ro
 	if statErr != nil {
 		return Root{}, nil, statErr
 	}
-	if !SameDirectory(stamp, owned) || stamp.Mode&0077 != 0 {
+	if !SameDirectory(stamp, owned) || stamp.Mode&0o077 != 0 {
 		return Root{}, nil, fmt.Errorf("archive stage identity changed")
 	}
 	root, err := PrivateRoot(filepath.Join(base.Path, id))
@@ -141,7 +141,7 @@ func (root Root) ArchiveDirectory(name string, create bool) (Root, DirectoryStam
 	}
 	defer parent.Close()
 	if create {
-		if err := unix.Mkdirat(int(parent.Fd()), name, 0700); err != nil {
+		if err := unix.Mkdirat(int(parent.Fd()), name, 0o700); err != nil {
 			return Root{}, DirectoryStamp{}, nil, err
 		}
 		if err := parent.Sync(); err != nil {
@@ -158,7 +158,7 @@ func (root Root) ArchiveDirectory(name string, create bool) (Root, DirectoryStam
 	}
 	stamp, err := directoryStamp(dir)
 	dir.Close()
-	if err != nil || stamp.Mode&0077 != 0 {
+	if err != nil || stamp.Mode&0o077 != 0 {
 		return Root{}, DirectoryStamp{}, nil, errors.Join(err, fmt.Errorf("archive directory must be private"))
 	}
 	opened, err := os.OpenRoot(child.Path)
@@ -172,7 +172,7 @@ func (root Root) CreateArchivePart(name string) (*os.File, Signature, error) {
 		return nil, Signature{}, err
 	}
 	defer parent.Close()
-	fd, err := unix.Openat(int(parent.Fd()), path.Base(name), unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	fd, err := unix.Openat(int(parent.Fd()), path.Base(name), unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, Signature{}, err
 	}
@@ -181,9 +181,9 @@ func (root Root) CreateArchivePart(name string) (*os.File, Signature, error) {
 	if err == nil {
 		err = errors.Join(durableFile(file), parent.Sync())
 	}
-	if err != nil {
-		file.Close()
-		return nil, Signature{}, err
+	if err != nil || info == nil {
+		_ = file.Close()
+		return nil, Signature{}, errors.Join(err, errors.New("archive file stat unavailable"))
 	}
 	sig, err := signature(info)
 	if err != nil {

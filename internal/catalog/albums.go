@@ -18,7 +18,7 @@ type SmartRule struct {
 func (r SmartRule) Validate() error {
 	q := BrowseQuery{Search: r.Search, Format: r.Format, Sort: "added", Direction: "asc", Limit: 1}
 	if err := q.Validate(); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvariant, err)
+		return fmt.Errorf("%w: %w", ErrInvariant, err)
 	}
 	if r.Year != "" && (len(r.Year) != 4 || strings.Trim(r.Year, "0123456789") != "" || r.Year == "0000") {
 		return fmt.Errorf("%w: smart year must be four digits", ErrInvariant)
@@ -54,6 +54,7 @@ func scanAlbum(row scanner) (a Album, err error) {
 	}
 	return
 }
+
 func (s *Store) Albums(ctx context.Context) (out []Album, err error) {
 	out = []Album{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
@@ -76,6 +77,7 @@ func (s *Store) Albums(ctx context.Context) (out []Album, err error) {
 	})
 	return
 }
+
 func (a Album) Validate() error {
 	if a.Kind != "folder" && a.Kind != "manual" && a.Kind != "smart" {
 		return fmt.Errorf("%w: invalid album kind", ErrInvariant)
@@ -93,6 +95,7 @@ func (a Album) Validate() error {
 	}
 	return a.Rule.Validate()
 }
+
 func (s *Store) SaveAlbum(ctx context.Context, input Album, expected int64) (out Album, err error) {
 	if err = input.Validate(); err != nil {
 		return
@@ -158,6 +161,7 @@ SELECT coalesce((SELECT max(depth) FROM ancestors),0)+1+coalesce((SELECT max(dep
 	})
 	return
 }
+
 func (s *Store) DeleteAlbum(ctx context.Context, id ID, expected int64) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if err := requireAlbumManagementAccess(ctx, tx, id); err != nil {
@@ -210,6 +214,7 @@ func (s *Store) AlbumMembers(ctx context.Context, id ID) (out []ID, err error) {
 	})
 	return
 }
+
 func validIDs(ids []ID, max int) error {
 	if len(ids) < 1 || len(ids) > max {
 		return fmt.Errorf("%w: select between 1 and %d IDs", ErrInvariant, max)
@@ -217,7 +222,7 @@ func validIDs(ids []ID, max int) error {
 	seen := map[ID]bool{}
 	for _, id := range ids {
 		if _, err := id.Int64(); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvariant, err)
+			return fmt.Errorf("%w: %w", ErrInvariant, err)
 		}
 		if seen[id] {
 			return fmt.Errorf("%w: duplicate ID", ErrInvariant)
@@ -226,6 +231,7 @@ func validIDs(ids []ID, max int) error {
 	}
 	return nil
 }
+
 func (s *Store) EditAlbumMembers(ctx context.Context, id ID, expected int64, photos []ID, action string) error {
 	if err := validIDs(photos, 1000); err != nil {
 		return err
@@ -309,6 +315,7 @@ func (s *Store) EditAlbumMembers(ctx context.Context, id ID, expected int64, pho
 		return recordCatalogChange(ctx, tx, "album", id, summary, history)
 	})
 }
+
 func smartWhere(rule SmartRule) (string, []any) {
 	where := ""
 	args := []any{}

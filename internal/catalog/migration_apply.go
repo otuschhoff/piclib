@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
+
 	"github.com/otuschhoff/piclib/internal/importers/migration"
 	"github.com/otuschhoff/piclib/internal/source"
 )
@@ -31,6 +32,7 @@ func (s *Store) MigrationReport(ctx context.Context, id string) (out string, err
 	})
 	return
 }
+
 func saveMigrationReport(ctx context.Context, tx *sql.Tx, run MigrationRun, state string) error {
 	report := struct {
 		Format       string              `json:"format"`
@@ -140,6 +142,7 @@ func saveMigrationReport(ctx context.Context, tx *sql.Tx, run MigrationRun, stat
 	_, err = tx.ExecContext(ctx, "INSERT INTO migration_reports VALUES(?,?)", run.ID, string(data))
 	return err
 }
+
 func (s *Store) MigrationPublication(ctx context.Context, library, id string) (out MigrationPublication, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var sig string
@@ -150,6 +153,7 @@ func (s *Store) MigrationPublication(ctx context.Context, library, id string) (o
 	})
 	return
 }
+
 func (s *Store) MigrationConflicts(ctx context.Context, id string) (out []MigrationConflict, err error) {
 	out = []MigrationConflict{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
@@ -174,6 +178,7 @@ func (s *Store) MigrationConflicts(ctx context.Context, id string) (out []Migrat
 	})
 	return
 }
+
 func sourceFieldValue(field migration.Field, zone string) (string, bool, error) {
 	value, err := canonicalJSON(field.Value)
 	if err != nil {
@@ -228,6 +233,7 @@ func sourceFieldValue(field migration.Field, zone string) (string, bool, error) 
 	canonical, err := migration.Canonical(values[field.Name])
 	return canonical, true, err
 }
+
 func migrationLocal(ctx context.Context, tx *sql.Tx, photo ID, version *ID, field string) (string, error) {
 	if field == "description" {
 		var value string
@@ -247,10 +253,11 @@ func migrationLocal(ctx context.Context, tx *sql.Tx, photo ID, version *ID, fiel
 	}
 	return migration.Canonical(json.RawMessage(value))
 }
+
 func applyMigrationField(ctx context.Context, tx *sql.Tx, run MigrationRun, o MigrationObject, field migration.Field, zone string) error {
 	value, mapped, err := sourceFieldValue(field, zone)
 	if err != nil {
-		return fmt.Errorf("%w: source field %s: %v", ErrInvariant, field.Name, err)
+		return fmt.Errorf("%w: source field %s: %w", ErrInvariant, field.Name, err)
 	}
 	var prior string
 	err = tx.QueryRowContext(ctx, "SELECT value FROM migration_fields WHERE library=? AND kind=? AND source_id=? AND field=?", run.Manifest.Library, o.Kind, o.Source, field.Name).Scan(&prior)
@@ -482,6 +489,7 @@ func completeMigration(ctx context.Context, tx *sql.Tx, run MigrationRun) error 
 	_, err := tx.ExecContext(ctx, "DELETE FROM mutation_locks WHERE operation_id=?", run.ID)
 	return err
 }
+
 func (s *Store) CompleteMigration(ctx context.Context, id string) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		run, err := scanMigrationRun(tx.QueryRowContext(ctx, "SELECT "+migrationRunColumns+" FROM migration_runs WHERE id=?", id))
@@ -491,6 +499,7 @@ func (s *Store) CompleteMigration(ctx context.Context, id string) error {
 		return completeMigration(ctx, tx, run)
 	})
 }
+
 func (s *Store) ApplyMetadataMigration(ctx context.Context, id string) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		run, err := scanMigrationRun(tx.QueryRowContext(ctx, "SELECT "+migrationRunColumns+" FROM migration_runs WHERE id=?", id))
@@ -513,6 +522,7 @@ func (s *Store) ApplyMetadataMigration(ctx context.Context, id string) error {
 		return completeMigration(ctx, tx, run)
 	})
 }
+
 func (s *Store) ResolveMigrationConflict(ctx context.Context, runID, id, decision string, expected int64) error {
 	if decision != "keep_local" && decision != "use_source" {
 		return ErrInvariant

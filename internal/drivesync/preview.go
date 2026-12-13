@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/driveprovider"
 	"github.com/otuschhoff/piclib/internal/geometry"
@@ -44,6 +45,7 @@ func sourcePath(name string) error {
 	}
 	return nil
 }
+
 func payloadName(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".jpg", ".jpeg", ".orf", ".png", ".tif", ".tiff", ".xmp":
@@ -276,6 +278,7 @@ func Classify(local, remote, base *Baseline) string {
 	}
 	return "conflict"
 }
+
 func choices(class string) []string {
 	switch class {
 	case "in_sync", "tombstone_verified":
@@ -351,6 +354,7 @@ func decodeManifest(data []byte, namespace, selection string) (*Manifest, error)
 	}
 	return &m, nil
 }
+
 func hexHash(s string) ([]byte, error) {
 	if len(s) != 64 || strings.ToLower(s) != s {
 		return nil, ErrReview
@@ -361,6 +365,7 @@ func hexHash(s string) ([]byte, error) {
 func (s *Service) Preview(ctx context.Context, id string) (Plan, error) {
 	return s.preview(ctx, id, true)
 }
+
 func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -666,9 +671,11 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 	}
 	return p, err
 }
+
 func within(prefix, name string) bool {
 	return sourcePath(name) == nil && (prefix == "" || strings.HasPrefix(name, prefix+"/"))
 }
+
 func planSnapshot(p Plan) string {
 	p.ID = ""
 	p.State = ""
@@ -682,8 +689,9 @@ func planSnapshot(p Plan) string {
 		Manifest, ManifestID, ManifestHash string
 	}{itemsForDigest(p.Items), p.Epoch, p.SelectionRevision, p.CatalogRevision, p.ManifestETag, p.ManifestID, p.ManifestHash})
 }
+
 func itemsForDigest(items []Item) []itemDisk {
-	out := []itemDisk{}
+	out := make([]itemDisk, 0, len(items))
 	for _, i := range items {
 		out = append(out, itemDisk{Item: i, LocalFile: i.Local, RemoteFile: i.Remote, Incoming: i.Metadata, Outgoing: i.LocalMetadata, Common: i.Baseline})
 	}
@@ -767,6 +775,7 @@ func validateMetadata(m Metadata) error {
 	}
 	return nil
 }
+
 func metadataConsent(sel Selection, m Metadata) error {
 	if !sel.Comments && len(m.Comments) > 0 || !sel.Albums && len(m.Albums) > 0 || !sel.People && len(m.People) > 0 || !sel.Relationships && m.Version != nil || !sel.Tags && m.Tags != nil {
 		return ErrReview
@@ -801,6 +810,7 @@ func metadataFields(m *Metadata) map[string]string {
 	}
 	return out
 }
+
 func fieldChanges(i Item) []FieldChange {
 	l, r := metadataFields(i.LocalMetadata), metadataFields(i.Metadata)
 	b := map[string]string{}
@@ -822,7 +832,7 @@ func fieldChanges(i Item) []FieldChange {
 	for k := range b {
 		keys[k] = true
 	}
-	out := []FieldChange{}
+	out := make([]FieldChange, 0, len(keys))
 	for k := range keys {
 		class := "equal"
 		switch {

@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/otuschhoff/piclib/internal/catalog"
@@ -13,7 +14,7 @@ func TestVerifierCannotBeRegisteredInAnUnreachablePool(t *testing.T) {
 	handler := Handler{Kind: VerifyKind, Pool: "raw", Run: func(context.Context, source.Root, catalog.JobItem, func(int64) error) (source.Result, error) {
 		return source.Result{}, nil
 	}}
-	if wrong, err := New(context.Background(), store, engine.library, nil, handler); err != ErrInvalid {
+	if wrong, err := New(context.Background(), store, engine.library, nil, handler); !errors.Is(err, ErrInvalid) {
 		if wrong != nil {
 			wrong.Close()
 		}

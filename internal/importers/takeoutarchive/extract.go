@@ -251,7 +251,7 @@ func extract(ctx context.Context, root *os.Root, expected int, input []Part, l L
 		for i := range dirs {
 			dir := strings.Join(dirs[:i+1], "/")
 			if !made[dir] {
-				if err := root.Mkdir(dir, 0700); err != nil {
+				if err := root.Mkdir(dir, 0o700); err != nil {
 					return Report{}, err
 				}
 				made[dir] = true
@@ -260,7 +260,7 @@ func extract(ctx context.Context, root *os.Root, expected int, input []Part, l L
 		var output *os.File
 		if !entry.dir {
 			var err error
-			output, err = root.OpenFile(entry.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			output, err = root.OpenFile(entry.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 			if err != nil {
 				return Report{}, err
 			}
@@ -373,7 +373,7 @@ func checkDestination(root *os.Root) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return ErrDestination
 	}
 	f, err := root.Open(".")
@@ -382,7 +382,7 @@ func checkDestination(root *os.Root) error {
 	}
 	defer f.Close()
 	names, err := f.Readdirnames(1)
-	if len(names) != 0 || err != io.EOF {
+	if len(names) != 0 || !errors.Is(err, io.EOF) {
 		return ErrDestination
 	}
 	return nil
@@ -404,7 +404,7 @@ func (r contextReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	if n < 0 || n > len(p) {
 		return 0, fmt.Errorf("%w: invalid ReaderAt count", ErrInvalid)
 	}
-	if n == len(p) && err == io.EOF {
+	if n == len(p) && errors.Is(err, io.EOF) {
 		err = nil
 	} else if n < len(p) && err == nil {
 		err = io.ErrUnexpectedEOF
@@ -416,7 +416,7 @@ func hashPart(ctx context.Context, p Part) (string, error) {
 	reader := contextReaderAt{ctx, p.Reader}
 	var probe [1]byte
 	n, err := reader.ReadAt(probe[:], p.Size)
-	if n != 0 || err != io.EOF {
+	if n != 0 || !errors.Is(err, io.EOF) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -564,8 +564,11 @@ func checkZIP(r io.ReaderAt, size int64, maxEntries, maxName int, metadataRemain
 	if disk != 0 || directoryDisk != 0 || onDisk != count {
 		return 0, fmt.Errorf("%w: split-disk ZIP", ErrUnsupported)
 	}
+	if size < tailSize || end < 0 || *metadataRemaining < 0 {
+		return 0, fmt.Errorf("%w: directory bounds", ErrInvalid)
+	}
 	endOffset := uint64(size-tailSize) + uint64(end)
-	if offset > endOffset || length != endOffset-offset {
+	if offset > endOffset || length != endOffset-offset || endOffset > math.MaxInt64 {
 		return 0, fmt.Errorf("%w: directory bounds", ErrInvalid)
 	}
 	if int(count) > maxEntries {
@@ -580,34 +583,34 @@ func checkZIP(r io.ReaderAt, size int64, maxEntries, maxName int, metadataRemain
 		if position > endOffset || endOffset-position < uint64(len(header)) {
 			return 0, fmt.Errorf("%w: truncated central header", ErrInvalid)
 		}
-		if _, err := r.ReadAt(header[:], int64(position)); err != nil {
+		if _, err := r.ReadAt(header[:], int64(position)); err != nil { //nolint:gosec // endOffset <= math.MaxInt64 verified above
 			return 0, err
 		}
 		if binary.LittleEndian.Uint32(header[:]) != 0x02014b50 {
 			return 0, fmt.Errorf("%w: central header signature", ErrInvalid)
 		}
-		name := uint64(binary.LittleEndian.Uint16(header[28:]))
+		name := int(binary.LittleEndian.Uint16(header[28:]))
 		extra := uint64(binary.LittleEndian.Uint16(header[30:]))
 		comment := uint64(binary.LittleEndian.Uint16(header[32:]))
-		if name > uint64(maxName) {
+		if name > maxName {
 			return 0, fmt.Errorf("%w: path length", ErrLimit)
 		}
 		if binary.LittleEndian.Uint16(header[34:]) != 0 {
 			return 0, fmt.Errorf("%w: split-disk entry", ErrUnsupported)
 		}
 		position += 46
-		if name+extra+comment > endOffset-position {
+		if uint64(name)+extra+comment > endOffset-position {
 			return 0, fmt.Errorf("%w: central header bounds", ErrInvalid)
 		}
 		if err := checkLocal(r, header[:], position, offset); err != nil {
 			return 0, err
 		}
-		position += name + extra + comment
+		position += uint64(name) + extra + comment
 	}
 	if position != endOffset {
 		return 0, fmt.Errorf("%w: directory count mismatch", ErrInvalid)
 	}
-	*metadataRemaining -= int64(length)
+	*metadataRemaining -= int64(length) //nolint:gosec // length <= uint64(*metadataRemaining) verified above
 	return int(count), nil
 }
 
@@ -630,19 +633,19 @@ func checkLocal(r io.ReaderAt, central []byte, centralNameOffset, directoryOffse
 		binary.LittleEndian.Uint16(local[8:]) != binary.LittleEndian.Uint16(central[10:]) {
 		return fmt.Errorf("%w: inconsistent local header", ErrInvalid)
 	}
-	nameLen := uint64(binary.LittleEndian.Uint16(local[26:]))
-	extraLen := uint64(binary.LittleEndian.Uint16(local[28:]))
+	nameLen := int(binary.LittleEndian.Uint16(local[26:]))
+	extraLen := int(binary.LittleEndian.Uint16(local[28:]))
 	bodyOffset := localOffset + 30
-	if nameLen != uint64(binary.LittleEndian.Uint16(central[28:])) ||
-		nameLen+extraLen > directoryOffset-bodyOffset {
+	if nameLen != int(binary.LittleEndian.Uint16(central[28:])) ||
+		uint64(nameLen+extraLen) > directoryOffset-bodyOffset {
 		return fmt.Errorf("%w: local name or extra bounds", ErrInvalid)
 	}
-	localData := make([]byte, int(nameLen+extraLen))
+	localData := make([]byte, nameLen+extraLen)
 	if _, err := r.ReadAt(localData, int64(bodyOffset)); err != nil {
 		return err
 	}
-	centralName := make([]byte, int(nameLen))
-	if _, err := r.ReadAt(centralName, int64(centralNameOffset)); err != nil {
+	centralName := make([]byte, nameLen)
+	if _, err := r.ReadAt(centralName, int64(centralNameOffset)); err != nil { //nolint:gosec // centralNameOffset <= endOffset <= math.MaxInt64
 		return err
 	}
 	if string(localData[:nameLen]) != string(centralName) {
@@ -651,19 +654,19 @@ func checkLocal(r io.ReaderAt, central []byte, centralNameOffset, directoryOffse
 	if err := checkExtra(localData[nameLen:]); err != nil {
 		return err
 	}
-	bodyOffset += nameLen + extraLen
-	compressed := uint64(binary.LittleEndian.Uint32(central[20:]))
+	bodyOffset += uint64(nameLen + extraLen)
+	compressed := binary.LittleEndian.Uint32(central[20:])
 	expanded := binary.LittleEndian.Uint32(central[24:])
 	if compressed == math.MaxUint32 || expanded == math.MaxUint32 {
 		return fmt.Errorf("%w: ZIP64 entry size", ErrUnsupported)
 	}
-	if compressed > directoryOffset-bodyOffset {
+	if uint64(compressed) > directoryOffset-bodyOffset {
 		return fmt.Errorf("%w: local payload bounds", ErrInvalid)
 	}
 	// Without a data descriptor, all local size and CRC fields are authoritative.
 	if binary.LittleEndian.Uint16(local[6:])&8 == 0 &&
 		(binary.LittleEndian.Uint32(local[14:]) != binary.LittleEndian.Uint32(central[16:]) ||
-			binary.LittleEndian.Uint32(local[18:]) != uint32(compressed) ||
+			binary.LittleEndian.Uint32(local[18:]) != compressed ||
 			binary.LittleEndian.Uint32(local[22:]) != expanded) {
 		return fmt.Errorf("%w: inconsistent local size or CRC", ErrInvalid)
 	}

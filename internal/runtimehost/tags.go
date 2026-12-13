@@ -114,8 +114,9 @@ type TagHistoryPage struct {
 func tagDTO(t catalog.Tag) TagDTO {
 	return TagDTO{string(t.ID), t.Label, t.Normalized, strconv.FormatInt(t.Revision, 10), strconv.FormatInt(t.Assigned, 10), t.Deleted, t.MergedInto}
 }
+
 func tagOutcomes(outcomes []catalog.TagOutcome) []TagOutcomeDTO {
-	out := []TagOutcomeDTO{}
+	out := make([]TagOutcomeDTO, 0, len(outcomes))
 	for _, o := range outcomes {
 		revision := ""
 		if o.Revision > 0 {
@@ -125,9 +126,11 @@ func tagOutcomes(outcomes []catalog.TagOutcome) []TagOutcomeDTO {
 	}
 	return out
 }
+
 func tagMutationDTO(m catalog.TagMutation) TagMutationDTO {
 	return TagMutationDTO{string(m.ID), tagDTO(m.Tag), tagOutcomes(m.Outcomes), strconv.FormatInt(m.Completed, 10), strconv.FormatInt(m.Total, 10), string(m.HistoryID)}
 }
+
 func tagPageLimit(value string) (int, error) {
 	if value == "" {
 		return 100, nil
@@ -138,6 +141,7 @@ func tagPageLimit(value string) (int, error) {
 	}
 	return limit, nil
 }
+
 func (l *listener) tagSelection(w http.ResponseWriter, r *http.Request, input TagSelectionCommand) {
 	limit, err := tagPageLimit(input.Limit)
 	if err != nil {

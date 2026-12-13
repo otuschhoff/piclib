@@ -10,10 +10,12 @@ import (
 	"io"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/metadata"
 	"github.com/otuschhoff/piclib/internal/metasync"
@@ -110,7 +112,7 @@ func PreviewSync(ctx context.Context, store *catalog.Store, request Request) (ou
 				return catalog.ErrConflict
 			}
 			g.NewHash, g.NewBytes = report.OutputHash, report.OutputBytes
-			out.Legacy = map[string]json.RawMessage{"orientation": json.RawMessage(fmt.Sprint(report.Before))}
+			out.Legacy = map[string]json.RawMessage{"orientation": json.RawMessage(strconv.Itoa(report.Before))}
 			return nil
 		})
 		if err != nil {
@@ -160,7 +162,7 @@ func PreviewSync(ctx context.Context, store *catalog.Store, request Request) (ou
 				return err
 			}
 			if !report.NonXMPUnchanged || report.InputHash != file.SHA256 {
-				return fmt.Errorf("JPEG non-XMP preservation proof failed")
+				return errors.New("JPEG non-XMP preservation proof failed")
 			}
 			g.NewHash = report.OutputHash
 			g.NewBytes = report.OutputBytes
@@ -370,6 +372,7 @@ func catalogPatch(ctx context.Context, store *catalog.Store, file catalog.Observ
 	}
 	return patch, warnings, nil
 }
+
 func applyPatch(current, patch metasync.Metadata) metasync.Metadata {
 	if patch.Description != nil {
 		current.Description = patch.Description

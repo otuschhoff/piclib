@@ -13,8 +13,10 @@ import (
 	"io"
 )
 
-var standardXMP = []byte("http://ns.adobe.com/xap/1.0/\x00")
-var extendedXMP = []byte("http://ns.adobe.com/xmp/extension/\x00")
+var (
+	standardXMP = []byte("http://ns.adobe.com/xap/1.0/\x00")
+	extendedXMP = []byte("http://ns.adobe.com/xmp/extension/\x00")
+)
 
 // PreservationFingerprint covers all bytes except standard XMP APP1 segments:
 // marker fill, EXIF/MakerNotes/orientation, ICC, other markers, compressed scan
@@ -99,6 +101,7 @@ type fingerprints struct {
 func newFingerprints() fingerprints {
 	return fingerprints{all: sha256.New(), scan: sha256.New(), exif: sha256.New(), icc: sha256.New()}
 }
+
 func (f *fingerprints) add(b []byte, scan bool) {
 	f.all.Write(b)
 	f.f.NonXMPBytes += int64(len(b))
@@ -107,6 +110,7 @@ func (f *fingerprints) add(b []byte, scan bool) {
 		f.f.ScanBytes += int64(len(b))
 	}
 }
+
 func (f *fingerprints) segment(b []byte, code byte) {
 	f.add(b, false)
 	if code == 0xe1 && bytes.HasPrefix(b[4:], []byte("Exif\x00\x00")) {
@@ -118,6 +122,7 @@ func (f *fingerprints) segment(b []byte, code byte) {
 		f.f.ICCSegments++
 	}
 }
+
 func (f *fingerprints) finish() PreservationFingerprint {
 	v := f.f
 	v.NonXMPHash = digest(f.all)
@@ -161,6 +166,7 @@ func (s *jpegStream) write(b []byte) error {
 	}
 	return nil
 }
+
 func (s *jpegStream) common(b []byte, scan bool) error {
 	s.before.add(b, scan)
 	if err := s.write(b); err != nil {
@@ -169,6 +175,7 @@ func (s *jpegStream) common(b []byte, scan bool) error {
 	s.after.add(b, scan)
 	return nil
 }
+
 func (s *jpegStream) fill(n int64, scan bool) error {
 	if n == 0 {
 		return nil
@@ -186,6 +193,7 @@ func (s *jpegStream) fill(n int64, scan bool) error {
 	}
 	return nil
 }
+
 func (s *jpegStream) byte() (byte, error) {
 	if err := s.ctx.Err(); err != nil {
 		return 0, err
@@ -211,7 +219,7 @@ func (s *jpegStream) marker() (byte, int64, error) {
 func (s *jpegStream) entropy() (byte, error) {
 	for {
 		b, err := s.r.ReadSlice(0xff)
-		if err == bufio.ErrBufferFull {
+		if errors.Is(err, bufio.ErrBufferFull) {
 			if e := s.common(b, true); e != nil {
 				return 0, e
 			}

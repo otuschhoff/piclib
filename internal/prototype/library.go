@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"golang.org/x/image/draw"
+
 	"github.com/otuschhoff/piclib/internal/fixturedata"
 )
 
@@ -96,7 +98,7 @@ func Load(ctx context.Context, root string, count int, render func(context.Conte
 			if err != nil || closeErr != nil {
 				return errors.Join(err, closeErr)
 			}
-			if n > 512*1024*1024 || fmt.Sprintf("%x", hash.Sum(nil)) != manifest[name].SHA256 {
+			if n > 512*1024*1024 || hex.EncodeToString(hash.Sum(nil)) != manifest[name].SHA256 {
 				return fmt.Errorf("prototype fixture checksum mismatch: %s", name)
 			}
 			return nil
@@ -175,6 +177,7 @@ func (l *Library) Info() Info {
 	defer l.mu.Unlock()
 	return Info{Enabled: true, Count: len(l.photos), Album: len(l.album), Progress: l.progress, Intent: l.intent, Smoke: l.Smoke}
 }
+
 func (l *Library) matches(q, scope string) ([]int, error) {
 	if len(q) > 200 || (scope != "all" && scope != "album") {
 		return nil, fmt.Errorf("invalid prototype query or scope")
@@ -202,6 +205,7 @@ func encodeCursor(c cursor) string {
 	data, _ := json.Marshal(c)
 	return base64.RawURLEncoding.EncodeToString(data)
 }
+
 func (l *Library) Page(q, scope, token string, at int) (Page, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -240,6 +244,7 @@ func (l *Library) Page(q, scope, token string, at int) (Page, error) {
 	}
 	return page, nil
 }
+
 func (l *Library) photo(id string) (Photo, error) {
 	if !strings.HasPrefix(id, "f") {
 		return Photo{}, fmt.Errorf("unknown fixture ID")
@@ -250,6 +255,7 @@ func (l *Library) photo(id string) (Photo, error) {
 	}
 	return l.photos[n-1], nil
 }
+
 func (l *Library) Image(id string, size, version int) ([]byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -293,6 +299,7 @@ func (l *Library) owner(key string) (*selection, error) {
 	s.expires = time.Now().Add(8 * time.Hour)
 	return s, nil
 }
+
 func (l *Library) Select(key string, input Select) ([]string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -351,6 +358,7 @@ func (l *Library) Select(key string, input Select) ([]string, error) {
 	sort.Strings(ids)
 	return ids, nil
 }
+
 func (l *Library) AddAlbum(key, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -379,6 +387,7 @@ func (l *Library) AddAlbum(key, id string) error {
 	l.intent = fmt.Sprintf("%d fixtures added to the memory-only Review album", len(s.ids))
 	return nil
 }
+
 func (l *Library) Files(names []string, source string) error {
 	if len(names) == 0 || len(names) > 20 {
 		return fmt.Errorf("choose/drop 1-20 filenames for a prototype intent")
@@ -394,6 +403,7 @@ func (l *Library) Files(names []string, source string) error {
 	l.revision++
 	return nil
 }
+
 func (l *Library) Tick() {
 	l.mu.Lock()
 	defer l.mu.Unlock()

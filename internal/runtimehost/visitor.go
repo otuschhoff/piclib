@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/sessions"
+
 	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
@@ -65,6 +66,7 @@ type visitorRequest struct {
 func visitorDTO(v *visitorRequest) VisitorConnectionDTO {
 	return VisitorConnectionDTO{v.id, v.name, v.status, strconv.FormatInt(v.expires.Unix(), 10), 3 - v.attempts}
 }
+
 func visitorAdminDTO(v *visitorRequest) VisitorRequestDTO {
 	pin := ""
 	if v.status == "approved" {
@@ -72,6 +74,7 @@ func visitorAdminDTO(v *visitorRequest) VisitorRequestDTO {
 	}
 	return VisitorRequestDTO{v.id, v.name, v.origin, v.status, strconv.FormatInt(v.expires.Unix(), 10), pin, v.role}
 }
+
 func validVisitorName(name string) bool {
 	if name == "" || strings.TrimSpace(name) != name || len(name) > 128 || !utf8.ValidString(name) {
 		return false
@@ -83,6 +86,7 @@ func validVisitorName(name string) bool {
 	}
 	return true
 }
+
 func (h *Host) expireVisitor(v *visitorRequest) bool {
 	if (v.status == "pending" || v.status == "approved") && !h.now().Before(v.expires) {
 		v.status, v.pin = "expired", ""
@@ -185,10 +189,14 @@ func (l *listener) startVisitor(w http.ResponseWriter, r *http.Request) {
 	}
 	h := l.host
 	binding := secret()
-	v := &visitorRequest{id: uuid.NewString(), name: input.Name, origin: r.Header.Get("Origin"), binding: AccessVerifier(binding),
-		listener: l, status: "pending", role: "viewer", expires: h.now().Add(5 * time.Minute)}
-	previous, _ := l.cookies.Get(r, l.cookie+"-visitor")
-	oldBinding, _ := previous.Values["binding"].(string)
+	v := &visitorRequest{
+		id: uuid.NewString(), name: input.Name, origin: r.Header.Get("Origin"), binding: AccessVerifier(binding),
+		listener: l, status: "pending", role: "viewer", expires: h.now().Add(5 * time.Minute),
+	}
+	var oldBinding string
+	if previous, _ := l.cookies.Get(r, l.cookie+"-visitor"); previous != nil {
+		oldBinding, _ = previous.Values["binding"].(string)
+	}
 	h.enrollmentMu.Lock()
 	changed := false
 	defer func() {

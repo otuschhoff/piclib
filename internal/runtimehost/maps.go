@@ -24,13 +24,20 @@ import (
 	"github.com/otuschhoff/piclib/internal/catalog"
 )
 
-var mapRequests = make(chan struct{}, 2)
-var mapWaiters = make(chan struct{}, 8)
-var mapHTTP = func() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	return &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return fmt.Errorf("provider redirects are disabled") }}
-}()
+var (
+	mapRequests = make(chan struct{}, 2)
+	mapWaiters  = make(chan struct{}, 8)
+	mapHTTP     = func() *http.Client {
+		var transport *http.Transport
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = base.Clone()
+		} else {
+			transport = &http.Transport{}
+		}
+		transport.Proxy = nil
+		return &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return fmt.Errorf("provider redirects are disabled") }}
+	}()
+)
 
 type MapProviderDTO struct {
 	Revision        string `json:"revision"`
@@ -166,9 +173,11 @@ func validProviderTemplate(template string, placeholders []string) error {
 	}
 	return nil
 }
+
 func (l *listener) providerDTO(p catalog.MapProvider) MapProviderDTO {
 	return MapProviderDTO{strconv.FormatInt(p.Revision, 10), p.Tiles, p.Geocoder, p.Attribution, p.TilesEnabled, p.GeocoderEnabled}
 }
+
 func (l *listener) mapFetch(r *http.Request, p catalog.MapProvider, kind, address string) (string, []byte, bool, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
@@ -264,6 +273,7 @@ func (l *listener) mapFetch(r *http.Request, p catalog.MapProvider, kind, addres
 	}
 	return content, data, false, nil
 }
+
 func (l *listener) mapProblem(w http.ResponseWriter, err error) {
 	if errors.Is(err, catalog.ErrBusy) || errors.Is(err, catalog.ErrConflict) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		l.jobProblem(w, err)
@@ -272,6 +282,7 @@ func (l *listener) mapProblem(w http.ResponseWriter, err error) {
 	slog.Warn("configured map provider request failed", "request_id", w.Header().Get("X-Piclib-Request-ID"), "error", err)
 	problemCode(w, 502, "map_provider_failed", err.Error())
 }
+
 func (l *listener) mapsRequest(w http.ResponseWriter, r *http.Request) {
 	if l.host.store == nil {
 		problem(w, 503, "Catalog unavailable")

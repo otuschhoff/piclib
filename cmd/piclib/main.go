@@ -65,7 +65,7 @@ func run() (result error) {
 		return err
 	}
 	if options.Version {
-		fmt.Printf("piclib %s\n", bootstrap.Version)
+		fmt.Printf("piclib %s\n", bootstrap.Version) //nolint:forbidigo // intentional CLI --version stdout output
 		return nil
 	}
 	if options.UsersList || options.UserName != "" {
@@ -389,7 +389,7 @@ func run() (result error) {
 				failed.Store(true)
 				slog.Error("grid decision gate", "error", errors.Join(err, encodeErr))
 			}
-			fmt.Printf("PICLIB_GRID_REPORT %s\n", data)
+			fmt.Printf("PICLIB_GRID_REPORT %s\n", data) //nolint:forbidigo // intentional machine-parsed test protocol marker
 			complete.Store(err == nil && encodeErr == nil)
 			app.Quit()
 		},
@@ -406,11 +406,11 @@ func run() (result error) {
 							app.Quit()
 							return
 						}
-						fmt.Println("PICLIB_ENROLLMENT_COMPLETE")
+						fmt.Println("PICLIB_ENROLLMENT_COMPLETE") //nolint:forbidigo // intentional machine-parsed test protocol marker
 					}()
 				}
 				if options.SmokeTest {
-					fmt.Println("PICLIB_GUI_READY")
+					fmt.Println("PICLIB_GUI_READY") //nolint:forbidigo // intentional machine-parsed test protocol marker
 				}
 			}
 		},

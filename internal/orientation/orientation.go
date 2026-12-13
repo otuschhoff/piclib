@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -70,7 +71,7 @@ func Rewrite(ctx context.Context, input io.ReaderAt, size int64, output io.Write
 		return Report{}, ErrLimit
 	}
 	if size < 0 || target < 1 || target > 8 || input == nil || output == nil {
-		return Report{}, fmt.Errorf("orientation: invalid argument")
+		return Report{}, errors.New("orientation: invalid argument")
 	}
 	source := checkedInput{ctx, input}
 	var change edit
@@ -113,7 +114,7 @@ func Rewrite(ctx context.Context, input io.ReaderAt, size int64, output io.Write
 		return Report{}, err
 	}
 	return Report{
-		InputHash: fmt.Sprintf("%x", inHash.Sum(nil)), OutputHash: fmt.Sprintf("%x", outHash.Sum(nil)),
+		InputHash: hex.EncodeToString(inHash.Sum(nil)), OutputHash: hex.EncodeToString(outHash.Sum(nil)),
 		InputBytes: size, OutputBytes: size - change.remove + int64(len(change.value)),
 		Before: change.before, After: target,
 	}, nil
@@ -130,7 +131,7 @@ func (r checkedInput) ReadAt(p []byte, off int64) (int, error) {
 	}
 	n, err := r.ReaderAt.ReadAt(p, off)
 	if n < 0 || n > len(p) {
-		return 0, fmt.Errorf("orientation: invalid reader count")
+		return 0, errors.New("orientation: invalid reader count")
 	}
 	if n != len(p) && err == nil {
 		err = io.ErrUnexpectedEOF
@@ -551,7 +552,7 @@ func validateXMP(ctx context.Context, packet []byte) error {
 			return ErrLimit
 		}
 		token, err := decoder.RawToken()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			if roots != 1 || len(stack) != 0 {
 				return unsafeLayout("missing or incomplete XMP root")
 			}

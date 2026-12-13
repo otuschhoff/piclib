@@ -34,7 +34,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println("Verified pinned CPU runtime, detector, recognizer and licenses.")
+	fmt.Println("Verified pinned CPU runtime, detector, recognizer and licenses.") //nolint:forbidigo // intentional CLI tool stdout confirmation
 	if *calibrate {
 		if *fixtures == "" {
 			fmt.Fprintln(os.Stderr, "explicit -fixtures directory required")

@@ -31,7 +31,8 @@ func download(address, digest, path string) error {
 	if err != nil {
 		return err
 	}
-	response, err := http.DefaultClient.Do(request)
+	client := &http.Client{Timeout: 3 * time.Minute}
+	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}
@@ -41,13 +42,13 @@ func download(address, digest, path string) error {
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (128<<20)+1))
 	if err != nil || len(data) > 128<<20 {
-		return fmt.Errorf("download failed or exceeded 128 MiB: %s: %v", address, err)
+		return fmt.Errorf("download failed or exceeded 128 MiB: %s: %w", address, err)
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
 		return fmt.Errorf("download checksum mismatch: %s", address)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return os.WriteFile(path, data, 0o600)
 }

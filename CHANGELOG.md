@@ -5,6 +5,17 @@ All notable changes to `piclib` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.2] - 2026-12-13
+
+### Changed
+- Preallocated slices across `internal/drivesync`, `internal/runtimehost`, and `internal/testutil`, and replaced `fmt.*` allocations with `strconv`, `hex.EncodeToString`, and `errors.New` across `internal/catalog`, `internal/orientation`, `internal/prototype`, and `internal/synchronization`.
+- Configured `nilaway` in `.golangci.yml` with `exclude-test-files: true` to focus nil-safety analysis on production packages, removed unused `browseProjection`, and standardized formatting with `gofumpt` + `gci`.
+
+### Fixed
+- Replaced `http.DefaultClient` in `internal/nativebuild/download.go` with an explicit timeout-configured `http.Client` and tightened build output permissions (`0o750`/`0o600`).
+- Guarded nil visitor session cookie dereference in `internal/runtimehost/visitor.go` and nil `FileInfo` in `internal/source/archives_darwin.go` surfaced by `nilaway`.
+- Fixed wrapped-error checks (`errors.Is`/`errors.As`/`%w`), unchecked type assertions in `internal/annotations/markdown.go` and `internal/runtimehost/maps.go`, exhaustive `driveprovider.Kind` error switches, and ZIP header integer-bound checks in `internal/importers/takeoutarchive/extract.go`.
+
 ## [0.0.1] - 2026-12-13
 
 ### Added

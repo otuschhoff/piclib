@@ -32,7 +32,7 @@ func (b *processOutput) Write(data []byte) (int, error) {
 func (b *processOutput) text() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.Buffer.String()
+	return b.String()
 }
 
 type RuntimeProcess struct {

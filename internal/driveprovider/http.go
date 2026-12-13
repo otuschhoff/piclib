@@ -5,6 +5,7 @@ package driveprovider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -37,7 +38,8 @@ type Error struct {
 func (e *Error) Error() string { return "google drive: " + string(e.Kind) }
 
 func operationError(err error, operation string) error {
-	if e, ok := err.(*Error); ok {
+	var e *Error
+	if errors.As(err, &e) {
 		copy := *e
 		copy.Operation = operation
 		if e.Operation != "" {

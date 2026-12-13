@@ -124,7 +124,7 @@ linters:
           include-pkgs: github.com/otuschhoff/piclib
           pretty-print: "false"
           group-error-messages: "false"
-          exclude-test-files: "false"
+          exclude-test-files: "true"
 
   exclusions:
     rules:

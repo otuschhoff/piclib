@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 type BrowseQuery struct {
@@ -231,10 +232,6 @@ const browseProjectionEnd = `
 ORDER BY (vi.id=p.preferred_version_id) DESC,(ri.id=vi.preferred_representation_id) DESC,(fi.status='present' AND coalesce(ai.active,0)=1) DESC,(fi.status='present') DESC,fi.id LIMIT 1))
 LEFT JOIN representations r ON r.id=f.representation_id
 LEFT JOIN photo_views pv ON pv.photo_id=p.id WHERE p.deleted=0`
-
-func browseProjection(root ID) (string, []any) {
-	return browseNamedProjection(root, "browsing", browseProjectionColumns)
-}
 
 func browseNamedProjection(root ID, name, columns string) (string, []any) {
 	return scopedBrowseProjection(context.Background(), root, name, columns)

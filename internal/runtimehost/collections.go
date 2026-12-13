@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/importers/migration"
 	"github.com/otuschhoff/piclib/internal/importers/takeout"
@@ -339,18 +340,19 @@ func (l *listener) takeoutInventory(ctx context.Context, scope catalog.Collectio
 			return err
 		}
 		value.SHA256 = result.SHA256
-		if entry.Kind == "metadata" {
+		switch entry.Kind {
+		case "metadata":
 			value.Format = "json"
 			err = verifier.WithFile(ctx, grant.Source, entry.Path, sig, func(file *os.File) error {
 				data, err := io.ReadAll(io.LimitReader(file, takeout.MaxSidecarBytes+1))
 				value.Metadata = json.RawMessage(data)
 				return err
 			})
-		} else if entry.Kind == "image" {
+		case "image":
 			var extraction catalog.Extraction
 			extraction, err = l.inspectImport(ctx, grant.Source, entry.Path, sig)
 			value.Format = extraction.Format
-		} else {
+		default:
 			value.Format = strings.TrimPrefix(strings.ToLower(path.Ext(entry.Path)), ".")
 			if value.Format == "" {
 				value.Format = "unsupported"

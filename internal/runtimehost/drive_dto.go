@@ -132,23 +132,27 @@ type DriveRegionDTO struct {
 func driveStatusView(s drivesync.Status) DriveStatusDTO {
 	return DriveStatusDTO{Configured: s.Configured, Connected: s.Connected, Account: s.Account, Selections: driveSelectionsView(s.Selections), Plans: drivePlansView(s.Plans), Limits: DriveLimitsDTO{Files: s.Limits.Files, FileBytes: strconv.FormatInt(s.Limits.FileBytes, 10), RunBytes: strconv.FormatInt(s.Limits.RunBytes, 10)}, Warnings: append([]string{}, s.Warnings...)}
 }
+
 func driveSelectionsView(in []drivesync.Selection) []DriveSelectionDTO {
-	out := []DriveSelectionDTO{}
+	out := make([]DriveSelectionDTO, 0, len(in))
 	for _, s := range in {
 		out = append(out, driveSelectionView(s))
 	}
 	return out
 }
+
 func driveSelectionView(s drivesync.Selection) DriveSelectionDTO {
 	return DriveSelectionDTO{ID: s.ID, RootID: string(s.RootID), Subpath: s.Subpath, FolderID: s.FolderID, Account: s.Account, Enabled: s.Enabled, State: s.State, OriginalMetadataConsent: s.OriginalMetadataConsent, Comments: s.Comments, Albums: s.Albums, Relationships: s.Relationships, People: s.People, Tags: s.Tags, RootRevision: strconv.FormatInt(s.RootRevision, 10), Generation: strconv.FormatInt(s.Generation, 10), VerifiedAt: s.VerifiedAt}
 }
+
 func drivePlansView(in []drivesync.Plan) []DrivePlanDTO {
-	out := []DrivePlanDTO{}
+	out := make([]DrivePlanDTO, 0, len(in))
 	for _, p := range in {
 		out = append(out, drivePlanView(p))
 	}
 	return out
 }
+
 func drivePlanView(p drivesync.Plan) DrivePlanDTO {
 	out := DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID)}
 	for _, i := range p.Items {
@@ -160,6 +164,7 @@ func drivePlanView(p drivesync.Plan) DrivePlanDTO {
 	}
 	return out
 }
+
 func driveMetadataView(m *drivesync.Metadata) DriveMetadataDTO {
 	out := DriveMetadataDTO{Comments: []DriveCommentDTO{}, Albums: []DriveAlbumDTO{}, People: []DriveFaceDTO{}, Tags: []DriveTagDTO{}}
 	if m == nil {

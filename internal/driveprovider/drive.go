@@ -3,10 +3,11 @@ package driveprovider
 import (
 	"bytes"
 	"context"
-	"crypto/md5" // Drive's MD5 is an integrity checksum, not a security primitive.
+	"crypto/md5" //nolint:gosec // Google Drive API uses MD5 as a payload integrity checksum, not a security primitive.
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -212,8 +213,8 @@ func (c *Client) Get(ctx context.Context, id string) (File, error) {
 			}
 			return f, nil
 		}
-		classified, ok := err.(*Error)
-		if !ok || classified.Kind != Conflict || attempt == 3 {
+		var classified *Error
+		if !errors.As(err, &classified) || classified.Kind != Conflict || attempt == 3 {
 			return File{}, operationError(err, "get-v2-validator")
 		}
 		// Read-only bounded retries let v2/v3 views settle after a write. Every
@@ -450,7 +451,8 @@ func (c *Client) VerifyConditionalMutations(ctx context.Context, id string) erro
 	} else {
 		_, err = c.json(ctx, http.MethodPatch, apiBase+"/files/"+id+"?fields="+url.QueryEscape(fileFields), map[string]string{"name": f.Name}, stale, &result)
 	}
-	if classified, ok := err.(*Error); ok && classified.Status == http.StatusPreconditionFailed {
+	var classified *Error
+	if errors.As(err, &classified) && classified.Status == http.StatusPreconditionFailed {
 		return nil
 	}
 	if err != nil {
@@ -529,7 +531,7 @@ func (c *Client) Download(ctx context.Context, id, etag string, maxBytes int64) 
 
 func matchesHashes(data []byte, f File) bool {
 	if f.MD5Checksum != "" {
-		sum := md5.Sum(data)
+		sum := md5.Sum(data) //nolint:gosec // Google Drive API uses MD5 as a payload integrity checksum.
 		if !strings.EqualFold(hex.EncodeToString(sum[:]), f.MD5Checksum) {
 			return false
 		}
