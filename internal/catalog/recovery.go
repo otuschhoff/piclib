@@ -257,6 +257,42 @@ func (s *Store) SaveRecoveryPurge(ctx context.Context, id, requestHash, mode str
 	})
 }
 
+func (s *Store) UpdateClonedFileSignature(ctx context.Context, fileID ID, expectedRevision int64, sig source.Signature) error {
+	sigJSON, err := json.Marshal(sig)
+	if err != nil {
+		return err
+	}
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := changed(tx.ExecContext(ctx,
+			"UPDATE file_instances SET size_bytes=?,modified_ns=?,revision=revision+1 WHERE id=? AND revision=? AND status='present'",
+			sig.Size, sig.Modified, fileID, expectedRevision)); err != nil {
+			return err
+		}
+		if err := changed(tx.ExecContext(ctx,
+			"UPDATE file_observations SET device=?,inode=?,birth=?,signature=? WHERE file_id=?",
+			fmt.Sprintf("%d", sig.Identity.Device), fmt.Sprintf("%d", sig.Identity.Inode), fmt.Sprintf("%d", sig.Birth), string(sigJSON), fileID)); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
+func (s *Store) CloneDedupeRecord(ctx context.Context, id string) (requestHash, resultJSON string, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		return db.QueryRowContext(ctx, "SELECT request_hash,result_json FROM clone_dedupes WHERE id=?", id).Scan(&requestHash, &resultJSON)
+	})
+	return
+}
+
+func (s *Store) SaveCloneDedupe(ctx context.Context, id, requestHash string, reclaimedBytes int64, clonedCount, failedCount int, resultJSON string) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			"INSERT INTO clone_dedupes(id,request_hash,reclaimed_bytes,cloned_count,failed_count,result_json) VALUES(?,?,?,?,?,?)",
+			id, requestHash, reclaimedBytes, clonedCount, failedCount, resultJSON)
+		return err
+	})
+}
+
 func (s *Store) OperationEntryFailure(ctx context.Context, id string, ordinal int, detail string) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, "UPDATE operation_entries SET error=? WHERE operation_id=? AND ordinal=?", detail, id, ordinal)

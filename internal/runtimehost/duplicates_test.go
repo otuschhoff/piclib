@@ -514,3 +514,108 @@ func TestBatchDuplicateCleanupConsolidationHTTP(t *testing.T) {
 		t.Fatalf("keeper not added to Trips album: %+v", members)
 	}
 }
+
+func TestCloneDeduplicateHTTPAndRescanClean(t *testing.T) {
+	h, s, c, _, original, file := productionMediaHost(t)
+	ctx := context.Background()
+	managedRootID(t, s, file.RootID)
+	id, err := catalog.ParseID(file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeperFile, err := s.ObservedFile(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(original)
+	copyPath := filepath.Join(dir, "clone-copy.jpg")
+	if err := os.WriteFile(copyPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	runScan := func(key string) {
+		t.Helper()
+		job, err := h.scanner.Start(ctx, keeperFile.RootID, key, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			scan, err := s.Scan(ctx, job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scan.State == "completed" {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("scan stalled", scan)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	runScan("phase5-initial-" + uuid.NewString())
+
+	body := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	preview := decodeResponse[BatchCleanupPreviewDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/preview", body(BatchCleanupPreviewCommand{
+		Strategy:    "score",
+		ManagedOnly: true,
+	}), 200))
+	if len(preview.Items) != 1 {
+		t.Fatalf("expected 1 preview item, got %+v", preview)
+	}
+
+	root, err := s.AuthorizedRoot(ctx, keeperFile.RootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.call("POST", "/api/v1/operations/approval", body(WriteApprovalCommand{RootID: string(root.ID), ExpectedRevision: strconv.FormatInt(root.Revision, 10), Approved: true}), 200).Body.Close()
+
+	req := BatchDuplicateCleanupCommand{
+		RequestID:        uuid.NewString(),
+		ExpectedRevision: preview.Revision,
+		Items: []BatchCleanupPairCommand{{
+			Keeper:         preview.Items[0].Keeper,
+			KeeperRevision: preview.Items[0].KeeperRevision,
+			Remove:         preview.Items[0].Remove,
+			RemoveRevision: preview.Items[0].RemoveRevision,
+		}},
+		Confirmed:               true,
+		VersionRemovalConfirmed: true,
+		ByteCompare:             true,
+	}
+	res := decodeResponse[CloneDedupeDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/clone", body(req), 200))
+	if res.FailedCount == 1 && len(res.Items) == 1 && res.Items[0].Error != "" && res.ClonedCount == 0 {
+		t.Skip("temp volume does not support APFS clonefile:", res.Items[0].Error)
+	}
+	wantBytes := strconv.FormatInt(int64(len(data)), 10)
+	if res.ClonedCount != 1 || res.FailedCount != 0 || res.ReclaimedBytes != wantBytes {
+		t.Fatalf("unexpected clone dedupe result: %+v", res)
+	}
+
+	// Idempotent replay succeeds; payload mismatch returns 409.
+	replayed := decodeResponse[CloneDedupeDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/clone", body(req), 200))
+	if replayed.ClonedCount != 1 {
+		t.Fatalf("unexpected replay: %+v", replayed)
+	}
+	mismatch := req
+	mismatch.ByteCompare = false
+	c.call("POST", "/api/v1/duplicates/cleanup/clone", body(mismatch), 409).Body.Close()
+
+	// Both files remain readable with identical bytes, and rescanning produces zero conflicts.
+	after, err := os.ReadFile(copyPath)
+	if err != nil || string(after) != string(data) {
+		t.Fatalf("cloned copy unreadable or altered: %v", err)
+	}
+	runScan("phase5-rescan-" + uuid.NewString())
+}

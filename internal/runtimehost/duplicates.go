@@ -3,6 +3,7 @@ package runtimehost
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"piclib/internal/catalog"
 	"piclib/internal/jobs"
+	"piclib/internal/operations"
 	"piclib/internal/scanning"
 	"piclib/internal/source"
 )
@@ -127,6 +129,21 @@ type BatchDuplicateCleanupCommand struct {
 	VersionRemovalConfirmed   bool                      `json:"versionRemovalConfirmed"`
 	ByteCompare               bool                      `json:"byteCompare"`
 }
+type CloneDedupeOutcomeDTO struct {
+	KeeperID string `json:"keeperId"`
+	TargetID string `json:"targetId"`
+	Path     string `json:"path"`
+	Bytes    string `json:"bytes"`
+	Status   string `json:"status"`
+	Error    string `json:"error"`
+}
+type CloneDedupeDTO struct {
+	ID             string                  `json:"id"`
+	ClonedCount    int                     `json:"clonedCount"`
+	FailedCount    int                     `json:"failedCount"`
+	ReclaimedBytes string                  `json:"reclaimedBytes"`
+	Items          []CloneDedupeOutcomeDTO `json:"items"`
+}
 type DuplicateCleanupCommand struct {
 	RequestID               string `json:"requestId"`
 	Keeper                  string `json:"keeper"`
@@ -178,6 +195,8 @@ func (l *listener) duplicatesRequest(w http.ResponseWriter, r *http.Request) {
 		l.previewBatchCleanup(w, r)
 	case "/api/v1/duplicates/cleanup/batch":
 		l.batchCleanupDuplicates(w, r)
+	case "/api/v1/duplicates/cleanup/clone":
+		l.cloneDeduplicate(w, r)
 	case "/api/v1/duplicates/compare":
 		l.compareDuplicate(w, r)
 	case "/api/v1/duplicates/merge":
@@ -724,6 +743,135 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 	l.host.jobs.Notify()
 	l.host.Invalidate()
 	reply(w, 200, operationDTO(op))
+}
+func (l *listener) cloneDeduplicate(w http.ResponseWriter, r *http.Request) {
+	if l.host.operations == nil {
+		problem(w, 503, "Verified operations unavailable")
+		return
+	}
+	var input BatchDuplicateCleanupCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	id, err := uuid.Parse(input.RequestID)
+	if err != nil || id.String() != input.RequestID || !input.Confirmed {
+		problem(w, 400, "Canonical request ID and explicit clone-deduplication confirmation required")
+		return
+	}
+	if len(input.Items) < 1 || len(input.Items) > 1000 {
+		problem(w, 400, "Between 1 and 1000 exact duplicate pairs required")
+		return
+	}
+	hash, err := digest(input)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if priorHash, priorJSON, err := l.host.store.CloneDedupeRecord(r.Context(), input.RequestID); err == nil {
+		if priorHash != hash {
+			l.jobProblem(w, catalog.ErrConflict)
+			return
+		}
+		var cached CloneDedupeDTO
+		if err := json.Unmarshal([]byte(priorJSON), &cached); err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		reply(w, 200, cached)
+		return
+	} else if !errorsNotFound(err) {
+		l.jobProblem(w, err)
+		return
+	}
+	expected, err := jobRevision(input.ExpectedRevision)
+	if err != nil {
+		problem(w, 400, "Current catalog revision required")
+		return
+	}
+	currentRev, err := l.host.store.CatalogRevision(r.Context())
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if currentRev != expected {
+		l.jobProblem(w, catalog.ErrConflict)
+		return
+	}
+	pairs := make([]operations.CloneDedupePair, 0, len(input.Items))
+	seenTargets := map[catalog.ID]bool{}
+	for _, item := range input.Items {
+		keeperID, err := catalog.ParseID(item.Keeper)
+		if err != nil {
+			problem(w, 400, "Invalid keeper ID")
+			return
+		}
+		targetID, err := catalog.ParseID(item.Remove)
+		if err != nil || targetID == keeperID {
+			problem(w, 400, "Choose two distinct exact files for every pair")
+			return
+		}
+		if seenTargets[targetID] {
+			problem(w, 400, "Duplicate target file ID in clone batch")
+			return
+		}
+		seenTargets[targetID] = true
+		k, err := l.host.store.ObservedFile(r.Context(), keeperID)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		f, err := l.host.store.ObservedFile(r.Context(), targetID)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		if k.Status != "present" || f.Status != "present" || k.SHA256 != f.SHA256 || k.SizeBytes != f.SizeBytes || scanning.SourceRevision(k) != item.KeeperRevision || scanning.SourceRevision(f) != item.RemoveRevision {
+			l.jobProblem(w, catalog.ErrConflict)
+			return
+		}
+		if source.SameObject(k.Signature, f.Signature) {
+			problemCode(w, 409, "shared_inode", "These locations already share one physical inode.")
+			return
+		}
+		pairs = append(pairs, operations.CloneDedupePair{Keeper: k, Target: f})
+	}
+	res, err := l.host.operations.CloneDeduplicate(r.Context(), operations.CloneDedupeRequest{
+		RequestID:   input.RequestID,
+		Items:       pairs,
+		ByteCompare: input.ByteCompare,
+	})
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	out := CloneDedupeDTO{
+		ID:             res.ID,
+		ClonedCount:    res.ClonedCount,
+		FailedCount:    res.FailedCount,
+		ReclaimedBytes: strconv.FormatInt(res.ReclaimedBytes, 10),
+		Items:          make([]CloneDedupeOutcomeDTO, 0, len(res.Items)),
+	}
+	for _, it := range res.Items {
+		out.Items = append(out.Items, CloneDedupeOutcomeDTO{
+			KeeperID: it.KeeperID,
+			TargetID: it.TargetID,
+			Path:     it.Path,
+			Bytes:    strconv.FormatInt(it.Bytes, 10),
+			Status:   it.Status,
+			Error:    it.Error,
+		})
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if err := l.host.store.SaveCloneDedupe(r.Context(), out.ID, hash, res.ReclaimedBytes, out.ClonedCount, out.FailedCount, string(encoded)); err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	l.host.Invalidate()
+	reply(w, 200, out)
 }
 func (l *listener) compareDuplicate(w http.ResponseWriter, r *http.Request) {
 	var input DuplicateCompareCommand

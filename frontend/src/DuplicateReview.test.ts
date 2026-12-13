@@ -2,7 +2,7 @@ import {render} from 'svelte/server';
 import {describe,it,expect} from 'vitest';
 import {Client} from './api';
 import DuplicateReview from './DuplicateReview.svelte';
-import {parseExactPage,parseBatchCleanupPreviewDTO,parseSimilarityJobDTO,parseSimilarityClustersDTO} from './contracts';
+import {parseExactPage,parseBatchCleanupPreviewDTO,parseCloneDedupeDTO,parseSimilarityJobDTO,parseSimilarityClustersDTO} from './contracts';
 describe('duplicate review safeguards',()=>{
   it('distinguishes content, representations and versions without automatic removal',()=>{
     const body=render(DuplicateReview,{props:{client:new Client({role:'browser',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;
@@ -40,6 +40,8 @@ describe('duplicate review safeguards',()=>{
     expect(simJob.clusters).toBe(2);
     const simClusters=parseSimilarityClustersDTO({revision:'9',recipe:'v2',total:1,more:false,clusters:[{clusterId:'1',kind:'resized_recompressed',memberCount:2,maxPixels:'120000',reclaimableBytes:'2048',members:[]}]});
     expect(simClusters.clusters[0]?.kind).toBe('resized_recompressed');
+    const cloneRes=parseCloneDedupeDTO({id:'11111111-1111-4111-8111-111111111111',clonedCount:2,failedCount:0,reclaimedBytes:'8192',items:[{keeperId:'1',targetId:'2',path:'Inbox/a.jpg',bytes:'4096',status:'cloned',error:''}]});
+    expect(cloneRes.clonedCount).toBe(2);
   });
   it('starts with exact copies, renders owner batch planner, and retains separate similarity and version entry points',()=>{
     const body=render(DuplicateReview,{props:{client:new Client({role:'desktop',csrf:'fixture',smoke:false,expiresAt:'1797163200'}),onfailure:()=>{},onchanged:()=>{}}}).body;

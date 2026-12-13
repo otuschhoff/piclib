@@ -12,7 +12,7 @@
   let comparison=$state<DuplicateComparison|null>(null),values=$state<string[]>([]),mergeApproved=$state(false);
   let kept=$state<ExactMemberDTO|null>(null);
   let pending:DuplicateCleanupCommand|null=null;
-  let batchStrategy=$state<'score'|'prefer_root'|'prefer_prefix'|'shortest_path'>('score'),batchPreferredRoot=$state(''),batchPreferredPrefix=$state(''),batchAllowVersions=$state(false),batchConsolidate=$state(true);
+  let batchStrategy=$state<'score'|'prefer_root'|'prefer_prefix'|'shortest_path'>('score'),batchPreferredRoot=$state(''),batchPreferredPrefix=$state(''),batchAllowVersions=$state(false),batchConsolidate=$state(true),batchMode=$state<'retire'|'clone'>('retire');
   let batchPreview=$state<BatchCleanupPreviewDTO|null>(null),batchApproved=$state(false),batchVersionApproved=$state(false),batchByteCompare=$state(true);
   let batchPending:BatchDuplicateCleanupCommand|null=null;
   function fail(cause:unknown):void{if(cause instanceof APIError&&[403,409,410].includes(cause.status)){changed();clearBatch()}error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
@@ -94,20 +94,26 @@
     }catch(cause){fail(cause)}finally{busy=false}
   }
   async function runBatchCleanup():Promise<void>{
-    if(!batchPreview||!batchPreview.items.length||!batchApproved||!batchVersionApproved)return;
+    if(!batchPreview||!batchPreview.items.length||!batchApproved)return;
+    if(batchMode==='retire'&&!batchVersionApproved)return;
     busy=true;error='';
     try{
       batchPending??={
         requestId:crypto.randomUUID(),
         expectedRevision:batchPreview.revision,
         items:batchPreview.items.map(item=>({keeper:item.keeper,keeperRevision:item.keeperRevision,remove:item.remove,removeRevision:item.removeRevision})),
-        consolidateNonConflicting:batchConsolidate,
+        consolidateNonConflicting:batchMode==='retire'&&batchConsolidate,
         confirmed:true,
-        versionRemovalConfirmed:true,
+        versionRemovalConfirmed:batchMode==='retire'?batchVersionApproved:true,
         byteCompare:batchByteCompare
       };
-      const op=await client.library.batchCleanupDuplicates(batchPending);
-      message=`Batch exact-file retirement queued (${batchPreview.items.length} files): ${op.id}. Originals are retained in source-local recovery. Open File recovery for progress, manifests and conditional undo. No space has been reclaimed yet.`;
+      if(batchMode==='clone'){
+        const res=await client.library.cloneDeduplicate(batchPending);
+        message=`APFS clone deduplication complete (${res.id}): ${res.clonedCount} cloned in place (${formatBytes(res.reclaimedBytes)} freed immediately while keeping all paths), ${res.failedCount} skipped/failed.`;
+      }else{
+        const op=await client.library.batchCleanupDuplicates(batchPending);
+        message=`Batch exact-file retirement queued (${batchPreview.items.length} files): ${op.id}. Originals are retained in source-local recovery. Open File recovery for progress, manifests and conditional undo. No space has been reclaimed yet.`;
+      }
       clearBatch();onchanged();
     }catch(cause){fail(cause)}finally{busy=false}
   }
@@ -186,10 +192,21 @@
                 <li>Retire <strong>{item.removePath}</strong> ({item.removeRootName}) · keep <strong>{item.keeperPath}</strong> ({item.keeperRootName}) · {formatBytes(item.bytes)}{#if item.consolidationSummary}{' '}· <em>consolidate: {item.consolidationSummary}</em>{/if}</li>
               {/each}
             </ul>
+            <label>Action mode
+              <select bind:value={batchMode} onchange={()=>{batchPending=null;batchApproved=false}} disabled={busy}>
+                <option value="retire">Retire duplicate copies to root-local recovery (reversible)</option>
+                <option value="clone">Deduplicate in place (APFS clone — keeps both paths, frees space immediately)</option>
+              </select>
+            </label>
             <label><input type="checkbox" bind:checked={batchByteCompare} onchange={()=>batchPending=null} disabled={busy}/> Compare each keeper and retired copy byte-for-byte in a single streaming pass</label>
-            <label><input type="checkbox" bind:checked={batchApproved} disabled={busy}/> Approve moving these {batchPreview.items.length} verified exact files into their managed roots' recovery areas</label>
-            <label><input type="checkbox" bind:checked={batchVersionApproved} disabled={busy}/> Separately approve retirement even for accepted version files</label>
-            <button disabled={busy||!batchApproved||!batchVersionApproved} onclick={()=>void runBatchCleanup()}>Queue batch retirement to recovery</button>
+            {#if batchMode==='clone'}
+              <label><input type="checkbox" bind:checked={batchApproved} disabled={busy}/> Approve replacing these {batchPreview.items.length} same-volume managed copies with verified APFS copy-on-write clones (all file paths remain intact)</label>
+              <button disabled={busy||!batchApproved} onclick={()=>void runBatchCleanup()}>Deduplicate in place (APFS clone)</button>
+            {:else}
+              <label><input type="checkbox" bind:checked={batchApproved} disabled={busy}/> Approve moving these {batchPreview.items.length} verified exact files into their managed roots' recovery areas</label>
+              <label><input type="checkbox" bind:checked={batchVersionApproved} disabled={busy}/> Separately approve retirement even for accepted version files</label>
+              <button disabled={busy||!batchApproved||!batchVersionApproved} onclick={()=>void runBatchCleanup()}>Queue batch retirement to recovery</button>
+            {/if}
           {:else}
             <p>No managed exact copies qualify under the current rule and safety checks.</p>
           {/if}

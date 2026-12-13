@@ -3602,6 +3602,46 @@ export function parseBatchDuplicateCleanupCommand(value: unknown): BatchDuplicat
   };
 }
 
+export interface CloneDedupeOutcomeDTO {
+  keeperId: string;
+  targetId: string;
+  path: string;
+  bytes: string;
+  status: string;
+  error: string;
+}
+
+export function parseCloneDedupeOutcomeDTO(value: unknown): CloneDedupeOutcomeDTO {
+  const data = objectValue(value);
+  return {
+    keeperId: stringValue(data.keeperId),
+    targetId: stringValue(data.targetId),
+    path: stringValue(data.path),
+    bytes: stringValue(data.bytes),
+    status: stringValue(data.status),
+    error: stringValue(data.error),
+  };
+}
+
+export interface CloneDedupeDTO {
+  id: string;
+  clonedCount: number;
+  failedCount: number;
+  reclaimedBytes: string;
+  items: CloneDedupeOutcomeDTO[];
+}
+
+export function parseCloneDedupeDTO(value: unknown): CloneDedupeDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    clonedCount: integerValue(data.clonedCount),
+    failedCount: integerValue(data.failedCount),
+    reclaimedBytes: stringValue(data.reclaimedBytes),
+    items: arrayValue(data.items).map((item) => parseCloneDedupeOutcomeDTO(item)),
+  };
+}
+
 export interface DuplicateCompareCommand {
   sourceFile: string;
   targetFile: string;
@@ -5670,6 +5710,7 @@ export class LibraryClient {
   async cleanupDuplicate(input:DuplicateCleanupCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('duplicates/cleanup','POST',input));}
   async previewBatchCleanup(input:BatchCleanupPreviewCommand):Promise<BatchCleanupPreviewDTO>{return parseBatchCleanupPreviewDTO(await this.transport('duplicates/cleanup/preview','POST',input));}
   async batchCleanupDuplicates(input:BatchDuplicateCleanupCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('duplicates/cleanup/batch','POST',input));}
+  async cloneDeduplicate(input:BatchDuplicateCleanupCommand):Promise<CloneDedupeDTO>{return parseCloneDedupeDTO(await this.transport('duplicates/cleanup/clone','POST',input));}
   async compareDuplicates(input:DuplicateCompareCommand):Promise<DuplicateComparison>{return parseDuplicateComparison(await this.transport('duplicates/compare','POST',input));}
   async mergeDuplicateMetadata(input:DuplicateMergeCommand):Promise<OK>{return parseOK(await this.transport('duplicates/merge','POST',input));}
   async comments(photo:string):Promise<CommentList>{return parseCommentList(await this.transport('annotations/photos/'+encodeURIComponent(photo)));}
