@@ -73,6 +73,8 @@ type OperationEntry struct {
 	State, Error                          string
 	Temporary, Published, Recovered, Undo *source.Signature
 	RecoveredAt, UndoAt                   int64
+	PurgedAt                              int64
+	PurgeMode, PurgeOperationID           string
 	Replacement, UndoReplacement          source.ReplacementState
 }
 
@@ -394,7 +396,7 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 func (s *Store) OperationEntries(ctx context.Context, id string) (out []OperationEntry, err error) {
 	out = []OperationEntry{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT ordinal,state,temporary,published,recovered,undo_signature,error,recovered_at,undo_at,replacement_state,undo_replacement_state FROM operation_entries WHERE operation_id=? ORDER BY ordinal", id)
+		rows, err := db.QueryContext(ctx, "SELECT ordinal,state,temporary,published,recovered,undo_signature,error,recovered_at,undo_at,purged_at,purge_mode,purge_operation_id,replacement_state,undo_replacement_state FROM operation_entries WHERE operation_id=? ORDER BY ordinal", id)
 		if err != nil {
 			return err
 		}
@@ -403,7 +405,7 @@ func (s *Store) OperationEntries(ctx context.Context, id string) (out []Operatio
 			var e OperationEntry
 			var temp, pub, rec, undo string
 			var replacement, undoReplacement string
-			if err := rows.Scan(&e.Ordinal, &e.State, &temp, &pub, &rec, &undo, &e.Error, &e.RecoveredAt, &e.UndoAt, &replacement, &undoReplacement); err != nil {
+			if err := rows.Scan(&e.Ordinal, &e.State, &temp, &pub, &rec, &undo, &e.Error, &e.RecoveredAt, &e.UndoAt, &e.PurgedAt, &e.PurgeMode, &e.PurgeOperationID, &replacement, &undoReplacement); err != nil {
 				return err
 			}
 			for _, x := range []struct {
@@ -830,6 +832,13 @@ func (s *Store) QueueOperationUndo(ctx context.Context, id string) (Operation, e
 		}
 		if op.Plan.Migration != "" {
 			return fmt.Errorf("%w: migration annotations and shared mappings require migration-aware rollback; generic file undo is disabled", ErrInvariant)
+		}
+		var purgedCount int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM operation_entries WHERE operation_id=? AND purged_at>0", id).Scan(&purgedCount); err != nil {
+			return err
+		}
+		if purgedCount > 0 {
+			return fmt.Errorf("%w: recovery files already purged; undo is no longer available", ErrConflict)
 		}
 		if err := checkClock(ctx, tx, op.Plan.CatalogRevision); err != nil {
 			return err

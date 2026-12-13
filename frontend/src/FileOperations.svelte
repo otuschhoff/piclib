@@ -2,7 +2,7 @@
   import {onMount} from 'svelte';
   import {APIError,type Client} from './api';
   import {createRefresh} from './refresh';
-  import type {OperationRootDTO,OperationDTO,ImportCommand,ImportPreviewDTO,RecoveryDTO,OperationItemsDTO,JobDTO} from './contracts';
+  import type {OperationRootDTO,OperationDTO,ImportCommand,ImportPreviewDTO,RecoveryDTO,RecoveryItemDTO,RecoveryPurgeCommand,RecoveryPurgeDTO,OperationItemsDTO,JobDTO} from './contracts';
   import JobActions from './JobActions.svelte';
   import {fileSHA256,chunkSHA256,chunkBytes} from './uploads';
   let {client,onfailure}:{client:Client;onfailure:(cause:unknown)=>void}=$props();
@@ -11,10 +11,26 @@
   let prepared=$state<ImportPreviewDTO|null>(null),approved=$state(false),undoApproved=$state(false),cleanupApproved=$state(false),paused=$state(false),transferring=$state(false);
   let requestID='',mounted=false,refreshing=false;
   let recovery=$state<RecoveryDTO|null>(null);
+  let recoveryList=$state<RecoveryItemDTO[]>([]),recoveryLoaded=$state(false),recoveryEligibleOnly=$state(false),selectedRecovery=$state<string[]>([]);
+  let purgeMode=$state<'trash'|'unlink'>('trash'),purgeOverrideCooling=$state(false),purgeAllowUnverified=$state(false),purgeApproved=$state(false),purgeResult=$state<RecoveryPurgeDTO|null>(null);
+  let purgePending:RecoveryPurgeCommand|null=null;
   let items=$state<OperationItemsDTO|null>(null);
   let submitted=$state<OperationDTO|null>(null),job=$state<JobDTO|null>(null);
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function changed():void{prepared=null;approved=false;requestID=''}
+  function clearPurge():void{purgeApproved=false;purgePending=null}
+  function recoveryKey(item:RecoveryItemDTO):string{return `${item.operationId}:${item.ordinal}`}
+  function formatBytes(raw:string):string{
+    const n=Number(raw);if(!Number.isFinite(n)||n<0)return raw+' B';
+    if(n<1024)return `${n} B`;
+    const units=['KiB','MiB','GiB','TiB'];let v=n/1024,u=0;
+    while(v>=1024&&u<units.length-1){v/=1024;u++}
+    return `${v.toFixed(v>=100?0:v>=10?1:2)} ${units[u]}`;
+  }
+  const chosenRecovery=$derived(recoveryList.filter(it=>selectedRecovery.includes(recoveryKey(it))));
+  const chosenBytes=$derived(chosenRecovery.reduce((sum,it)=>sum+Number(it.bytes),0));
+  const chosenNeedsCoolingOverride=$derived(chosenRecovery.some(it=>!it.eligible30d));
+  const chosenNeedsKeeperOverride=$derived(chosenRecovery.some(it=>it.liveKeeperCount===0));
   const refreshTask=createRefresh(refreshSnapshot,fail);
   function refresh():Promise<void>{return refreshTask.request()}
   async function refreshSnapshot():Promise<void>{
@@ -65,6 +81,44 @@
   async function undo(op:OperationDTO):Promise<void>{
     if(!undoApproved)return;busy=true;error='';
     try{await client.library.undoOperation({id:op.id,confirmed:true});undoApproved=false;await refresh()}catch(cause){fail(cause)}finally{busy=false}
+  }
+  async function loadRecoveryItems():Promise<void>{
+    busy=true;error='';clearPurge();purgeResult=null;
+    try{
+      const res=await client.library.recoveryItems({eligibleOnly:recoveryEligibleOnly,limit:200});
+      recovery=res.summary;recoveryList=res.items;recoveryLoaded=true;
+      const valid=new Set(res.items.map(recoveryKey));
+      selectedRecovery=selectedRecovery.filter(k=>valid.has(k));
+    }catch(cause){fail(cause)}finally{busy=false}
+  }
+  function selectRecoveryPreset(kind:'eligible'|'duplicates'):void{
+    clearPurge();
+    if(kind==='eligible'){
+      selectedRecovery=recoveryList.filter(it=>it.eligible30d&&it.liveKeeperCount>0).map(recoveryKey);
+    }else{
+      selectedRecovery=recoveryList.filter(it=>it.isDuplicateCleanup&&it.liveKeeperCount>0).map(recoveryKey);
+    }
+  }
+  async function runPurge():Promise<void>{
+    if(!chosenRecovery.length||!purgeApproved)return;
+    if(chosenNeedsCoolingOverride&&!purgeOverrideCooling)return;
+    if(chosenNeedsKeeperOverride&&!purgeAllowUnverified)return;
+    busy=true;error='';
+    try{
+      purgePending??={
+        requestId:crypto.randomUUID(),
+        mode:purgeMode,
+        items:chosenRecovery.map(it=>({operationId:it.operationId,ordinal:it.ordinal})),
+        overrideCoolingOff:purgeOverrideCooling,
+        allowUnverifiedKeeper:purgeAllowUnverified,
+        confirmed:true
+      };
+      const res=await client.library.purgeRecovery(purgePending);
+      purgeResult=res;
+      status=`Recovery purge finished (${res.mode}): ${res.purgedCount} purged (${formatBytes(res.reclaimedBytes)} reclaimed), ${res.failedCount} skipped/failed. Operation manifests remain preserved.`;
+      clearPurge();selectedRecovery=[];
+      await Promise.all([refresh(),loadRecoveryItems()]);
+    }catch(cause){fail(cause)}finally{busy=false}
   }
   onMount(()=>{mounted=true;uploadId=localStorage.getItem('piclib-upload-id')??'';const unsubscribe=client.subscribeInvalidation(()=>{if(opened)void refresh()});return()=>{mounted=false;unsubscribe();refreshTask.dispose()}});
 </script>
@@ -120,8 +174,60 @@
   {/if}
   {#if client.isOwner}<details data-import-recovery><summary>Copy progress, per-file outcomes &amp; recovery</summary><section aria-label="File operation recovery">
     <h3>Recent operations and recovery manifests</h3>
-    {#if recovery}<p>Journal-tracked recovery: {recovery.trackedBytes} bytes; 30-day eligible: {recovery.eligibleBytes} bytes. Staging reserved: {recovery.stagingReservedBytes} / 17179869184 bytes; committed: {recovery.stagingCommittedBytes} bytes. These are journal counts, not a physical disk-usage scan.</p>{/if}
-    <p>Recovery is retained without automatic deletion. After 30 days it is eligible for a separately designed purge, not deleted. A manifest records original paths, hashes, owned inodes, checkpoints and retained recovery paths. Undo is conditional on unchanged files/catalog; conflicts retain all bytes for review.</p>
+    {#if recovery}<p>Journal-tracked recovery: {formatBytes(recovery.trackedBytes)} ({recovery.trackedBytes} bytes); 30-day eligible: {formatBytes(recovery.eligibleBytes)} ({recovery.eligibleBytes} bytes); previously reclaimed: {formatBytes(recovery.purgedBytes)}. Staging reserved: {recovery.stagingReservedBytes} / 17179869184 bytes; committed: {recovery.stagingCommittedBytes} bytes. These are journal counts, not a physical disk-usage scan.</p>{/if}
+    <p>Recovery is retained without automatic deletion. After 30 days it is eligible for explicit guarded purge (with live-keeper re-verification before removal). A manifest records original paths, hashes, owned inodes, checkpoints and retained recovery paths. Undo is conditional on unchanged files/catalog and unpurged recovery; conflicts retain all bytes for review.</p>
+    <details data-recovery-purge>
+      <summary>Reclaim disk space from recovery (guarded purge)</summary>
+      <p>Export operation manifests before purging if you want an offline audit record. Every item is re-verified against its live SHA-256 and requires a reachable live keeper on disk unless explicitly overridden.</p>
+      <fieldset disabled={busy}>
+        <legend>Inspect retained recovery items</legend>
+        <label><input type="checkbox" bind:checked={recoveryEligibleOnly} onchange={()=>void loadRecoveryItems()}/> Only show 30-day eligible items</label>
+        <button onclick={()=>void loadRecoveryItems()}>Inspect recovery items to reclaim space</button>
+      </fieldset>
+      {#if recoveryLoaded}
+        {#if !recoveryList.length}
+          <p>No unpurged recovery items match this filter.</p>
+        {:else}
+          <div>
+            <button disabled={busy} onclick={()=>selectRecoveryPreset('eligible')}>Select 30-day eligible with live keeper</button>
+            <button disabled={busy} onclick={()=>selectRecoveryPreset('duplicates')}>Select all retired duplicates with live keeper</button>
+          </div>
+          <ul aria-label="Retained recovery items">
+            {#each recoveryList as item(recoveryKey(item))}
+              <li>
+                <label>
+                  <input type="checkbox" value={recoveryKey(item)} bind:group={selectedRecovery} onchange={clearPurge} disabled={busy}/>
+                  <strong>{item.originalPath}</strong> ({item.rootName}) · {formatBytes(item.bytes)} · {item.ageDays}d old · {item.eligible30d?'30-day eligible':'within 30-day cooling-off'} · {item.liveKeeperCount>0?`Keeper verified (${item.liveKeeperCount} live)`:'Keeper offline/missing'}
+                </label>
+              </li>
+            {/each}
+          </ul>
+          <fieldset disabled={busy}>
+            <legend>Purge mode &amp; safety confirmations</legend>
+            <label>Removal mode
+              <select bind:value={purgeMode} onchange={clearPurge}>
+                <option value="trash">Move to OS Trash</option>
+                <option value="unlink">Permanently delete to free space immediately</option>
+              </select>
+            </label>
+            {#if chosenNeedsCoolingOverride}
+              <label><input type="checkbox" bind:checked={purgeOverrideCooling} onchange={clearPurge}/> Override 30-day cooling-off window for recently retired files</label>
+            {/if}
+            {#if chosenNeedsKeeperOverride}
+              <label><input type="checkbox" bind:checked={purgeAllowUnverified} onchange={clearPurge}/> Allow purging selected items that have no currently reachable live keeper</label>
+            {/if}
+            <label><input type="checkbox" bind:checked={purgeApproved}/> Confirm {purgeMode==='trash'?'moving to OS Trash':'permanently deleting'} {chosenRecovery.length} recovery file(s) ({formatBytes(String(chosenBytes))}); undo will no longer be available for purged operations</label>
+            <button disabled={busy||!chosenRecovery.length||!purgeApproved||(chosenNeedsCoolingOverride&&!purgeOverrideCooling)||(chosenNeedsKeeperOverride&&!purgeAllowUnverified)} onclick={()=>void runPurge()}>Reclaim space from selected recovery items</button>
+          </fieldset>
+        {/if}
+      {/if}
+      {#if purgeResult}
+        <p role="status">Purge {purgeResult.id}: {purgeResult.purgedCount} purged ({formatBytes(purgeResult.reclaimedBytes)}), {purgeResult.failedCount} failed.</p>
+        {#if purgeResult.items.some(i=>i.status!=='purged')}
+          <ul>{#each purgeResult.items.filter(i=>i.status!=='purged') as f(f.operationId+':'+f.ordinal)}<li>{f.path||f.operationId}: {f.error}</li>{/each}</ul>
+        {/if}
+      {/if}
+    </details>
     <label><input type="checkbox" bind:checked={undoApproved}/> Approve conditional undo of the next chosen operation, restoring moved originals and retaining publications in destination recovery.</label>
     {#each operations as op(op.id)}
       <details><summary>{op.mode} {op.state}: {op.id}</summary>

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"piclib/internal/catalog"
+	"piclib/internal/jobs"
 	"piclib/internal/operations"
 )
 
@@ -53,8 +54,61 @@ type OperationList struct {
 type RecoveryDTO struct {
 	TrackedBytes          string `json:"trackedBytes"`
 	EligibleBytes         string `json:"eligibleBytes"`
+	PurgedBytes           string `json:"purgedBytes"`
 	StagingReservedBytes  string `json:"stagingReservedBytes"`
 	StagingCommittedBytes string `json:"stagingCommittedBytes"`
+}
+type RecoveryItemsCommand struct {
+	EligibleOnly bool `json:"eligibleOnly"`
+	Limit        int  `json:"limit"`
+}
+type RecoveryItemDTO struct {
+	OperationID        string `json:"operationId"`
+	Ordinal            int    `json:"ordinal"`
+	OperationMode      string `json:"operationMode"`
+	IsDuplicateCleanup bool   `json:"isDuplicateCleanup"`
+	RootID             string `json:"rootId"`
+	RootName           string `json:"rootName"`
+	RecoveryPath       string `json:"recoveryPath"`
+	OriginalPath       string `json:"originalPath"`
+	SHA256             string `json:"sha256"`
+	Bytes              string `json:"bytes"`
+	RecoveredAt        string `json:"recoveredAt"`
+	AgeDays            int64  `json:"ageDays"`
+	Eligible30d        bool   `json:"eligible30d"`
+	LiveKeeperCount    int    `json:"liveKeeperCount"`
+}
+type RecoveryItemsDTO struct {
+	Summary RecoveryDTO       `json:"summary"`
+	Items   []RecoveryItemDTO `json:"items"`
+}
+type RecoveryPurgeSelectionCommand struct {
+	OperationID string `json:"operationId"`
+	Ordinal     int    `json:"ordinal"`
+}
+type RecoveryPurgeCommand struct {
+	RequestID             string                          `json:"requestId"`
+	Mode                  string                          `json:"mode"`
+	Items                 []RecoveryPurgeSelectionCommand `json:"items"`
+	OverrideCoolingOff    bool                            `json:"overrideCoolingOff"`
+	AllowUnverifiedKeeper bool                            `json:"allowUnverifiedKeeper"`
+	Confirmed             bool                            `json:"confirmed"`
+}
+type RecoveryPurgeItemOutcomeDTO struct {
+	OperationID string `json:"operationId"`
+	Ordinal     int    `json:"ordinal"`
+	Path        string `json:"path"`
+	Bytes       string `json:"bytes"`
+	Status      string `json:"status"`
+	Error       string `json:"error"`
+}
+type RecoveryPurgeDTO struct {
+	ID             string                        `json:"id"`
+	Mode           string                        `json:"mode"`
+	PurgedCount    int                           `json:"purgedCount"`
+	FailedCount    int                           `json:"failedCount"`
+	ReclaimedBytes string                        `json:"reclaimedBytes"`
+	Items          []RecoveryPurgeItemOutcomeDTO `json:"items"`
 }
 type OperationCommand struct {
 	ID        string `json:"id"`
@@ -173,10 +227,168 @@ func (l *listener) operationsRequest(w http.ResponseWriter, r *http.Request) {
 			l.jobProblem(w, err)
 			return
 		}
-		out.Recovery = RecoveryDTO{strconv.FormatInt(summary.TrackedBytes, 10), strconv.FormatInt(summary.EligibleBytes, 10), strconv.FormatInt(summary.StagingReservedBytes, 10), strconv.FormatInt(summary.StagingCommittedBytes, 10)}
+		out.Recovery = RecoveryDTO{
+			TrackedBytes:          strconv.FormatInt(summary.TrackedBytes, 10),
+			EligibleBytes:         strconv.FormatInt(summary.EligibleBytes, 10),
+			PurgedBytes:           strconv.FormatInt(summary.PurgedBytes, 10),
+			StagingReservedBytes:  strconv.FormatInt(summary.StagingReservedBytes, 10),
+			StagingCommittedBytes: strconv.FormatInt(summary.StagingCommittedBytes, 10),
+		}
 		for _, op := range ops {
 			out.Operations = append(out.Operations, operationDTO(op))
 		}
+		reply(w, 200, out)
+	case "/api/v1/operations/recovery/items":
+		if r.Method != "POST" {
+			problem(w, 405, "POST required")
+			return
+		}
+		var input RecoveryItemsCommand
+		if !decode(w, r, &input) {
+			return
+		}
+		summary, err := store.RecoverySummary(r.Context())
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		items, err := store.RecoveryItems(r.Context(), input.EligibleOnly, input.Limit)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		roots, err := store.AuthorizedRoots(r.Context())
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		names := map[catalog.ID]string{}
+		for _, root := range roots {
+			names[root.ID] = jobs.RootName(root)
+		}
+		out := RecoveryItemsDTO{
+			Summary: RecoveryDTO{
+				TrackedBytes:          strconv.FormatInt(summary.TrackedBytes, 10),
+				EligibleBytes:         strconv.FormatInt(summary.EligibleBytes, 10),
+				PurgedBytes:           strconv.FormatInt(summary.PurgedBytes, 10),
+				StagingReservedBytes:  strconv.FormatInt(summary.StagingReservedBytes, 10),
+				StagingCommittedBytes: strconv.FormatInt(summary.StagingCommittedBytes, 10),
+			},
+			Items: make([]RecoveryItemDTO, 0, len(items)),
+		}
+		for _, it := range items {
+			out.Items = append(out.Items, RecoveryItemDTO{
+				OperationID:        it.OperationID,
+				Ordinal:            it.Ordinal,
+				OperationMode:      it.OperationMode,
+				IsDuplicateCleanup: it.IsDuplicateCleanup,
+				RootID:             string(it.RootID),
+				RootName:           names[it.RootID],
+				RecoveryPath:       it.RecoveryPath,
+				OriginalPath:       it.OriginalPath,
+				SHA256:             it.SHA256,
+				Bytes:              strconv.FormatInt(it.SizeBytes, 10),
+				RecoveredAt:        strconv.FormatInt(it.RecoveredAt, 10),
+				AgeDays:            it.AgeDays,
+				Eligible30d:        it.Eligible30d,
+				LiveKeeperCount:    it.LiveKeeperCount,
+			})
+		}
+		reply(w, 200, out)
+	case "/api/v1/operations/recovery/purge":
+		if r.Method != "POST" {
+			problem(w, 405, "POST required")
+			return
+		}
+		if l.host.operations == nil {
+			problem(w, 503, "Verified operations unavailable")
+			return
+		}
+		var input RecoveryPurgeCommand
+		if !decode(w, r, &input) {
+			return
+		}
+		parsedID, err := uuid.Parse(input.RequestID)
+		if err != nil || parsedID.String() != input.RequestID || !input.Confirmed {
+			problem(w, 400, "Canonical request ID and explicit purge confirmation required")
+			return
+		}
+		if input.Mode != "trash" && input.Mode != "unlink" {
+			problem(w, 400, "Purge mode must be trash or unlink")
+			return
+		}
+		if len(input.Items) < 1 || len(input.Items) > 1000 {
+			problem(w, 400, "Between 1 and 1000 recovery items required")
+			return
+		}
+		hash, err := digest(input)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		if priorHash, priorJSON, err := store.RecoveryPurgeRecord(r.Context(), input.RequestID); err == nil {
+			if priorHash != hash {
+				l.jobProblem(w, catalog.ErrConflict)
+				return
+			}
+			var cached RecoveryPurgeDTO
+			if err := json.Unmarshal([]byte(priorJSON), &cached); err != nil {
+				l.jobProblem(w, err)
+				return
+			}
+			reply(w, 200, cached)
+			return
+		} else if !errorsNotFound(err) {
+			l.jobProblem(w, err)
+			return
+		}
+		reqItems := make([]operations.PurgeRecoveryItemRequest, 0, len(input.Items))
+		for _, sel := range input.Items {
+			if sel.OperationID == "" || sel.Ordinal < 1 {
+				problem(w, 400, "Valid operation ID and positive ordinal required for every recovery item")
+				return
+			}
+			reqItems = append(reqItems, operations.PurgeRecoveryItemRequest{OperationID: sel.OperationID, Ordinal: sel.Ordinal})
+		}
+		res, err := l.host.operations.PurgeRecovery(r.Context(), operations.PurgeRecoveryRequest{
+			RequestID:             input.RequestID,
+			Mode:                  input.Mode,
+			Items:                 reqItems,
+			OverrideCoolingOff:    input.OverrideCoolingOff,
+			AllowUnverifiedKeeper: input.AllowUnverifiedKeeper,
+		})
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		out := RecoveryPurgeDTO{
+			ID:             res.ID,
+			Mode:           res.Mode,
+			PurgedCount:    res.PurgedCount,
+			FailedCount:    res.FailedCount,
+			ReclaimedBytes: strconv.FormatInt(res.ReclaimedBytes, 10),
+			Items:          make([]RecoveryPurgeItemOutcomeDTO, 0, len(res.Items)),
+		}
+		for _, item := range res.Items {
+			out.Items = append(out.Items, RecoveryPurgeItemOutcomeDTO{
+				OperationID: item.OperationID,
+				Ordinal:     item.Ordinal,
+				Path:        item.Path,
+				Bytes:       strconv.FormatInt(item.Bytes, 10),
+				Status:      item.Status,
+				Error:       item.Error,
+			})
+		}
+		encoded, err := json.Marshal(out)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		if err := store.SaveRecoveryPurge(r.Context(), out.ID, hash, out.Mode, res.ReclaimedBytes, out.PurgedCount, out.FailedCount, string(encoded)); err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		l.host.Invalidate()
 		reply(w, 200, out)
 	case "/api/v1/operations/undo":
 		if r.Method != "POST" {

@@ -311,4 +311,45 @@ func TestBatchDuplicateCleanupHTTP(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, preview.Items[0].KeeperPath)); err != nil {
 		t.Fatalf("keeper missing after batch cleanup: %v", err)
 	}
+
+	// Phase 2: Inspect recovery items and purge them via HTTP to reclaim disk space.
+	rec := decodeResponse[RecoveryItemsDTO](t, c.call("POST", "/api/v1/operations/recovery/items", body(RecoveryItemsCommand{Limit: 100}), 200))
+	if len(rec.Items) != 2 || rec.Summary.TrackedBytes != wantReclaimable {
+		t.Fatalf("unexpected recovery items: %+v", rec)
+	}
+	for _, item := range rec.Items {
+		if item.LiveKeeperCount < 1 || !item.IsDuplicateCleanup {
+			t.Fatalf("expected verified live keeper on recovery item: %+v", item)
+		}
+	}
+	purgeSel := make([]RecoveryPurgeSelectionCommand, 0, len(rec.Items))
+	for _, item := range rec.Items {
+		purgeSel = append(purgeSel, RecoveryPurgeSelectionCommand{OperationID: item.OperationID, Ordinal: item.Ordinal})
+	}
+	purgeReq := RecoveryPurgeCommand{
+		RequestID:          uuid.NewString(),
+		Mode:               "unlink",
+		Items:              purgeSel,
+		OverrideCoolingOff: true,
+		Confirmed:          true,
+	}
+	unconfirmedPurge := purgeReq
+	unconfirmedPurge.Confirmed = false
+	c.call("POST", "/api/v1/operations/recovery/purge", body(unconfirmedPurge), 400).Body.Close()
+
+	purgeRes := decodeResponse[RecoveryPurgeDTO](t, c.call("POST", "/api/v1/operations/recovery/purge", body(purgeReq), 200))
+	if purgeRes.PurgedCount != 2 || purgeRes.FailedCount != 0 || purgeRes.ReclaimedBytes != wantReclaimable {
+		t.Fatalf("unexpected purge result: %+v", purgeRes)
+	}
+	// Idempotent replay succeeds; mismatched payload returns 409.
+	replayed := decodeResponse[RecoveryPurgeDTO](t, c.call("POST", "/api/v1/operations/recovery/purge", body(purgeReq), 200))
+	if replayed.ReclaimedBytes != wantReclaimable {
+		t.Fatalf("unexpected replayed purge result: %+v", replayed)
+	}
+	mismatchPurge := purgeReq
+	mismatchPurge.Mode = "trash"
+	c.call("POST", "/api/v1/operations/recovery/purge", body(mismatchPurge), 409).Body.Close()
+
+	// Undo after purge is rejected with 409 Conflict.
+	c.call("POST", "/api/v1/operations/undo", body(OperationCommand{ID: op.ID, Confirmed: true}), 409).Body.Close()
 }

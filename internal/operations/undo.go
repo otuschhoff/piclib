@@ -57,6 +57,9 @@ func (e *Engine) undo(ctx context.Context, op catalog.Operation) (result source.
 		if entry.State == "undone" {
 			continue
 		}
+		if entry.PurgedAt > 0 {
+			return source.Result{}, fmt.Errorf("%w: recovery file already purged", catalog.ErrConflict)
+		}
 		op, err = e.Store.Operation(ctx, op.ID)
 		if err != nil {
 			return source.Result{}, err

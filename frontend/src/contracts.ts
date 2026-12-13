@@ -3723,6 +3723,7 @@ export function parseOperationList(value: unknown): OperationList {
 export interface RecoveryDTO {
   trackedBytes: string;
   eligibleBytes: string;
+  purgedBytes: string;
   stagingReservedBytes: string;
   stagingCommittedBytes: string;
 }
@@ -3732,8 +3733,148 @@ export function parseRecoveryDTO(value: unknown): RecoveryDTO {
   return {
     trackedBytes: stringValue(data.trackedBytes),
     eligibleBytes: stringValue(data.eligibleBytes),
+    purgedBytes: stringValue(data.purgedBytes),
     stagingReservedBytes: stringValue(data.stagingReservedBytes),
     stagingCommittedBytes: stringValue(data.stagingCommittedBytes),
+  };
+}
+
+export interface RecoveryItemsCommand {
+  eligibleOnly: boolean;
+  limit: number;
+}
+
+export function parseRecoveryItemsCommand(value: unknown): RecoveryItemsCommand {
+  const data = objectValue(value);
+  return {
+    eligibleOnly: booleanValue(data.eligibleOnly),
+    limit: integerValue(data.limit),
+  };
+}
+
+export interface RecoveryItemDTO {
+  operationId: string;
+  ordinal: number;
+  operationMode: string;
+  isDuplicateCleanup: boolean;
+  rootId: string;
+  rootName: string;
+  recoveryPath: string;
+  originalPath: string;
+  sha256: string;
+  bytes: string;
+  recoveredAt: string;
+  ageDays: number;
+  eligible30d: boolean;
+  liveKeeperCount: number;
+}
+
+export function parseRecoveryItemDTO(value: unknown): RecoveryItemDTO {
+  const data = objectValue(value);
+  return {
+    operationId: stringValue(data.operationId),
+    ordinal: integerValue(data.ordinal),
+    operationMode: stringValue(data.operationMode),
+    isDuplicateCleanup: booleanValue(data.isDuplicateCleanup),
+    rootId: stringValue(data.rootId),
+    rootName: stringValue(data.rootName),
+    recoveryPath: stringValue(data.recoveryPath),
+    originalPath: stringValue(data.originalPath),
+    sha256: stringValue(data.sha256),
+    bytes: stringValue(data.bytes),
+    recoveredAt: stringValue(data.recoveredAt),
+    ageDays: integerValue(data.ageDays),
+    eligible30d: booleanValue(data.eligible30d),
+    liveKeeperCount: integerValue(data.liveKeeperCount),
+  };
+}
+
+export interface RecoveryItemsDTO {
+  summary: RecoveryDTO;
+  items: RecoveryItemDTO[];
+}
+
+export function parseRecoveryItemsDTO(value: unknown): RecoveryItemsDTO {
+  const data = objectValue(value);
+  return {
+    summary: parseRecoveryDTO(data.summary),
+    items: arrayValue(data.items).map((item) => parseRecoveryItemDTO(item)),
+  };
+}
+
+export interface RecoveryPurgeSelectionCommand {
+  operationId: string;
+  ordinal: number;
+}
+
+export function parseRecoveryPurgeSelectionCommand(value: unknown): RecoveryPurgeSelectionCommand {
+  const data = objectValue(value);
+  return {
+    operationId: stringValue(data.operationId),
+    ordinal: integerValue(data.ordinal),
+  };
+}
+
+export interface RecoveryPurgeCommand {
+  requestId: string;
+  mode: string;
+  items: RecoveryPurgeSelectionCommand[];
+  overrideCoolingOff: boolean;
+  allowUnverifiedKeeper: boolean;
+  confirmed: boolean;
+}
+
+export function parseRecoveryPurgeCommand(value: unknown): RecoveryPurgeCommand {
+  const data = objectValue(value);
+  return {
+    requestId: stringValue(data.requestId),
+    mode: stringValue(data.mode),
+    items: arrayValue(data.items).map((item) => parseRecoveryPurgeSelectionCommand(item)),
+    overrideCoolingOff: booleanValue(data.overrideCoolingOff),
+    allowUnverifiedKeeper: booleanValue(data.allowUnverifiedKeeper),
+    confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface RecoveryPurgeItemOutcomeDTO {
+  operationId: string;
+  ordinal: number;
+  path: string;
+  bytes: string;
+  status: string;
+  error: string;
+}
+
+export function parseRecoveryPurgeItemOutcomeDTO(value: unknown): RecoveryPurgeItemOutcomeDTO {
+  const data = objectValue(value);
+  return {
+    operationId: stringValue(data.operationId),
+    ordinal: integerValue(data.ordinal),
+    path: stringValue(data.path),
+    bytes: stringValue(data.bytes),
+    status: stringValue(data.status),
+    error: stringValue(data.error),
+  };
+}
+
+export interface RecoveryPurgeDTO {
+  id: string;
+  mode: string;
+  purgedCount: number;
+  failedCount: number;
+  reclaimedBytes: string;
+  items: RecoveryPurgeItemOutcomeDTO[];
+}
+
+export function parseRecoveryPurgeDTO(value: unknown): RecoveryPurgeDTO {
+  const data = objectValue(value);
+  return {
+    id: stringValue(data.id),
+    mode: stringValue(data.mode),
+    purgedCount: integerValue(data.purgedCount),
+    failedCount: integerValue(data.failedCount),
+    reclaimedBytes: stringValue(data.reclaimedBytes),
+    items: arrayValue(data.items).map((item) => parseRecoveryPurgeItemOutcomeDTO(item)),
   };
 }
 
@@ -5387,6 +5528,8 @@ export class LibraryClient {
   async applyOrganization(input:OrganizationApplyCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('organization/apply','POST',input));}
   async operations():Promise<OperationList>{return parseOperationList(await this.transport('operations'));}
   async undoOperation(input:OperationCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('operations/undo','POST',input));}
+  async recoveryItems(input:RecoveryItemsCommand):Promise<RecoveryItemsDTO>{return parseRecoveryItemsDTO(await this.transport('operations/recovery/items','POST',input));}
+  async purgeRecovery(input:RecoveryPurgeCommand):Promise<RecoveryPurgeDTO>{return parseRecoveryPurgeDTO(await this.transport('operations/recovery/purge','POST',input));}
   async prepareImport(input:ImportCommand):Promise<ImportPreviewDTO>{return parseImportPreviewDTO(await this.transport('imports/preview','POST',input));}
   async applyImport(input:ImportApplyCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('imports/apply','POST',input));}
   async createUpload(input:UploadCommand):Promise<UploadDTO>{return parseUploadDTO(await this.transport('uploads','POST',input));}

@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -312,4 +314,112 @@ func (root Root) RecoverRename(ctx context.Context, from, to string, expected Si
 		return result, errors.Join(err, fmt.Errorf("recovery rename identity changed; retained at %s", to))
 	}
 	return result, nil
+}
+
+// RemoveRecovered permanently unlinks or moves to OS Trash a verified file
+// strictly inside the root-local .piclib-recovery/ directory.
+func (root Root) RemoveRecovered(ctx context.Context, relPath string, expected Signature, hash, mode, tag string, permit func() error) (err error) {
+	if mode != "unlink" && mode != "trash" {
+		return fmt.Errorf("unsupported recovery purge mode %q", mode)
+	}
+	if err := Relative(relPath); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(relPath, ".piclib-recovery/") {
+		return fmt.Errorf("refusing to purge path outside .piclib-recovery/: %s", relPath)
+	}
+	if err := permit(); err != nil {
+		return err
+	}
+	verified, err := (&Verifier{}).Verify(ctx, root, relPath, expected, nil)
+	if err != nil {
+		return err
+	}
+	if verified.SHA256 != hash {
+		return fail("recovery_content_changed", false)
+	}
+	parent, err := root.writeParent(relPath, false)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, parent.Close()) }()
+	actual, err := root.Inspect(relPath)
+	if err != nil || !SameObject(actual, expected) {
+		return errors.Join(err, fail("recovery_identity_changed", false))
+	}
+	if err := permit(); err != nil {
+		return err
+	}
+	base := path.Base(relPath)
+	if mode == "unlink" {
+		if err := unix.Unlinkat(int(parent.Fd()), base, 0); err != nil {
+			return err
+		}
+		return parent.Sync()
+	}
+	trashPath := os.Getenv("PICLIB_TRASH_DIR")
+	if trashPath == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("resolve home directory for OS Trash: %w", err)
+		}
+		trashPath = filepath.Join(home, ".Trash")
+	}
+	if err := os.MkdirAll(trashPath, 0700); err != nil {
+		return fmt.Errorf("prepare OS Trash directory: %w", err)
+	}
+	trashDir, err := os.Open(trashPath)
+	if err != nil {
+		return fmt.Errorf("open OS Trash directory: %w", err)
+	}
+	defer func() { err = errors.Join(err, trashDir.Close()) }()
+	prefix := tag
+	if len(prefix) > 8 {
+		prefix = prefix[:8]
+	}
+	if prefix == "" {
+		prefix = "purge"
+	}
+	targetName := fmt.Sprintf("piclib-%s-%s", prefix, base)
+	renameErr := unix.RenameatxNp(int(parent.Fd()), base, int(trashDir.Fd()), targetName, unix.RENAME_EXCL)
+	if errors.Is(renameErr, unix.EEXIST) {
+		targetName = fmt.Sprintf("piclib-%s-%d-%s", prefix, time.Now().UnixNano(), base)
+		renameErr = unix.RenameatxNp(int(parent.Fd()), base, int(trashDir.Fd()), targetName, unix.RENAME_EXCL)
+	}
+	if renameErr == nil {
+		return errors.Join(parent.Sync(), trashDir.Sync())
+	}
+	if !errors.Is(renameErr, unix.EXDEV) {
+		return renameErr
+	}
+	// Cross-volume Trash fallback: exclusive copy + fsync + verified unlink.
+	srcFD, err := unix.Openat(int(parent.Fd()), base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	srcFile := os.NewFile(uintptr(srcFD), base)
+	defer func() { err = errors.Join(err, srcFile.Close()) }()
+	dstPath := filepath.Join(trashPath, targetName)
+	dstFile, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	n, copyErr := io.Copy(dstFile, srcFile)
+	syncErr := dstFile.Sync()
+	closeErr := dstFile.Close()
+	if err := errors.Join(copyErr, syncErr, closeErr); err != nil {
+		_ = os.Remove(dstPath)
+		return err
+	}
+	if n != expected.Size {
+		_ = os.Remove(dstPath)
+		return fmt.Errorf("trash copy size mismatch: got %d want %d", n, expected.Size)
+	}
+	if err := permit(); err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(int(parent.Fd()), base, 0); err != nil {
+		return err
+	}
+	return errors.Join(parent.Sync(), trashDir.Sync())
 }
