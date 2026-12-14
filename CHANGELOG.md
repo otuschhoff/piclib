@@ -5,6 +5,22 @@ All notable changes to `piclib` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.3] - 2026-12-14
+
+### Added
+- **Direct Managed Folder Setup**: Added desktop/owner-only `POST /api/v1/desktop/roots/managed` (supporting `~/` expansion, optional directory creation, managed role promotion, default destination selection, and explicit write consent in one step) and an inline **Set up your first managed folder** / **Add or create a managed folder** card in the **Folders** tab.
+- **Native macOS Folder Picker**: Added `POST /api/v1/desktop/roots/choose` backed by Wails directory selection with `CanCreateDirectories(true)` and **Choose folder…** / **Choose / create folder…** buttons in `Discovery.svelte`.
+- **Desktop Folder Path Hints**: Exposed desktop-only shortened `pathHint` (`~/...`, omitted on remote browsers) on `RootDTO` and displayed it on every folder card.
+- **Managed/Unmanaged Photo Migration & Per-Photo Badges**: Added `Managed` badge (`M`/`U`) on every photo card in `LibraryBrowser.svelte`, same-volume APFS copy-on-write clone fast-path in `source.Root.Publish`, and owner-confirmed unmanaged-to-managed move (`RetireUnmanaged`) with full undo.
+
+### Changed
+- **Sources Dialog UX Redesign**: Replaced nested outer disclosures with a flat top tab bar (**Add & migrate**, **Folders**, **Repair source identities**, **Recovery & purge**), separated **Link a new folder** vs **Rescan an existing folder** cards, added 1-click write-consent toggles and inline role unlock on folder cards, auto-hid write-consent approval once approved, formatted all byte counts human-readably, and streamlined `FileOperations.svelte` copy and migration preview lists.
+
+### Fixed
+- Fixed button and status-badge text readability in dark mode and disabled/pressed states in `frontend/src/style.css`.
+- Fixed `minMB.trim is not a function` in `DuplicateReview.svelte` when Svelte 5 coerces `<input type="number">` values to `number | null`.
+- Fixed CI `fmt-check`, `internal/nativebuild` test TLS client injection, `FileOperations.svelte` recovery undo checkbox ordering, and `libraryCheck.ts`/`viewCheck.ts` native browsing assertions.
+
 ## [0.0.2] - 2026-12-13
 
 ### Changed
