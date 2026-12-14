@@ -38,6 +38,7 @@ type Actions struct {
 	ConnectionRequested func(DesktopConnectionDTO)
 	LibraryFailure      func(string)
 	ChooseFiles         func()
+	ChooseFolder        func() (string, error)
 	GridResult          func(GridReport, error)
 	Ready               func()
 	RequestClose        func()

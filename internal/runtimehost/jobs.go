@@ -15,6 +15,7 @@ import (
 type RootDTO struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
+	PathHint     string `json:"pathHint"`
 	Revision     string `json:"revision"`
 	Active       bool   `json:"active"`
 	Availability string `json:"availability"`
@@ -137,6 +138,9 @@ func (l *listener) jobsRequest(w http.ResponseWriter, r *http.Request) {
 		switch tail {
 		case "roots/manage":
 			l.manageRoot(w, r)
+			return
+		case "desktop/roots/managed":
+			l.createManagedRoot(w, r)
 			return
 		case "desktop/roots/authorize", "desktop/roots/discover":
 			var command AuthorizeCommand

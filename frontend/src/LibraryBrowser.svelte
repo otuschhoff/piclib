@@ -756,11 +756,6 @@
     target?.scrollIntoView({block:'start'});
     (section==='tags'?target?.querySelector<HTMLInputElement>('[data-tag-search]')??target:target)?.focus();
   }
-  async function manageSources():Promise<void>{
-    await showTools('sources','sources');
-    const manager=toolsPanel?.querySelector<HTMLDetailsElement>('[data-source-manager]');
-    if(manager){manager.open=true;manager.querySelector('summary')?.focus();manager.scrollIntoView({block:'start'})}
-  }
   async function continueIntake():Promise<void>{
     if(viewer){await closeViewer();if(viewer)return}
     intent=null;browserIntent=false;addFlow='copy';await showTools('sources');
@@ -1183,13 +1178,11 @@
 <div class="workflow-sheet" hidden={!toolsOpen} bind:this={toolsPanel} role="dialog" tabindex="-1" aria-modal="false" aria-labelledby="workflow-title" onkeydown={event=>{if(event.key==='Escape'){event.preventDefault();closeTools()}}}>
   <div class="sheet-chrome">
   <header class="sheet-header"><div><p class="eyebrow">piclib · {toolSection==='sources'?'Sources & photos':'Library tools'}</p><h2 id="workflow-title">{{sources:sourceWorkspace==='repair'?'Repair a source':sourceWorkspace==='sources'?'Sources':'Add photos',tags:'Edit labels',organize:'Organize selected photos',duplicates:'Duplicates & related photos',people:'Manage people',maps:'Map services',versions:'Compare versions',advanced:'Advanced tools & recovery',help:'Browsing help'}[toolSection]}</h2></div><button class="quiet icon-button" data-close-tools onclick={closeTools} aria-label="Close tools" title="Close tools"><Icon name="close"/></button></header>
-  {#if toolSection==='sources'&&sourceWorkspace!=='add'}<button class="quiet" data-back-source-workspace onclick={()=>void showTools('sources',sourceWorkspace==='repair'?'sources':'add')}>{sourceWorkspace==='repair'?'Back to Sources':'Add photos'}</button>{/if}
   <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Edit labels'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'people',label:'People'},{id:'maps',label:'Map services'},{id:'versions',label:'Compare versions'},{id:'advanced',label:'Advanced'}] as task}{#if task.id!=='tags'||client.canEdit}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/if}{/each}</nav></details>
   </div>
   <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1">
-    {#if client.canEdit}<Discovery {client} {revision} {desktop} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
-    <button class="quiet" data-manage-sources hidden={sourceWorkspace!=='add'} onclick={()=>void manageSources()}>Manage sources and scans</button>
-    {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Files from your computer</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
+    {#if client.canEdit}<Discovery {client} {revision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
+    {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Desktop drop &amp; import intent</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
     {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
   <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision,label:photoFilename(photo)}))} revision={revision+historyRevision} bulk={true} active={toolsOpen&&toolSection==='tags'} blocked={changingHistory} ondirty={value=>bulkLabelsDirty=value} onchanged={historyApplied}/>{#if !selected.size}<p>Select photos in the grid to add or remove labels. Manage label names in Settings.</p>{/if}</section>

@@ -118,29 +118,28 @@
 </script>
 <details data-file-operations ontoggle={event=>{opened=event.currentTarget.open;if(opened)void refresh()}}>
   <summary>Files from your computer or an authorized folder</summary>
-  <p>Unmanaged originals stay in place and unchanged. Copies need explicit managed destination write approval. Only already-managed files can move, with source approval and root-local recovery. Scans are blocked while an operation owns paths in a root. For discovered photos, prefer Import selected discoveries to preserve their IDs and annotations.</p>
-  <p>Choose and stage a local file, or enter one relative file in an authorized folder. Inspect it, choose an explicit duplicate/version decision, then approve the exact copy separately. Closing the panel preserves submitted jobs and staged bytes; keep the upload/resume ID to continue after reopening.</p>
+  <p class="sources-hint">Stage a local file or inspect one relative file in an authorized folder, choose an explicit duplicate/version decision, and approve the verified copy; keep the upload/resume ID to resume a paused upload. For already-scanned photos, use <strong>Import selected discoveries</strong> above to preserve photo IDs and annotations.</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
-  {#if submitted&&job}<section aria-label="Current file import job" data-state={job.state}><h4>4. Follow copy progress</h4><p>Job {job.state}: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled. Closing never cancels submitted work; partial checkpoints remain in Activity.</p><JobActions {client} {job} {busy} oncontrol={retry=>{if(submitted)void control(submitted,retry?'retry':'cancel')}}/></section>{/if}
+  {#if submitted&&job}<section aria-label="Current file import job" data-state={job.state}><h4>4. Follow copy progress</h4><p class="sources-meta">Job <strong>{job.state}</strong>: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled.</p><JobActions {client} {job} {busy} oncontrol={retry=>{if(submitted)void control(submitted,retry?'retry':'cancel')}}/></section>{/if}
   {#if client.isOwner}<details data-write-consent><summary>Managed destination write consent</summary><fieldset disabled={busy}><legend>Explicit root write consent (separate from read authorization)</legend>
     {#each roots as item(item.root.id)}
-      <label><input type="checkbox" checked={item.writeApproved} disabled={!item.root.active||item.root.kind!=='managed'} onchange={event=>void writeApproval(item,event.currentTarget.checked)}/> Allow verified publications and conditional recovery writes in {item.root.name} ({item.root.id}, {item.root.kind==='managed'?'managed':'unmanaged: read-only'}, read grant {item.root.revision})</label>
+      <label><input type="checkbox" checked={item.writeApproved} disabled={!item.root.active||item.root.kind!=='managed'} onchange={event=>void writeApproval(item,event.currentTarget.checked)}/> Allow verified publications and recovery writes in <strong>{item.root.name}</strong> ({item.root.id}, {item.root.kind==='managed'?'managed':'read-only'})</label>
     {/each}
   </fieldset></details>{/if}
   <fieldset disabled={busy}><legend>1. Choose a local file — Private browser staging</legend>
-    <details><summary>Staging limits &amp; integrity</summary><p>8 MiB streamed chunks, full-file and chunk SHA-256, 8 GiB/file, 16 GiB/16 sessions total. Sessions expire after 24 hours; discard expired staging explicitly to release quota. No original or recovery content is purged automatically.</p></details>
+    <details><summary>Staging limits &amp; integrity</summary><p class="sources-hint">8 MiB SHA-256 verified chunks · up to 8 GiB/file and 16 GiB total · sessions expire after 24 hours. Discard expired staging explicitly to release quota.</p></details>
     <label>Photo to stage<input type="file" accept=".jpg,.jpeg,.png,.tif,.tiff,.orf" onchange={event=>{uploadFile=event.currentTarget.files?.[0]??null;changed()}}/></label>
     <label>Upload/resume ID<input bind:value={uploadId} oninput={changed} placeholder="Blank creates a new session"/></label>
-    <button disabled={!uploadFile} onclick={()=>void transfer()}>Stage or resume selected file</button>
+    <button class="primary" disabled={!uploadFile} onclick={()=>void transfer()}>Stage or resume selected file</button>
     {#if client.isOwner}<label><input type="checkbox" bind:checked={cleanupApproved}/> Discard only this private upload staging, not originals or recovery</label>
-    <button disabled={!uploadId||!cleanupApproved} onclick={()=>void cleanup()}>Discard private staging</button>
+    <button class="quiet" disabled={!uploadId||!cleanupApproved} onclick={()=>void cleanup()}>Discard private staging</button>
     {/if}
   </fieldset>
   {#if transferring}<button disabled={paused} onclick={()=>{paused=true}}>Pause after current upload chunk</button>{/if}
   <form onsubmit={event=>{event.preventDefault();void prepare()}}>
     <fieldset disabled={busy}><legend>2. Inspect file &amp; choose a managed destination</legend>
-      <p>Use a completed upload ID above, or one safe relative file in an authorized root. Inspect first to see exact duplicates; no automatic duplicate collapse occurs.</p>
+      <p class="sources-hint">Use a completed upload ID above, or one relative file in an authorized root. Inspect first to check for exact duplicates.</p>
       <label>Authorized source root<select bind:value={sourceRoot} onchange={()=>{if(sourceRoot)uploadId='';changed()}}><option value="">Use completed upload</option>{#each roots.filter(x=>x.root.active) as item}<option value={item.root.id}>{item.root.name} ({item.root.id})</option>{/each}</select></label>
       <label>Source relative file<input bind:value={source} oninput={changed} placeholder="folder/photo.orf"/></label>
       <label>Destination root<select bind:value={destinationRoot} onchange={changed}><option value="">Select destination</option>{#each roots.filter(x=>x.root.active&&x.root.kind==='managed') as item}<option value={item.root.id}>{item.root.name} ({item.root.id})</option>{/each}</select></label>
@@ -149,27 +148,27 @@
       <label>Explicit import decision<select bind:value={decision} onchange={()=>{reuseFile='';targetPhoto='';changed()}}><option value="inspect">Inspect only</option><option value="skip">Skip without importing</option><option value="separate">Keep as a separate photo, including exact duplicates</option><option value="reuse">Add another file to an exact existing representation</option><option value="version">Add as a new version of an existing photo</option></select></label>
       {#if decision==='reuse'}<label>Exact-match file ID (reuse only)<input bind:value={reuseFile} oninput={changed}/></label>{/if}
       {#if decision==='version'}<label>Existing photo ID (add-as-version only)<input bind:value={targetPhoto} oninput={changed}/></label>{/if}
-      <button>Inspect / prepare verified copy preview</button>
+      <button class="primary">Inspect / prepare verified copy preview</button>
     </fieldset>
   </form>
   {#if prepared}
     <section aria-label="Verified import preview">
       <h4>3. Review inspection &amp; approve exact copy</h4>
-      <p>{prepared.format}, {prepared.width} × {prepared.height}; {prepared.bytes} bytes; SHA-256 {prepared.sha256}.</p>
-      {#each prepared.warnings as warning}<p>{warning}</p>{/each}
-      {#if prepared.sidecarSource}<p>Unchanged XMP: {prepared.sidecarSource} → {prepared.sidecarDestination}; SHA-256 {prepared.sidecarSha256}.</p>{/if}
-      {#each prepared.duplicates as duplicate}<p>Exact match: photo {duplicate.photoId}, file {duplicate.fileId}, {duplicate.path}.</p>{/each}
+      <p class="sources-meta"><strong>{prepared.format.toUpperCase()}</strong> · {prepared.width} × {prepared.height} · <strong>{formatBytes(prepared.bytes)}</strong> · SHA-256 <code>{prepared.sha256.slice(0,16)}…</code></p>
+      {#each prepared.warnings as warning}<p class="sources-hint">{warning}</p>{/each}
+      {#if prepared.sidecarSource}<p class="sources-meta">Unchanged XMP: {prepared.sidecarSource} → {prepared.sidecarDestination}</p>{/if}
+      {#each prepared.duplicates as duplicate}<p class="sources-meta">Exact match: photo {duplicate.photoId}, file {duplicate.fileId}, {duplicate.path}.</p>{/each}
       {#if prepared.token}
-        <p>Destination: {prepared.destination}; expires {prepared.expires}. Reservation IDs remain as hidden audit tombstones if abandoned.</p>
+        <p class="sources-meta">Destination: <strong>{prepared.destination}</strong> · preview expires {prepared.expires}.</p>
         <label><input type="checkbox" bind:checked={approved}/> I approve copying these verified bytes to this exact destination.</label>
-        <button disabled={busy||!approved} onclick={()=>void apply()}>Approve verified import copy</button>
+        <button class="primary" disabled={busy||!approved} onclick={()=>void apply()}>Approve verified import copy</button>
       {/if}
     </section>
   {/if}
   {#if client.isOwner}<details data-import-recovery><summary>Copy progress, per-file outcomes &amp; recovery</summary><section aria-label="File operation recovery">
     <h3>Recent operations and recovery manifests</h3>
-    {#if recovery}<p>Journal-tracked recovery: {formatBytes(recovery.trackedBytes)} ({recovery.trackedBytes} bytes); 30-day eligible: {formatBytes(recovery.eligibleBytes)} ({recovery.eligibleBytes} bytes); previously reclaimed: {formatBytes(recovery.purgedBytes)}. Staging reserved: {recovery.stagingReservedBytes} / 17179869184 bytes; committed: {recovery.stagingCommittedBytes} bytes. These are journal counts, not a physical disk-usage scan.</p>{/if}
-    <p>Recovery is retained without automatic deletion. After 30 days it is eligible for explicit guarded purge (with live-keeper re-verification before removal). A manifest records original paths, hashes, owned inodes, checkpoints and retained recovery paths. Undo is conditional on unchanged files/catalog and unpurged recovery; conflicts retain all bytes for review.</p>
+    {#if recovery}<p class="sources-meta">Recovery retained: <strong>{formatBytes(recovery.trackedBytes)}</strong> · 30-day eligible: <strong>{formatBytes(recovery.eligibleBytes)}</strong> · previously reclaimed: <strong>{formatBytes(recovery.purgedBytes)}</strong> · staging: {formatBytes(recovery.stagingCommittedBytes)} / {formatBytes(recovery.stagingReservedBytes)} reserved.</p>{/if}
+    <p class="sources-hint">Retired files stay in root-local recovery until you explicitly undo or purge them. Export any operation's manifest below for an offline audit trail.</p>
     <label><input type="checkbox" bind:checked={undoApproved}/> Approve conditional undo of the next chosen operation, restoring moved originals and retaining publications in destination recovery.</label>
     {#each operations as op(op.id)}
       <details><summary>{op.mode} {op.state}: {op.id}</summary>

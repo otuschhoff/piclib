@@ -1646,6 +1646,25 @@ export function parseRootManageCommand(value: unknown): RootManageCommand {
   };
 }
 
+export interface CreateManagedRootCommand {
+  path: string;
+  createIfMissing: boolean;
+  makeDefault: boolean;
+  approveWrites: boolean;
+  confirmed: boolean;
+}
+
+export function parseCreateManagedRootCommand(value: unknown): CreateManagedRootCommand {
+  const data = objectValue(value);
+  return {
+    path: stringValue(data.path),
+    createIfMissing: booleanValue(data.createIfMissing),
+    makeDefault: booleanValue(data.makeDefault),
+    approveWrites: booleanValue(data.approveWrites),
+    confirmed: booleanValue(data.confirmed),
+  };
+}
+
 export interface CollectionDTO {
   staged: boolean;
   id: string;
@@ -5002,6 +5021,17 @@ export function parseImportIntent(value: unknown): ImportIntent {
   };
 }
 
+export interface FolderChoiceDTO {
+  path: string;
+}
+
+export function parseFolderChoiceDTO(value: unknown): FolderChoiceDTO {
+  const data = objectValue(value);
+  return {
+    path: stringValue(data.path),
+  };
+}
+
 export interface BrowserStatus {
   running: boolean;
   url: string;
@@ -5231,6 +5261,7 @@ export function parseOK(value: unknown): OK {
 export interface RootDTO {
   id: string;
   name: string;
+  pathHint: string;
   revision: string;
   active: boolean;
   availability: string;
@@ -5251,6 +5282,7 @@ export function parseRootDTO(value: unknown): RootDTO {
   return {
     id: stringValue(data.id),
     name: stringValue(data.name),
+    pathHint: stringValue(data.pathHint),
     revision: stringValue(data.revision),
     active: booleanValue(data.active),
     availability: stringValue(data.availability),
@@ -5757,6 +5789,7 @@ export class LibraryClient {
   async pair(input:PairCommand):Promise<PairDTO>{return parsePairDTO(await this.transport('library/pairs','POST',input));}
   async unpair(id:string,expectedRevision:string):Promise<OK>{return parseOK(await this.transport('library/pairs/'+encodeURIComponent(id)+'/remove','POST',{expectedRevision}));}
   async chooseImportIntent():Promise<OK>{return parseOK(await this.transport('desktop/import-intent/choose','POST',{}));}
+  async chooseFolder():Promise<FolderChoiceDTO>{return parseFolderChoiceDTO(await this.transport('desktop/roots/choose','POST',{}));}
   async photos(limit = 60, cursor = ''): Promise<PhotoPage> {
     const query = new URLSearchParams({ limit: String(limit) });
     if (cursor) query.set('cursor', cursor);
@@ -5783,6 +5816,7 @@ export class LibraryClient {
   async controlJob(id: string, action: 'cancel' | 'retry', expectedRevision: string): Promise<OK> { return parseOK(await this.transport('jobs/' + encodeURIComponent(id) + '/' + action, 'POST', { expectedRevision })); }
   async authorizeRoot(path: string): Promise<OK> { return parseOK(await this.transport('desktop/roots/authorize', 'POST', { path })); }
   async manageRoot(input: RootManageCommand): Promise<OK> { return parseOK(await this.transport('roots/manage', 'POST', input)); }
+  async createManagedRoot(input: CreateManagedRootCommand): Promise<RootDTO> { return parseRootDTO(await this.transport('desktop/roots/managed', 'POST', input)); }
   async operationItems(id: string): Promise<OperationItemsDTO> { return parseOperationItemsDTO(await this.transport('operations/'+encodeURIComponent(id)+'/items', 'GET')); }
   async discoverRoot(path: string): Promise<RootDTO> { return parseRootDTO(await this.transport('desktop/roots/discover', 'POST', { path })); }
   async revokeRoot(id: string, expectedRevision: string): Promise<OK> { return parseOK(await this.transport('roots/' + encodeURIComponent(id) + '/revoke', 'POST', { expectedRevision })); }

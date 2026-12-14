@@ -2,7 +2,11 @@ package runtimehost
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/otuschhoff/piclib/internal/catalog"
 	"github.com/otuschhoff/piclib/internal/jobs"
@@ -14,6 +18,27 @@ type RootManageCommand struct {
 	ExpectedRevision string `json:"expectedRevision"`
 	Action           string `json:"action"`
 	Confirmed        bool   `json:"confirmed"`
+}
+
+type CreateManagedRootCommand struct {
+	Path            string `json:"path"`
+	CreateIfMissing bool   `json:"createIfMissing"`
+	MakeDefault     bool   `json:"makeDefault"`
+	ApproveWrites   bool   `json:"approveWrites"`
+	Confirmed       bool   `json:"confirmed"`
+}
+
+func desktopPathHint(full string) string {
+	cleaned := filepath.Clean(full)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if cleaned == home {
+			return "~"
+		}
+		if strings.HasPrefix(cleaned, home+string(filepath.Separator)) {
+			return "~" + strings.TrimPrefix(cleaned, home)
+		}
+	}
+	return cleaned
 }
 
 func (l *listener) rootDTO(r *http.Request, root catalog.AuthorizedRoot) (RootDTO, error) {
@@ -28,7 +53,11 @@ func (l *listener) rootDTO(r *http.Request, root catalog.AuthorizedRoot) (RootDT
 			status = source.Classify(err).Code
 		}
 	}
-	return RootDTO{ID: string(root.ID), Name: jobs.RootName(root), Revision: strconv.FormatInt(root.Revision, 10),
+	hint := ""
+	if l.desktop {
+		hint = desktopPathHint(root.Source.Path)
+	}
+	return RootDTO{ID: string(root.ID), Name: jobs.RootName(root), PathHint: hint, Revision: strconv.FormatInt(root.Revision, 10),
 		Active: root.Active, Availability: status, Kind: root.Kind, Default: summary.Default, Forgotten: root.Forgotten,
 		Photos: summary.Photos, Files: summary.Files, Bytes: strconv.FormatInt(summary.Bytes, 10), Missing: summary.Missing,
 		LastScan: summary.LastScan, ScanState: summary.ScanState, ScanError: summary.ScanError}, nil
@@ -99,4 +128,86 @@ func (l *listener) manageRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	l.host.Invalidate()
 	reply(w, 200, OK{true})
+}
+
+func (l *listener) createManagedRoot(w http.ResponseWriter, r *http.Request) {
+	if !l.desktop {
+		problem(w, 404, "Native managed folder setup is only available in the desktop app")
+		return
+	}
+	if l.host.jobs == nil || l.host.store == nil {
+		problem(w, 503, "Source authorization unavailable")
+		return
+	}
+	var input CreateManagedRootCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	if !input.Confirmed {
+		problem(w, 400, "Explicit confirmation required to set up a managed folder")
+		return
+	}
+	raw := strings.TrimSpace(input.Path)
+	if strings.HasPrefix(raw, "~/") || raw == "~" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			problem(w, 400, "Could not resolve home directory for ~ path")
+			return
+		}
+		if raw == "~" {
+			raw = home
+		} else {
+			raw = filepath.Join(home, raw[2:])
+		}
+	}
+	if raw == "" || !utf8.ValidString(raw) || len(raw) > 4096 || strings.ContainsRune(raw, 0) || !filepath.IsAbs(raw) {
+		problem(w, 400, "An absolute folder path is required")
+		return
+	}
+	cleaned := filepath.Clean(raw)
+	info, statErr := os.Stat(cleaned)
+	if statErr != nil {
+		if !os.IsNotExist(statErr) {
+			l.jobProblem(w, statErr)
+			return
+		}
+		if !input.CreateIfMissing {
+			problem(w, 400, "Folder does not exist; create it first or enable 'Create this folder on disk'")
+			return
+		}
+		if err := os.MkdirAll(cleaned, 0o700); err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+	} else if !info.IsDir() {
+		problem(w, 400, "Path exists and is not a directory")
+		return
+	}
+	root, err := l.host.jobs.Authorize(r.Context(), cleaned)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if err := l.host.store.ConfigureRoot(r.Context(), root.ID, root.Revision, "managed", input.MakeDefault); err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	root, err = l.host.store.AuthorizedRoot(r.Context(), root.ID)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	if input.ApproveWrites {
+		if err := l.host.store.SetWriteAuthority(r.Context(), root.ID, root.Revision, true); err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+	}
+	out, err := l.rootDTO(r, root)
+	if err != nil {
+		l.jobProblem(w, err)
+		return
+	}
+	l.host.Invalidate()
+	reply(w, 200, out)
 }

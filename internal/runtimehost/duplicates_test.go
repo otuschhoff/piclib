@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/jobs"
 	"github.com/otuschhoff/piclib/internal/source"
 )
 
@@ -722,5 +723,63 @@ func TestUnmanagedToManagedMoveWithRetireUnmanagedAndUndo(t *testing.T) {
 	}
 	if _, err := os.Stat(original); err != nil {
 		t.Fatalf("unmanaged original not restored by undo: %v", err)
+	}
+}
+
+func TestCreateManagedRootDesktopAPI(t *testing.T) {
+	h, s, c := productionHost(t)
+	ctx := context.Background()
+	engine, err := jobs.New(ctx, s, h.root, h.Invalidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	h.SetJobs(engine)
+	target := filepath.Join(t.TempDir(), "new-managed-root")
+
+	body := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	// Unconfirmed request rejected.
+	c.call("POST", "/api/v1/desktop/roots/managed", body(CreateManagedRootCommand{
+		Path:            target,
+		CreateIfMissing: true,
+		Confirmed:       false,
+	}), 400).Body.Close()
+
+	// Missing directory rejected when CreateIfMissing is false.
+	c.call("POST", "/api/v1/desktop/roots/managed", body(CreateManagedRootCommand{
+		Path:            target,
+		CreateIfMissing: false,
+		Confirmed:       true,
+	}), 400).Body.Close()
+
+	// Creating, promoting to managed + default + write-approved succeeds in one call.
+	created := decodeResponse[RootDTO](t, c.call("POST", "/api/v1/desktop/roots/managed", body(CreateManagedRootCommand{
+		Path:            target,
+		CreateIfMissing: true,
+		MakeDefault:     true,
+		ApproveWrites:   true,
+		Confirmed:       true,
+	}), 200))
+	if created.Kind != "managed" || !created.Default || created.PathHint == "" {
+		t.Fatalf("unexpected created managed root: %+v", created)
+	}
+	rootID, err := catalog.ParseID(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authRoot, err := s.AuthorizedRoot(ctx, rootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := s.WriteApproved(ctx, authRoot)
+	if err != nil || !approved {
+		t.Fatalf("expected write authority approved, got %v %v", approved, err)
 	}
 }

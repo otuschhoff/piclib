@@ -20,6 +20,8 @@ describe('discovery-first storage boundaries',()=>{
     const body=render(Discovery,{props:{...props,desktop:true,flow:'scan'}}).body;
     expect(body).toContain('Discover an unmanaged directory');
     expect(body).toContain('>Discover in place</button>');
+    expect(body).toContain('data-create-managed-root');
+    expect(body).toContain('Add managed folder');
     expect(body).toContain('role never grants write permission');
   });
   it('starts with two nonexecuting choices and no selected scan step',()=>{

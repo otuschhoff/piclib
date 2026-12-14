@@ -573,6 +573,10 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.chooseImportIntent(w, r)
 		return
 	}
+	if r.URL.Path == "/api/v1/desktop/roots/choose" {
+		l.chooseFolder(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/library/photos/") && strings.HasSuffix(r.URL.Path, "/metadata") {
 		l.metadataRequest(w, r)
 		return

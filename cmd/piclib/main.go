@@ -383,6 +383,13 @@ func run() (result error) {
 				recordFiles(paths, "native chooser")
 			}
 		},
+		ChooseFolder: func() (string, error) {
+			selected, err := app.Dialog.OpenFile().AttachToWindow(window).CanChooseFiles(false).CanChooseDirectories(true).CanCreateDirectories(true).SetTitle("Choose or create a photo folder").PromptForSingleSelection()
+			if err != nil {
+				return "", err
+			}
+			return selected, nil
+		},
 		GridResult: func(report runtimehost.GridReport, err error) {
 			data, encodeErr := json.Marshal(report)
 			if err != nil || encodeErr != nil {

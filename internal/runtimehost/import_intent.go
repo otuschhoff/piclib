@@ -75,3 +75,34 @@ func (l *listener) chooseImportIntent(w http.ResponseWriter, r *http.Request) {
 	action()
 	reply(w, 200, OK{true})
 }
+
+type FolderChoiceDTO struct {
+	Path string `json:"path"`
+}
+
+func (l *listener) chooseFolder(w http.ResponseWriter, r *http.Request) {
+	if !l.desktop || l.host.scanner == nil {
+		problem(w, 404, "Native folder picker unavailable")
+		return
+	}
+	if r.URL.RawQuery != "" {
+		problem(w, 400, "Folder picker query unsupported")
+		return
+	}
+	if !decode(w, r, &struct{}{}) {
+		return
+	}
+	l.host.mu.Lock()
+	action := l.host.actions.ChooseFolder
+	l.host.mu.Unlock()
+	if action == nil {
+		problem(w, 409, "Native folder picker unavailable")
+		return
+	}
+	selected, err := action()
+	if err != nil {
+		problem(w, 409, err.Error())
+		return
+	}
+	reply(w, 200, FolderChoiceDTO{Path: selected})
+}
