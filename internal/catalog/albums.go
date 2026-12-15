@@ -320,7 +320,7 @@ func smartWhere(rule SmartRule) (string, []any) {
 	where := ""
 	args := []any{}
 	if rule.Search != "" {
-		extra, values := searchWhere(rule.Search)
+		extra, values := searchWhere(rule.Search, false)
 		where += extra
 		args = append(args, values...)
 	}
@@ -340,13 +340,19 @@ func smartWhere(rule SmartRule) (string, []any) {
 }
 func ftsLiteral(query string) string { return `"` + strings.ReplaceAll(query, `"`, `""`) + `"` }
 
-func searchWhere(query string) (string, []any) {
+func searchWhere(query string, includeHistoricalPaths bool) (string, []any) {
 	needle := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(query) + "%"
 	var photo any
 	if id, err := ParseID(query); err == nil {
 		photo = id
 	}
 	_, normalized, _ := NormalizeTag(query)
-	return ` AND (description LIKE ? ESCAPE '\' OR path LIKE ? ESCAPE '\' OR id IN (SELECT v.photo_id FROM file_instances fi JOIN representations re ON re.id=fi.representation_id JOIN photo_versions v ON v.id=re.version_id WHERE fi.relative_path LIKE ? ESCAPE '\') OR camera LIKE ? ESCAPE '\' OR capture_date LIKE ? ESCAPE '\' OR date_key LIKE ? ESCAPE '\' OR place LIKE ? ESCAPE '\' OR id IN (SELECT v.photo_id FROM people pe JOIN faces fa ON fa.person_id=pe.id JOIN representations re ON re.id=fa.representation_id JOIN photo_versions v ON v.id=re.version_id WHERE pe.deleted=0 AND fa.deleted=0 AND pe.name LIKE ? ESCAPE '\') OR id=? OR id IN (SELECT photo_id FROM comment_search WHERE comment_search MATCH ?) OR id IN (SELECT photo_id FROM version_search WHERE version_id IN (SELECT id FROM migration_visible_versions) AND version_search MATCH ?) OR id IN (SELECT photo_id FROM photo_search WHERE photo_search MATCH ?) OR id IN (SELECT pt.photo_id FROM photo_tags pt JOIN tags t ON t.id=pt.tag_id WHERE t.deleted=0 AND ?!='' AND instr(t.normalized,?)>0))`,
-		[]any{needle, needle, needle, needle, needle, needle, needle, needle, photo, ftsLiteral(query), ftsLiteral(query), ftsLiteral(query), normalized, normalized}
+	historical := ""
+	args := []any{needle, needle}
+	if includeHistoricalPaths {
+		historical = ` OR id IN (SELECT v.photo_id FROM file_instances fi JOIN representations re ON re.id=fi.representation_id JOIN photo_versions v ON v.id=re.version_id WHERE fi.relative_path LIKE ? ESCAPE '\')`
+		args = append(args, needle)
+	}
+	args = append(args, needle, needle, needle, needle, needle, photo, ftsLiteral(query), ftsLiteral(query), ftsLiteral(query), normalized, normalized)
+	return ` AND (description LIKE ? ESCAPE '\' OR path LIKE ? ESCAPE '\'` + historical + ` OR camera LIKE ? ESCAPE '\' OR capture_date LIKE ? ESCAPE '\' OR date_key LIKE ? ESCAPE '\' OR place LIKE ? ESCAPE '\' OR id IN (SELECT v.photo_id FROM people pe JOIN faces fa ON fa.person_id=pe.id JOIN representations re ON re.id=fa.representation_id JOIN photo_versions v ON v.id=re.version_id WHERE pe.deleted=0 AND fa.deleted=0 AND pe.name LIKE ? ESCAPE '\') OR id=? OR id IN (SELECT photo_id FROM comment_search WHERE comment_search MATCH ?) OR id IN (SELECT photo_id FROM version_search WHERE version_id IN (SELECT id FROM migration_visible_versions) AND version_search MATCH ?) OR id IN (SELECT photo_id FROM photo_search WHERE photo_search MATCH ?) OR id IN (SELECT pt.photo_id FROM photo_tags pt JOIN tags t ON t.id=pt.tag_id WHERE t.deleted=0 AND ?!='' AND instr(t.normalized,?)>0))`, args
 }

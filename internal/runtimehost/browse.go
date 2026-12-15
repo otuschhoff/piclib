@@ -73,7 +73,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, values := range query {
 		switch key {
-		case "q", "name", "dateFrom", "dateTo", "near", "albumAll", "albumAny", "personAll", "personAny", "sort", "direction", "format", "status", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "country", "city", "placeName", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude", "coalesce":
+		case "q", "name", "dateFrom", "dateTo", "near", "albumAll", "albumAny", "personAll", "personAny", "sort", "direction", "format", "status", "storage", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "country", "city", "placeName", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude", "coalesce":
 		default:
 			problem(w, 400, "Unsupported browse query")
 			return
@@ -83,7 +83,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	q := catalog.BrowseQuery{Search: query.Get("q"), Sort: query.Get("sort"), Direction: query.Get("direction"), Format: query.Get("format"), Status: query.Get("status"), Limit: 200}
+	q := catalog.BrowseQuery{Search: query.Get("q"), Sort: query.Get("sort"), Direction: query.Get("direction"), Format: query.Get("format"), Status: query.Get("status"), Storage: query.Get("storage"), Limit: 200}
 	q.Bucket = query.Get("bucket")
 	q.Person = query.Get("person")
 	q.FaceState = query.Get("faceState")

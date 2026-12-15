@@ -105,9 +105,16 @@ nav button[aria-pressed="true"], aside button[aria-pressed="true"] { border-colo
 .sources-tabs button[aria-pressed="true"] { border-color:var(--accent);background:var(--accent-soft);color:var(--text);font-weight:600 }
 .sources-hint { font-size:.88rem;color:var(--muted);margin-block:6px 10px }
 .sources-meta { font-size:.86rem;color:var(--muted);margin-block:4px 8px }
-.sources-group-heading { display:flex;align-items:center;gap:8px;margin-top:16px;margin-bottom:6px }
+.sources-group-header { display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px;margin-bottom:6px }
+.sources-group-heading { display:flex;align-items:center;gap:8px;margin:0 }
 .sources-count { font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted) }
 .sources-empty { font-size:.86rem;color:var(--muted);padding:10px 12px;border:1px dashed var(--line);border-radius:8px;margin:6px 0 12px }
+.compact-checks { display:flex;flex-direction:column;gap:6px;margin-block:6px }
+.inline-check { display:flex;align-items:center;gap:8px;margin:0;min-width:0;max-width:none;font-size:.86rem;cursor:pointer }
+.form-row-2 { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;margin-bottom:4px }
+.form-row-2 label { min-width:0;margin:0 }
+.preview-summary-card { padding:12px 14px;margin-block:12px;border:1px solid var(--accent);border-radius:10px;background:var(--surface) }
+.preview-summary-top { display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px }
 .scan-option-card { padding:12px 14px;margin-block:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface) }
 .scan-option-card h5 { margin:0 0 8px;font-size:.92rem }
 .folder-picker-form,.scan-existing-row { display:flex;flex-direction:column;gap:8px;margin-block:4px }
@@ -136,6 +143,19 @@ nav button[aria-pressed="true"], aside button[aria-pressed="true"] { border-colo
 .transfer-mode-card span { display:block;font-size:.8rem;line-height:1.4;color:var(--muted) }
 .transfer-mode-card[aria-pressed="true"] { border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent) }
 .transfer-mode-card[aria-pressed="true"] span { color:var(--text) }
+.intake-progress { padding:14px 16px;margin-block:12px 18px;border:1px solid var(--line);border-radius:10px;background:var(--surface) }
+.intake-progress.failed { border-color:color-mix(in srgb, var(--privacy-private-icon) 65%, transparent) }
+.intake-progress.completed { border-color:color-mix(in srgb, var(--privacy-public-icon) 60%, transparent) }
+.job-card-header { display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px }
+.job-card-header>div { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.job-card-header h3 { margin:0;font-size:1rem }
+.job-progress-bar { width:100%;height:8px;margin-block:6px 4px;accent-color:var(--accent) }
+.source-badge.error-badge { border-color:color-mix(in srgb, var(--privacy-private-icon) 65%, transparent);background:color-mix(in srgb, var(--privacy-private-icon) 14%, transparent);color:var(--privacy-private-icon) }
+.job-error-box { padding:10px 12px;margin-block:10px;border:1px solid color-mix(in srgb, var(--privacy-private-icon) 55%, transparent);border-radius:8px;background:color-mix(in srgb, var(--privacy-private-icon) 10%, transparent) }
+.job-error-box strong { display:block;margin-bottom:4px;color:var(--text) }
+.job-error-box p { margin:0 0 6px;font-size:.86rem;color:var(--text) }
+.job-error-box details { margin-top:6px;font-size:.8rem;color:var(--muted) }
+.job-success-box { padding:10px 12px;margin-block:10px;border:1px solid color-mix(in srgb, var(--privacy-public-icon) 55%, transparent);border-radius:8px;background:color-mix(in srgb, var(--privacy-public-icon) 12%, transparent);font-size:.88rem;color:var(--text) }
 .source-permissions-bar { padding:10px 12px;margin-block:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface) }
 .source-card { list-style:none;padding:14px 16px;margin-block:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface) }
 .source-card-heading { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px }

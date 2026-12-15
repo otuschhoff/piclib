@@ -189,7 +189,7 @@ func validateOperation(op Operation) error {
 			return err
 		}
 	}
-	if len(op.Plan.Files) < 1 || len(op.Plan.Files) > 1000 {
+	if len(op.Plan.Files) < 1 || len(op.Plan.Files) > 20000 {
 		return ErrInvariant
 	}
 	if op.Plan.Cleanup != nil {

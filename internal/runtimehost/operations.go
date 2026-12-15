@@ -537,8 +537,8 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 		}
 		ids = append(ids, id)
 	}
-	if len(ids) < 1 || len(ids) > 100 {
-		problem(w, 400, "Select 1-100 photos")
+	if len(ids) < 1 || len(ids) > 10000 {
+		problem(w, 400, "Select 1-10000 photos")
 		return
 	}
 	select {

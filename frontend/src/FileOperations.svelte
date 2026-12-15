@@ -117,7 +117,7 @@
   onMount(()=>{mounted=true;uploadId=localStorage.getItem('piclib-upload-id')??'';const unsubscribe=client.subscribeInvalidation(()=>{if(opened)void refresh()});return()=>{mounted=false;unsubscribe();refreshTask.dispose()}});
 </script>
 <details data-file-operations ontoggle={event=>{opened=event.currentTarget.open;if(opened)void refresh()}}>
-  <summary>Files from your computer or an authorized folder</summary>
+  <summary>Advanced: single-file upload &amp; recovery</summary>
   <p class="sources-hint">Stage a local file or inspect one relative file in an authorized folder, choose an explicit duplicate/version decision, and approve the verified copy; keep the upload/resume ID to resume a paused upload. For already-scanned photos, use <strong>Import selected discoveries</strong> above to preserve photo IDs and annotations.</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}

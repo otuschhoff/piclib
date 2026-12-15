@@ -139,8 +139,8 @@ func (l *listener) organizationRequest(w http.ResponseWriter, r *http.Request, s
 	if !decode(w, r, &input) {
 		return
 	}
-	if len(input.Photos) == 0 || len(input.Photos) > 100 {
-		problem(w, 400, "Select 1-100 photos")
+	if len(input.Photos) == 0 || len(input.Photos) > 10000 {
+		problem(w, 400, "Select 1-10000 photos")
 		return
 	}
 	ids := make([]catalog.ID, 0, len(input.Photos))
@@ -241,7 +241,11 @@ func (l *listener) organizationRequest(w http.ResponseWriter, r *http.Request, s
 	reply(w, 200, out)
 }
 func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, destination catalog.ID, input OrganizationCommand) (out OrganizationResult, fingerprint string, result error) {
-	out = OrganizationResult{Items: []OrganizationItem{}, Errors: []string{}, Warnings: []string{"Read-only planning only. No directories, images or sidecars are created, moved or changed.", "Space is a full-copy logical byte total, not a reservation or clone/deduplication estimate; filesystem allocation/directory overhead and future quota changes require headroom at later approval.", "Catalog overrides remain in the database; existing XMP is preserved unchanged, not synchronized."}}
+	out = OrganizationResult{Items: []OrganizationItem{}, Errors: []string{}, Warnings: []string{
+		"Preview only — nothing has been copied, moved, or changed on disk yet.",
+		"Size estimate assumes a full copy; same-volume APFS clones use almost no extra space.",
+		"Edits made in Piclib stay in the catalog; existing XMP sidecars are copied as-is without overwriting them.",
+	}}
 	store := l.host.store
 	snapshot, err := store.PlanningSnapshot(ctx, ids)
 	if err != nil {
@@ -274,8 +278,8 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 	files := make([]organize.File, 0, len(snapshot.Files))
 	issues := map[catalog.ID][]string{}
 	selectedFiles := map[catalog.ID]bool{}
-	if len(input.Files) > 200 {
-		return out, "", fmt.Errorf("%w: select at most 200 file instances", catalog.ErrPlanningInput)
+	if len(input.Files) > 20000 {
+		return out, "", fmt.Errorf("%w: select at most 20000 file instances", catalog.ErrPlanningInput)
 	}
 	for _, text := range input.Files {
 		id, err := catalog.ParseID(text)

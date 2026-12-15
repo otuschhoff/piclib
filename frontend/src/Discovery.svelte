@@ -9,16 +9,19 @@
   import Icon from './Icon.svelte';
   import {APIError,type Client} from './api';
   import {formatBytes} from './format';
+  import {explainOperationError} from './operationErrors';
   import {createRefresh} from './refresh';
-  import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,JobDTO,ScanDTO} from './contracts';
+  import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,OperationItemsDTO,JobDTO,ScanDTO} from './contracts';
   let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{},onmigrateroot}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>;onmigrateroot?:(rootId:string)=>void|Promise<void>}=$props();
   let roots=$state<RootDTO[]>([]),files=$state<{photo:string;file:FileDTO}[]>([]);
   let approvedRoots=$state<string[]>([]);
   let chosen=$state<string[]>([]),path=$state(''),destination=$state(''),prefix=$state('');
   let managedPath=$state(''),managedCreateDir=$state(true),managedMakeDefault=$state(true),managedApproveWrites=$state(false);
-  let busy=$state(false),error=$state(''),status=$state(''),confirmed=$state(false),roleApproved=$state(false),writeApproved=$state(false);
+  let showAddManaged=$state(false),showAddLinked=$state(false);
+  let busy=$state(false),error=$state(''),status=$state(''),confirmed=$state(false),largeBatchConfirmed=$state(false),roleApproved=$state(false),writeApproved=$state(false);
   let transferMode=$state<'copy'|'move'>('copy'),retireUnmanagedApproved=$state(false);
-  let plan=$state<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),open=$state(false);
+  let plan=$state<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),jobOutcomes=$state<OperationItemsDTO|null>(null),open=$state(false);
+  let migratingRootId=$state('');
   let scanRoot=$state(''),scanID=$state(''),job=$state<JobDTO|null>(null),managerOpen=$state(false),copySubmitted=$state(false);
   let runs=$state<ScanDTO[]>([]),startingRoot=$state('');
   let repairApprovedFor=$state(''),repairRootID=$state('');
@@ -31,7 +34,7 @@
   let mounted=false,generation=0,selection='',saved:OrganizationCommand|null=null,requestID='',grantStamp='';
   let pendingScan:{root:string;repair:boolean;key:string}|null=null;
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
-  function invalidate():void{plan=null;saved=null;confirmed=false;retireUnmanagedApproved=false;writeApproved=false;requestID='';copySubmitted=false}
+  function invalidate():void{plan=null;saved=null;confirmed=false;largeBatchConfirmed=false;retireUnmanagedApproved=false;writeApproved=false;requestID='';copySubmitted=false}
   function intentStamp():string{return JSON.stringify([photos,chosen,destination,prefix,grantStamp])}
   async function showRepair(rootID=''):Promise<void>{
     workspace='repair';repairRootID=rootID;repairApprovedFor='';
@@ -52,7 +55,11 @@
     const active=client,stamp=photos.join(','),epoch=generation;
     try{
       const [current,history]=await Promise.all([active.library.operationRoots(),active.library.scans()]);
-      const entries=await Promise.all(photos.length<=100?photos.map(async photo=>({photo,result:await active.library.files(photo)})) : []);
+      const entries:{photo:string;result:{files:FileDTO[]}}[]=[];
+      for(let i=0;i<photos.length;i+=24){
+        const batch=await Promise.all(photos.slice(i,i+24).map(async photo=>({photo,result:await active.library.files(photo)})));
+        entries.push(...batch);
+      }
       if(!mounted||client!==active||!active.canEdit||epoch!==generation||stamp!==photos.join(','))return;
       const grants=JSON.stringify(current.roots.map(item=>[item.root.id,item.root.revision,item.root.active,item.root.kind,item.writeApproved]));
       if(grantStamp&&grantStamp!==grants){invalidate();repairApprovedFor='';pendingScan=null;status='Source or destination authorization changed. Generate a fresh preview; previous approval is no longer current.'}
@@ -61,7 +68,7 @@
       const sources=new Set(roots.filter(x=>x.kind==='reference'&&!x.forgotten).map(x=>x.id));
       files=entries.flatMap(x=>x.result.files.filter(f=>sources.has(f.rootId)&&f.status==='present').map(file=>({photo:x.photo,file})));
       if(selection!==stamp){selection=stamp;chosen=files.map(x=>x.file.id);invalidate()}
-      else if(chosen.some(id=>!files.some(x=>x.file.id===id))){chosen=chosen.filter(id=>files.some(x=>x.file.id===id));invalidate();status='Source availability changed. Review the remaining physical file selection and generate a fresh preview.'}
+      else if(chosen.some(id=>!files.some(x=>x.file.id===id))){const hadPlan=!!plan;chosen=chosen.filter(id=>files.some(x=>x.file.id===id));invalidate();if(hadPlan)status='Source availability changed. Review the remaining physical file selection and generate a fresh preview.'}
       if(!roots.some(x=>x.id===destination&&x.kind==='managed'&&x.active)){destination=roots.find(x=>x.default&&x.active)?.id??roots.find(x=>x.kind==='managed'&&x.active)?.id??'';invalidate()}
       if(!roots.some(root=>root.id===scanRoot&&root.active&&!root.forgotten))scanRoot=roots.find(root=>root.active&&!root.forgotten)?.id??'';
       if(operation&&active.isOwner){const result=await active.library.operations();if(mounted&&client===active)operation=result.operations.find(x=>x.id===operation?.id)??operation}
@@ -121,7 +128,13 @@
       copySubmitted=true;
     });
   }
-  function chooseFlow(value:'scan'|'copy'):void{flow=value;job=null;error='';void load()}
+  function chooseFlow(value:'scan'|'copy'):void{flow=value;job=null;jobOutcomes=null;error='';void load()}
+  async function loadJobOutcomes():Promise<void>{
+    if(!operation)return;
+    const id=operation.id;
+    try{jobOutcomes=await client.library.operationItems(id)}catch(cause){fail(cause)}
+  }
+  function dismissJobCard():void{job=null;operation=null;jobOutcomes=null;copySubmitted=false;status=''}
   async function openRecovery():Promise<void>{
     workspace='add';flow='copy';
     await tick();
@@ -151,9 +164,9 @@
         approveWrites:approved,
         confirmed:true
       });
-      managedPath='';managedApproveWrites=false;
+      managedPath='';managedApproveWrites=false;showAddManaged=false;
       await onchanged();
-      status=`Managed folder "${created.name}" is ready${created.default?' (default destination)':''}${approved?' with writes approved':''}.`;
+      status=`Managed folder "${created.name}" is ready${created.default?' (default)':''}${approved?' with writes approved':''}.`;
     });
   }
   async function toggleRootWriteConsent(root:RootDTO,approved:boolean):Promise<void>{
@@ -185,7 +198,7 @@
   </nav>
   <div class="intake-choices" class:compact={!!flow} hidden={workspace!=='add'} aria-label="How to add photos">
     <button data-add-flow="scan" aria-pressed={flow==='scan'} disabled={busy} onclick={()=>chooseFlow('scan')}><strong>Scan a folder</strong><span>Link an existing folder in place (read-only). No managed storage needed.</span></button>
-    <button data-add-flow="copy" aria-pressed={flow==='copy'} disabled={busy} onclick={()=>chooseFlow('copy')}><strong>Copy into managed storage</strong><span>{#if photos.length}{photos.length} photo{photos.length===1?'':'s'} selected — clone (APFS) or move into managed storage.{:else}Keep originals and create verified managed copies (or move).{/if}</span></button>
+    <button data-add-flow="copy" aria-pressed={flow==='copy'} disabled={busy} onclick={()=>chooseFlow('copy')}><strong>Migrate to managed storage</strong><span>{#if photos.length}{photos.length} photo{photos.length===1?'':'s'} selected — clone (APFS) or move into managed storage.{:else}Clone or move photos into managed storage while keeping searchable origin paths.{/if}</span></button>
   </div>
   {#if workspace==='add'&&!flow}<p class="sources-hint">Choose how to add photos. Opening this panel never starts a scan, uploads a file or grants write access.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
@@ -193,13 +206,62 @@
   {#if loadError}<p role="alert">Could not refresh authorized sources: {loadError}. {loaded?'Previously observed sources are retained; refresh before approving copies.':'Storage availability is unknown, not empty.'}</p>{/if}
   {#if !loaded}<p role="status">{loading?'Loading authorized sources and storage…':'Sources have not been loaded yet.'}</p>{/if}
   {#if !loaded||loadError}<button data-retry-intake-sources disabled={loading} onclick={()=>void load()}>Load / retry authorized sources</button>{/if}
-  {#if flow&&job}<section class="intake-step intake-progress" aria-label="Current intake job" data-intake-job={job.id} data-state={job.state} data-intake-step={workspace!=='add'&&job.kind==='scan-reference-v1'?'scan-progress':undefined}>
-    <h3>{roots.find(root=>root.id===job?.rootId)?.name||'Current job'}</h3>
-    {#if job.kind==='scan-reference-v1'}
-      {#if scanRun}<ScanProgress run={scanRun}/>{:else}<p role="status">Reading per-file scan progress. Activity retains older job outcomes.</p>{/if}
-    {:else}<p role="status">Job {job.state}: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled. Completed checkpoints are retained.</p>{/if}
-    <JobActions {client} {job} {busy} oncontrol={retry=>void control(retry)}/>
-  </section>{/if}
+  {#if flow&&job}
+    {@const settled=!['queued','running','cancel_requested'].includes(job.state)}
+    {@const isScan=job.kind==='scan-reference-v1'}
+    {@const isFailed=job.state==='failed'||operation?.state==='needs_review'||!!operation?.error}
+    {@const isDone=!isFailed&&(job.state==='completed'||operation?.state==='completed')}
+    <section class="intake-step intake-progress" class:failed={isFailed} class:completed={isDone} aria-label="Current intake job" data-intake-job={job.id} data-state={job.state} data-intake-step={workspace!=='add'&&isScan?'scan-progress':undefined}>
+      <div class="job-card-header">
+        <div>
+          <h3>{roots.find(root=>root.id===job?.rootId)?.name||'Current job'}</h3>
+          <span class="source-badge" class:managed={isDone} class:error-badge={isFailed}>{isFailed?'Needs attention':isDone?'Completed':job.state.replaceAll('_',' ')}</span>
+        </div>
+        {#if settled}<button type="button" class="quiet" onclick={dismissJobCard}>Dismiss</button>{/if}
+      </div>
+      {#if isScan}
+        {#if scanRun}<ScanProgress run={scanRun}/>{:else}<p role="status" class="sources-meta">Reading per-file scan progress…</p>{/if}
+      {:else}
+        {#if operation && operation.total > 0}
+          <progress class="job-progress-bar" value={operation.processed} max={operation.total}></progress>
+          <p role="status" class="sources-meta"><strong>{operation.processed} of {operation.total}</strong> file{operation.total===1?'':'s'} finished · job {job.state}{#if job.failed} · {job.failed} failed{/if}{#if job.cancelled} · {job.cancelled} cancelled{/if}.</p>
+        {:else}
+          <p role="status" class="sources-meta">Job {job.state}: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled. Completed checkpoints are retained.</p>
+        {/if}
+        {#if isFailed}
+          {@const guidance=explainOperationError(operation?.error||'')}
+          <div class="job-error-box" role="alert" data-job-error-guidance>
+            <strong>{guidance.title}</strong>
+            <p>{guidance.hint}</p>
+            {#if guidance.raw}<details><summary>Technical error details</summary><code>{guidance.raw}</code></details>{/if}
+            <div class="source-card-actions">
+              {#if operation}<button type="button" class="quiet" disabled={busy} onclick={()=>void loadJobOutcomes()}>Show per-file outcomes</button>{/if}
+              {#if client.isOwner}<button type="button" class="quiet" disabled={busy} onclick={()=>void openRecovery()}>Open Recovery &amp; undo</button>{/if}
+            </div>
+          </div>
+        {:else if isDone}
+          <div class="job-success-box" role="status">
+            <strong>Migration complete.</strong> Original paths remain searchable in Global search.
+            <div class="source-card-actions">
+              {#if migratingRootId && onmigrateroot}<button type="button" class="primary" disabled={busy} onclick={()=>{const rid=migratingRootId;dismissJobCard();void onmigrateroot(rid)}}>Load next 100 unmanaged photos</button>{/if}
+              {#if client.isOwner}<button type="button" class="quiet" disabled={busy} onclick={()=>void openRecovery()}>Recovery &amp; undo</button>{/if}
+            </div>
+          </div>
+        {/if}
+        {#if jobOutcomes && operation && jobOutcomes.id===operation.id}
+          <ul class="migration-preview-list" aria-label="Per-file operation outcomes">
+            {#each jobOutcomes.items as item(item.ordinal)}
+              <li>
+                <span class="migration-path"><strong>{item.source}</strong> → {item.destination}</span>
+                <span class="source-badge" class:managed={item.state==='cataloged'||item.state==='retired'} class:error-badge={!!item.error}>{item.state}{item.error?`: ${item.error}`:''}</span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/if}
+      <JobActions {client} {job} {busy} oncontrol={retry=>void control(retry)}/>
+    </section>
+  {/if}
   {#if workspace==='add'&&flow==='scan'}
   <section class="intake-step" data-intake-step={scanID?'scan-progress':'scan-source'} aria-label="Scan a folder">
     <h4>{scanID?'2. Follow scan progress':'1. Choose a folder to scan'}</h4>
@@ -208,13 +270,13 @@
     <div class="scan-option-card">
       <h5>Link a new folder</h5>
       <form class="folder-picker-form" onsubmit={event=>{event.preventDefault();void act(async()=>{const root=await client.library.discoverRoot(path);path='';await scan(root)})}}>
-        <label>Discover an unmanaged directory
+        <label>Link an existing folder (read-only)
           <span class="folder-picker-row">
             <input bind:value={path} placeholder="/absolute/photo/folder" required/>
             <button type="button" class="quiet" data-choose-folder disabled={busy} onclick={()=>void pickFolder()}>Choose folder…</button>
           </span>
         </label>
-        <button class:primary={!!path.trim()} disabled={busy||!path.trim()}>Discover in place</button>
+        <button class:primary={!!path.trim()} disabled={busy||!path.trim()}>Link &amp; scan folder</button>
       </form>
     </div>
   {:else}
@@ -233,36 +295,57 @@
   {/if}
   <details class="source-manager-flat" data-source-manager hidden={workspace!=='sources'} bind:open={managerOpen}>
   <summary class="sr-only">Source management &amp; scan history</summary>
-  <p class="sources-hint">Linked folders stay read-only. Managed folders can hold verified copies, clones, or moves once write consent is enabled; changing a folder's role never grants write permission.</p>
-  {#if client.isOwner}
-    <div class="source-permissions-bar">
-      <label><input type="checkbox" bind:checked={roleApproved}/> I approve the selected directory role change or removal (unlocks folder role &amp; removal buttons below).</label>
-    </div>
-  {/if}
   {#each ['managed','reference'] as kind}
     {@const groupRoots=roots.filter(x=>x.kind===kind&&!x.forgotten)}
-    <h4 class="sources-group-heading">{kind==='managed'?'Managed directories':'Unmanaged discoveries'} <span class="sources-count">{groupRoots.length}</span></h4>
-    {#if kind==='managed' && client.isOwner && desktop}
-      <details class="scan-option-card" data-create-managed-root open={loaded && groupRoots.length===0}>
-        <summary><strong>{groupRoots.length===0?'Set up your first managed folder':'Add or create a managed folder'}</strong></summary>
-        <p class="sources-hint">Choose an existing empty folder or type a new path (e.g. <code>~/Pictures/Piclib Managed</code> on the same APFS volume for zero-copy clones).</p>
+    <div class="sources-group-header">
+      <h4 class="sources-group-heading">{kind==='managed'?'Managed folders':'Linked folders (read-only)'} <span class="sources-count">{groupRoots.length}</span></h4>
+      {#if client.isOwner && desktop}
+        {#if kind==='managed'}
+          <button type="button" class="quiet icon-button" data-add-managed-root aria-expanded={showAddManaged} aria-label="Add or create a managed folder" title="Add or create a managed folder" disabled={busy} onclick={()=>{showAddManaged=!showAddManaged}}><Icon name="add"/></button>
+        {:else}
+          <button type="button" class="quiet icon-button" data-add-linked-root aria-expanded={showAddLinked} aria-label="Link an existing folder" title="Link an existing folder" disabled={busy} onclick={()=>{showAddLinked=!showAddLinked}}><Icon name="add"/></button>
+        {/if}
+      {/if}
+    </div>
+    {#if kind==='managed' && client.isOwner && desktop && showAddManaged}
+      <div class="scan-option-card" data-create-managed-root>
         <form class="folder-picker-form" onsubmit={event=>{event.preventDefault();void addManagedFolder()}}>
-          <label>Managed folder path
+          <label>Folder path
             <span class="folder-picker-row">
-              <input bind:value={managedPath} placeholder="/Users/you/Pictures/Piclib Managed" required disabled={busy}/>
-              <button type="button" class="quiet" data-choose-managed-folder disabled={busy} onclick={()=>void pickFolder('managed')}>Choose / create folder…</button>
+              <input bind:value={managedPath} placeholder="~/Pictures/Piclib Managed" required disabled={busy}/>
+              <button type="button" class="quiet" data-choose-managed-folder disabled={busy} onclick={()=>void pickFolder('managed')}>Choose…</button>
             </span>
           </label>
-          <label><input type="checkbox" bind:checked={managedCreateDir} disabled={busy}/> Create this folder on disk if it doesn't exist yet</label>
-          <label><input type="checkbox" bind:checked={managedMakeDefault} disabled={busy}/> Make this my default managed destination</label>
-          <label><input type="checkbox" bind:checked={managedApproveWrites} disabled={busy}/> Approve writes for this managed folder (allows verified imports, clones, moves &amp; recovery)</label>
-          <button class="primary" type="submit" data-submit-managed-root disabled={busy||!managedPath.trim()}>Add managed folder</button>
+          <div class="compact-checks">
+            <label class="inline-check"><input type="checkbox" bind:checked={managedCreateDir} disabled={busy}/> Create folder if missing</label>
+            <label class="inline-check"><input type="checkbox" bind:checked={managedMakeDefault} disabled={busy}/> Set as default destination</label>
+            <label class="inline-check"><input type="checkbox" bind:checked={managedApproveWrites} disabled={busy}/> Approve writes now</label>
+          </div>
+          <div class="source-card-actions">
+            <button class="primary" type="submit" data-submit-managed-root disabled={busy||!managedPath.trim()}>Add managed folder</button>
+            <button type="button" class="quiet" disabled={busy} onclick={()=>{showAddManaged=false}}>Cancel</button>
+          </div>
         </form>
-      </details>
+      </div>
+    {:else if kind==='reference' && client.isOwner && desktop && showAddLinked}
+      <div class="scan-option-card" data-create-linked-root>
+        <form class="folder-picker-form" onsubmit={event=>{event.preventDefault();void act(async()=>{const root=await client.library.discoverRoot(path);path='';showAddLinked=false;await scan(root)})}}>
+          <label>Folder path (read-only)
+            <span class="folder-picker-row">
+              <input bind:value={path} placeholder="/absolute/photo/folder" required disabled={busy}/>
+              <button type="button" class="quiet" data-choose-folder disabled={busy} onclick={()=>void pickFolder()}>Choose…</button>
+            </span>
+          </label>
+          <div class="source-card-actions">
+            <button class="primary" type="submit" disabled={busy||!path.trim()}>Link &amp; scan</button>
+            <button type="button" class="quiet" disabled={busy} onclick={()=>{showAddLinked=false}}>Cancel</button>
+          </div>
+        </form>
+      </div>
     {:else if loaded&&groupRoots.length===0}
-      <p class="sources-empty">{kind==='managed'?'No managed folder yet — authorize a separate empty folder on the server, then promote it under Folder settings & role below.':'No linked read-only folders.'}</p>
+      <p class="sources-empty">{kind==='managed'?(desktop&&client.isOwner?'No managed folder yet. Click + above to create or choose one.':'No managed folder configured.'):(desktop&&client.isOwner?'No linked folders yet. Click + above to link a read-only photo folder.':'No linked folders.')}</p>
     {/if}
-    <ul class="source-card-list" aria-label={kind==='managed'?'Managed directories':'Unmanaged discoveries'}>
+    <ul class="source-card-list" aria-label={kind==='managed'?'Managed folders':'Linked folders (read-only)'}>
       {#each groupRoots as root(root.id)}
         {@const latest=runs.find(run=>run.rootId===root.id)}
         {@const canWrite=approvedRoots.includes(root.id)}
@@ -292,7 +375,7 @@
             {#if root.active}
               <button disabled={busy||root.availability!=='available'||scanRunning(root)} onclick={()=>void act(()=>scan(root))}>Discover / rescan {root.name}</button>
               {#if kind==='reference'&&root.photos>0&&onmigrateroot}
-                <button type="button" class="quiet" data-migrate-root={root.id} disabled={busy||root.availability!=='available'} onclick={()=>void onmigrateroot(root.id)}>Migrate folder…</button>
+                <button type="button" class="quiet" data-migrate-root={root.id} disabled={busy||root.availability!=='available'} onclick={()=>{migratingRootId=root.id;void onmigrateroot(root.id)}}>Migrate folder…</button>
               {/if}
               {#if client.isOwner&&kind==='managed'}
                 <button type="button" class="quiet" disabled={busy} onclick={()=>void toggleRootWriteConsent(root,!canWrite)}>{canWrite?'Revoke write consent':'Approve writes'}</button>
@@ -307,7 +390,7 @@
             <details class="source-options">
               <summary>Folder settings &amp; role</summary>
               <p class="sources-meta">Root {root.id} · last successful scan: {root.lastScan||'Never'}.</p>
-              {#if !roleApproved}<label class="inline-unlock"><input type="checkbox" bind:checked={roleApproved}/> Unlock role &amp; removal actions for this session</label>{/if}
+              <label class="inline-check inline-unlock"><input type="checkbox" bind:checked={roleApproved}/> I approve the selected directory role change or removal</label>
               <div class="source-card-actions">
                 <button disabled={busy||!['queued','inventory','processing','reconciling','interrupted'].includes(root.scanState)} onclick={()=>void act(()=>manage(root,'pause'))}>Pause scan {root.name}</button>
                 {#if kind==='reference'}
@@ -349,86 +432,107 @@
   {/if}
   <div hidden={workspace!=='add'||flow!=='copy'}>
   <section class="intake-step" data-intake-step={'copy-'+copyStep} aria-label="Copy selected discoveries">
-  <h4>{copyStep==='select'?'1. Select photos and managed destination':copyStep==='review'?'2. Review & approve':'3. Follow progress'}</h4>
-  <p class="sources-hint">Migrate selected unmanaged photos without losing photo IDs, tags, albums, or comments. Managed copies need a configured destination and separate write consent (at most 100 photos and 200 physical files per batch).</p>
-  {#if loaded&&!managed.length}<p class="sources-hint" data-no-managed-storage>No managed storage is configured yet. Open the <strong>Folders</strong> tab to designate a separate authorized folder as managed.</p>{/if}
-  {#if photos.length>100||chosen.length>200}<p role="alert">Select at most 100 photos and 200 physical files per import.</p>{/if}
+  <h4>{copyStep==='select'?'1. Destination & mode':copyStep==='review'?'2. Review & confirm':'3. Progress'}</h4>
+  {#if loaded&&!managed.length}<p class="sources-hint" data-no-managed-storage>No managed folder yet — open <strong>Folders</strong> and click <strong>+</strong> to create one.</p>{/if}
   <fieldset disabled={busy}>
     {#if files.length}
       <div class="selected-files-summary">
-        <span><strong>{chosen.length}</strong> of {files.length} physical file{files.length===1?'':'s'} selected ({photos.length} photo{photos.length===1?'':'s'})</span>
+        <span><strong>{chosen.length}</strong> of {files.length} file{files.length===1?'':'s'} ({photos.length} photo{photos.length===1?'':'s'})</span>
         <span class="selected-files-actions">
           <button type="button" class="quiet" disabled={busy||chosen.length===files.length} onclick={()=>{chosen=files.map(x=>x.file.id);invalidate()}}>Select all</button>
           <button type="button" class="quiet" disabled={busy||chosen.length===0} onclick={()=>{chosen=[];invalidate()}}>None</button>
         </span>
       </div>
       <details class="selected-files-disclosure" open={files.length<=5}>
-        <summary>{files.length<=5?'Selected files':`Inspect or adjust ${files.length} selected files`}</summary>
+        <summary>{files.length<=5?'Selected files':`Inspect ${files.length} selected files`}</summary>
         <ul class="selected-files-list">
           {#each files as entry(entry.file.id)}
             <li title={`Photo ${entry.photo} · file ${entry.file.id} · SHA-256 ${entry.file.sha256}`}>
-              <label><input type="checkbox" checked={chosen.includes(entry.file.id)} onchange={event=>{chosen=event.currentTarget.checked?[...chosen,entry.file.id]:chosen.filter(x=>x!==entry.file.id);invalidate()}}/> <span class="selected-file-path">{entry.file.path}</span> <span class="source-badge">{entry.file.format.toUpperCase()}</span> <small>{roots.find(root=>root.id===entry.file.rootId)?.name||'Source folder'}</small></label>
+              <label><input type="checkbox" checked={chosen.includes(entry.file.id)} onchange={event=>{chosen=event.currentTarget.checked?[...chosen,entry.file.id]:chosen.filter(x=>x!==entry.file.id);invalidate()}}/> <span class="selected-file-path">{entry.file.path}</span> <span class="source-badge">{entry.file.format.toUpperCase()}</span> <small>{roots.find(root=>root.id===entry.file.rootId)?.name||'Source'}</small></label>
             </li>
           {/each}
         </ul>
       </details>
     {/if}
-    {#if !photos.length}<p class="sources-hint" data-intake-selection-help>Close this panel, select photos in the library, then return to Copy into managed storage. For files not yet in the library, use Files from your computer below.</p>{/if}
-    <label>Managed import destination<select data-import-destination bind:value={destination} onchange={invalidate}><option value="">Choose managed destination</option>{#each managed as root}<option value={root.id}>{root.name}</option>{/each}</select></label>
-    {#if destination}
-      <p class="sources-meta" data-destination-consent={approvedRoots.includes(destination)?'approved':'required'}>
-        Destination write consent:
-        <span class="source-badge" class:write-on={approvedRoots.includes(destination)}>{approvedRoots.includes(destination)?'Writes approved':'Approval required'}</span>
-      </p>
-    {/if}
-    <label>Subfolder prefix inside managed root (optional)<input bind:value={prefix} placeholder="Leave blank for YYYY/YYYY-MM/ directly" oninput={invalidate}/></label>
-    <p class="sources-hint">Saves as: <code>{managed.find(r=>r.id===destination)?.name||'Managed root'}/{prefix.trim()?`${prefix.trim().replace(/^\/+|\/+$/g,'')}/`:''}YYYY/YYYY-MM/YYYY-MM-DD - HH-MM-SS - filename (id).ext</code></p>
+    {#if !photos.length}<p class="sources-hint" data-intake-selection-help>Select unmanaged photos in the library grid first, then return here to migrate them.</p>{/if}
+    <div class="form-row-2">
+      <label>Destination
+        <select data-import-destination bind:value={destination} onchange={invalidate}><option value="">Choose managed folder</option>{#each managed as root}<option value={root.id}>{root.name}</option>{/each}</select>
+      </label>
+      <label>Subfolder (optional)
+        <input bind:value={prefix} placeholder="Blank → YYYY/YYYY-MM/" oninput={invalidate}/>
+      </label>
+    </div>
+    <p class="sources-meta">
+      {#if destination}<span class="source-badge" class:write-on={approvedRoots.includes(destination)} data-destination-consent={approvedRoots.includes(destination)?'approved':'required'}>{approvedRoots.includes(destination)?'Writes approved':'Write consent needed'}</span>{' '}{/if}
+      <code>{managed.find(r=>r.id===destination)?.name||'Managed'}/{prefix.trim()?`${prefix.trim().replace(/^\/+|\/+$/g,'')}/`:''}YYYY/YYYY-MM/…</code>
+    </p>
     <div class="transfer-mode-group" role="group" aria-label="Transfer mode" data-migrate-mode={transferMode}>
-      <span class="transfer-mode-label">Transfer mode</span>
+      <span class="transfer-mode-label">Mode</span>
       <div class="transfer-mode-choices">
         <button type="button" class="transfer-mode-card" aria-pressed={transferMode==='copy'} disabled={busy} onclick={()=>{transferMode='copy';confirmed=false;retireUnmanagedApproved=false}}>
           <strong>Clone / copy</strong>
-          <span>Zero-copy APFS clone on same volume (verified copy otherwise). Keeps originals in place.</span>
+          <span>Keeps originals. Uses APFS zero-copy clone on same volume.</span>
         </button>
         {#if client.isOwner}
           <button type="button" class="transfer-mode-card" aria-pressed={transferMode==='move'} disabled={busy} onclick={()=>{transferMode='move';confirmed=false;retireUnmanagedApproved=false}}>
             <strong>Move</strong>
-            <span>Clones/copies into managed storage and retires originals to recovery. Keeps searchable origin path.</span>
+            <span>Retires originals to recovery. Keeps searchable origin path.</span>
           </button>
         {/if}
       </div>
     </div>
-    {#if client.isOwner && (!destination || !approvedRoots.includes(destination))}
-      <label><input type="checkbox" bind:checked={writeApproved}/> I separately approve verified publications in this managed destination.</label>
-      <button disabled={!destination||!writeApproved} onclick={()=>void act(async()=>{const root=roots.find(x=>x.id===destination);if(!root)throw Error('Refresh directories before write approval');await client.library.approveWrites({rootId:root.id,expectedRevision:root.revision,approved:true});writeApproved=false;invalidate();status='Managed write consent saved. Generate a fresh import preview.'})}>Approve managed destination writes</button>
+    {#if photos.length>100}
+      <label class="inline-check inline-unlock" data-large-batch-confirm><input type="checkbox" bind:checked={largeBatchConfirmed}/> Confirm large batch ({photos.length.toLocaleString()} photos)</label>
     {/if}
-    <button class="primary" disabled={!destination||!chosen.length||chosen.length>200||photos.length>100} onclick={()=>void preview()}>{transferMode==='move'?'Preview move of selected discoveries':'Preview import of selected discoveries'}</button>
+    {#if client.isOwner && (!destination || !approvedRoots.includes(destination))}
+      <label class="inline-check"><input type="checkbox" bind:checked={writeApproved}/> Approve writes to this managed folder</label>
+      <button disabled={!destination||!writeApproved} onclick={()=>void act(async()=>{const root=roots.find(x=>x.id===destination);if(!root)throw Error('Refresh directories before write approval');await client.library.approveWrites({rootId:root.id,expectedRevision:root.revision,approved:true});writeApproved=false;invalidate();status='Managed write consent saved.'})}>Approve managed destination writes</button>
+    {/if}
+    <button class="primary" disabled={!destination||!chosen.length||(photos.length>100&&!largeBatchConfirmed)} onclick={()=>void preview()}>{transferMode==='move'?'Preview move':'Preview import of selected discoveries'}</button>
   </fieldset>
   {#if plan}
-    <section aria-label="Managed import preview">
-      <p class="sources-meta"><strong>{formatBytes(plan.requiredBytes)}</strong> to transfer · <strong>{formatBytes(plan.availableBytes)}</strong> available · expires {plan.expires}.</p>
+    {@const reuseCount=plan.items.filter(i=>!!i.reuseFileId).length}
+    {@const copyCount=plan.items.length-reuseCount}
+    <section class="preview-summary-card" aria-label="Managed import preview">
+      <div class="preview-summary-top">
+        <strong>{plan.items.length} file{plan.items.length===1?'':'s'} · {formatBytes(plan.requiredBytes)}</strong>
+        <span class="sources-meta">{formatBytes(plan.availableBytes)} free{#if reuseCount} · {reuseCount} reused, {copyCount} new{/if}</span>
+      </div>
       {#if !approvedRoots.includes(destination)}<p role="alert">Approve managed destination writes above before importing.</p>{/if}
       {#each plan.errors as issue}<p role="alert">{issue}</p>{/each}
-      {#each plan.warnings as warning}<p class="sources-hint">{warning}</p>{/each}
-      <ul class="migration-preview-list">
-        {#each plan.items as item(item.fileId)}
-          <li title={`File ${item.fileId}`}>
-            <span class="migration-path"><strong>{item.source}</strong> → {item.destination}</span>
-            <span class="source-badge" class:managed={!!item.reuseFileId}>{item.reuseFileId?`Reuse verified managed file ${item.reuseFileId}`:(transferMode==='move'?'Clone/copy & retire original to recovery':'APFS clone or verified copy')}</span>
-            {#each item.errors as issue}<p role="alert">{issue}</p>{/each}
-            {#each item.warnings as warning}<p class="sources-hint">{warning}</p>{/each}
-          </li>
-        {/each}
-      </ul>
-      <label><input type="checkbox" bind:checked={confirmed}/> I approve these exact {transferMode==='move'?'managed files':'copies/reuses'} and unchanged source sidecars.{transferMode==='copy'?' No unmanaged original will move or be deleted.':''}</label>
-      {#if transferMode==='move' && client.isOwner}
-        <label><input type="checkbox" data-retire-unmanaged bind:checked={retireUnmanagedApproved}/> I separately approve retiring the unmanaged originals into their source folder's .piclib-recovery/ area after the managed files are verified (reversible via Undo).</label>
+      <div class="compact-checks">
+        <label class="inline-check"><input type="checkbox" bind:checked={confirmed}/> I approve these exact copies/reuses and unchanged source sidecars.</label>
+        {#if transferMode==='move' && client.isOwner}
+          <label class="inline-check"><input type="checkbox" data-retire-unmanaged bind:checked={retireUnmanagedApproved}/> Retire unmanaged originals to source-local recovery (undoable).</label>
+        {/if}
+      </div>
+      <div class="source-card-actions">
+        <button class="primary" disabled={busy||!!loadError||!confirmed||!plan.canApply||!approvedRoots.includes(destination)||(transferMode==='move'&&(!client.isOwner||!retireUnmanagedApproved))} onclick={()=>void apply()}>{transferMode==='move'?'Move selected discoveries into managed storage':'Import selected discoveries into managed storage'}</button>
+      </div>
+      <details class="selected-files-disclosure" open={plan.items.length<=5}>
+        <summary>{plan.items.length<=5?'Planned paths':`Inspect ${plan.items.length} planned paths`}</summary>
+        <ul class="migration-preview-list">
+          {#each plan.items as item(item.fileId)}
+            {@const notableWarnings=item.warnings.filter(w=>w!=='Description uses the original filename stem')}
+            <li title={`File ${item.fileId}`}>
+              <span class="migration-path"><strong>{item.source}</strong> → {item.destination}</span>
+              {#if item.reuseFileId}<span class="source-badge managed">Reuse verified managed file {item.reuseFileId}</span>{/if}
+              {#each item.errors as issue}<p role="alert">{issue}</p>{/each}
+              {#each notableWarnings as warning}<small class="sources-meta">{warning}</small>{/each}
+            </li>
+          {/each}
+        </ul>
+      </details>
+      {#if plan.warnings.length}
+        <details class="selected-files-disclosure">
+          <summary>About this preview ({plan.warnings.length})</summary>
+          {#each plan.warnings as warning}<p class="sources-hint">{warning}</p>{/each}
+        </details>
       {/if}
-      <button class="primary" disabled={busy||!!loadError||!confirmed||!plan.canApply||!approvedRoots.includes(destination)||(transferMode==='move'&&(!client.isOwner||!retireUnmanagedApproved))} onclick={()=>void apply()}>{transferMode==='move'?'Move selected discoveries into managed storage':'Import selected discoveries into managed storage'}</button>
     </section>
   {/if}
-  {#if operation}{#if client.isOwner}<p>Import {operation.id}: {operation.state}; {operation.processed}/{operation.total} file checkpoints, job {operation.jobState}. {operation.error}</p>{:else}<p>Copy submitted ({operation.id}). Follow the current job status below or inspect your file outcomes in Activity.</p>{/if}{/if}
-  <p class="sources-hint">Jobs continue in Activity if you close this panel; a partial or cancelled job is not a complete import.</p>
+  {#if operation}{#if client.isOwner}<p class="sources-meta">Import {operation.id}: {operation.state} ({operation.processed}/{operation.total}). {operation.error}</p>{:else}<p class="sources-meta">Copy submitted ({operation.id}).</p>{/if}{/if}
   </section>
   <FileOperations {client} {onfailure}/>
   </div>
@@ -436,6 +540,6 @@
     <p class="sources-hint">Google Photos Takeout requires collection evidence and coverage review. ZIP archives extract to private staging before managed copy. Aperture, iPhoto and Photos packages are detected as unsupported.</p>
     <Collections {client} {onfailure}/><Archives {client} {onfailure}/>
   </details>{:else}<p class="sources-hint">Google Takeout, archive intake and folder role changes require the library owner.</p>{/if}
-  <details class="safety-note"><summary>How Piclib protects your files</summary><p>Scanning is strictly read-only. Changing a folder's role never grants write access. Managed copies, clones, moves, and recovery purges each require separate approval and live SHA-256 verification.</p></details>
+  <details class="safety-note"><summary>How Piclib protects your files</summary><p>Scanning is strictly read-only. Changing a folder's role never grants write permission. Managed copies, clones, moves, and recovery purges each require separate approval and live SHA-256 verification.</p></details>
 </details>
 {/if}

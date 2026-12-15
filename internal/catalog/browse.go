@@ -13,22 +13,22 @@ import (
 )
 
 type BrowseQuery struct {
-	Places                                  PlaceFilter
-	Search, Sort, Direction, Format, Status string
-	Name, DateFrom, DateTo                  string
-	Root                                    ID
-	Album                                   ID
-	Offset, Limit                           int
-	Revision                                int64
-	Bucket, Person, FaceState, Place        string
-	Cell                                    string
-	Bounds                                  *Bounds
-	NoLocation                              bool
-	Coalesce                                bool
-	TagAny, TagAll, TagExclude              []ID
-	AlbumAny, AlbumAll                      []ID
-	PersonAny, PersonAll                    []string
-	Near                                    *Near
+	Places                                           PlaceFilter
+	Search, Sort, Direction, Format, Status, Storage string
+	Name, DateFrom, DateTo                           string
+	Root                                             ID
+	Album                                            ID
+	Offset, Limit                                    int
+	Revision                                         int64
+	Bucket, Person, FaceState, Place                 string
+	Cell                                             string
+	Bounds                                           *Bounds
+	NoLocation                                       bool
+	Coalesce                                         bool
+	TagAny, TagAll, TagExclude                       []ID
+	AlbumAny, AlbumAll                               []ID
+	PersonAny, PersonAll                             []string
+	Near                                             *Near
 }
 
 func (q BrowseQuery) Validate() error {
@@ -153,6 +153,9 @@ func (q BrowseQuery) Validate() error {
 	}
 	if q.Format != "" && q.Format != "jpeg" && q.Format != "png" && q.Format != "tiff" && q.Format != "orf" {
 		return fmt.Errorf("invalid browse format")
+	}
+	if q.Storage != "" && q.Storage != "managed" && q.Storage != "unmanaged" {
+		return fmt.Errorf("invalid browse storage filter")
 	}
 	if q.Status != "" && q.Status != "present" && q.Status != "missing" && q.Status != "revoked" && q.Status != "unbacked" {
 		return fmt.Errorf("invalid browse status")

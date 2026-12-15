@@ -36,8 +36,8 @@ type PlanningSnapshot struct {
 }
 
 func (s *Store) PlanningSnapshot(ctx context.Context, photos []ID) (snapshot PlanningSnapshot, err error) {
-	if len(photos) == 0 || len(photos) > 100 {
-		return snapshot, fmt.Errorf("%w: select between 1 and 100 photos", ErrPlanningInput)
+	if len(photos) == 0 || len(photos) > 10000 {
+		return snapshot, fmt.Errorf("%w: select between 1 and 10000 photos", ErrPlanningInput)
 	}
 	seen := map[ID]bool{}
 	for _, id := range photos {
@@ -103,8 +103,8 @@ func (s *Store) PlanningSnapshot(ctx context.Context, photos []ID) (snapshot Pla
 			if len(files) == 0 {
 				return fmt.Errorf("%w: photo %s has no non-retired reference instances", ErrPlanningInput, id)
 			}
-			if len(snapshot.Files)+len(files) > 500 {
-				return fmt.Errorf("%w: plan exceeds 500 file instances; select fewer photos", ErrPlanningInput)
+			if len(snapshot.Files)+len(files) > 20000 {
+				return fmt.Errorf("%w: plan exceeds 20000 file instances; select fewer photos", ErrPlanningInput)
 			}
 			for _, file := range files {
 				v, _ := file.Version.Int64()

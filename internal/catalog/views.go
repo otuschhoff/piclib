@@ -304,7 +304,7 @@ WHERE f.deleted=0 AND pe.deleted=0 AND f.person_id IN (` + strings.TrimSuffix(st
 func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any, bool, error) {
 	where := " WHERE 1=1"
 	args := []any{}
-	fullProjection := q.Search != "" || q.Album != ""
+	fullProjection := q.Search != "" || q.Album != "" || q.Storage != ""
 	if q.Name != "" {
 		where += " AND instr(lower(substr(path,length(rtrim(path,replace(path,'/','')))+1)),lower(?))>0"
 		args = append(args, q.Name)
@@ -384,7 +384,7 @@ func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any,
 		where += " AND id" + operator + "(" + condition + ")"
 	}
 	if q.Search != "" {
-		extra, values := searchWhere(q.Search)
+		extra, values := searchWhere(q.Search, true)
 		where += extra
 		args = append(args, values...)
 	}
@@ -396,6 +396,12 @@ func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any,
 			where += " AND " + filter.column + "=?"
 			args = append(args, filter.value)
 		}
+	}
+	switch q.Storage {
+	case "managed":
+		where += " AND managed=1"
+	case "unmanaged":
+		where += " AND managed=0"
 	}
 	if q.Album != "" {
 		album, err := scanAlbum(tx.QueryRowContext(ctx, "SELECT "+albumColumns+" FROM albums WHERE id=? AND deleted=0", q.Album))

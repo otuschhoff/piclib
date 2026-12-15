@@ -17,7 +17,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const MaxFiles = 500
+const MaxFiles = 20000
 
 type Sidecar struct {
 	Path      string

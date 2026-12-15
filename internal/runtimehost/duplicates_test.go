@@ -627,10 +627,14 @@ func TestUnmanagedToManagedMoveWithRetireUnmanagedAndUndo(t *testing.T) {
 	h, s, c, _, original, file := productionMediaHost(t)
 	ctx := context.Background()
 
-	// Unmanaged photo initially reports Managed == false in browse.
-	beforeBrowse := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20", "", 200))
+	// Unmanaged photo initially reports Managed == false and matches storage=unmanaged only.
+	beforeBrowse := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20&storage=unmanaged", "", 200))
 	if len(beforeBrowse.Items) != 1 || beforeBrowse.Items[0].Managed {
 		t.Fatalf("expected unmanaged photo before migration, got %+v", beforeBrowse.Items)
+	}
+	beforeManaged := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20&storage=managed", "", 200))
+	if len(beforeManaged.Items) != 0 {
+		t.Fatalf("expected 0 managed photos before migration, got %+v", beforeManaged.Items)
 	}
 	photoID := beforeBrowse.Items[0].ID
 
@@ -700,9 +704,13 @@ func TestUnmanagedToManagedMoveWithRetireUnmanagedAndUndo(t *testing.T) {
 	if _, err := os.Stat(original); !os.IsNotExist(err) {
 		t.Fatalf("unmanaged original not retired to recovery: %v", err)
 	}
-	afterBrowse := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20", "", 200))
+	afterBrowse := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20&storage=managed", "", 200))
 	if len(afterBrowse.Items) != 1 || !afterBrowse.Items[0].Managed {
 		t.Fatalf("expected Managed == true after migration, got %+v", afterBrowse.Items)
+	}
+	afterUnmanaged := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20&storage=unmanaged", "", 200))
+	if len(afterUnmanaged.Items) != 0 {
+		t.Fatalf("expected 0 unmanaged photos after migration, got %+v", afterUnmanaged.Items)
 	}
 	// Searching by the retired unmanaged path still finds the migrated managed photo.
 	originSearch := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20&q=photo.jpg", "", 200))
