@@ -11,10 +11,10 @@
   import {formatBytes} from './format';
   import {createRefresh} from './refresh';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,JobDTO,ScanDTO} from './contracts';
-  let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{}}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>}=$props();
+  let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{},onmigrateroot}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>;onmigrateroot?:(rootId:string)=>void|Promise<void>}=$props();
   let roots=$state<RootDTO[]>([]),files=$state<{photo:string;file:FileDTO}[]>([]);
   let approvedRoots=$state<string[]>([]);
-  let chosen=$state<string[]>([]),path=$state(''),destination=$state(''),prefix=$state('Imported');
+  let chosen=$state<string[]>([]),path=$state(''),destination=$state(''),prefix=$state('');
   let managedPath=$state(''),managedCreateDir=$state(true),managedMakeDefault=$state(true),managedApproveWrites=$state(false);
   let busy=$state(false),error=$state(''),status=$state(''),confirmed=$state(false),roleApproved=$state(false),writeApproved=$state(false);
   let transferMode=$state<'copy'|'move'>('copy'),retireUnmanagedApproved=$state(false);
@@ -291,6 +291,9 @@
           <div class="source-card-actions">
             {#if root.active}
               <button disabled={busy||root.availability!=='available'||scanRunning(root)} onclick={()=>void act(()=>scan(root))}>Discover / rescan {root.name}</button>
+              {#if kind==='reference'&&root.photos>0&&onmigrateroot}
+                <button type="button" class="quiet" data-migrate-root={root.id} disabled={busy||root.availability!=='available'} onclick={()=>void onmigrateroot(root.id)}>Migrate folder…</button>
+              {/if}
               {#if client.isOwner&&kind==='managed'}
                 <button type="button" class="quiet" disabled={busy} onclick={()=>void toggleRootWriteConsent(root,!canWrite)}>{canWrite?'Revoke write consent':'Approve writes'}</button>
               {/if}
@@ -351,10 +354,25 @@
   {#if loaded&&!managed.length}<p class="sources-hint" data-no-managed-storage>No managed storage is configured yet. Open the <strong>Folders</strong> tab to designate a separate authorized folder as managed.</p>{/if}
   {#if photos.length>100||chosen.length>200}<p role="alert">Select at most 100 photos and 200 physical files per import.</p>{/if}
   <fieldset disabled={busy}>
-    {#each files as entry(entry.file.id)}
-      <label><input type="checkbox" checked={chosen.includes(entry.file.id)} onchange={event=>{chosen=event.currentTarget.checked?[...chosen,entry.file.id]:chosen.filter(x=>x!==entry.file.id);invalidate()}}/> {entry.file.path} · {entry.file.format.toUpperCase()} · {roots.find(root=>root.id===entry.file.rootId)?.name||'Source folder'}</label>
-      <details><summary>Source identity &amp; integrity</summary><p>Photo {entry.photo}, file {entry.file.id}, root {entry.file.rootId}; SHA-256 {entry.file.sha256}.</p></details>
-    {/each}
+    {#if files.length}
+      <div class="selected-files-summary">
+        <span><strong>{chosen.length}</strong> of {files.length} physical file{files.length===1?'':'s'} selected ({photos.length} photo{photos.length===1?'':'s'})</span>
+        <span class="selected-files-actions">
+          <button type="button" class="quiet" disabled={busy||chosen.length===files.length} onclick={()=>{chosen=files.map(x=>x.file.id);invalidate()}}>Select all</button>
+          <button type="button" class="quiet" disabled={busy||chosen.length===0} onclick={()=>{chosen=[];invalidate()}}>None</button>
+        </span>
+      </div>
+      <details class="selected-files-disclosure" open={files.length<=5}>
+        <summary>{files.length<=5?'Selected files':`Inspect or adjust ${files.length} selected files`}</summary>
+        <ul class="selected-files-list">
+          {#each files as entry(entry.file.id)}
+            <li title={`Photo ${entry.photo} · file ${entry.file.id} · SHA-256 ${entry.file.sha256}`}>
+              <label><input type="checkbox" checked={chosen.includes(entry.file.id)} onchange={event=>{chosen=event.currentTarget.checked?[...chosen,entry.file.id]:chosen.filter(x=>x!==entry.file.id);invalidate()}}/> <span class="selected-file-path">{entry.file.path}</span> <span class="source-badge">{entry.file.format.toUpperCase()}</span> <small>{roots.find(root=>root.id===entry.file.rootId)?.name||'Source folder'}</small></label>
+            </li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
     {#if !photos.length}<p class="sources-hint" data-intake-selection-help>Close this panel, select photos in the library, then return to Copy into managed storage. For files not yet in the library, use Files from your computer below.</p>{/if}
     <label>Managed import destination<select data-import-destination bind:value={destination} onchange={invalidate}><option value="">Choose managed destination</option>{#each managed as root}<option value={root.id}>{root.name}</option>{/each}</select></label>
     {#if destination}
@@ -363,12 +381,28 @@
         <span class="source-badge" class:write-on={approvedRoots.includes(destination)}>{approvedRoots.includes(destination)?'Writes approved':'Approval required'}</span>
       </p>
     {/if}
-    <label>Managed import folder<input bind:value={prefix} oninput={invalidate}/></label>
+    <label>Subfolder prefix inside managed root (optional)<input bind:value={prefix} placeholder="Leave blank for YYYY/YYYY-MM/ directly" oninput={invalidate}/></label>
+    <p class="sources-hint">Saves as: <code>{managed.find(r=>r.id===destination)?.name||'Managed root'}/{prefix.trim()?`${prefix.trim().replace(/^\/+|\/+$/g,'')}/`:''}YYYY/YYYY-MM/YYYY-MM-DD - HH-MM-SS - filename (id).ext</code></p>
+    <div class="transfer-mode-group" role="group" aria-label="Transfer mode" data-migrate-mode={transferMode}>
+      <span class="transfer-mode-label">Transfer mode</span>
+      <div class="transfer-mode-choices">
+        <button type="button" class="transfer-mode-card" aria-pressed={transferMode==='copy'} disabled={busy} onclick={()=>{transferMode='copy';confirmed=false;retireUnmanagedApproved=false}}>
+          <strong>Clone / copy</strong>
+          <span>Zero-copy APFS clone on same volume (verified copy otherwise). Keeps originals in place.</span>
+        </button>
+        {#if client.isOwner}
+          <button type="button" class="transfer-mode-card" aria-pressed={transferMode==='move'} disabled={busy} onclick={()=>{transferMode='move';confirmed=false;retireUnmanagedApproved=false}}>
+            <strong>Move</strong>
+            <span>Clones/copies into managed storage and retires originals to recovery. Keeps searchable origin path.</span>
+          </button>
+        {/if}
+      </div>
+    </div>
     {#if client.isOwner && (!destination || !approvedRoots.includes(destination))}
       <label><input type="checkbox" bind:checked={writeApproved}/> I separately approve verified publications in this managed destination.</label>
       <button disabled={!destination||!writeApproved} onclick={()=>void act(async()=>{const root=roots.find(x=>x.id===destination);if(!root)throw Error('Refresh directories before write approval');await client.library.approveWrites({rootId:root.id,expectedRevision:root.revision,approved:true});writeApproved=false;invalidate();status='Managed write consent saved. Generate a fresh import preview.'})}>Approve managed destination writes</button>
     {/if}
-    <button class="primary" disabled={!destination||!chosen.length||chosen.length>200||photos.length>100} onclick={()=>void preview()}>Preview import of selected discoveries</button>
+    <button class="primary" disabled={!destination||!chosen.length||chosen.length>200||photos.length>100} onclick={()=>void preview()}>{transferMode==='move'?'Preview move of selected discoveries':'Preview import of selected discoveries'}</button>
   </fieldset>
   {#if plan}
     <section aria-label="Managed import preview">
@@ -386,12 +420,6 @@
           </li>
         {/each}
       </ul>
-      <label>Transfer mode
-        <select data-migrate-mode bind:value={transferMode} onchange={()=>{confirmed=false;retireUnmanagedApproved=false}} disabled={busy}>
-          <option value="copy">Clone into managed storage (APFS copy-on-write when available, verified copy otherwise — keeps originals)</option>
-          {#if client.isOwner}<option value="move">Move into managed storage (retire unmanaged originals to source-local recovery)</option>{/if}
-        </select>
-      </label>
       <label><input type="checkbox" bind:checked={confirmed}/> I approve these exact {transferMode==='move'?'managed files':'copies/reuses'} and unchanged source sidecars.{transferMode==='copy'?' No unmanaged original will move or be deleted.':''}</label>
       {#if transferMode==='move' && client.isOwner}
         <label><input type="checkbox" data-retire-unmanaged bind:checked={retireUnmanagedApproved}/> I separately approve retiring the unmanaged originals into their source folder's .piclib-recovery/ area after the managed files are verified (reversible via Undo).</label>

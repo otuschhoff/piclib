@@ -704,6 +704,11 @@ func TestUnmanagedToManagedMoveWithRetireUnmanagedAndUndo(t *testing.T) {
 	if len(afterBrowse.Items) != 1 || !afterBrowse.Items[0].Managed {
 		t.Fatalf("expected Managed == true after migration, got %+v", afterBrowse.Items)
 	}
+	// Searching by the retired unmanaged path still finds the migrated managed photo.
+	originSearch := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?limit=20&q=photo.jpg", "", 200))
+	if len(originSearch.Items) != 1 || originSearch.Items[0].ID != photoID {
+		t.Fatalf("expected global search to match retired origin path, got %+v", originSearch.Items)
+	}
 
 	// Conditional undo restores the unmanaged original cleanly.
 	c.call("POST", "/api/v1/operations/undo", body(OperationCommand{ID: op.ID, Confirmed: true}), 200).Body.Close()

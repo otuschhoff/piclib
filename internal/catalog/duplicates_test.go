@@ -253,6 +253,35 @@ func TestExactGroupsPageSortFilterAndBatchPreview(t *testing.T) {
 	}
 }
 
+func TestSearchMatchesRetiredAndSecondaryFilePaths(t *testing.T) {
+	ctx := context.Background()
+	s, _ := testStore(t)
+	p, _, rep, root, orig := testGraph(t, s)
+	if _, err := s.db.ExecContext(ctx, "UPDATE file_instances SET relative_path='Trips/2023-Amalfi-Coast/sunset.jpg', status='retired' WHERE id=?", orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := s.Representation(ctx, rep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed, err := s.AddFile(ctx, rep.ID, rep.Revision, FileInstance{
+		RootID:       root.ID,
+		RelativePath: "Imported/2023/2023-07/2023-07-14_sunset.jpg",
+		Status:       "present",
+		SizeBytes:    orig.SizeBytes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO file_observations VALUES(?,1,1,1,'{}',?,'test','{"format":"jpeg","width":1024,"height":768}')`, managed.ID, strings.Repeat("d", 64)); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.Browse(ctx, BrowseQuery{Search: "Amalfi", Sort: "added", Direction: "asc", Limit: 10})
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Photo != p.ID {
+		t.Fatalf("expected search for retired origin folder 'Amalfi' to find photo %s, got %+v %v", p.ID, page, err)
+	}
+}
+
 func TestConsolidateDuplicatePhotoTagsAlbumsMissingFieldsPrivacyAndConflicts(t *testing.T) {
 	ctx := context.Background()
 	s, _ := testStore(t)

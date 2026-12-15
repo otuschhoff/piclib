@@ -4,7 +4,7 @@
   import { createRefresh } from './refresh';
   import { changeShortcut, changeFailure, changeOutcome } from './changeHistory';
   import PhotoHistory from './PhotoHistory.svelte';
-  import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type ImportIntent,type MetadataResult,type RotationDTO } from './contracts';
+  import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type FileDTO, type ImportIntent,type MetadataResult,type RotationDTO } from './contracts';
   import { ImagePool, layout, anchoredTop, thumbnailWindow } from './grid';
   import {browsePageSize,resolveGridSelection,selectionChanged} from './gridSelection';
   import SourceDetails from './SourceDetails.svelte';
@@ -131,6 +131,16 @@
   let privacyBusy=$state(false),privacyError=$state(''),privacyMessage=$state('');
   let viewerMetadata=$state<MetadataResult|null>(null),viewerMetadataError=$state(false);
   let viewerEditsRevision=$state(0);
+  let viewerFiles=$state<FileDTO[]>([]);
+  const viewerOtherPaths=$derived(viewerFiles.filter(f=>f.path&&f.path!==viewer?.path));
+  $effect(()=>{
+    const id=viewer?.id,openInfo=infoOpen,active=client;
+    void revision;void historyRevision;
+    if(!id||!openInfo){viewerFiles=[];return}
+    let cancelled=false;
+    void active.library.files(id).then(res=>{if(!cancelled&&viewer?.id===id)viewerFiles=res.files}).catch(()=>{if(!cancelled&&viewer?.id===id)viewerFiles=[]});
+    return()=>{cancelled=true};
+  });
   const viewerDirty=$derived(commentDirty||descriptionDirty||metadataDirty||versionsDirty);
   let viewLabelsDirty=$state(false), bulkLabelsDirty=$state(false);
   let stack=$state<ChangeStack>(), stackLoading=$state(false), replayBusy=$state(false), restoreBusy=$state(false);
@@ -760,6 +770,25 @@
     if(viewer){await closeViewer();if(viewer)return}
     intent=null;browserIntent=false;addFlow='copy';await showTools('sources');
   }
+  async function migrateSelected():Promise<void>{
+    addFlow='copy';
+    await showTools('sources','add');
+  }
+  async function migrateRoot(rootId:string):Promise<void>{
+    try{
+      const page=await client.library.browse(new URLSearchParams({root:rootId,limit:'100',sort:'added',direction:'asc'}));
+      const next=new Map<string,BrowseItem>();
+      for(const item of page.items){
+        if(!item.managed)next.set(item.id,item);
+      }
+      if(!next.size){
+        for(const item of page.items)next.set(item.id,item);
+      }
+      selected=next;
+      addFlow='copy';
+      await showTools('sources','add');
+    }catch(cause){fail(cause)}
+  }
   async function showRecovery():Promise<void>{
     addFlow='copy';await showTools('sources');
     for(const selector of ['[data-file-operations]','[data-import-recovery]']){
@@ -1161,6 +1190,7 @@
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}><Icon name="image"/>Open selected</button>
       {#if client.isOwner}<button class="quiet privacy-action-private" data-selection-privacy="private" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],true)}><Icon name="lock"/>Make private</button><button class="quiet privacy-action-public" data-selection-privacy="public" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],false)}><Icon name="unlock"/>Make public</button>{/if}
       {#if client.canEdit}<button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}><Icon name="tags"/>Edit labels</button>{/if}
+      {#if client.canEdit&&[...selected.values()].some(p=>!p.managed)}<button class="quiet" data-migrate-selected onclick={()=>void migrateSelected()}><Icon name="folder"/>Migrate to managed</button>{/if}
       <button class="quiet" onclick={()=>void showTools('organize')}><Icon name="organize"/>Organize</button>
       <button class="quiet" onclick={()=>void showTools('versions')}><Icon name="compare"/>Compare versions</button>
       <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){cancelSelection();selected=new Map();anchor=-1}}}>Clear {selected.size.toLocaleString()} selected</button>
@@ -1181,7 +1211,7 @@
   <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Edit labels'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'people',label:'People'},{id:'maps',label:'Map services'},{id:'versions',label:'Compare versions'},{id:'advanced',label:'Advanced'}] as task}{#if task.id!=='tags'||client.canEdit}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/if}{/each}</nav></details>
   </div>
   <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1">
-    {#if client.canEdit}<Discovery {client} {revision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots}/>
+    {#if client.canEdit}<Discovery {client} {revision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots} onmigrateroot={migrateRoot}/>
     {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Desktop drop &amp; import intent</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
     {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
@@ -1273,6 +1303,10 @@
     <h3>About this photo</h3>
     <dl class="photo-overview" data-photo-overview>
       <dt>File</dt><dd>{viewer.path||'No source path recorded'}</dd>
+      {#if viewerOtherPaths.length}
+        <dt>Origin / other paths</dt>
+        <dd data-photo-origin-paths>{#each viewerOtherPaths as other,i(other.id)}{#if i>0}<br/>{/if}{other.path}{#if other.status==='retired'} <small>(retired origin)</small>{:else if other.status!=='present'} <small>({other.status})</small>{/if}{/each}</dd>
+      {/if}
       <dt>Captured</dt><dd>{viewerMetadata?viewerMetadata.dateUTC||viewerMetadata.date?.local||viewerMetadata.date?.original||'Unknown capture date':viewerMetadataError?'Photo information unavailable — open More details to retry':viewer.date||'Reading capture date…'}{#if viewerMetadata?.date} · {viewerMetadata.date.precision}{/if}{#if viewerMetadata?.assumedUTC} · assumed UTC{/if}</dd>
       <dt>Camera</dt><dd>{viewer.camera.trim()||'Camera not recorded'}</dd>
       <dt>Source</dt><dd>{viewer.format.toUpperCase()} · {viewer.width} × {viewer.height} · {viewer.status}</dd>
