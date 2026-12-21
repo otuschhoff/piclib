@@ -86,6 +86,12 @@ func (root Root) writeParent(name string, create bool) (_ *os.File, result error
 }
 
 func SameObject(a, b Signature) bool {
+	if a.VolumeUUID != "" && b.VolumeUUID != "" {
+		if a.VolumeUUID != b.VolumeUUID {
+			return false
+		}
+		a.Identity.Device = b.Identity.Device
+	}
 	return a.Identity == b.Identity && a.Birth == b.Birth && a.Mode == b.Mode
 }
 

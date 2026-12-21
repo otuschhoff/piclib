@@ -183,7 +183,7 @@ func tryCloneToTemporary(src Root, name string, expected Signature, dstParent in
 	if err := unix.Fstat(int(dstParent.Fd()), &dstStat); err != nil {
 		return false, nil
 	}
-	if uint64(uint32(dstStat.Dev)) != expected.Identity.Device {
+	if uint64(uint32(dstStat.Dev)) != src.Identity.Device {
 		return false, nil
 	}
 	srcParent, err := src.writeParent(name, false)
