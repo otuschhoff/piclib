@@ -2,11 +2,17 @@ package runtimehost
 
 import (
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/piclib/internal/catalog"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func TestBrowseUnifiedFiltersHTTPValidationAndCombinations(t *testing.T) {
@@ -17,6 +23,10 @@ func TestBrowseUnifiedFiltersHTTPValidationAndCombinations(t *testing.T) {
 		{"duplicate name", "name=a&name=b"},
 		{"empty name", "name="},
 		{"nul name", "name=%00"},
+		{"duplicate dir", "dir=a&dir=b"},
+		{"empty dir", "dir="},
+		{"slash-only dir", "dir=/"},
+		{"nul dir", "dir=%00"},
 		{"invalid date", "dateFrom=2023-02-29"},
 		{"invalid end", "dateTo=2024-02-30"},
 		{"empty date", "dateFrom="},
@@ -100,5 +110,106 @@ func TestBrowseUnifiedFiltersHTTPValidationAndCombinations(t *testing.T) {
 	page = decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?"+values.Encode(), "", 200))
 	if page.Total != 0 {
 		t.Fatal("person filter ignored", page)
+	}
+}
+
+func TestBrowseStorageRootAndDirectoryFilters(t *testing.T) {
+	h, store, c, _, photoPath, file := productionMediaHost(t)
+	unmanagedDir := filepath.Dir(photoPath)
+	writeJPEG := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		fd, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := jpeg.Encode(fd, image.NewRGBA(image.Rect(0, 0, 24, 18)), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := fd.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runScan := func(rootID catalog.ID, key string) {
+		t.Helper()
+		job, err := h.scanner.Start(t.Context(), rootID, key, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			run, err := store.Scan(t.Context(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run.State == "completed" {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("scan %s did not complete: %+v", key, run)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// Add a nested photo inside the existing unmanaged root (which already has root-level photo.jpg).
+	writeJPEG(filepath.Join(unmanagedDir, "trips", "italy", "rome.jpg"))
+	unmanagedRootID := catalog.ID(file.RootID)
+	runScan(unmanagedRootID, "unmanaged-dir-filter")
+
+	// Create and scan a managed root with nested year/month directories.
+	managedDir := filepath.Join(t.TempDir(), "managed")
+	writeJPEG(filepath.Join(managedDir, "2024", "2024-06", "summer.jpg"))
+	managedSrc, err := source.Authorize(managedDir, h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedRoot, err := store.AuthorizeRoot(t.Context(), managedSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedRootID(t, store, string(managedRoot.ID))
+	runScan(managedRoot.ID, "managed-dir-filter")
+
+	// All photos = 3 (photo.jpg, trips/italy/rome.jpg, 2024/2024-06/summer.jpg).
+	all := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse", "", 200))
+	if all.Total != 3 {
+		t.Fatalf("expected 3 total photos, got %d", all.Total)
+	}
+
+	// Filter by storage=managed + dir.
+	managedDirRes := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?storage=managed&dir=2024/2024-06", "", 200))
+	if managedDirRes.Total != 1 || managedDirRes.Items[0].Path != "2024/2024-06/summer.jpg" {
+		t.Fatalf("expected managed 2024/2024-06 photo, got %+v", managedDirRes)
+	}
+
+	// Mismatched storage + dir returns 0.
+	mismatch := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?storage=unmanaged&dir=2024/2024-06", "", 200))
+	if mismatch.Total != 0 {
+		t.Fatalf("expected 0 photos for unmanaged+2024/2024-06, got %d", mismatch.Total)
+	}
+
+	// Partial directory name matches nested subdirectory regardless of leading/trailing slashes.
+	italy := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?dir=/ITALY/", "", 200))
+	if italy.Total != 1 || italy.Items[0].Path != "trips/italy/rome.jpg" {
+		t.Fatalf("expected trips/italy/rome.jpg, got %+v", italy)
+	}
+
+	// Root-level files match dir=. scoped to root.
+	rootOnly := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?root="+string(unmanagedRootID)+"&dir=.", "", 200))
+	if rootOnly.Total != 1 || rootOnly.Items[0].Path != "photo.jpg" {
+		t.Fatalf("expected root-level photo.jpg, got %+v", rootOnly)
+	}
+
+	// groups=dirs discovers saved directories with counts, scoped by storage/root.
+	allDirs := decodeResponse[ViewGroupsDTO](t, c.call("GET", "/api/v1/library/browse?groups=dirs", "", 200))
+	if len(allDirs.Groups) != 3 {
+		t.Fatalf("expected 3 dir groups (., 2024/2024-06, trips/italy), got %+v", allDirs.Groups)
+	}
+	managedDirs := decodeResponse[ViewGroupsDTO](t, c.call("GET", "/api/v1/library/browse?groups=dirs&storage=managed", "", 200))
+	if len(managedDirs.Groups) != 1 || managedDirs.Groups[0].Key != "2024/2024-06" || managedDirs.Groups[0].Count != 1 {
+		t.Fatalf("expected managed dir group 2024/2024-06 (1), got %+v", managedDirs.Groups)
 	}
 }

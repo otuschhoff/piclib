@@ -73,7 +73,7 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, values := range query {
 		switch key {
-		case "q", "name", "dateFrom", "dateTo", "near", "albumAll", "albumAny", "personAll", "personAny", "sort", "direction", "format", "status", "storage", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "country", "city", "placeName", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude", "coalesce":
+		case "q", "name", "dir", "dateFrom", "dateTo", "near", "albumAll", "albumAny", "personAll", "personAny", "sort", "direction", "format", "status", "storage", "root", "album", "at", "limit", "revision", "bucket", "bounds", "noLocation", "person", "faceState", "place", "country", "city", "placeName", "groups", "level", "after", "cell", "tagAny", "tagAll", "tagExclude", "coalesce":
 		default:
 			problem(w, 400, "Unsupported browse query")
 			return
@@ -90,8 +90,8 @@ func (l *listener) browseRequest(w http.ResponseWriter, r *http.Request) {
 	q.Place = query.Get("place")
 	q.Places = catalog.PlaceFilter{Country: query.Get("country"), City: query.Get("city"), Name: query.Get("placeName")}
 	q.Cell = query.Get("cell")
-	q.Name, q.DateFrom, q.DateTo = query.Get("name"), query.Get("dateFrom"), query.Get("dateTo")
-	for _, key := range []string{"name", "dateFrom", "dateTo"} {
+	q.Name, q.Dir, q.DateFrom, q.DateTo = query.Get("name"), query.Get("dir"), query.Get("dateFrom"), query.Get("dateTo")
+	for _, key := range []string{"name", "dir", "dateFrom", "dateTo"} {
 		if query.Has(key) && query.Get(key) == "" {
 			problem(w, 400, "Empty "+key+" filter")
 			return

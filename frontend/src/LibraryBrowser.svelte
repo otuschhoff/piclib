@@ -4,7 +4,7 @@
   import { createRefresh } from './refresh';
   import { changeShortcut, changeFailure, changeOutcome } from './changeHistory';
   import PhotoHistory from './PhotoHistory.svelte';
-  import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type FileDTO, type ImportIntent,type MetadataResult,type RotationDTO } from './contracts';
+  import { parseBrowseResult, type BrowseItem, type BrowseVariant, type BrowseResult, type RootDTO, type FileDTO, type ImportIntent,type MetadataResult,type RotationDTO,type ViewGroupDTO } from './contracts';
   import { ImagePool, layout, anchoredTop, thumbnailWindow } from './grid';
   import {browsePageSize,resolveGridSelection,selectionChanged} from './gridSelection';
   import SourceDetails from './SourceDetails.svelte';
@@ -57,7 +57,9 @@
     requestedLabel?:{tag:TagChoice;nonce:number}|null;
     requestedFile?:{photoId:string;fileId:string;nonce:number}|null;
   }=$props();
-  let query=$state(''),search=$state(''),sort=$state('date'),direction=$state('desc'),format=$state(''),status=$state(''),storageFilter=$state<''|'managed'|'unmanaged'>(''),root=$state('');
+  let query=$state(''),search=$state(''),sort=$state('date'),direction=$state('desc'),format=$state(''),status=$state(''),storageFilter=$state<''|'managed'|'unmanaged'>(''),root=$state(''),dirFilter=$state('');
+  let dirChoices=$state<ViewGroupDTO[]>([]),dirChoicesBusy=$state(false);
+  let dirRequest=0;
   let size=$state(180),fit=$state(false);
   function showLabel(tag:TagChoice){tagFilters=chooseTagFilter({any:[],all:[],exclude:[]},'all',tag);reset(true)}
   function toggleSidebarLabel(tag:TagChoice){
@@ -94,13 +96,14 @@
   const placeCount=$derived(Object.values(places).filter(Boolean).length);
   let peopleMode=$state<MatchMode>('all'),albumMode=$state<MatchMode>('all'),advancedFilters=$state(false),faceState=$state('');
   let filterPending=$state(false);
-  let filterSections=$state({name:true,dates:false,location:false,source:false,albums:false,people:false,tags:false,files:false});
+  let filterSections=$state({name:true,dates:false,location:false,source:true,albums:false,people:false,tags:false,files:false});
   let filterTimer:ReturnType<typeof setTimeout>;
   let album=$state(''),albumName=$state(''),manualAlbum=$state(false),commentDirty=$state(false);
   let descriptionDirty=$state(false),descriptionSaving=$state(false);
   const chosenAlbums=$derived<FilterChoice[]>(album?[{id:album,label:albumName||'Selected album',smart:!manualAlbum}]:albumFilters);
-  const filterCount=$derived([query,nameFilter,root,storageFilter,format,status,dateFrom||dateTo,near,faceState].filter(Boolean).length+chosenAlbums.length+peopleFilters.length+placeCount+Object.values(tagFilters).flat().length);
-  const hasFilters=$derived(!!(query||nameFilter||root||storageFilter||format||status||dateFrom||dateTo||near||placeCount||peopleFilters.length||albumFilters.length||album||faceState||Object.values(tagFilters).some(tags=>tags.length)));
+  const activeDir=$derived(dirFilter.trim());
+  const filterCount=$derived([query,nameFilter,root,storageFilter,activeDir,format,status,dateFrom||dateTo,near,faceState].filter(Boolean).length+chosenAlbums.length+peopleFilters.length+placeCount+Object.values(tagFilters).flat().length);
+  const hasFilters=$derived(!!(query||nameFilter||root||storageFilter||activeDir||format||status||dateFrom||dateTo||near||placeCount||peopleFilters.length||albumFilters.length||album||faceState||Object.values(tagFilters).some(tags=>tags.length)));
   let width=$state(1000),height=$state(550),top=$state(0),total=$state(0);
   let scrollDirection=$state(0);
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
@@ -108,6 +111,26 @@
   let selectionRequest:AbortController|null=null;
   let selectionProgress=$state<{count:number;total:number}|null>(null);
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
+  const managedRoots=$derived(roots.filter(r=>r.kind==='managed'));
+  const unmanagedRoots=$derived(roots.filter(r=>r.kind!=='managed'));
+  const visibleRoots=$derived(storageFilter==='managed'?managedRoots:storageFilter==='unmanaged'?unmanagedRoots:roots);
+  $effect(()=>{
+    const open=filtersOpen&&filterSections.source,active=client,selectedRoot=root,selectedStorage=storageFilter;
+    void revision;void historyRevision;
+    if(!open)return;
+    const request=++dirRequest;
+    dirChoicesBusy=true;
+    const params=new URLSearchParams({groups:'dirs'});
+    if(selectedRoot)params.set('root',selectedRoot);
+    if(selectedStorage)params.set('storage',selectedStorage);
+    void active.library.viewGroups(params).then(result=>{
+      if(mounted&&client===active&&request===dirRequest)dirChoices=result.groups;
+    }).catch(()=>{
+      if(mounted&&client===active&&request===dirRequest)dirChoices=[];
+    }).finally(()=>{
+      if(mounted&&client===active&&request===dirRequest)dirChoicesBusy=false;
+    });
+  });
   const scopeName=$derived(album?albumName||'Album':albumFilters.length===1?albumFilters[0]!.label:albumFilters.length?`${albumFilters.length} albums`:root?roots.find(r=>r.id===root)?.name??'Folder':'All photos');
   const optionsAlbum=$derived(album||(albumFilters.length===1?albumFilters[0]!.id:''));
   let albumsPanel:ReturnType<typeof Albums>;
@@ -427,7 +450,7 @@
     if(storageFilter)p.set('storage',storageFilter);
     if(catalogRevision)p.set('revision',catalogRevision);
     if(album)p.set('album',album);
-    appendPhotoFilters(p,{name:nameFilter,dateFrom,dateTo,near,people:peopleFilters,peopleMode,albums:albumFilters,albumMode});
+    appendPhotoFilters(p,{name:nameFilter,dir:activeDir,dateFrom,dateTo,near,people:peopleFilters,peopleMode,albums:albumFilters,albumMode});
     for(const [key,value] of Object.entries(places))if(value)p.set(key,value);
     if(faceState)p.set('faceState',faceState);
     for(const [kind,tags] of Object.entries(tagFilters))if(tags.length)p.set('tag'+kind[0]!.toUpperCase()+kind.slice(1),tags.map(tag=>tag.id).join(','));
@@ -545,6 +568,11 @@
     failures={};
     if(toStart){layoutEpoch++;layoutAnchor=null;top=0;scrollDirection=0;focus=-1;if(viewport)viewport.scrollTop=0}
     updatePages();
+  }
+  function changeStorage(value:''|'managed'|'unmanaged'):void{
+    storageFilter=value;
+    if(root&&!roots.some(r=>r.id===root&&(value===''||(value==='managed'?r.kind==='managed':r.kind!=='managed'))))root='';
+    changeFilters();
   }
   function changeFilters():void{reset(true)}
   async function resize(nextWidth:number,nextHeight:number,nextSize=size):Promise<void>{
@@ -732,7 +760,7 @@
   function clearFilters():void{
     places={country:'',city:'',placeName:''};
     clearTimeout(filterTimer);filterPending=false;
-    query='';search='';nameFilter='';root='';storageFilter='';format='';status='';dateFrom='';dateTo='';draftDateFrom='';draftDateTo='';dateError='';near=null;peopleFilters=[];albumFilters=[];album='';albumName='';manualAlbum=false;faceState='';tagFilters={any:[],all:[],exclude:[]};peopleMode='all';albumMode='all';if(sort==='album')sort='date';reset(true);
+    query='';search='';nameFilter='';root='';storageFilter='';dirFilter='';format='';status='';dateFrom='';dateTo='';draftDateFrom='';draftDateTo='';dateError='';near=null;peopleFilters=[];albumFilters=[];album='';albumName='';manualAlbum=false;faceState='';tagFilters={any:[],all:[],exclude:[]};peopleMode='all';albumMode='all';if(sort==='album')sort='date';reset(true);
   }
   async function toggleFilters():Promise<void>{
     filtersOpen=!filtersOpen;
@@ -1083,9 +1111,11 @@
     </div></details>
     <details data-filter-section="location" bind:open={filterSections.location}><summary>Location{#if near}<span>1</span>{/if}</summary>
     {#if filtersOpen}<LocationFilter {client} value={near} onchange={value=>{near=value;queueFilters()}} onservices={()=>{filtersOpen=false;void showTools('maps')}} {onfailure}/>{/if}</details>
-    <details data-filter-section="source" bind:open={filterSections.source}><summary>Source folders{#if root||storageFilter}<span>{Number(!!root)+Number(!!storageFilter)}</span>{/if}</summary>
-    <label>Storage<select data-storage-filter bind:value={storageFilter} onchange={event=>{storageFilter=event.currentTarget.value as ''|'managed'|'unmanaged';changeFilters()}}><option value="">All photos (managed &amp; unmanaged)</option><option value="managed">Managed only (M)</option><option value="unmanaged">Unmanaged only (U)</option></select></label>
-    <label>Folder<select data-source-filter bind:value={root} onchange={event=>{root=event.currentTarget.value;changeFilters()}}><option value="">All source folders</option>{#each roots as r(r.id)}<option value={r.id}>{r.name}</option>{/each}</select></label></details>
+    <details data-filter-section="source" bind:open={filterSections.source}><summary>Source folders{#if root||storageFilter||activeDir}<span>{Number(!!root)+Number(!!storageFilter)+Number(!!activeDir)}</span>{/if}</summary>
+    <label>Storage<select data-storage-filter value={storageFilter} onchange={event=>changeStorage(event.currentTarget.value as ''|'managed'|'unmanaged')}><option value="">All photos (managed &amp; unmanaged)</option><option value="managed">Managed only (M)</option><option value="unmanaged">Unmanaged only (U)</option></select></label>
+    <label>Folder / area<select data-source-filter bind:value={root} onchange={event=>{root=event.currentTarget.value;changeFilters()}}><option value="">{storageFilter==='managed'?'All managed folders':storageFilter==='unmanaged'?'All linked folders (unmanaged)':'All source folders'}</option>{#if storageFilter===''}{#if managedRoots.length}<optgroup label="Managed folders">{#each managedRoots as r(r.id)}<option value={r.id} title={r.pathHint||r.name}>{r.name}{r.pathHint&&r.pathHint!==r.name?` — ${r.pathHint}`:''}</option>{/each}</optgroup>{/if}{#if unmanagedRoots.length}<optgroup label="Linked folders (unmanaged)">{#each unmanagedRoots as r(r.id)}<option value={r.id} title={r.pathHint||r.name}>{r.name}{r.pathHint&&r.pathHint!==r.name?` — ${r.pathHint}`:''}</option>{/each}</optgroup>{/if}{:else}{#each visibleRoots as r(r.id)}<option value={r.id} title={r.pathHint||r.name}>{r.name}{r.pathHint&&r.pathHint!==r.name?` — ${r.pathHint}`:''}</option>{/each}{/if}</select></label>
+    <label>Directory / subfolder<input data-dir-filter type="search" bind:value={dirFilter} maxlength="512" placeholder="e.g. 2024/2024-06 or trips/italy" oninput={queueFilters}/></label>
+    {#if dirChoices.length}<label>Saved directories<select data-dir-picker value={dirChoices.some(d=>d.key===activeDir)?activeDir:''} onchange={event=>{dirFilter=event.currentTarget.value;changeFilters()}}><option value="">{dirChoicesBusy?'Loading directories…':'Choose a saved directory…'}</option>{#each dirChoices as d(d.key)}<option value={d.key}>{d.key==='.'?'(root folder)':d.key} ({d.count.toLocaleString()})</option>{/each}</select></label>{/if}</details>
     <label class="checkbox-label matching-options"><input data-advanced-filters type="checkbox" checked={advancedFilters} onchange={event=>changeAdvanced(event.currentTarget.checked)}/> More matching options</label>
     {#if filtersOpen}
       <details data-filter-section="albums" bind:open={filterSections.albums}><summary>Albums{#if chosenAlbums.length}<span>{chosenAlbums.length}</span>{/if}</summary>
@@ -1123,6 +1153,7 @@
       {#if nameFilter}<button data-filter-chip="name" aria-label={'Remove name filter: '+nameFilter} onclick={()=>{nameFilter='';reset(true)}}>Name: {nameFilter} ×</button>{/if}
       {#if root}<button data-filter-chip="source" aria-label={'Remove source filter: '+(roots.find(r=>r.id===root)?.name??'selected source')} onclick={()=>{root='';reset(true)}}>Source: {roots.find(r=>r.id===root)?.name??root} ×</button>{/if}
       {#if storageFilter}<button data-filter-chip="storage" aria-label={'Remove storage filter: '+storageFilter} onclick={()=>{storageFilter='';reset(true)}}>Storage: {storageFilter==='managed'?'Managed (M)':'Unmanaged (U)'} ×</button>{/if}
+      {#if activeDir}<button data-filter-chip="dir" aria-label={'Remove directory filter: '+(activeDir==='.'?'Root folder':activeDir)} onclick={()=>{dirFilter='';reset(true)}}>Directory: {activeDir==='.'?'(root folder)':activeDir} ×</button>{/if}
       {#if format}<button data-filter-chip="format" aria-label={'Remove format filter: '+format.toUpperCase()} onclick={()=>{format='';reset(true)}}>{format.toUpperCase()} ×</button>{/if}
       {#if status}<button data-filter-chip="availability" aria-label={'Remove availability filter: '+status} onclick={()=>{status='';reset(true)}}>{status} ×</button>{/if}
       {#each ['any','all','exclude'] as mode}{#each tagFilters[mode as keyof TagFilters] as tag(tag.id)}<button aria-label={'Remove '+mode+' label filter '+tag.label} onclick={()=>{tagFilters={...tagFilters,[mode]:tagFilters[mode as keyof TagFilters].filter(row=>row.id!==tag.id)};reset(true)}}>{mode==='exclude'?'Without label':mode==='any'?'Any label':'Label'}: {tag.label} ×</button>{/each}{/each}

@@ -309,6 +309,28 @@ func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any,
 		where += " AND instr(lower(substr(path,length(rtrim(path,replace(path,'/','')))+1)),lower(?))>0"
 		args = append(args, q.Name)
 	}
+	if q.Dir != "" {
+		dir := normalizeDirFilter(q.Dir)
+		dirCond := "instr(lower(rtrim(rtrim(fi.relative_path,replace(fi.relative_path,'/','')),'/')),lower(?))>0"
+		if dir == "." {
+			dirCond = "fi.relative_path!='' AND instr(fi.relative_path,'/')=0"
+		}
+		where += " AND EXISTS(SELECT 1 FROM file_instances fi JOIN representations ri ON ri.id=fi.representation_id JOIN photo_versions vi ON vi.id=ri.version_id JOIN roots rt ON rt.id=fi.root_id WHERE vi.photo_id=browsing.id AND fi.status!='retired' AND rt.forgotten=0 AND " + dirCond
+		if dir != "." {
+			args = append(args, dir)
+		}
+		if q.Root != "" {
+			where += " AND fi.root_id=?"
+			args = append(args, q.Root)
+		}
+		switch q.Storage {
+		case "managed":
+			where += " AND rt.kind='managed'"
+		case "unmanaged":
+			where += " AND rt.kind!='managed'"
+		}
+		where += ")"
+	}
 	albumWhere := ""
 	albumArgs := []any{}
 	smartCount := 0
@@ -464,13 +486,17 @@ func (s *Store) ViewGroups(ctx context.Context, q BrowseQuery, kind, level, afte
 	if err = q.Validate(); err != nil {
 		return
 	}
-	if kind != "timeline" && kind != "places" {
+	if kind != "timeline" && kind != "places" && kind != "dirs" {
 		return out, fmt.Errorf("%w: invalid view", ErrInvariant)
 	}
 	if level != "year" && level != "month" && level != "day" {
 		return out, fmt.Errorf("%w: invalid grouping", ErrInvariant)
 	}
-	if len(after) > 128 {
+	afterLimit := 128
+	if kind == "dirs" {
+		afterLimit = 512
+	}
+	if len(after) > afterLimit {
 		return out, fmt.Errorf("%w: invalid group cursor", ErrInvariant)
 	}
 	out.Groups = []ViewGroup{}
@@ -504,6 +530,9 @@ func (s *Store) ViewGroups(ctx context.Context, q BrowseQuery, kind, level, afte
 			key = "CASE WHEN location_state='located' THEN printf('%+04d:%+04d',min(17,CAST(floor((latitude+90)/10) AS INTEGER)),min(35,CAST(floor((longitude+180)/10) AS INTEGER))) ELSE 'no_location' END"
 			latExpr = "avg(CASE WHEN location_state='located' THEN latitude END)"
 			lonExpr = "avg(CASE WHEN location_state='located' THEN longitude END)"
+		}
+		if kind == "dirs" {
+			key = "CASE WHEN path='' THEN '' WHEN instr(path,'/')>0 THEN rtrim(rtrim(path,replace(path,'/','')),'/') ELSE '.' END"
 		}
 		query := projection + "SELECT group_key,n,coalesce(lat,0),coalesce(lon,0) FROM (SELECT " + key + " AS group_key,count(*) AS n," + latExpr + " AS lat," + lonExpr + " AS lon FROM browsing" + where + " GROUP BY group_key) AS groups WHERE group_key>? ORDER BY group_key LIMIT 201"
 		rows, err := tx.QueryContext(ctx, query, append(args, after)...)

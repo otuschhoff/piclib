@@ -20,7 +20,10 @@ describe('photo-first production browsing',()=>{
   });
   it('offers one photo grid with combinable filters instead of separate browsing modes',()=>{
     const {body}=render(LibraryBrowser,{props:{client,revision:1,desktop:false,onfailure:()=>{},onsettings:()=>{}}});
-    for(const text of ['Global search','Filename','Date taken','Open selected','About browser upload','Name','Source folders','More matching options','Clear all filters','Show photos'])expect(body).toContain(text);
+    for(const text of ['Global search','Filename','Date taken','Open selected','About browser upload','Name','Source folders','Storage','Folder / area','Directory / subfolder','More matching options','Clear all filters','Show photos'])expect(body).toContain(text);
+    expect(body).toContain('data-storage-filter');
+    expect(body).toContain('data-source-filter');
+    expect(body).toContain('data-dir-filter');
     expect(body).toContain('role="grid"');expect(body).not.toContain('Choose files for import intent');
     expect(body).toContain('managed-file writes require separate review and approval');
     expect(body).not.toContain('Reference-only library');

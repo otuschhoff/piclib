@@ -3,11 +3,11 @@ import {appendPhotoFilters,validDateRange,type PhotoFilters} from './browseFilte
 import {setTagMatch} from './tagSelection';
 
 describe('unified grid filters',()=>{
-  const filters:PhotoFilters={name:'DSC_',dateFrom:'2024-01-01',dateTo:'2024-12-31',near:{latitude:0,longitude:179.8,radiusKm:30,label:'Dateline'},albums:[{id:'a',label:'Family'},{id:'b',label:'Travel'}],albumMode:'all',people:[{id:'alice',label:'Alice'},{id:'bob',label:'Bob'}],peopleMode:'all'};
+  const filters:PhotoFilters={name:'DSC_',dir:'2024/2024-06',dateFrom:'2024-01-01',dateTo:'2024-12-31',near:{latitude:0,longitude:179.8,radiusKm:30,label:'Dateline'},albums:[{id:'a',label:'Family'},{id:'b',label:'Travel'}],albumMode:'all',people:[{id:'alice',label:'Alice'},{id:'bob',label:'Bob'}],peopleMode:'all'};
   it('combines all criteria without dropping existing search, source or tag filters',()=>{
-    const parameters=new URLSearchParams({q:'holiday',root:'1',tagAll:'2,3'});
+    const parameters=new URLSearchParams({q:'holiday',root:'1',storage:'managed',tagAll:'2,3'});
     appendPhotoFilters(parameters,filters);
-    expect(Object.fromEntries(parameters)).toEqual({q:'holiday',root:'1',tagAll:'2,3',name:'DSC_',dateFrom:'2024-01-01',dateTo:'2024-12-31',near:'0,179.8,30',albumAll:'a,b',personAll:'alice,bob'});
+    expect(Object.fromEntries(parameters)).toEqual({q:'holiday',root:'1',storage:'managed',tagAll:'2,3',name:'DSC_',dir:'2024/2024-06',dateFrom:'2024-01-01',dateTo:'2024-12-31',near:'0,179.8,30',albumAll:'a,b',personAll:'alice,bob'});
   });
   it('supports independent advanced OR groups without changing other categories',()=>{
     const parameters=new URLSearchParams();

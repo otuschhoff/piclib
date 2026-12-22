@@ -15,7 +15,7 @@ import (
 type BrowseQuery struct {
 	Places                                           PlaceFilter
 	Search, Sort, Direction, Format, Status, Storage string
-	Name, DateFrom, DateTo                           string
+	Name, Dir, DateFrom, DateTo                      string
 	Root                                             ID
 	Album                                            ID
 	Offset, Limit                                    int
@@ -31,9 +31,20 @@ type BrowseQuery struct {
 	Near                                             *Near
 }
 
+func normalizeDirFilter(value string) string {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(value, "\\", "/"))
+	if trimmed == "." {
+		return "."
+	}
+	return strings.Trim(trimmed, "/")
+}
+
 func (q BrowseQuery) Validate() error {
 	if !text(q.Name, 256) {
 		return fmt.Errorf("invalid filename filter")
+	}
+	if !text(q.Dir, 512) || (q.Dir != "" && normalizeDirFilter(q.Dir) == "") {
+		return fmt.Errorf("invalid directory filter")
 	}
 	for _, value := range []string{q.DateFrom, q.DateTo} {
 		if value == "" {
