@@ -108,6 +108,7 @@
   let scrollDirection=$state(0);
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
   let selected=$state(new Map<string,BrowseItem>()),focus=$state(-1);
+  const selectedPhotoIds=$derived([...selected.keys()]);
   let selectionRequest:AbortController|null=null;
   let selectionProgress=$state<{count:number;total:number}|null>(null);
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
@@ -1243,7 +1244,7 @@
   <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Edit labels'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'people',label:'People'},{id:'maps',label:'Map services'},{id:'versions',label:'Compare versions'},{id:'advanced',label:'Advanced'}] as task}{#if task.id!=='tags'||client.canEdit}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/if}{/each}</nav></details>
   </div>
   <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1">
-    {#if client.canEdit}<Discovery {client} {revision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={[...selected.keys()]} {onfailure} onchanged={refreshRoots} onmigrateroot={migrateRoot}/>
+    {#if client.canEdit}<Discovery {client} {revision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={selectedPhotoIds} {onfailure} onchanged={refreshRoots} onmigrateroot={migrateRoot}/>
     {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Desktop drop &amp; import intent</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
     {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>

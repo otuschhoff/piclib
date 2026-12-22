@@ -84,8 +84,11 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if r.URL.Path == "/api/v1/jobs/verify" {
 		limit = 64 << 10
 	}
-	if strings.HasSuffix(r.URL.Path, "/metadata") || strings.HasPrefix(r.URL.Path, "/api/v1/organization/") {
+	if strings.HasSuffix(r.URL.Path, "/metadata") {
 		limit = 32 << 10
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/organization/") {
+		limit = 2 << 20
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/imports/") {
 		limit = 128 << 10

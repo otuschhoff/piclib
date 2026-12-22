@@ -13,14 +13,17 @@
   import {createRefresh} from './refresh';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,OperationItemsDTO,JobDTO,ScanDTO} from './contracts';
   let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{},onmigrateroot}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>;onmigrateroot?:(rootId:string)=>void|Promise<void>}=$props();
-  let roots=$state<RootDTO[]>([]),files=$state<{photo:string;file:FileDTO}[]>([]);
+  const bulkFileThreshold=200;
+  const pageChunk=100;
+  let roots=$state<RootDTO[]>([]),files=$state.raw<{photo:string;file:FileDTO}[]>([]);
   let approvedRoots=$state<string[]>([]);
-  let chosen=$state<string[]>([]),path=$state(''),destination=$state(''),prefix=$state('');
+  let chosen=$state.raw<string[]>([]),path=$state(''),destination=$state(''),prefix=$state('');
   let managedPath=$state(''),managedCreateDir=$state(true),managedMakeDefault=$state(true),managedApproveWrites=$state(false);
   let showAddManaged=$state(false),showAddLinked=$state(false);
   let busy=$state(false),error=$state(''),status=$state(''),confirmed=$state(false),largeBatchConfirmed=$state(false),roleApproved=$state(false),writeApproved=$state(false);
   let transferMode=$state<'copy'|'move'>('copy'),retireUnmanagedApproved=$state(false);
-  let plan=$state<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),jobOutcomes=$state<OperationItemsDTO|null>(null),open=$state(false);
+  let plan=$state.raw<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),jobOutcomes=$state.raw<OperationItemsDTO|null>(null),open=$state(false);
+  let filesListOpen=$state(false),filesVisible=$state(pageChunk),planListOpen=$state(false),planVisible=$state(pageChunk),outcomesVisible=$state(pageChunk);
   let migratingRootId=$state('');
   let scanRoot=$state(''),scanID=$state(''),job=$state<JobDTO|null>(null),managerOpen=$state(false),copySubmitted=$state(false);
   let runs=$state<ScanDTO[]>([]),startingRoot=$state('');
@@ -31,11 +34,16 @@
   const scanSource=$derived(roots.find(root=>root.id===scanRoot));
   const copyStep=$derived(plan?'review':copySubmitted?'progress':'select');
   const managed=$derived(roots.filter(root=>root.kind==='managed'&&root.active&&!root.forgotten));
-  let mounted=false,generation=0,selection='',saved:OrganizationCommand|null=null,requestID='',grantStamp='';
+  const bulkSelection=$derived(photos.length>bulkFileThreshold);
+  const chosenSet=$derived(new Set(chosen));
+  const rootNames=$derived(new Map(roots.map(r=>[r.id,r.name])));
+  const approvedRootSet=$derived(new Set(approvedRoots));
+  let mounted=false,generation=0,selection='',chosenRevision=0,saved:OrganizationCommand|null=null,requestID='',grantStamp='';
   let pendingScan:{root:string;repair:boolean;key:string}|null=null;
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
-  function invalidate():void{plan=null;saved=null;confirmed=false;largeBatchConfirmed=false;retireUnmanagedApproved=false;writeApproved=false;requestID='';copySubmitted=false}
-  function intentStamp():string{return JSON.stringify([photos,chosen,destination,prefix,grantStamp])}
+  function invalidate():void{plan=null;planListOpen=false;planVisible=pageChunk;saved=null;confirmed=false;largeBatchConfirmed=false;retireUnmanagedApproved=false;writeApproved=false;requestID='';copySubmitted=false}
+  function setChosen(next:string[]):void{chosen=next;chosenRevision++}
+  function intentStamp():string{return `${selection}|${chosenRevision}|${destination}|${prefix}|${grantStamp}`}
   async function showRepair(rootID=''):Promise<void>{
     workspace='repair';repairRootID=rootID;repairApprovedFor='';
     await tick();
@@ -53,12 +61,15 @@
   async function refresh():Promise<void>{
     if(!mounted||loading||!open)return;loading=true;
     const active=client,stamp=photos.join(','),epoch=generation;
+    const shouldFetchFiles=workspace==='add'&&flow==='copy'&&photos.length>0&&photos.length<=bulkFileThreshold&&selection!==stamp;
     try{
       const [current,history]=await Promise.all([active.library.operationRoots(),active.library.scans()]);
       const entries:{photo:string;result:{files:FileDTO[]}}[]=[];
-      for(let i=0;i<photos.length;i+=24){
-        const batch=await Promise.all(photos.slice(i,i+24).map(async photo=>({photo,result:await active.library.files(photo)})));
-        entries.push(...batch);
+      if(shouldFetchFiles){
+        for(let i=0;i<photos.length;i+=24){
+          const batch=await Promise.all(photos.slice(i,i+24).map(async photo=>({photo,result:await active.library.files(photo)})));
+          entries.push(...batch);
+        }
       }
       if(!mounted||client!==active||!active.canEdit||epoch!==generation||stamp!==photos.join(','))return;
       const grants=JSON.stringify(current.roots.map(item=>[item.root.id,item.root.revision,item.root.active,item.root.kind,item.writeApproved]));
@@ -66,9 +77,31 @@
       grantStamp=grants;loaded=true;
       roots=current.roots.map(x=>x.root);runs=history.scans;approvedRoots=current.roots.filter(x=>x.writeApproved).map(x=>x.root.id);
       const sources=new Set(roots.filter(x=>x.kind==='reference'&&!x.forgotten).map(x=>x.id));
-      files=entries.flatMap(x=>x.result.files.filter(f=>sources.has(f.rootId)&&f.status==='present').map(file=>({photo:x.photo,file})));
-      if(selection!==stamp){selection=stamp;chosen=files.map(x=>x.file.id);invalidate()}
-      else if(chosen.some(id=>!files.some(x=>x.file.id===id))){const hadPlan=!!plan;chosen=chosen.filter(id=>files.some(x=>x.file.id===id));invalidate();if(hadPlan)status='Source availability changed. Review the remaining physical file selection and generate a fresh preview.'}
+      if(photos.length===0||photos.length>bulkFileThreshold){
+        if(files.length)files=[];
+        if(chosen.length)setChosen([]);
+        if(selection!==stamp){selection=stamp;filesListOpen=false;filesVisible=pageChunk;invalidate()}
+      }else if(shouldFetchFiles){
+        const nextFiles=entries.flatMap(x=>x.result.files.filter(f=>sources.has(f.rootId)&&f.status==='present').map(file=>({photo:x.photo,file})));
+        files=nextFiles;
+        selection=stamp;
+        filesListOpen=nextFiles.length<=5;
+        filesVisible=pageChunk;
+        setChosen(nextFiles.map(x=>x.file.id));
+        invalidate();
+      }else if(files.length){
+        const nextFiles=files.filter(x=>sources.has(x.file.rootId)&&x.file.status==='present');
+        if(nextFiles.length!==files.length){
+          files=nextFiles;
+          const fileIds=new Set(nextFiles.map(x=>x.file.id));
+          if(chosen.some(id=>!fileIds.has(id))){
+            const hadPlan=!!plan;
+            setChosen(chosen.filter(id=>fileIds.has(id)));
+            invalidate();
+            if(hadPlan)status='Source availability changed. Review the remaining physical file selection and generate a fresh preview.';
+          }
+        }
+      }
       if(!roots.some(x=>x.id===destination&&x.kind==='managed'&&x.active)){destination=roots.find(x=>x.default&&x.active)?.id??roots.find(x=>x.kind==='managed'&&x.active)?.id??'';invalidate()}
       if(!roots.some(root=>root.id===scanRoot&&root.active&&!root.forgotten))scanRoot=roots.find(root=>root.active&&!root.forgotten)?.id??'';
       if(operation&&active.isOwner){const result=await active.library.operations();if(mounted&&client===active)operation=result.operations.find(x=>x.id===operation?.id)??operation}
@@ -106,16 +139,17 @@
   }
   async function preview():Promise<void>{
     await act(async()=>{
-      const selected=new Set(chosen);
-      const input:OrganizationCommand={photos:[...new Set(files.filter(x=>selected.has(x.file.id)).map(x=>x.photo))],files:[...chosen],rootId:destination,prefix,labelOriginal:false,token:''};
+      const input:OrganizationCommand=bulkSelection
+        ? {photos:[...photos],files:[],rootId:destination,prefix,labelOriginal:false,token:''}
+        : {photos:[...new Set(files.filter(x=>chosenSet.has(x.file.id)).map(x=>x.photo))],files:[...chosen],rootId:destination,prefix,labelOriginal:false,token:''};
       const stamp=intentStamp(),result=await client.library.organization(input);
       if(!mounted||stamp!==intentStamp()){invalidate();status='Selection changed during preview. Generate a fresh import preview.';return}
-      saved=input;plan=result;
+      saved=input;plan=result;planListOpen=result.items.length<=5;planVisible=pageChunk;
       requestID=crypto.randomUUID();confirmed=false;status='Review the exact files, metadata warnings and verified reuse before approval.';
     });
   }
   async function apply():Promise<void>{
-    if(!plan||!saved||!confirmed||loadError||!plan.canApply||!approvedRoots.includes(destination))return;
+    if(!plan||!saved||!confirmed||loadError||!plan.canApply||!approvedRootSet.has(destination))return;
     if(transferMode==='move'&&(!client.isOwner||!retireUnmanagedApproved))return;
     const preview={...saved,token:plan.token},id=requestID;
     const mode=transferMode,retireUnmanaged=transferMode==='move'&&retireUnmanagedApproved;
@@ -132,7 +166,7 @@
   async function loadJobOutcomes():Promise<void>{
     if(!operation)return;
     const id=operation.id;
-    try{jobOutcomes=await client.library.operationItems(id)}catch(cause){fail(cause)}
+    try{jobOutcomes=await client.library.operationItems(id);outcomesVisible=pageChunk}catch(cause){fail(cause)}
   }
   function dismissJobCard():void{job=null;operation=null;jobOutcomes=null;copySubmitted=false;status=''}
   async function openRecovery():Promise<void>{
@@ -250,13 +284,16 @@
         {/if}
         {#if jobOutcomes && operation && jobOutcomes.id===operation.id}
           <ul class="migration-preview-list" aria-label="Per-file operation outcomes">
-            {#each jobOutcomes.items as item(item.ordinal)}
+            {#each jobOutcomes.items.slice(0,outcomesVisible) as item(item.ordinal)}
               <li>
                 <span class="migration-path"><strong>{item.source}</strong> → {item.destination}</span>
                 <span class="source-badge" class:managed={item.state==='cataloged'||item.state==='retired'} class:error-badge={!!item.error}>{item.state}{item.error?`: ${item.error}`:''}</span>
               </li>
             {/each}
           </ul>
+          {#if jobOutcomes.items.length>outcomesVisible}
+            <button type="button" class="quiet" onclick={()=>{outcomesVisible+=pageChunk}}>Show {Math.min(pageChunk,jobOutcomes.items.length-outcomesVisible)} more outcomes ({jobOutcomes.items.length-outcomesVisible} remaining)</button>
+          {/if}
         {/if}
       {/if}
       <JobActions {client} {job} {busy} oncontrol={retry=>void control(retry)}/>
@@ -435,23 +472,32 @@
   <h4>{copyStep==='select'?'1. Destination & mode':copyStep==='review'?'2. Review & confirm':'3. Progress'}</h4>
   {#if loaded&&!managed.length}<p class="sources-hint" data-no-managed-storage>No managed folder yet — open <strong>Folders</strong> and click <strong>+</strong> to create one.</p>{/if}
   <fieldset disabled={busy}>
-    {#if files.length}
+    {#if bulkSelection}
+      <div class="selected-files-summary" data-bulk-selection-summary>
+        <span><strong>{photos.length.toLocaleString()}</strong> photos selected (bulk mode — all present files will be resolved on preview)</span>
+      </div>
+    {:else if files.length}
       <div class="selected-files-summary">
         <span><strong>{chosen.length}</strong> of {files.length} file{files.length===1?'':'s'} ({photos.length} photo{photos.length===1?'':'s'})</span>
         <span class="selected-files-actions">
-          <button type="button" class="quiet" disabled={busy||chosen.length===files.length} onclick={()=>{chosen=files.map(x=>x.file.id);invalidate()}}>Select all</button>
-          <button type="button" class="quiet" disabled={busy||chosen.length===0} onclick={()=>{chosen=[];invalidate()}}>None</button>
+          <button type="button" class="quiet" disabled={busy||chosen.length===files.length} onclick={()=>{setChosen(files.map(x=>x.file.id));invalidate()}}>Select all</button>
+          <button type="button" class="quiet" disabled={busy||chosen.length===0} onclick={()=>{setChosen([]);invalidate()}}>None</button>
         </span>
       </div>
-      <details class="selected-files-disclosure" open={files.length<=5}>
+      <details class="selected-files-disclosure" bind:open={filesListOpen}>
         <summary>{files.length<=5?'Selected files':`Inspect ${files.length} selected files`}</summary>
-        <ul class="selected-files-list">
-          {#each files as entry(entry.file.id)}
-            <li title={`Photo ${entry.photo} · file ${entry.file.id} · SHA-256 ${entry.file.sha256}`}>
-              <label><input type="checkbox" checked={chosen.includes(entry.file.id)} onchange={event=>{chosen=event.currentTarget.checked?[...chosen,entry.file.id]:chosen.filter(x=>x!==entry.file.id);invalidate()}}/> <span class="selected-file-path">{entry.file.path}</span> <span class="source-badge">{entry.file.format.toUpperCase()}</span> <small>{roots.find(root=>root.id===entry.file.rootId)?.name||'Source'}</small></label>
-            </li>
-          {/each}
-        </ul>
+        {#if filesListOpen}
+          <ul class="selected-files-list">
+            {#each files.slice(0,filesVisible) as entry(entry.file.id)}
+              <li title={`Photo ${entry.photo} · file ${entry.file.id} · SHA-256 ${entry.file.sha256}`}>
+                <label><input type="checkbox" checked={chosenSet.has(entry.file.id)} onchange={event=>{setChosen(event.currentTarget.checked?[...chosen,entry.file.id]:chosen.filter(x=>x!==entry.file.id));invalidate()}}/> <span class="selected-file-path">{entry.file.path}</span> <span class="source-badge">{entry.file.format.toUpperCase()}</span> <small>{rootNames.get(entry.file.rootId)||'Source'}</small></label>
+              </li>
+            {/each}
+          </ul>
+          {#if files.length>filesVisible}
+            <button type="button" class="quiet" onclick={()=>{filesVisible+=pageChunk}}>Show {Math.min(pageChunk,files.length-filesVisible)} more files ({files.length-filesVisible} remaining)</button>
+          {/if}
+        {/if}
       </details>
     {/if}
     {#if !photos.length}<p class="sources-hint" data-intake-selection-help>Select unmanaged photos in the library grid first, then return here to migrate them.</p>{/if}
@@ -464,7 +510,7 @@
       </label>
     </div>
     <p class="sources-meta">
-      {#if destination}<span class="source-badge" class:write-on={approvedRoots.includes(destination)} data-destination-consent={approvedRoots.includes(destination)?'approved':'required'}>{approvedRoots.includes(destination)?'Writes approved':'Write consent needed'}</span>{' '}{/if}
+      {#if destination}<span class="source-badge" class:write-on={approvedRootSet.has(destination)} data-destination-consent={approvedRootSet.has(destination)?'approved':'required'}>{approvedRootSet.has(destination)?'Writes approved':'Write consent needed'}</span>{' '}{/if}
       <code>{managed.find(r=>r.id===destination)?.name||'Managed'}/{prefix.trim()?`${prefix.trim().replace(/^\/+|\/+$/g,'')}/`:''}YYYY/YYYY-MM/…</code>
     </p>
     <div class="transfer-mode-group" role="group" aria-label="Transfer mode" data-migrate-mode={transferMode}>
@@ -485,11 +531,11 @@
     {#if photos.length>100}
       <label class="inline-check inline-unlock" data-large-batch-confirm><input type="checkbox" bind:checked={largeBatchConfirmed}/> Confirm large batch ({photos.length.toLocaleString()} photos)</label>
     {/if}
-    {#if client.isOwner && (!destination || !approvedRoots.includes(destination))}
+    {#if client.isOwner && (!destination || !approvedRootSet.has(destination))}
       <label class="inline-check"><input type="checkbox" bind:checked={writeApproved}/> Approve writes to this managed folder</label>
       <button disabled={!destination||!writeApproved} onclick={()=>void act(async()=>{const root=roots.find(x=>x.id===destination);if(!root)throw Error('Refresh directories before write approval');await client.library.approveWrites({rootId:root.id,expectedRevision:root.revision,approved:true});writeApproved=false;invalidate();status='Managed write consent saved.'})}>Approve managed destination writes</button>
     {/if}
-    <button class="primary" disabled={!destination||!chosen.length||(photos.length>100&&!largeBatchConfirmed)} onclick={()=>void preview()}>{transferMode==='move'?'Preview move':'Preview import of selected discoveries'}</button>
+    <button class="primary" disabled={!destination||(!bulkSelection&&!chosen.length)||(photos.length>100&&!largeBatchConfirmed)} onclick={()=>void preview()}>{transferMode==='move'?'Preview move':'Preview import of selected discoveries'}</button>
   </fieldset>
   {#if plan}
     {@const reuseCount=plan.items.filter(i=>!!i.reuseFileId).length}
@@ -499,7 +545,7 @@
         <strong>{plan.items.length} file{plan.items.length===1?'':'s'} · {formatBytes(plan.requiredBytes)}</strong>
         <span class="sources-meta">{formatBytes(plan.availableBytes)} free{#if reuseCount} · {reuseCount} reused, {copyCount} new{/if}</span>
       </div>
-      {#if !approvedRoots.includes(destination)}<p role="alert">Approve managed destination writes above before importing.</p>{/if}
+      {#if !approvedRootSet.has(destination)}<p role="alert">Approve managed destination writes above before importing.</p>{/if}
       {#each plan.errors as issue}<p role="alert">{issue}</p>{/each}
       <div class="compact-checks">
         <label class="inline-check"><input type="checkbox" bind:checked={confirmed}/> I approve these exact copies/reuses and unchanged source sidecars.</label>
@@ -508,21 +554,26 @@
         {/if}
       </div>
       <div class="source-card-actions">
-        <button class="primary" disabled={busy||!!loadError||!confirmed||!plan.canApply||!approvedRoots.includes(destination)||(transferMode==='move'&&(!client.isOwner||!retireUnmanagedApproved))} onclick={()=>void apply()}>{transferMode==='move'?'Move selected discoveries into managed storage':'Import selected discoveries into managed storage'}</button>
+        <button class="primary" disabled={busy||!!loadError||!confirmed||!plan.canApply||!approvedRootSet.has(destination)||(transferMode==='move'&&(!client.isOwner||!retireUnmanagedApproved))} onclick={()=>void apply()}>{transferMode==='move'?'Move selected discoveries into managed storage':'Import selected discoveries into managed storage'}</button>
       </div>
-      <details class="selected-files-disclosure" open={plan.items.length<=5}>
+      <details class="selected-files-disclosure" bind:open={planListOpen}>
         <summary>{plan.items.length<=5?'Planned paths':`Inspect ${plan.items.length} planned paths`}</summary>
-        <ul class="migration-preview-list">
-          {#each plan.items as item(item.fileId)}
-            {@const notableWarnings=item.warnings.filter(w=>w!=='Description uses the original filename stem')}
-            <li title={`File ${item.fileId}`}>
-              <span class="migration-path"><strong>{item.source}</strong> → {item.destination}</span>
-              {#if item.reuseFileId}<span class="source-badge managed">Reuse verified managed file {item.reuseFileId}</span>{/if}
-              {#each item.errors as issue}<p role="alert">{issue}</p>{/each}
-              {#each notableWarnings as warning}<small class="sources-meta">{warning}</small>{/each}
-            </li>
-          {/each}
-        </ul>
+        {#if planListOpen}
+          <ul class="migration-preview-list">
+            {#each plan.items.slice(0,planVisible) as item(item.fileId)}
+              {@const notableWarnings=item.warnings.filter(w=>w!=='Description uses the original filename stem')}
+              <li title={`File ${item.fileId}`}>
+                <span class="migration-path"><strong>{item.source}</strong> → {item.destination}</span>
+                {#if item.reuseFileId}<span class="source-badge managed">Reuse verified managed file {item.reuseFileId}</span>{/if}
+                {#each item.errors as issue}<p role="alert">{issue}</p>{/each}
+                {#each notableWarnings as warning}<small class="sources-meta">{warning}</small>{/each}
+              </li>
+            {/each}
+          </ul>
+          {#if plan.items.length>planVisible}
+            <button type="button" class="quiet" onclick={()=>{planVisible+=pageChunk}}>Show {Math.min(pageChunk,plan.items.length-planVisible)} more paths ({plan.items.length-planVisible} remaining)</button>
+          {/if}
+        {/if}
       </details>
       {#if plan.warnings.length}
         <details class="selected-files-disclosure">

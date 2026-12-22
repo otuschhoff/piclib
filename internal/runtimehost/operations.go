@@ -548,7 +548,7 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 		problem(w, 429, "Planning capacity busy")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	out, fingerprint, err := l.buildOrganization(ctx, ids, root, input)
 	if err != nil {

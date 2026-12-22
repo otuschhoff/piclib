@@ -42,6 +42,10 @@ describe('discovery-first storage boundaries',()=>{
     const body=render(Discovery,{props:{...props,flow:'copy',photos:Array.from({length:101},(_,i)=>String(i))}}).body;
     expect(body).toContain('data-large-batch-confirm');
     expect(body).toContain('Confirm large batch (101 photos)');
+    expect(body).not.toContain('data-bulk-selection-summary');
+    const bulk=render(Discovery,{props:{...props,flow:'copy',photos:Array.from({length:250},(_,i)=>String(i))}}).body;
+    expect(bulk).toContain('data-bulk-selection-summary');
+    expect(bulk).toContain('Confirm large batch (250 photos)');
     const viewer=new Client(client.session);viewer.accessRole='viewer';
     expect(render(Discovery,{props:{...props,client:viewer}}).body).not.toContain('data-discovery');
   });

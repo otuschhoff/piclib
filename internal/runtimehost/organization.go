@@ -193,7 +193,7 @@ func (l *listener) organizationRequest(w http.ResponseWriter, r *http.Request, s
 		problem(w, 429, "Two organization previews are already running")
 		return
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(120 * time.Second)
 	if !session.expires.IsZero() && session.expires.Before(deadline) {
 		deadline = session.expires
 	}

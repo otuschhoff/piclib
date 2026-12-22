@@ -213,3 +213,29 @@ func TestBrowseStorageRootAndDirectoryFilters(t *testing.T) {
 		t.Fatalf("expected managed dir group 2024/2024-06 (1), got %+v", managedDirs.Groups)
 	}
 }
+
+func TestOrganizationRequestAcceptsLargeBatchPayloadOver32KB(t *testing.T) {
+	_, _, c, _, _, _ := productionMediaHost(t)
+	// Build a >40KB valid JSON body (simulating a 7,000+ photo batch) to verify the
+	// 32KB decode limit no longer rejects large organization previews.
+	photos := make([]string, 7000)
+	for i := range photos {
+		photos[i] = "100000"
+	}
+	payload, err := json.Marshal(OrganizationCommand{Photos: photos, RootID: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) <= 32<<10 {
+		t.Fatalf("expected payload >32KB, got %d bytes", len(payload))
+	}
+	// Duplicate IDs trigger handler-level 400 ("Invalid or duplicate photo ID"),
+	// proving decode() accepted the >32KB JSON body.
+	problem := decodeResponse[APIProblem](t, c.call("POST", "/api/v1/organization/preview", string(payload), 400))
+	if strings.Contains(problem.Error, "32768") {
+		t.Fatalf("organization preview still rejected by 32KB limit: %+v", problem)
+	}
+	if problem.Error != "Invalid or duplicate photo ID" {
+		t.Fatalf("expected handler validation after body decode, got: %+v", problem)
+	}
+}
