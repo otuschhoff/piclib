@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -70,5 +71,12 @@ func TestReadOnlyDestinationConstraintsAndSidecarAssociations(t *testing.T) {
 	cancel()
 	if _, err := root.InspectDestination(canceled, []string{"a.jpg"}); err == nil {
 		t.Fatal("cancellation ignored")
+	}
+	bulk := make([]string, 1500)
+	for i := range bulk {
+		bulk[i] = fmt.Sprintf("2024/2024-%02d/photo-%04d.jpg", (i%12)+1, i)
+	}
+	if _, err := root.InspectDestination(ctx, bulk); err != nil {
+		t.Fatalf("large destination preview over 1000 paths failed: %v", err)
 	}
 }

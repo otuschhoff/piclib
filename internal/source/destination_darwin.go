@@ -80,8 +80,8 @@ func (root Root) InspectDestination(ctx context.Context, paths []string) (state 
 	if err := ctx.Err(); err != nil {
 		return state, err
 	}
-	if len(paths) > 1000 {
-		return state, fmt.Errorf("destination preview supports at most 1000 paths")
+	if len(paths) > 40000 {
+		return state, fmt.Errorf("destination preview supports at most 40000 paths")
 	}
 	tree := &destinationNode{children: map[string]*destinationNode{}}
 	for _, name := range paths {
@@ -156,7 +156,7 @@ func (root Root) InspectDestination(ctx context.Context, paths []string) (state 
 			for _, name := range entries {
 				local++
 				count++
-				if local > 10000 || count > 50000 {
+				if local > 25000 || count > 250000 {
 					return fail("destination_directory_entry_limit", false)
 				}
 				names[key(name)] = append(names[key(name)], name)
