@@ -8,7 +8,7 @@
   import ScanProgress from './ScanProgress.svelte';
   import Icon from './Icon.svelte';
   import {APIError,type Client} from './api';
-  import {formatBytes} from './format';
+  import {estimateRemaining,formatBytes} from './format';
   import {explainOperationError} from './operationErrors';
   import {createRefresh} from './refresh';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,OperationItemsDTO,JobDTO,ScanDTO} from './contracts';
@@ -24,6 +24,7 @@
   let transferMode=$state<'copy'|'move'>('copy'),retireUnmanagedApproved=$state(false);
   let plan=$state.raw<OrganizationResult|null>(null),operation=$state<OperationDTO|null>(null),jobOutcomes=$state.raw<OperationItemsDTO|null>(null),open=$state(false);
   let filesListOpen=$state(false),filesVisible=$state(pageChunk),planListOpen=$state(false),planVisible=$state(pageChunk),outcomesVisible=$state(pageChunk);
+  let nowMs=$state(Date.now());
   let migratingRootId=$state('');
   let scanRoot=$state(''),scanID=$state(''),job=$state<JobDTO|null>(null),managerOpen=$state(false),copySubmitted=$state(false);
   let runs=$state<ScanDTO[]>([]),startingRoot=$state('');
@@ -218,6 +219,13 @@
   $effect(()=>{if(active){open=true;void load()}});
   $effect(()=>{revision;const stamp=photos.join(',');untrack(()=>{if(stamp!==selection){generation++;invalidate()}void load()})});
   $effect(()=>{if(workspace==='sources')managerOpen=true});
+  $effect(()=>{
+    const running=!!job&&['queued','running','cancel_requested'].includes(job.state)&&!!operation&&operation.total>0;
+    if(!running)return;
+    nowMs=Date.now();
+    const timer=setInterval(()=>{nowMs=Date.now()},1000);
+    return()=>clearInterval(timer);
+  });
   onMount(()=>{mounted=true;void load();return()=>{mounted=false;generation++;refreshTask.dispose()}});
 </script>
 
@@ -257,8 +265,11 @@
         {#if scanRun}<ScanProgress run={scanRun}/>{:else}<p role="status" class="sources-meta">Reading per-file scan progress…</p>{/if}
       {:else}
         {#if operation && operation.total > 0}
+          {@const startedMs=Date.parse(operation.createdAt)}
+          {@const updatedMs=Date.parse(operation.updatedAt)}
+          {@const eta=!settled?estimateRemaining(operation.processed,operation.total,startedMs,Math.max(nowMs,Number.isFinite(updatedMs)?updatedMs:0)):null}
           <progress class="job-progress-bar" value={operation.processed} max={operation.total}></progress>
-          <p role="status" class="sources-meta"><strong>{operation.processed} of {operation.total}</strong> file{operation.total===1?'':'s'} finished · job {job.state}{#if job.failed} · {job.failed} failed{/if}{#if job.cancelled} · {job.cancelled} cancelled{/if}.</p>
+          <p role="status" class="sources-meta"><strong>{operation.processed.toLocaleString()} of {operation.total.toLocaleString()}</strong> file{operation.total===1?'':'s'} finished{#if eta} · <span data-operation-eta>{eta.label}</span>{/if} · job {job.state}{#if job.failed} · {job.failed} failed{/if}{#if job.cancelled} · {job.cancelled} cancelled{/if}.</p>
         {:else}
           <p role="status" class="sources-meta">Job {job.state}: {job.completed}/{job.total} completed · {job.failed} failed · {job.cancelled} cancelled. Completed checkpoints are retained.</p>
         {/if}

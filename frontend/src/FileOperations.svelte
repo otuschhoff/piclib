@@ -1,7 +1,7 @@
 <script lang="ts">
   import {onMount} from 'svelte';
   import {APIError,type Client} from './api';
-  import {formatBytes} from './format';
+  import {estimateRemaining,formatBytes} from './format';
   import {createRefresh} from './refresh';
   import type {OperationRootDTO,OperationDTO,ImportCommand,ImportPreviewDTO,RecoveryDTO,RecoveryItemDTO,RecoveryPurgeCommand,RecoveryPurgeDTO,OperationItemsDTO,JobDTO} from './contracts';
   import JobActions from './JobActions.svelte';
@@ -171,8 +171,9 @@
     <p class="sources-hint">Retired files stay in root-local recovery until you explicitly undo or purge them. Export any operation's manifest below for an offline audit trail.</p>
     <label><input type="checkbox" bind:checked={undoApproved}/> Approve conditional undo of the next chosen operation, restoring moved originals and retaining publications in destination recovery.</label>
     {#each operations as op(op.id)}
+      {@const opEta=op.jobState==='running'?estimateRemaining(op.processed,op.total,Date.parse(op.createdAt),Math.max(Date.now(),Date.parse(op.updatedAt)||0)):null}
       <details><summary>{op.mode} {op.state}: {op.id}</summary>
-        <p>Job: {op.jobState}; checkpoints: {op.processed} / {op.total}. {op.error||'No operation error reported.'} Created {op.createdAt}; updated {op.updatedAt}.</p>
+        <p>Job: {op.jobState}; checkpoints: {op.processed} / {op.total}{#if opEta} ({opEta.label}){/if}. {op.error||'No operation error reported.'} Created {op.createdAt}; updated {op.updatedAt}.</p>
         <a href={'/api/v1/operations/'+encodeURIComponent(op.id)+'/manifest'} download={'piclib-operation-'+op.id+'.json'}>Export recovery manifest</a>
         <button disabled={busy} onclick={()=>{void client.library.operationItems(op.id).then(result=>{items=result}).catch(fail)}}>Show per-file outcomes</button>
         {#if items?.id===op.id}<ul aria-label="Per-file operation outcomes">{#each items.items as item(item.ordinal)}<li>{item.source} to {item.destination}: {item.reuse?'verified reuse':item.sidecar?'sidecar copy':'verified copy'} · {item.state} {item.error}</li>{/each}</ul>{/if}
