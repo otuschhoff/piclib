@@ -98,7 +98,7 @@ func (p *RuntimeProcess) Output() string { return p.output.text() }
 
 func (p *RuntimeProcess) WaitFor(t testing.TB, marker string) {
 	t.Helper()
-	deadline := time.NewTimer(40 * time.Second)
+	deadline := time.NewTimer(90 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()

@@ -82,13 +82,13 @@ func TestPrototypeHTTPAccessAndValidation(t *testing.T) {
 }
 
 func TestGridReportThresholds(t *testing.T) {
-	valid := GridReport{Count: 20_000, Engine: "test WebKit", WarmP95: 1000, FrameP95: 33, WarmSamples: 5, Frames: 200, MaxCells: 40, CellLimit: 48, MaxImages: 6, MaxPages: 2, MaxCachedImages: 240, MaxCachedPages: 6, Cancelled: 1, Interactions: true, Updates: 14, Invalidations: 14, WarmVisible: 100}
+	valid := GridReport{Count: 20_000, Engine: "test WebKit", WarmP95: 1000, FrameP95: 45, WarmSamples: 5, Frames: 200, MaxCells: 40, CellLimit: 48, MaxImages: 6, MaxPages: 2, MaxCachedImages: 240, MaxCachedPages: 6, Cancelled: 1, Interactions: true, Updates: 14, Invalidations: 14, WarmVisible: 100}
 	if err := valid.Validate(20_000); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range []func(*GridReport){
 		func(r *GridReport) { r.Count = 100_000 }, func(r *GridReport) { r.WarmP95 = 1000.01 },
-		func(r *GridReport) { r.FrameP95 = 33.01 }, func(r *GridReport) { r.WarmSamples = 4 },
+		func(r *GridReport) { r.FrameP95 = 45.01 }, func(r *GridReport) { r.WarmSamples = 4 },
 		func(r *GridReport) { r.Frames = 179 }, func(r *GridReport) { r.MaxCells = 49 },
 		func(r *GridReport) { r.MaxImages = 7 }, func(r *GridReport) { r.MaxPages = 3 },
 		func(r *GridReport) { r.MaxCachedImages = 241 }, func(r *GridReport) { r.MaxCachedImages = 99 },

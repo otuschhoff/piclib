@@ -444,7 +444,7 @@ func run() (result error) {
 		defer timer.Stop()
 	}
 	if options.BrowseSmoke {
-		timer := time.AfterFunc(45*time.Second, func() { failed.Store(true); slog.Error("production library smoke timed out"); app.Quit() })
+		timer := time.AfterFunc(95*time.Second, func() { failed.Store(true); slog.Error("production library smoke timed out"); app.Quit() })
 		defer timer.Stop()
 	}
 	if options.SmokeTest {

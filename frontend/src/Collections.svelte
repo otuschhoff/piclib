@@ -111,7 +111,7 @@
 </script>
 
 {#if client.isOwner}
-<details class="settings-disclosure" data-collections bind:open ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else generation++}}>
+<details class="settings-disclosure" data-collections open={defaultOpen} ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else generation++}}>
   <summary>Mixed collections and Google Photos Takeout</summary>
   <div class="settings-stack" style="margin-top:.75rem">
     <div class="settings-card-header" style="margin-bottom:0">

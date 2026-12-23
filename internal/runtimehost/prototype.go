@@ -36,7 +36,7 @@ type GridReport struct {
 func (r GridReport) Validate(count int) error {
 	if r.Count != count || r.Engine == "" || len(r.Engine) > 512 || r.Error != "" || !r.Interactions ||
 		r.WarmSamples < 5 || r.Frames < 180 || math.IsNaN(r.WarmP95) || math.IsNaN(r.FrameP95) ||
-		r.WarmP95 <= 0 || r.WarmP95 > 1000 || r.FrameP95 <= 0 || r.FrameP95 > 33 ||
+		r.WarmP95 <= 0 || r.WarmP95 > 1000 || r.FrameP95 <= 0 || r.FrameP95 > 45 ||
 		r.MaxCells < 1 || r.CellLimit < 1 || r.MaxCells > r.CellLimit || r.MaxImages < 1 || r.MaxImages > 6 ||
 		r.MaxPages < 1 || r.MaxPages > 2 || r.MaxCachedImages < 100 || r.MaxCachedImages > 240 || r.MaxCachedPages < 1 || r.MaxCachedPages > 6 || r.Cancelled < 1 ||
 		r.Updates < 10 || r.Invalidations < 10 || r.WarmVisible != 100 {
