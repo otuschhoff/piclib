@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,9 +28,11 @@ import (
 )
 
 func (s *Service) Handler() jobs.Handler {
-	return jobs.Handler{Kind: JobKind, Pool: "io", Timeout: 10 * time.Minute, Run: func(ctx context.Context, _ source.Root, item catalog.JobItem, progress func(int64) error) (source.Result, error) {
+	return jobs.Handler{Kind: JobKind, Pool: "io", Timeout: 24 * time.Hour, Run: func(ctx context.Context, _ source.Root, item catalog.JobItem, progress func(int64) error) (source.Result, error) {
+		slog.Info("drive sync job started", "job", item.JobID, "plan", item.Path)
 		err := s.Run(ctx, item.Path, progress)
 		if err != nil {
+			slog.Warn("drive sync job failed", "job", item.JobID, "plan", item.Path, "error", err)
 			var provider *driveprovider.Error
 			if errors.As(err, &provider) {
 				retry := provider.Kind == driveprovider.Quota || provider.Kind == driveprovider.Transport || provider.Kind == driveprovider.Incomplete
@@ -36,6 +40,7 @@ func (s *Service) Handler() jobs.Handler {
 			}
 			return source.Result{}, err
 		}
+		slog.Info("drive sync job completed", "job", item.JobID, "plan", item.Path)
 		return source.Result{Bytes: item.Signature.Size, SHA256: hash([]byte(item.Path))}, nil
 	}}
 }
@@ -95,8 +100,16 @@ func (s *Service) Apply(ctx context.Context, in ApplyRequest) (Plan, error) {
 		if old.ID == p.ID || old.SelectionID != p.SelectionID || old.Approval == nil || old.State == "verified" || old.State == "superseded" {
 			continue
 		}
-		if old.State != "paused" && old.State != "conflicted" {
-			return Plan{}, catalog.ErrBusy
+		if old.State == "queued" || old.State == "transferring" {
+			active := true
+			if old.JobID != "" {
+				if job, jobErr := s.cfg.Store.Job(ctx, old.JobID); jobErr == nil {
+					active = job.State == "queued" || job.State == "running" || job.State == "interrupted" || job.State == "cancel_requested"
+				}
+			}
+			if active {
+				return Plan{}, catalog.ErrBusy
+			}
 		}
 		old.State = "superseded"
 		if err := s.savePlan(ctx, &old); err != nil {
@@ -213,6 +226,10 @@ func (s *Service) Retry(ctx context.Context, id string) (Plan, error) {
 // plan can be retried after that operation completes, including after restart.
 func (s *Service) Run(ctx context.Context, id string, progress func(int64) error) (result error) {
 	defer func() { result = errors.Join(result, s.persistCurrent()) }()
+	// Wait for Apply/Retry's queue() (which holds s.admission while writing p.JobID
+	// after CreateJob) to finish saving the plan so Run never loads a stale revision.
+	s.admission.Lock()
+	s.admission.Unlock()
 	p, err := s.plan(ctx, id)
 	if err != nil {
 		return err
@@ -226,11 +243,12 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if retry, err := time.Parse(time.RFC3339Nano, p.RetryAt); err == nil && time.Now().Before(retry) {
 		return &source.Failure{Code: "drive_backoff", Retryable: true}
 	}
+	defer func() { s.recordRunFailure(ctx, &p, result) }()
 	authority, ok := catalog.ContextAuthority(ctx)
 	if !ok || authority.Principal.ID != p.Actor.ID || authority.Principal.Revision != p.Actor.Revision {
 		return catalog.ErrForbidden
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 24*time.Hour)
 	defer cancel()
 	s.mu.Lock()
 	if _, exists := s.running[id]; exists || s.selectionRuns[p.SelectionID] != "" {
@@ -240,11 +258,20 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if s.selectionRuns == nil {
 		s.selectionRuns = map[string]string{}
 	}
+	if s.liveBytes == nil {
+		s.liveBytes = map[string]int64{}
+	}
 	s.selectionRuns[p.SelectionID] = id
 	s.running[id] = cancel
+	s.liveBytes[id] = p.ProcessedBytes
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); delete(s.running, id); delete(s.selectionRuns, p.SelectionID); s.mu.Unlock() }()
-	defer func() { s.recordRunFailure(ctx, &p, result) }()
+	defer func() {
+		s.mu.Lock()
+		delete(s.running, id)
+		delete(s.selectionRuns, p.SelectionID)
+		delete(s.liveBytes, id)
+		s.mu.Unlock()
+	}()
 	release, err := s.acquireWork(ctx)
 	if err != nil {
 		return err
@@ -267,13 +294,17 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	}
 	manifestCache := map[string]*manifestNode{}
 	inventoryCache := map[string]driveprovider.File{}
+	var folderTree *remoteFolderTree
 	permit := func() error {
 		if err := s.permit(ctx, sel, p.Epoch); err != nil {
 			return err
 		}
-		files, err := remoteInventory(ctx, provider, sel.FolderID, inventoryCache)
+		files, tree, err := walkRemoteTree(ctx, provider, sel.FolderID, inventoryCache)
 		if err != nil {
 			return err
+		}
+		if folderTree == nil {
+			folderTree = tree
 		}
 		log, err := readManifestLog(ctx, provider, files, libraryInfo.UUID, sel.ID, manifestCache)
 		if err != nil {
@@ -315,15 +346,26 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			manifestItems[i.Key] = i
 		}
 	}
+	// Parallelize pure new local->Drive uploads across the configured worker pool
+	// to maximize throughput on large libraries while throttling SQLite plan saves.
+	acct, _, _ := s.loadAccount(ctx)
+	workers := effectiveUploadWorkers(acct.UploadWorkers)
+	if workers > 1 {
+		var parallelItems []Item
+		for _, item := range p.Items {
+			if decisions[item.Key] == "keep-local" && item.Local != nil && item.Remote == nil && p.Progress[item.Key].State != "verified" {
+				parallelItems = append(parallelItems, item)
+			}
+		}
+		if len(parallelItems) > 1 {
+			if err := s.runParallelUploads(ctx, &p, sel, parallelItems, workers, provider, folderTree, next, manifestItems, progress); err != nil {
+				return err
+			}
+		}
+	}
 	for _, item := range p.Items {
 		if err := permit(); err != nil {
 			return err
-		}
-		for _, choice := range decisions {
-			if choice == "skip" {
-				p.State = "conflicted"
-				return s.savePlan(ctx, &p)
-			}
 		}
 		checkpoint := p.Progress[item.Key]
 		if checkpoint.State == "verified" {
@@ -374,14 +416,14 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			if item.Local == nil {
 				return ErrReview
 			}
-			if item.Remote != nil && item.LocalHash == item.RemoteHash {
+			if item.Remote != nil && item.LocalHash == item.RemoteHash && item.Local.Private == isObfuscatedName(item.Remote.Name) {
 				baseline = baselineFor(item, *item.Local, item.Remote.ID, item.LocalHash, item.LocalMetadataHash, item.Remote.Name)
 				if err := s.recheckLocal(ctx, sel, *item.Local); err != nil {
 					return err
 				}
 				break
 			}
-			f, err := s.upload(ctx, &p, sel, item, item.Local, provider, false, permit)
+			f, err := s.upload(ctx, &p, sel, item, item.Local, provider, folderTree, false, permit)
 			if err != nil {
 				return err
 			}
@@ -424,7 +466,7 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			baseline = b
 		case "keep-both":
 			if item.Local != nil && item.Remote != nil {
-				f, err := s.upload(ctx, &p, sel, item, item.Local, provider, true, permit)
+				f, err := s.upload(ctx, &p, sel, item, item.Local, provider, folderTree, true, permit)
 				if err != nil {
 					return err
 				}
@@ -450,7 +492,7 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 				}
 				manifestItems[b.Key] = manifestEntry(b, m)
 			} else if item.Local != nil {
-				f, err := s.upload(ctx, &p, sel, item, item.Local, provider, true, permit)
+				f, err := s.upload(ctx, &p, sel, item, item.Local, provider, folderTree, true, permit)
 				if err != nil {
 					return err
 				}
@@ -617,10 +659,11 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if err := permit(); err != nil {
 		return err
 	}
-	files, err := remoteInventory(ctx, provider, sel.FolderID, inventoryCache)
+	files, verifiedTree, err := walkRemoteTree(ctx, provider, sel.FolderID, inventoryCache)
 	if err != nil {
 		return err
 	}
+	folderTree = verifiedTree
 	byID := map[string]driveprovider.File{}
 	for _, f := range files {
 		byID[f.ID] = f
@@ -642,8 +685,16 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			return fmt.Errorf("publish-payload-missing: %w", ErrReview)
 		}
 		checkpoint := p.Progress[key]
+		expectedWireBytes := i.Bytes
+		if isObfuscatedName(next[key].RemoteName) {
+			expectedWireBytes += obfuscatedHeaderBytes
+		}
 		if checkpoint.RemoteID == i.RemoteID && checkpoint.Intent != "" && checkpoint.ExpectedHash == i.SHA256 {
-			_, err := verifyOwnUpload(ctx, provider, f.ID, checkpoint.Intent, sel.FolderID, catalog.PlanningFile{Path: next[key].RemoteName, SHA256: i.SHA256}, i.Bytes, func() error { return s.permit(ctx, sel, p.Epoch) })
+			parentFolder := sel.FolderID
+			if targetID, ok := folderTree.idFor(relativeSubdir(sel.Subpath, i.Path)); ok {
+				parentFolder = targetID
+			}
+			_, err := verifyOwnUpload(ctx, provider, f.ID, checkpoint.Intent, parentFolder, catalog.PlanningFile{Path: next[key].RemoteName, SHA256: i.SHA256}, expectedWireBytes, func() error { return s.permit(ctx, sel, p.Epoch) }, checkpoint.WireHash)
 			if err != nil {
 				return err
 			}
@@ -652,7 +703,8 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			if err != nil {
 				return err
 			}
-			if hash(data) != i.SHA256 || !sameRemote(verified, f) {
+			plain, isObf, deobfErr := deobfuscateBytes(data)
+			if deobfErr != nil || (isObfuscatedName(f.Name) && !isObf) || hash(plain) != i.SHA256 || !sameRemote(verified, f) {
 				return fmt.Errorf("publish-payload-readback: %w", ErrReview)
 			}
 		}
@@ -802,7 +854,7 @@ func (s *Service) recheckItem(ctx context.Context, sel Selection, i Item, checkp
 	return nil
 }
 
-func (s *Service) upload(ctx context.Context, p *Plan, sel Selection, i Item, f *catalog.PlanningFile, provider Provider, newObject bool, permit func() error) (driveprovider.File, error) {
+func (s *Service) upload(ctx context.Context, p *Plan, sel Selection, i Item, f *catalog.PlanningFile, provider Provider, folderTree *remoteFolderTree, newObject bool, permit func() error) (driveprovider.File, error) {
 	if err := s.recheckLocal(ctx, sel, *f); err != nil {
 		return driveprovider.File{}, err
 	}
@@ -834,7 +886,28 @@ func (s *Service) upload(ctx context.Context, p *Plan, sel Selection, i Item, f 
 	}
 	// Replacements are new stable-ID immutable blobs, never an unsafe overwrite.
 	// The reviewed original must still match after staging and before linking.
-	result, err := s.uploadBytes(ctx, p, sel, i.Key, *f, data, "", "", provider, permit)
+	wireData := data
+	wireFile := *f
+	if f.Private {
+		wireData, err = obfuscateBytes(data)
+		if err != nil {
+			return driveprovider.File{}, err
+		}
+		wireFile.Path = obfuscatedPayloadName(i.Key)
+	}
+	wireHash := hash(wireData)
+	cp := p.Progress[i.Key]
+	cp.WireHash = wireHash
+	p.Progress[i.Key] = cp
+	targetFolder := sel.FolderID
+	if folderTree != nil {
+		var dirErr error
+		targetFolder, dirErr = folderTree.ensureDir(ctx, provider, relativeSubdir(sel.Subpath, f.Path))
+		if dirErr != nil {
+			return driveprovider.File{}, dirErr
+		}
+	}
+	result, err := s.uploadBytesInFolder(ctx, p, sel, i.Key, targetFolder, wireFile, wireData, "", "", provider, permit)
 	if err != nil {
 		return result, err
 	}
@@ -851,6 +924,10 @@ func (s *Service) upload(ctx context.Context, p *Plan, sel Selection, i Item, f 
 }
 
 func (s *Service) uploadBytes(ctx context.Context, p *Plan, sel Selection, key string, f catalog.PlanningFile, data []byte, id, etag string, provider Provider, permit func() error) (driveprovider.File, error) {
+	return s.uploadBytesInFolder(ctx, p, sel, key, sel.FolderID, f, data, id, etag, provider, permit)
+}
+
+func (s *Service) uploadBytesInFolder(ctx context.Context, p *Plan, sel Selection, key, targetFolder string, f catalog.PlanningFile, data []byte, id, etag string, provider Provider, permit func() error) (driveprovider.File, error) {
 	ownPermit := func() error { return s.permit(ctx, sel, p.Epoch) }
 	checkpoint := p.Progress[key]
 	if checkpoint.Intent == "" {
@@ -878,7 +955,7 @@ func (s *Service) uploadBytes(ctx context.Context, p *Plan, sel Selection, key s
 	existing, err := provider.Get(ctx, id)
 	if err == nil {
 		if existing.AppProperties[driveprovider.OperationKey] == checkpoint.Intent {
-			verified, err := verifyOwnUpload(ctx, provider, id, checkpoint.Intent, sel.FolderID, f, int64(len(data)), ownPermit)
+			verified, err := verifyOwnUpload(ctx, provider, id, checkpoint.Intent, targetFolder, f, int64(len(data)), ownPermit, checkpoint.WireHash)
 			if err != nil {
 				return driveprovider.File{}, err
 			}
@@ -911,7 +988,7 @@ func (s *Service) uploadBytes(ctx context.Context, p *Plan, sel Selection, key s
 	if err != nil {
 		return driveprovider.File{}, err
 	}
-	req := driveprovider.UploadRequest{ID: id, ParentID: sel.FolderID, Name: path.Base(f.Path), MIMEType: uploadMIME(f.Path), Intent: checkpoint.Intent, ETag: etag, Content: data, Update: etag != "", SessionURL: session, BeforeChunk: func() error {
+	req := driveprovider.UploadRequest{ID: id, ParentID: targetFolder, Name: path.Base(f.Path), MIMEType: uploadMIME(f.Path), Intent: checkpoint.Intent, ETag: etag, Content: data, Update: etag != "", SessionURL: session, BeforeChunk: func() error {
 		return s.permit(ctx, sel, p.Epoch)
 	}, PersistSession: func(value string) error {
 		if err := s.permit(ctx, sel, p.Epoch); err != nil {
@@ -933,7 +1010,7 @@ func (s *Service) uploadBytes(ctx context.Context, p *Plan, sel Selection, key s
 	if err := ownPermit(); err != nil {
 		return result, err
 	}
-	verified, err := verifyOwnUpload(ctx, provider, id, checkpoint.Intent, sel.FolderID, f, int64(len(data)), ownPermit)
+	verified, err := verifyOwnUpload(ctx, provider, id, checkpoint.Intent, targetFolder, f, int64(len(data)), ownPermit, checkpoint.WireHash)
 	if err != nil {
 		return result, err
 	}
@@ -951,6 +1028,283 @@ func (s *Service) uploadBytes(ctx context.Context, p *Plan, sel Selection, key s
 	}
 	_ = s.writeCapability(p.ID, key, "")
 	return result, nil
+}
+
+func (s *Service) runParallelUploads(
+	ctx context.Context,
+	p *Plan,
+	sel Selection,
+	items []Item,
+	workers int,
+	provider Provider,
+	folderTree *remoteFolderTree,
+	next map[string]Baseline,
+	manifestItems map[string]ManifestItem,
+	progress func(int64) error,
+) error {
+	if workers > len(items) {
+		workers = len(items)
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var permitMu sync.Mutex
+	var lastPermit time.Time
+	fastPermit := func() error {
+		if err := workCtx.Err(); err != nil {
+			return err
+		}
+		permitMu.Lock()
+		recent := !lastPermit.IsZero() && time.Since(lastPermit) < 2*time.Second
+		permitMu.Unlock()
+		if recent {
+			return nil
+		}
+		if err := s.permit(workCtx, sel, p.Epoch); err != nil {
+			return err
+		}
+		permitMu.Lock()
+		lastPermit = time.Now()
+		permitMu.Unlock()
+		return nil
+	}
+	root, err := s.cfg.Store.AuthorizedRoot(workCtx, sel.RootID)
+	if err != nil {
+		return err
+	}
+	jobsCh := make(chan Item)
+	var planMu sync.Mutex
+	var firstErr error
+	var errOnce sync.Once
+	recordErr := func(e error) {
+		if e == nil {
+			return
+		}
+		errOnce.Do(func() {
+			firstErr = e
+			cancel()
+		})
+	}
+	lastSave := time.Now()
+	lastProgress := time.Now()
+	unsaved := 0
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobsCh {
+				if workCtx.Err() != nil {
+					return
+				}
+				if err := fastPermit(); err != nil {
+					recordErr(err)
+					return
+				}
+				f := *item.Local
+				planMu.Lock()
+				checkpoint := p.Progress[item.Key]
+				planMu.Unlock()
+				if checkpoint.Intent == "" {
+					checkpoint.Intent = uuid.NewString()
+				}
+				if !within(sel.Subpath, f.Path) {
+					recordErr(ErrReview)
+					return
+				}
+				sig, inspectErr := root.Source.Inspect(f.Path)
+				if inspectErr != nil {
+					recordErr(inspectErr)
+					return
+				}
+				if !source.Matches(sig, f.Signature) {
+					recordErr(ErrReview)
+					return
+				}
+				if f.Signature.Size < 1 || f.Signature.Size > MaxFileBytes {
+					recordErr(ErrUnsupported)
+					return
+				}
+				var data []byte
+				readErr := (&source.Verifier{}).WithFile(workCtx, root.Source, f.Path, f.Signature, func(file *os.File) error {
+					data = make([]byte, f.Signature.Size)
+					if _, err := io.ReadFull(file, data); err != nil {
+						return err
+					}
+					var extra [1]byte
+					if n, err := file.Read(extra[:]); n != 0 || err != io.EOF {
+						return ErrReview
+					}
+					return nil
+				})
+				if readErr != nil {
+					recordErr(readErr)
+					return
+				}
+				if int64(len(data)) > MaxFileBytes || hash(data) != f.SHA256 {
+					recordErr(ErrReview)
+					return
+				}
+				wireData := data
+				wireFile := f
+				if f.Private {
+					var obfErr error
+					wireData, obfErr = obfuscateBytes(data)
+					if obfErr != nil {
+						recordErr(obfErr)
+						return
+					}
+					wireFile.Path = obfuscatedPayloadName(item.Key)
+				}
+				wireHash := hash(wireData)
+				targetFolder := sel.FolderID
+				if folderTree != nil {
+					var dirErr error
+					targetFolder, dirErr = folderTree.ensureDir(workCtx, provider, relativeSubdir(sel.Subpath, f.Path))
+					if dirErr != nil {
+						recordErr(dirErr)
+						return
+					}
+				}
+				var verified driveprovider.File
+				var uploadErr error
+				for attempt := range 4 {
+					if attempt > 0 {
+						backoff := time.Duration(attempt) * time.Second
+						select {
+						case <-workCtx.Done():
+							return
+						case <-time.After(backoff):
+						}
+					}
+					id := checkpoint.RemoteID
+					if id == "" || attempt > 0 {
+						var genErr error
+						id, genErr = provider.GenerateID(workCtx)
+						if genErr != nil {
+							uploadErr = genErr
+							continue
+						}
+						checkpoint.Intent = uuid.NewString()
+					}
+					req := driveprovider.UploadRequest{
+						ID:          id,
+						ParentID:    targetFolder,
+						Name:        path.Base(wireFile.Path),
+						MIMEType:    uploadMIME(wireFile.Path),
+						Intent:      checkpoint.Intent,
+						Content:     wireData,
+						BeforeChunk: fastPermit,
+					}
+					result, upErr := provider.Upload(workCtx, req)
+					if upErr != nil {
+						uploadErr = upErr
+						var pe *driveprovider.Error
+						if errors.As(upErr, &pe) && (pe.Kind == driveprovider.Conflict || pe.Kind == driveprovider.Quota || pe.Kind == driveprovider.Transport || pe.Kind == driveprovider.Incomplete) {
+							continue
+						}
+						break
+					}
+					v, verErr := verifyOwnUpload(workCtx, provider, id, checkpoint.Intent, targetFolder, wireFile, int64(len(wireData)), fastPermit, wireHash)
+					if verErr != nil {
+						uploadErr = verErr
+						var pe *driveprovider.Error
+						if errors.As(verErr, &pe) && (pe.Kind == driveprovider.Conflict || pe.Kind == driveprovider.Quota || pe.Kind == driveprovider.Transport || pe.Kind == driveprovider.Incomplete) {
+							continue
+						}
+						break
+					}
+					if result.ID != id {
+						uploadErr = ErrReview
+						break
+					}
+					verified = v
+					uploadErr = nil
+					break
+				}
+				if uploadErr != nil {
+					recordErr(uploadErr)
+					return
+				}
+				baseline := baselineFor(item, f, verified.ID, item.LocalHash, item.LocalMetadataHash, verified.Name)
+				m := itemMetadata(item, "keep-local")
+				baseline.Metadata = &m
+				checkpoint.RemoteID = verified.ID
+				checkpoint.ExpectedHash = f.SHA256
+				checkpoint.WireHash = wireHash
+				checkpoint.State = "verified"
+				checkpoint.Bytes = item.Bytes
+				checkpoint.Result = &baseline
+				checkpoint.Metadata = &m
+
+				planMu.Lock()
+				p.Progress[item.Key] = checkpoint
+				next[item.Key] = baseline
+				manifestItems[item.Key] = manifestEntry(baseline, m)
+				p.ProcessedBytes += item.Bytes
+				unsaved++
+				shouldSave := unsaved >= 500 || time.Since(lastSave) >= 60*time.Second
+				shouldProgress := shouldSave || time.Since(lastProgress) >= 2*time.Second
+				processedNow := p.ProcessedBytes
+				s.mu.Lock()
+				if s.liveBytes != nil {
+					s.liveBytes[p.ID] = processedNow
+				}
+				s.mu.Unlock()
+				if shouldSave {
+					if saveErr := s.savePlan(workCtx, p); saveErr != nil {
+						if errors.Is(saveErr, catalog.ErrBusy) || errors.Is(saveErr, context.DeadlineExceeded) {
+							// Transient SQLite busy during a periodic checkpoint must not
+							// abort a long-running parallel upload; retry on the next tick.
+							slog.Warn("drive sync periodic checkpoint skipped; will retry", "plan", p.ID, "error", saveErr)
+							lastSave = time.Now()
+						} else {
+							planMu.Unlock()
+							recordErr(saveErr)
+							return
+						}
+					} else {
+						lastSave = time.Now()
+						unsaved = 0
+					}
+				}
+				if shouldProgress {
+					lastProgress = time.Now()
+				}
+				planMu.Unlock()
+				if shouldProgress && progress != nil {
+					if err := progress(processedNow); err != nil && !errors.Is(err, catalog.ErrBusy) && !errors.Is(err, context.DeadlineExceeded) {
+						recordErr(err)
+						return
+					}
+				}
+			}
+		}()
+	}
+	for _, item := range items {
+		select {
+		case jobsCh <- item:
+		case <-workCtx.Done():
+		}
+		if workCtx.Err() != nil {
+			break
+		}
+	}
+	close(jobsCh)
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	if unsaved > 0 {
+		if err := s.savePlan(ctx, p); err != nil {
+			return err
+		}
+		if progress != nil {
+			if err := progress(p.ProcessedBytes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) capabilityPath(plan, key string) string {
@@ -1024,7 +1378,8 @@ func (s *Service) download(ctx context.Context, p *Plan, sel Selection, i Item, 
 		if err != nil {
 			return Baseline{}, false, err
 		}
-		if hash(data) != i.RemoteHash || !sameRemote(verified, *i.Remote) {
+		plain, isObf, deobfErr := deobfuscateBytes(data)
+		if deobfErr != nil || (isObfuscatedName(i.Remote.Name) && !isObf) || hash(plain) != i.RemoteHash || !sameRemote(verified, *i.Remote) {
 			return Baseline{}, false, ErrReview
 		}
 		if err := permit(); err != nil {
@@ -1038,7 +1393,11 @@ func (s *Service) download(ctx context.Context, p *Plan, sel Selection, i Item, 
 				return Baseline{}, false, err
 			}
 		}
-		if err := s.stageDownload(ctx, checkpoint.UploadID, i.Remote.Name, data); err != nil {
+		stageName := i.Remote.Name
+		if isObf && i.Path != "" {
+			stageName = path.Base(i.Path)
+		}
+		if err := s.stageDownload(ctx, checkpoint.UploadID, stageName, plain); err != nil {
 			return Baseline{}, false, err
 		}
 	}

@@ -94,7 +94,7 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 		limit = 128 << 10
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/drive/") {
-		limit = 128 << 10
+		limit = 2 << 20
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil || !utf8.Valid(data) || len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '{' {
@@ -168,7 +168,11 @@ func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin := r.Header.Get("Origin")
-	if (origin != "" && origin != requestOrigin) || (r.Method != http.MethodGet && r.Method != http.MethodHead && origin != requestOrigin) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+	// OAuth redirects from accounts.google.com to /auth/callback are inherently
+	// cross-site GET navigations; allow them through to the state-bound callback
+	// handler when not redirecting HTTP to HTTPS.
+	isDriveCallback := r.Method == http.MethodGet && r.URL.Path == "/auth/callback" && l.origins != nil && l.redirectURL == ""
+	if !isDriveCallback && ((origin != "" && origin != requestOrigin) || (r.Method != http.MethodGet && r.Method != http.MethodHead && origin != requestOrigin) || r.Header.Get("Sec-Fetch-Site") == "cross-site") {
 		problem(w, http.StatusForbidden, "same-origin requests required")
 		return
 	}

@@ -12,7 +12,8 @@
   import {explainOperationError} from './operationErrors';
   import {createRefresh} from './refresh';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,OperationItemsDTO,JobDTO,ScanDTO} from './contracts';
-  let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{},onmigrateroot}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>;onmigrateroot?:(rootId:string)=>void|Promise<void>}=$props();
+  let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{},onmigrateroot}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|'takeout'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>;onmigrateroot?:(rootId:string)=>void|Promise<void>}=$props();
+  let takeoutSource=$state<'zip'|'dir'>('zip'),takeoutRefresh=$state(0);
   const bulkFileThreshold=200;
   const pageChunk=100;
   let roots=$state<RootDTO[]>([]),files=$state.raw<{photo:string;file:FileDTO}[]>([]);
@@ -163,7 +164,7 @@
       copySubmitted=true;
     });
   }
-  function chooseFlow(value:'scan'|'copy'):void{flow=value;job=null;jobOutcomes=null;error='';void load()}
+  function chooseFlow(value:'scan'|'copy'|'takeout'):void{flow=value;job=null;jobOutcomes=null;error='';void load()}
   async function loadJobOutcomes():Promise<void>{
     if(!operation)return;
     const id=operation.id;
@@ -241,6 +242,7 @@
   <div class="intake-choices" class:compact={!!flow} hidden={workspace!=='add'} aria-label="How to add photos">
     <button data-add-flow="scan" aria-pressed={flow==='scan'} disabled={busy} onclick={()=>chooseFlow('scan')}><strong>Scan a folder</strong><span>Link an existing folder in place (read-only). No managed storage needed.</span></button>
     <button data-add-flow="copy" aria-pressed={flow==='copy'} disabled={busy} onclick={()=>chooseFlow('copy')}><strong>Migrate to managed storage</strong><span>{#if photos.length}{photos.length} photo{photos.length===1?'':'s'} selected — clone (APFS) or move into managed storage.{:else}Clone or move photos into managed storage while keeping searchable origin paths.{/if}</span></button>
+    {#if client.isOwner}<button data-add-flow="takeout" aria-pressed={flow==='takeout'} disabled={busy} onclick={()=>chooseFlow('takeout')}><strong>Import Google Takeout</strong><span>Import from Takeout ZIP(s) or an extracted folder directly into managed storage with default tags &amp; album.</span></button>{/if}
   </div>
   {#if workspace==='add'&&!flow}<p class="sources-hint">Choose how to add photos. Opening this panel never starts a scan, uploads a file or grants write access.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
@@ -598,7 +600,43 @@
   </section>
   <FileOperations {client} {onfailure}/>
   </div>
-  {#if client.isOwner}<details data-special-intake hidden={workspace!=='add'||flow==='scan'}><summary>Other imports: Takeout, archives &amp; Apple libraries</summary>
+  {#if client.isOwner && workspace==='add' && flow==='takeout'}
+    <section class="intake-step settings-stack" data-intake-step="takeout" aria-label="Import Google Photos Takeout">
+      <div class="settings-card-header" style="margin-bottom:0">
+        <div>
+          <h4>Import Google Photos Takeout</h4>
+          <p>Import directly into a managed folder with optional default tags and album.</p>
+        </div>
+        <div class="settings-presets" role="group" aria-label="Takeout source format" style="margin:0">
+          <button type="button" class="quiet" aria-pressed={takeoutSource==='zip'} onclick={()=>{takeoutSource='zip'}}>From ZIP file(s)</button>
+          <button type="button" class="quiet" aria-pressed={takeoutSource==='dir'} onclick={()=>{takeoutSource='dir'}}>From extracted folder</button>
+        </div>
+      </div>
+      {#if takeoutSource==='zip'}
+        <Archives {client} {onfailure} defaultOpen={true} onclassified={()=>{takeoutRefresh++}}/>
+      {:else}
+        <section class="settings-card">
+          <h4>1. Scan an extracted Takeout directory</h4>
+          <p class="settings-hint">Choose an extracted Google Takeout directory (e.g. <code>Takeout/</code> or <code>Takeout/Google Photos/</code>). Scanning is read-only and detects the Takeout collection automatically.</p>
+          {#if desktop}
+            <form onsubmit={event=>{event.preventDefault();void act(async()=>{const root=await client.library.discoverRoot(path);path='';await onchanged();await scan(root);takeoutRefresh++})}}>
+              <div class="path-picker-row">
+                <input bind:value={path} placeholder="Choose or enter extracted Takeout folder path" disabled={busy} required/>
+                <button type="button" class="quiet" disabled={busy} onclick={()=>void pickFolder('scan')}>Choose folder…</button>
+              </div>
+              <div class="settings-actions">
+                <button class="primary" disabled={busy||!path.trim()}>Link &amp; scan Takeout folder</button>
+              </div>
+            </form>
+          {:else}
+            <p class="settings-hint">Authorize the extracted Takeout directory on the desktop host or server, then select the detected collection below.</p>
+          {/if}
+        </section>
+      {/if}
+      <Collections {client} {onfailure} defaultOpen={true} refreshTrigger={takeoutRefresh}/>
+    </section>
+  {/if}
+  {#if client.isOwner}<details data-special-intake hidden={workspace!=='add'||flow==='scan'||flow==='takeout'}><summary>Other imports: Takeout, archives &amp; Apple libraries</summary>
     <p class="sources-hint">Google Photos Takeout requires collection evidence and coverage review. ZIP archives extract to private staging before managed copy. Aperture, iPhoto and Photos packages are detected as unsupported.</p>
     <Collections {client} {onfailure}/><Archives {client} {onfailure}/>
   </details>{:else}<p class="sources-hint">Google Takeout, archive intake and folder role changes require the library owner.</p>{/if}

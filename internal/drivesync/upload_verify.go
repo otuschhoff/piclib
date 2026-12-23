@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/otuschhoff/piclib/internal/catalog"
@@ -15,7 +16,11 @@ import (
 // Establish their first immutable snapshot only after server-side revision
 // settlement, while proving the exact intended bytes and object identity.
 // This must never be used to refresh a reviewed existing remote object.
-func verifyOwnUpload(ctx context.Context, provider Provider, id, intent, folder string, f catalog.PlanningFile, bytes int64, permit func() error) (driveprovider.File, error) {
+func verifyOwnUpload(ctx context.Context, provider Provider, id, intent, folder string, f catalog.PlanningFile, bytes int64, permit func() error, wireHash ...string) (driveprovider.File, error) {
+	expectedWireHash := f.SHA256
+	if len(wireHash) > 0 && wireHash[0] != "" {
+		expectedWireHash = wireHash[0]
+	}
 	var last error
 	for attempt := range 6 {
 		if err := permit(); err != nil {
@@ -31,9 +36,19 @@ func verifyOwnUpload(ctx context.Context, provider Provider, id, intent, folder 
 					return current, fmt.Errorf("own-created-%s: %w", check.field, ErrReview)
 				}
 			}
+			// When Google Drive reports a server-computed SHA-256 checksum on the
+			// freshly uploaded immutable object, verify it directly without
+			// re-downloading the entire payload over the network.
+			if current.SHA256Checksum != "" && expectedWireHash != "" {
+				if !strings.EqualFold(current.SHA256Checksum, expectedWireHash) {
+					return current, fmt.Errorf("own-created-readback: %w", ErrReview)
+				}
+				return current, nil
+			}
 			data, verified, readErr := downloadRemote(ctx, provider, current, MaxFileBytes)
 			if readErr == nil {
-				if hash(data) != f.SHA256 || !sameRemote(verified, current) {
+				plain, isObf, deobfErr := deobfuscateBytes(data)
+				if deobfErr != nil || (isObfuscatedName(path.Base(f.Path)) && !isObf) || hash(plain) != f.SHA256 || !sameRemote(verified, current) {
 					return current, fmt.Errorf("own-created-readback: %w", ErrReview)
 				}
 				return verified, nil

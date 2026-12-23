@@ -45,6 +45,32 @@ export function estimateRemaining(
   };
 }
 
+export function estimateBytesRemaining(
+  processedBytesRaw: string | number,
+  totalBytesRaw: string | number,
+  startedAtMs: number,
+  nowMs: number,
+  initialBytes = 0,
+): { remainingSeconds: number; bytesPerSecond: number; percent: number; label: string } | null {
+  const processed = Number(processedBytesRaw);
+  const total = Number(totalBytesRaw);
+  if (!Number.isFinite(processed) || !Number.isFinite(total) || total <= 0 || processed < 0) return null;
+  const percent = Math.min(100, Math.round((processed / total) * 100));
+  if (processed >= total || !Number.isFinite(startedAtMs) || !Number.isFinite(nowMs)) return null;
+  const deltaBytes = processed - Math.max(0, initialBytes);
+  const elapsedSeconds = (nowMs - startedAtMs) / 1000;
+  if (deltaBytes <= 0 || elapsedSeconds < 0.5) return null;
+  const bytesPerSecond = deltaBytes / elapsedSeconds;
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return null;
+  const remainingSeconds = (total - processed) / bytesPerSecond;
+  return {
+    remainingSeconds,
+    bytesPerSecond,
+    percent,
+    label: `~${formatDuration(remainingSeconds)} remaining (${formatBytes(String(Math.round(bytesPerSecond)))}/s)`,
+  };
+}
+
 export function parseMinMiBToBytes(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return '';
   const text = String(value).trim();

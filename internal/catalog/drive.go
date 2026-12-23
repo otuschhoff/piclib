@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -23,7 +24,14 @@ func driveOwner(ctx context.Context, q principalQuery) error {
 }
 
 func (s *Store) CheckDriveAuthority(ctx context.Context, root ID, revision int64) error {
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	// Use a read-only transaction so high-frequency permit() checks across
+	// parallel Drive upload workers never contend for SQLite's write lock.
+	return s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rollback(tx) }()
 		if err := driveOwner(ctx, tx); err != nil {
 			return err
 		}
@@ -34,13 +42,28 @@ func (s *Store) CheckDriveAuthority(ctx context.Context, root ID, revision int64
 	})
 }
 
-func (s *Store) DriveRecords(ctx context.Context, kind string) (out []DriveRecord, err error) {
-	out = []DriveRecord{}
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+func (s *Store) DriveRecord(ctx context.Context, kind, id string) (out DriveRecord, err error) {
+	err = s.readTimeout(ctx, 30*time.Second, func(ctx context.Context, db *sql.DB) error {
 		if err := driveOwner(ctx, db); err != nil {
 			return err
 		}
-		rows, err := db.QueryContext(ctx, "SELECT kind,id,revision,data FROM drive_records WHERE kind=? ORDER BY id LIMIT 201", kind)
+		var data string
+		if err := db.QueryRowContext(ctx, "SELECT kind,id,revision,data FROM drive_records WHERE kind=? AND id=?", kind, id).Scan(&out.Kind, &out.ID, &out.Revision, &data); err != nil {
+			return err
+		}
+		out.Data = json.RawMessage(data)
+		return nil
+	})
+	return
+}
+
+func (s *Store) DriveRecords(ctx context.Context, kind string) (out []DriveRecord, err error) {
+	out = []DriveRecord{}
+	err = s.readTimeout(ctx, 30*time.Second, func(ctx context.Context, db *sql.DB) error {
+		if err := driveOwner(ctx, db); err != nil {
+			return err
+		}
+		rows, err := db.QueryContext(ctx, "SELECT kind,id,revision,data FROM drive_records WHERE kind=? ORDER BY updated_ns ASC,id ASC LIMIT 201", kind)
 		if err != nil {
 			return err
 		}
@@ -63,10 +86,10 @@ func (s *Store) DriveRecords(ctx context.Context, kind string) (out []DriveRecor
 }
 
 func (s *Store) SaveDriveRecord(ctx context.Context, r DriveRecord) (next int64, err error) {
-	if (r.Kind != "account" && r.Kind != "selection" && r.Kind != "plan") || !text(r.ID, 128) || r.ID == "" || len(r.Data) > 4<<20 || !json.Valid(r.Data) {
+	if (r.Kind != "account" && r.Kind != "selection" && r.Kind != "plan") || !text(r.ID, 128) || r.ID == "" || len(r.Data) > 64<<20 || !json.Valid(r.Data) {
 		return 0, ErrInvariant
 	}
-	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	err = s.writeTimeout(ctx, 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		if err := driveOwner(ctx, tx); err != nil {
 			return err
 		}
@@ -95,6 +118,13 @@ func (s *Store) SaveDriveRecord(ctx context.Context, r DriveRecord) (next int64,
 					return ErrBusy
 				}
 			}
+			if r.Kind == "plan" {
+				// Prune old superseded/unapproved preview blobs (beyond the 5 most recent)
+				// so large 7,000+ item plans don't bloat catalog.sqlite or stall WAL checkpoints.
+				_, _ = tx.ExecContext(ctx, `DELETE FROM drive_records WHERE kind='plan' AND id NOT IN (
+					SELECT id FROM drive_records WHERE kind='plan' ORDER BY updated_ns DESC,id DESC LIMIT 5
+				) AND (json_extract(data,'$.state')='superseded' OR (json_extract(data,'$.state')='awaiting_review' AND json_type(data,'$.Approved') IN ('null')))`)
+			}
 			_, err := tx.ExecContext(ctx, "INSERT INTO drive_records(kind,id,data,updated_ns) VALUES(?,?,?,?)", r.Kind, r.ID, string(r.Data), time.Now().UnixNano())
 			return err
 		}
@@ -113,9 +143,9 @@ func (s *Store) DriveFiles(ctx context.Context, root ID, prefix string) (out []P
 		if err := driveOwner(ctx, db); err != nil {
 			return err
 		}
-		rows, err := db.QueryContext(ctx, `SELECT p.id,v.id,r.id,f.id,v.number,p.description,f.relative_path,r.format,f.status,f.revision,coalesce(o.signature,'{}'),coalesce(o.sha256,'')
+		rows, err := db.QueryContext(ctx, `SELECT p.id,v.id,r.id,f.id,v.number,p.private,p.description,f.relative_path,r.format,f.status,f.revision,coalesce(o.signature,'{}'),coalesce(o.sha256,'')
 			FROM file_instances f JOIN representations r ON r.id=f.representation_id JOIN photo_versions v ON v.id=r.version_id JOIN photos p ON p.id=v.photo_id
-			LEFT JOIN file_observations o ON o.file_id=f.id WHERE f.root_id=? AND f.status!='retired' AND p.deleted=0 ORDER BY f.id LIMIT 10001`, root)
+			LEFT JOIN file_observations o ON o.file_id=f.id WHERE f.root_id=? AND f.status!='retired' AND p.deleted=0 ORDER BY f.id LIMIT 100001`, root)
 		if err != nil {
 			return err
 		}
@@ -123,12 +153,12 @@ func (s *Store) DriveFiles(ctx context.Context, root ID, prefix string) (out []P
 		n := 0
 		for rows.Next() {
 			n++
-			if n > 10000 {
-				return ErrBusy
+			if n > 100000 {
+				return fmt.Errorf("%w: managed root exceeds 100000 files; choose a narrower subfolder", ErrInvariant)
 			}
 			f := PlanningFile{Root: root}
 			var sig string
-			if err := rows.Scan(&f.Photo, &f.Version, &f.Representation, &f.ID, &f.VersionNumber, &f.Description, &f.Path, &f.Format, &f.Status, &f.Revision, &sig, &f.SHA256); err != nil {
+			if err := rows.Scan(&f.Photo, &f.Version, &f.Representation, &f.ID, &f.VersionNumber, &f.Private, &f.Description, &f.Path, &f.Format, &f.Status, &f.Revision, &sig, &f.SHA256); err != nil {
 				return err
 			}
 			if prefix != "" && f.Path != prefix && !(len(f.Path) > len(prefix) && f.Path[:len(prefix)+1] == prefix+"/") {
@@ -138,8 +168,8 @@ func (s *Store) DriveFiles(ctx context.Context, root ID, prefix string) (out []P
 				return err
 			}
 			out = append(out, f)
-			if len(out) > 100 {
-				return ErrBusy
+			if len(out) > 20000 {
+				return fmt.Errorf("%w: selected folder exceeds 20000 files for a single Drive selection; choose a narrower subfolder", ErrInvariant)
 			}
 		}
 		return rows.Err()

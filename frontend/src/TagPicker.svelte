@@ -1,7 +1,7 @@
 <script lang="ts">
   import type {TagChoice} from './tagSelection';
-  let {tags,query,loading,error,page,more,disabled=false,counts=false,onsearch,onprevious,onnext,onchoose}:{
-    tags:(TagChoice&{assigned?:string;deleted?:boolean})[];query:string;loading:boolean;error:string;page:number;more:boolean;disabled?:boolean;counts?:boolean;
+  let {tags,query,loading,error,page,more,disabled=false,counts=false,selectedId='',onsearch,onprevious,onnext,onchoose}:{
+    tags:(TagChoice&{assigned?:string;deleted?:boolean})[];query:string;loading:boolean;error:string;page:number;more:boolean;disabled?:boolean;counts?:boolean;selectedId?:string;
     onsearch:(query:string)=>void;onprevious:()=>void;onnext:()=>void;onchoose:(tag:TagChoice)=>void;
   }=$props();
 </script>
@@ -11,7 +11,7 @@
   {#if error}<p role="alert">{error} <button type="button" onclick={()=>onsearch(query)}>Retry</button></p>{/if}
   {#if loading}<p role="status">Loading labels…</p>{/if}
   <ul>
-    {#each tags as tag(tag.id)}<li><button type="button" disabled={disabled||loading} data-tag-choice={tag.id} onclick={()=>onchoose(tag)}>{tag.label}</button>{#if counts}<small>{tag.assigned} {tag.assigned==='1'?'photo':'photos'}{tag.deleted?' · Deleted':''}</small>{/if}</li>{/each}
+    {#each tags as tag(tag.id)}<li><button type="button" disabled={disabled||loading} data-tag-choice={tag.id} aria-pressed={selectedId?tag.id===selectedId:undefined} onclick={()=>onchoose(tag)}>{tag.label}</button>{#if counts}<small>{tag.assigned} {tag.assigned==='1'?'photo':'photos'}{tag.deleted?' · Deleted':''}</small>{/if}</li>{/each}
   </ul>
   {#if !loading&&!tags.length&&!error}<p>No matching labels.</p>{/if}
   {#if page||more}<div class="tag-pages">

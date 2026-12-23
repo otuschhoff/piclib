@@ -34,5 +34,6 @@ func (s *Service) commitVerified(ctx context.Context, sel *Selection, p *Plan) e
 	}
 	sel.revision++
 	p.revision++
+	s.cachePlanSummary(*p)
 	return nil
 }

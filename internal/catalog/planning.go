@@ -23,6 +23,7 @@ func (s *Store) CatalogRevision(ctx context.Context) (revision int64, err error)
 type PlanningFile struct {
 	Photo, Version, Representation, ID, Root  ID
 	VersionNumber                             int
+	Private                                   bool
 	Description, Path, Format, Status, SHA256 string
 	Revision                                  int64
 	Signature                                 source.Signature

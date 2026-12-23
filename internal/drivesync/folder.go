@@ -102,7 +102,9 @@ func (s *Service) CreateFolder(ctx context.Context, name string) (Folder, error)
 	file, err := provider.Get(ctx, intent.ID)
 	var pe *driveprovider.Error
 	if errors.As(err, &pe) && pe.Kind == driveprovider.NotFound {
-		file, err = provider.CreateFolder(ctx, intent.ID, intent.Name, "root", intent.Intent)
+		// Pass empty parentID so Drive creates a top-level My Drive folder without
+		// probing "root" via files.get (which returns 404 under the narrow drive.file scope).
+		file, err = provider.CreateFolder(ctx, intent.ID, intent.Name, "", intent.Intent)
 	}
 	if err != nil {
 		return Folder{}, err

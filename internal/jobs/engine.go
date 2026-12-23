@@ -342,8 +342,8 @@ func (e *Engine) worker(pool string) {
 				if errors.Is(err, catalog.ErrNotFound) {
 					deadline, retryErr := e.store.NextJobRetry(e.ctx, handler.Kind, pool)
 					if retryErr != nil && e.ctx.Err() == nil {
-						if errors.Is(retryErr, catalog.ErrBusy) {
-							retryAt = time.Now().Add(50 * time.Millisecond)
+						if errors.Is(retryErr, catalog.ErrBusy) || errors.Is(retryErr, context.DeadlineExceeded) {
+							retryAt = time.Now().Add(250 * time.Millisecond)
 							break
 						}
 						e.fatal(retryErr)
@@ -358,8 +358,8 @@ func (e *Engine) worker(pool string) {
 					if e.ctx.Err() != nil {
 						return
 					}
-					if errors.Is(err, catalog.ErrBusy) {
-						retryAt = time.Now().Add(50 * time.Millisecond)
+					if errors.Is(err, catalog.ErrBusy) || errors.Is(err, context.DeadlineExceeded) {
+						retryAt = time.Now().Add(250 * time.Millisecond)
 						break
 					}
 					e.fatal(err)
@@ -478,7 +478,7 @@ func (e *Engine) execute(job catalog.Job, item catalog.JobItem, handler Handler)
 		}
 		slog.Info("job item not completed", "job_id", job.ID, "item", item.Ordinal, "code", failure.Code, "retryable", failure.Retryable)
 	}
-	finishCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
+	finishCtx, done := context.WithTimeout(context.Background(), 30*time.Second)
 	defer done()
 	if err := e.store.FinishJobItem(finishCtx, item, result, failure, interrupted); err != nil {
 		e.fatal(fmt.Errorf("persist job %s item %d: %w", job.ID, item.Ordinal, err))

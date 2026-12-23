@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {estimateRemaining,formatDuration} from './format';
+import {estimateBytesRemaining,estimateRemaining,formatDuration} from './format';
 
 describe('operation progress time remaining',()=>{
   it('formats durations across seconds, minutes, and hours',()=>{
@@ -25,5 +25,18 @@ describe('operation progress time remaining',()=>{
     expect(estimateRemaining(7000,7000,start,start+5_000)).toBeNull();
     expect(estimateRemaining(5,7000,start,start+200)).toBeNull();
     expect(estimateRemaining(5,7000,Number.NaN,start+5_000)).toBeNull();
+  });
+
+  it('estimates remaining time and throughput in bytes/sec for Drive sync plans',()=>{
+    const start=Date.parse('2026-12-23T14:00:00Z');
+    const mid=estimateBytesRemaining(String(50*1024*1024),String(250*1024*1024),start,start+10_000,0);
+    expect(mid?.percent).toBe(20);
+    expect(mid?.label).toBe('~40s remaining (5.00 MiB/s)');
+    // Resumed baseline accounts for bytes already processed before observation started.
+    const resumed=estimateBytesRemaining(String(150*1024*1024),String(250*1024*1024),start,start+10_000,100*1024*1024);
+    expect(resumed?.percent).toBe(60);
+    expect(resumed?.label).toBe('~20s remaining (5.00 MiB/s)');
+    expect(estimateBytesRemaining('0','1024',start,start+5_000)).toBeNull();
+    expect(estimateBytesRemaining('1024','1024',start,start+5_000)).toBeNull();
   });
 });

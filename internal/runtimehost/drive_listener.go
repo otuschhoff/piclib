@@ -89,6 +89,24 @@ func (h *Host) StartDriveCallback(callback string, browserActive bool) error {
 	return nil
 }
 
+func (h *Host) EnsureDriveCallback(callback string) error {
+	h.closeMu.Lock()
+	if h.driveCallbackServer != nil {
+		_ = h.stopDriveCallback()
+	}
+	h.closeMu.Unlock()
+	h.mu.Lock()
+	browserActive := h.browser != nil || h.browserHTTP != nil
+	h.mu.Unlock()
+	return h.StartDriveCallback(callback, browserActive)
+}
+
+func (h *Host) StopDriveCallback() error {
+	h.closeMu.Lock()
+	defer h.closeMu.Unlock()
+	return h.stopDriveCallback()
+}
+
 func (h *Host) stopDriveCallback() error {
 	if h.driveCallbackServer == nil {
 		return nil
@@ -99,5 +117,6 @@ func (h *Host) stopDriveCallback() error {
 	if err != nil {
 		err = errors.Join(err, h.driveCallbackServer.Close())
 	}
+	h.driveCallbackServer = nil
 	return err
 }

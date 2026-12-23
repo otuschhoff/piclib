@@ -80,6 +80,16 @@ func New(session *Session, dependency *http.Client) (*Client, error) {
 	return &Client{session: session, http: secureClient(dependency), transfers: make(chan struct{}, 1)}, nil
 }
 
+func (c *Client) SetTransferConcurrency(n int) {
+	if n < 1 {
+		n = 1
+	}
+	if n > 16 {
+		n = 16
+	}
+	c.transfers = make(chan struct{}, n)
+}
+
 func (c *Client) acquireTransfer(ctx context.Context) (func(), error) {
 	select {
 	case c.transfers <- struct{}{}:

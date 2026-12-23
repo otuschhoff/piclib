@@ -10,8 +10,15 @@
   }=$props();
   let mounted=$state(false),busy=$state(false),error=$state(''),message=$state('');
   let data=$state<RemoteSharingDTO|null>(null),config=$state(defaultRemoteSharing());
-  let confirming=$state(false),insecureApproved=$state(false);
+  let confirming=$state(false),insecureApproved=$state(false),copiedUrl=$state('');
   let confirmationGroup=$state<HTMLDivElement>(),startButton=$state<HTMLButtonElement>();
+  let copyTimer:ReturnType<typeof setTimeout>|undefined;
+  function copySharingURL(url:string):void{
+    if(!navigator.clipboard?.writeText)return;
+    void navigator.clipboard.writeText(url).then(()=>{
+      copiedUrl=url;clearTimeout(copyTimer);copyTimer=setTimeout(()=>{copiedUrl=''},2000);
+    }).catch(()=>{});
+  }
   let generation=0;
   const canManage=$derived(client.isOwner&&client.session.role==='desktop');
   const listenerRunning=$derived(browser.running);
@@ -116,8 +123,8 @@
   {#if running}
     <div class="sharing-addresses" aria-label="Sharing addresses">
       <h4>Connect from another browser</h4>
-      {#if data?.httpsURL}<p>HTTPS: <a data-sharing-https-url href={data.httpsURL} target="_blank" rel="noreferrer">{data.httpsURL}</a></p>{/if}
-      {#if data?.httpURL}<p>{data.config.forceHTTPS?'HTTP redirects to HTTPS':'HTTP'}: <a data-sharing-http-url href={data.httpURL} target="_blank" rel="noreferrer">{data.httpURL}</a></p>{/if}
+      {#if data?.httpsURL}<p class="sharing-url-row"><span>HTTPS: <a data-sharing-https-url href={data.httpsURL} target="_blank" rel="noreferrer">{data.httpsURL}</a></span><button type="button" class="quiet" data-copy-sharing-url onclick={()=>copySharingURL(data!.httpsURL)}><Icon name="copy"/>{copiedUrl===data.httpsURL?'Copied!':'Copy URL'}</button></p>{/if}
+      {#if data?.httpURL}<p class="sharing-url-row"><span>{data.config.forceHTTPS?'HTTP redirects to HTTPS':'HTTP'}: <a data-sharing-http-url href={data.httpURL} target="_blank" rel="noreferrer">{data.httpURL}</a></span><button type="button" class="quiet" data-copy-sharing-url onclick={()=>copySharingURL(data!.httpURL)}><Icon name="copy"/>{copiedUrl===data.httpURL?'Copied!':'Copy URL'}</button></p>{/if}
     </div>
     <p class="sharing-hint">Stop sharing before changing interfaces, ports or protocols.</p>
   {/if}
@@ -157,6 +164,7 @@
   .sharing-warning { border-left:3px solid #bc804e;padding:.6rem .8rem;background:var(--background) }
   .sharing-actions { display:flex;gap:.4rem;flex-wrap:wrap }
   .sharing-addresses,.sharing-certificate { margin-top:1rem;padding:1rem;border:1px solid var(--line);border-radius:var(--radius) }
+  .sharing-url-row { display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap }
   .sharing-addresses a,.sharing-certificate code { overflow-wrap:anywhere }
   .sharing-certificate p { line-height:1.5 }
   @media(max-width:500px){.sharing-heading{flex-direction:column;gap:.5rem}.sharing-fields{grid-template-columns:minmax(0,1fr)}}

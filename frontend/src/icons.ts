@@ -54,6 +54,7 @@ export const iconPaths = {
   comment: 'M3 3h18v14H9l-6 4Z',
   lock: 'M5 10h14v11H5ZM8 10V6a4 4 0 0 1 8 0v4M12 14v3',
   unlock: 'M5 10h14v11H5ZM8 10V6a4 4 0 0 1 7.5-2M12 14v3',
+  globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z',
 } as const;
 
 export type IconName = keyof typeof iconPaths;

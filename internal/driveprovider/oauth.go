@@ -1,6 +1,7 @@
 package driveprovider
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -45,6 +46,43 @@ func Load(path string) (*Config, error) {
 	}
 	defer f.Close()
 	return load(f)
+}
+
+// LoadBytes parses and validates a Google downloaded installed/web client
+// configuration JSON document from memory.
+func LoadBytes(data []byte) (*Config, error) {
+	if len(data) == 0 {
+		return nil, &Error{Kind: Invalid}
+	}
+	return load(bytes.NewReader(data))
+}
+
+// BuildInstalledConfig constructs and validates a canonical Google "installed"
+// (Desktop app) OAuth client configuration JSON document from Client ID and
+// Client Secret entered in the Desktop GUI.
+func BuildInstalledConfig(clientID, clientSecret string) ([]byte, error) {
+	clientID = strings.TrimSpace(clientID)
+	clientSecret = strings.TrimSpace(clientSecret)
+	if clientID == "" {
+		return nil, &Error{Kind: Invalid}
+	}
+	doc := map[string]any{
+		"installed": map[string]any{
+			"client_id":     clientID,
+			"client_secret": clientSecret,
+			"auth_uri":      authURL,
+			"token_uri":     tokenURL,
+			"redirect_uris": []string{RedirectURI},
+		},
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return nil, &Error{Kind: Invalid}
+	}
+	if _, err := LoadBytes(data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func load(r io.Reader) (*Config, error) {

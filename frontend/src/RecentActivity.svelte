@@ -17,20 +17,25 @@
   }
 </script>
 {#if client.isOwner}
-<details aria-label="Recent activity">
+<details class="settings-disclosure" aria-label="Recent activity">
   <summary>Recent activity</summary>
-  <p>Load up to 100 recent persisted activity events. This view does not poll automatically. Comments and job authors remain in their dedicated views.</p>
-  <button disabled={busy} onclick={()=>void load()}>{busy?'Loading recent activity…':loaded?'Refresh recent activity':'Load recent activity'}</button>
+  <div class="settings-card-header" style="margin:.6rem 0 .5rem">
+    <p class="settings-hint" style="margin:0">Load up to 100 recent persisted activity events. This view does not poll automatically. Comments and job authors remain in their dedicated views.</p>
+    <button class="quiet" disabled={busy} onclick={()=>void load()}>{busy?'Loading recent activity…':loaded?'Refresh recent activity':'Load recent activity'}</button>
+  </div>
   {#if error}<p role="alert">Could not load recent activity: {error}. {loaded?'Previously loaded results are retained.':''}</p>{/if}
   {#if loaded}
     {#if events.length}
-      <ol>{#each events as event(event.id)}
-        <li>
-          <p>Actor: {event.username||'Unattributed'} · principal {event.principalId||'unknown'}</p>
-          <p>Action: {event.action} · date {event.createdAt} · revision {event.revision} · event {event.id}</p>
+      <ol class="settings-list">{#each events as event(event.id)}
+        <li class="settings-row" title={`Principal ${event.principalId||'unknown'} · revision ${event.revision} · event ${event.id}`}>
+          <div class="settings-row-main">
+            <strong>{event.username||'Unattributed'}</strong>
+            {' '}<span class="settings-badge">{event.action}</span>
+            <p class="settings-row-meta">{event.createdAt}</p>
+          </div>
         </li>
       {/each}</ol>
-    {:else}<p>No recent activity recorded.</p>{/if}
-  {:else if !busy}<p>Activity has not been loaded.</p>{/if}
+    {:else}<p class="settings-hint">No recent activity recorded.</p>{/if}
+  {:else if !busy}<p class="settings-hint">Activity has not been loaded.</p>{/if}
 </details>
 {/if}

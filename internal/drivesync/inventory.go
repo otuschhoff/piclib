@@ -3,6 +3,7 @@ package drivesync
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/otuschhoff/piclib/internal/driveprovider"
@@ -32,24 +33,74 @@ func bindRemoteInventory(ctx context.Context, p Provider, folder string, cache m
 	if err != nil {
 		return nil, err
 	}
+	var toFetch []int
 	for i, listed := range files {
 		if listed.ETag != "" || listed.HeadRevisionID == "" {
 			continue
 		}
-		current, ok := cache[listed.ID]
-		if !ok || !sameListedRemote(listed, current) {
-			current, err = p.Get(ctx, listed.ID)
-			if err != nil {
-				return nil, err
-			}
-			if !sameListedRemote(listed, current) {
-				return nil, &driveprovider.Error{Kind: driveprovider.Conflict, Operation: "inventory-validator-bind"}
-			}
-			if cache != nil {
-				cache[listed.ID] = current
-			}
+		if current, ok := cache[listed.ID]; ok && sameListedRemote(listed, current) {
+			files[i] = current
+			continue
 		}
-		files[i] = current
+		toFetch = append(toFetch, i)
+	}
+	if len(toFetch) == 0 {
+		return files, nil
+	}
+	workers := 10
+	if len(toFetch) < workers {
+		workers = len(toFetch)
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idxCh := make(chan int)
+	var mu sync.Mutex
+	var firstErr error
+	var errOnce sync.Once
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range idxCh {
+				if workCtx.Err() != nil {
+					return
+				}
+				listed := files[i]
+				current, getErr := p.Get(workCtx, listed.ID)
+				if getErr != nil {
+					errOnce.Do(func() { firstErr = getErr; cancel() })
+					return
+				}
+				if !sameListedRemote(listed, current) {
+					errOnce.Do(func() {
+						firstErr = &driveprovider.Error{Kind: driveprovider.Conflict, Operation: "inventory-validator-bind"}
+						cancel()
+					})
+					return
+				}
+				mu.Lock()
+				files[i] = current
+				if cache != nil {
+					cache[listed.ID] = current
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, i := range toFetch {
+		select {
+		case idxCh <- i:
+		case <-workCtx.Done():
+		}
+		if workCtx.Err() != nil {
+			break
+		}
+	}
+	close(idxCh)
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return files, nil
 }

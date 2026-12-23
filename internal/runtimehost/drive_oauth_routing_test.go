@@ -38,9 +38,10 @@ func (transport *driveOAuthTransport) RoundTrip(request *http.Request) (*http.Re
 	return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
 }
 
-func driveOAuthHost(t *testing.T) (*Host, *testClient, *driveOAuthTransport) {
+func driveOAuthHost(t *testing.T) (*Host, *testClient, *testClient, *driveOAuthTransport) {
 	t.Helper()
 	h, store, owner := productionHost(t)
+	h.SetActions(Actions{OpenOAuthURL: func(string) error { return nil }})
 	setupOwner(t, owner)
 	if err := h.StartBrowser("127.0.0.1:0"); err != nil {
 		t.Fatal(err)
@@ -83,7 +84,7 @@ func driveOAuthHost(t *testing.T) (*Host, *testClient, *driveOAuthTransport) {
 		t.Fatal(err)
 	}
 	h.SetDrive(service)
-	return h, browserOwner, transport
+	return h, owner, browserOwner, transport
 }
 
 func receiveDriveCallback(t *testing.T, h *Host, authorization string, expected int, hostOverride string) {
@@ -119,6 +120,9 @@ func receiveDriveCallback(t *testing.T, h *Host, authorization string, expected 
 	if strings.Contains(string(body), "synthetic-authorization-code") || strings.Contains(string(body), auth.Query().Get("state")) || response.Header.Get("Cache-Control") != "no-store" {
 		t.Fatal("callback exposed private query data or allowed caching")
 	}
+	if expected == 200 && strings.Contains(string(body), h.desktop.url) {
+		t.Fatal("desktop OAuth callback must not link the system browser to the private desktop loopback URL")
+	}
 }
 
 func driveFinishRejected(t *testing.T, client *testClient, receipt string) {
@@ -141,7 +145,11 @@ func driveFinishRejected(t *testing.T, client *testClient, receipt string) {
 }
 
 func TestDriveOAuthCallbackRequiresOriginalSessionFinishAndRejectsReplay(t *testing.T) {
-	h, owner, transport := driveOAuthHost(t)
+	h, owner, browserOwner, transport := driveOAuthHost(t)
+	// Browser owner cannot set up or change the Drive sync backend.
+	for _, route := range []string{"config", "config/clear", "connect", "disconnect", "folder", "selection", "selection/state"} {
+		browserOwner.call("POST", "/api/v1/drive/"+route, `{"confirmed":true}`, 403).Body.Close()
+	}
 	authorization := decodeResponse[DriveConnectDTO](t, owner.call("POST", "/api/v1/drive/connect", encoded(t, DriveConfirmCommand{Confirmed: true}), 200))
 	receiveDriveCallback(t, h, authorization.URL, 400, "unrelated.example")
 	receiveDriveCallback(t, h, authorization.URL, 200, "")
@@ -152,9 +160,7 @@ func TestDriveOAuthCallbackRequiresOriginalSessionFinishAndRejectsReplay(t *test
 	if !receipt.Ready || receipt.Receipt == "" {
 		t.Fatal("original owner could not recover its private receipt")
 	}
-	otherOwner := clientFor(t, h.browser.url)
-	passwordLogin(t, otherOwner, testPassword)
-	driveFinishRejected(t, otherOwner, receipt.Receipt)
+	driveFinishRejected(t, browserOwner, receipt.Receipt)
 	driveFinishRejected(t, owner, "wrong-receipt")
 	if transport.exchanges.Load() != 0 {
 		t.Fatal("unbound owner or invalid receipt reached OAuth token endpoint")
@@ -177,11 +183,70 @@ func TestDriveOAuthCallbackRequiresOriginalSessionFinishAndRejectsReplay(t *test
 }
 
 func TestDriveOAuthCallbackAfterOriginalSessionLogoutDoesNotExchange(t *testing.T) {
-	h, owner, transport := driveOAuthHost(t)
+	h, owner, _, transport := driveOAuthHost(t)
 	authorization := decodeResponse[DriveConnectDTO](t, owner.call("POST", "/api/v1/drive/connect", encoded(t, DriveConfirmCommand{Confirmed: true}), 200))
 	owner.call("POST", "/api/v1/session/logout", `{}`, 200).Body.Close()
 	receiveDriveCallback(t, h, authorization.URL, 403, "")
 	if transport.exchanges.Load() != 0 {
 		t.Fatal("revoked original session exchanged OAuth tokens")
+	}
+}
+
+func TestDriveDesktopAdminCanConfigureAndClearCredentials(t *testing.T) {
+	h, store, owner := productionHost(t)
+	setupOwner(t, owner)
+	if err := h.StartBrowser("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	// Mark the test browser listener as handling :8080 so this test never collides
+	// with a live Piclib instance already listening on localhost:8080.
+	h.listen = "127.0.0.1:8080"
+	browserOwner := clientFor(t, h.browser.url)
+	passwordLogin(t, browserOwner, testPassword)
+	secretDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(secretDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	service, err := drivesync.New(drivesync.Config{Store: store, Library: h.root, SecretDirectory: secretDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetDrive(service)
+
+	// Initially unconfigured.
+	before := decodeResponse[DriveStatusDTO](t, owner.call("GET", "/api/v1/drive/status", "", 200))
+	if before.Configured {
+		t.Fatal("expected unconfigured Drive initially")
+	}
+
+	// Browser owner is rejected even with valid credentials.
+	cmd := DriveConfigCommand{ClientID: "desktop-gui.apps.googleusercontent.com", ClientSecret: "desktop-secret", Confirmed: true}
+	browserOwner.call("POST", "/api/v1/drive/config", encoded(t, cmd), 403).Body.Close()
+
+	// Desktop admin configures credentials via Client ID + Secret (live, no restart).
+	configured := decodeResponse[DriveStatusDTO](t, owner.call("POST", "/api/v1/drive/config", encoded(t, cmd), 200))
+	if !configured.Configured {
+		t.Fatal("expected Drive to be configured after desktop admin POST /api/v1/drive/config")
+	}
+
+	// Persists across drivesync.New restart without CLI OAuthConfigPath.
+	reloaded, err := drivesync.New(drivesync.Config{Store: store, Library: h.root, SecretDirectory: secretDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.OAuthRedirectURI() == "" {
+		t.Fatal("expected GUI-saved OAuth credentials to auto-load on restart")
+	}
+
+	// Browser owner cannot clear credentials.
+	browserOwner.call("POST", "/api/v1/drive/config/clear", encoded(t, DriveConfirmCommand{Confirmed: true}), 403).Body.Close()
+
+	// Desktop admin can clear credentials.
+	cleared := decodeResponse[DriveStatusDTO](t, owner.call("POST", "/api/v1/drive/config/clear", encoded(t, DriveConfirmCommand{Confirmed: true}), 200))
+	if cleared.Configured {
+		t.Fatal("expected Drive to be unconfigured after desktop admin clear")
 	}
 }

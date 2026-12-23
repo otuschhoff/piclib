@@ -40,6 +40,15 @@ type DriveActionCommand struct {
 type DriveConfirmCommand struct {
 	Confirmed bool `json:"confirmed"`
 }
+type DriveConfigCommand struct {
+	CredentialsJSON string `json:"credentialsJson"`
+	ClientID        string `json:"clientId"`
+	ClientSecret    string `json:"clientSecret"`
+	Confirmed       bool   `json:"confirmed"`
+}
+type DriveWorkersCommand struct {
+	Workers int `json:"workers"`
+}
 type DriveConnectDTO struct {
 	URL string `json:"url"`
 }
@@ -129,27 +138,29 @@ func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 	var provider *driveprovider.Error
 	switch {
 	case errors.Is(err, catalog.ErrForbidden):
-		problem(w, 403, "Current owner authority required")
+		problem(w, 403, "Owner permission required")
+	case errors.Is(err, catalog.ErrBusy):
+		problemCode(w, 409, "busy", "A Google Drive sync is already running for this folder. Pause it before starting a new sync.")
 	case errors.Is(err, drivesync.ErrDisconnected):
-		problem(w, 409, "Drive disconnected; reconnect and reconfirm folder selections")
+		problem(w, 409, "Google Drive is disconnected. Reconnect your Google account first.")
 	case errors.Is(err, drivesync.ErrReview), errors.Is(err, catalog.ErrConflict):
-		problem(w, 409, "Drive state changed or needs explicit review; prepare a new plan")
+		problem(w, 409, "Files changed since the last preview. Run a fresh preview before syncing.")
 	case errors.Is(err, drivesync.ErrUnsupported):
-		problem(w, 422, "Unsupported Drive folder, content or bounded transfer budget")
+		problem(w, 422, "Unsupported folder or transfer size (max 20,000 files, 128 MiB/file, 512 GiB/run).")
 	case errors.As(err, &provider):
 		switch provider.Kind {
 		case driveprovider.Auth:
-			problem(w, 401, "Drive authorization expired; reconnect")
+			problem(w, 401, "Google Drive authorization expired. Please reconnect your Google account.")
 		case driveprovider.Quota:
-			problem(w, 429, "Drive quota unavailable; retry after backoff")
+			problem(w, 429, "Google Drive rate limit or quota reached. Wait a moment and retry.")
 		case driveprovider.Conflict:
-			problem(w, 409, "Drive revision changed; prepare a new plan")
+			problem(w, 409, "A file changed on Google Drive. Run a fresh preview before syncing.")
 		case driveprovider.NotFound:
-			problem(w, 404, "Drive object unavailable; absence is not deletion permission")
+			problem(w, 404, "Google Drive folder or file not found (or Piclib cannot access it). Piclib can only access folders it created — create a new Drive folder below and use that folder.")
 		case driveprovider.Incomplete, driveprovider.Unsupported, driveprovider.Invalid, driveprovider.Transport, driveprovider.Integrity:
-			problem(w, 502, "Drive request could not be verified; no complete baseline advanced")
+			problem(w, 502, "Could not verify the Google Drive response. Check your connection and try again.")
 		default:
-			problem(w, 502, "Drive request could not be verified; no complete baseline advanced")
+			problem(w, 502, "Could not verify the Google Drive response. Check your connection and try again.")
 		}
 	default:
 		l.jobProblem(w, err)
@@ -198,6 +209,13 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 		problem(w, 503, "Drive synchronization is not configured")
 		return
 	}
+	requireDesktopAdmin := func() bool {
+		if l.desktop {
+			return true
+		}
+		problemCode(w, 403, "forbidden", "Only the local desktop admin can set up or change the Google Drive sync backend")
+		return false
+	}
 	switch {
 	case r.Method == "GET" && route == "status":
 		out, err := service.Status(ctx)
@@ -213,7 +231,73 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 			return
 		}
 		reply(w, 200, drivePlansView(out))
+	case r.Method == "POST" && route == "config":
+		if !requireDesktopAdmin() {
+			return
+		}
+		var in DriveConfigCommand
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Confirmed {
+			problem(w, 400, "Explicit desktop admin approval required to save Google Drive credentials")
+			return
+		}
+		if err := service.ConfigureOAuth(ctx, []byte(in.CredentialsJSON), in.ClientID, in.ClientSecret); err != nil {
+			l.driveProblem(w, err)
+			return
+		}
+		if err := l.host.EnsureDriveCallback(service.OAuthRedirectURI()); err != nil {
+			problem(w, 502, err.Error())
+			return
+		}
+		out, err := service.Status(ctx)
+		if err != nil {
+			l.driveProblem(w, err)
+			return
+		}
+		reply(w, 200, driveStatusView(out))
+	case r.Method == "POST" && route == "config/clear":
+		if !requireDesktopAdmin() {
+			return
+		}
+		var in DriveConfirmCommand
+		if !decode(w, r, &in) {
+			return
+		}
+		if !in.Confirmed {
+			problem(w, 400, "Explicit desktop admin approval required to remove Google Drive credentials")
+			return
+		}
+		if err := service.ClearOAuth(ctx); err != nil {
+			l.driveProblem(w, err)
+			return
+		}
+		_ = l.host.StopDriveCallback()
+		out, err := service.Status(ctx)
+		if err != nil {
+			l.driveProblem(w, err)
+			return
+		}
+		reply(w, 200, driveStatusView(out))
+	case r.Method == "POST" && route == "workers":
+		if !requireDesktopAdmin() {
+			return
+		}
+		var in DriveWorkersCommand
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := service.SetUploadWorkers(ctx, in.Workers)
+		if err != nil {
+			l.driveProblem(w, err)
+			return
+		}
+		reply(w, 200, driveStatusView(out))
 	case r.Method == "POST" && route == "connect":
+		if !requireDesktopAdmin() {
+			return
+		}
 		var in DriveConfirmCommand
 		if !decode(w, r, &in) {
 			return
@@ -251,8 +335,15 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-		_, _ = w.Write([]byte("<!doctype html><title>Drive consent received</title><p>Return to the original Piclib session and explicitly finish the connection.</p><a href=\"" + html.EscapeString(l.url) + "/\">Return to Piclib</a>"))
+		if l.desktop {
+			_, _ = w.Write([]byte("<!doctype html><title>Drive consent received</title><p>Google Drive consent received. You can close this browser tab and return to the Piclib desktop app to finish connecting.</p>"))
+		} else {
+			_, _ = w.Write([]byte("<!doctype html><title>Drive consent received</title><p>Return to the original Piclib session and explicitly finish the connection.</p><a href=\"" + html.EscapeString(l.url) + "/\">Return to Piclib</a>"))
+		}
 	case r.Method == "GET" && route == "connect":
+		if !requireDesktopAdmin() {
+			return
+		}
 		receipt, err := service.PendingConnect(ctx, session.token)
 		if err != nil {
 			l.driveProblem(w, err)
@@ -260,6 +351,9 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 		}
 		reply(w, 200, DriveConnectReceiptDTO{Ready: receipt != "", Receipt: receipt})
 	case r.Method == "POST" && route == "finish":
+		if !requireDesktopAdmin() {
+			return
+		}
 		var in DriveFinishCommand
 		if !decode(w, r, &in) {
 			return
@@ -274,6 +368,9 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 		}
 		reply(w, 200, OK{true})
 	case r.Method == "POST" && route == "folder":
+		if !requireDesktopAdmin() {
+			return
+		}
 		var in DriveFolderCommand
 		if !decode(w, r, &in) {
 			return
@@ -289,6 +386,9 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 		}
 		reply(w, 200, DriveFolderDTO{ID: out.ID, Name: out.Name, Account: out.Account})
 	case r.Method == "POST" && route == "disconnect":
+		if !requireDesktopAdmin() {
+			return
+		}
 		var in DriveConfirmCommand
 		if !decode(w, r, &in) {
 			return
@@ -310,6 +410,9 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 		}
 		reply(w, 200, driveSelectionsView(out.Selections))
 	case r.Method == "POST" && route == "selection/state":
+		if !requireDesktopAdmin() {
+			return
+		}
 		var in DriveSelectionStateCommand
 		if !decode(w, r, &in) {
 			return
@@ -325,6 +428,9 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 		}
 		reply(w, 200, driveSelectionView(out))
 	case r.Method == "POST" && (route == "selection" || route == "selections"):
+		if !requireDesktopAdmin() {
+			return
+		}
 		var in DriveSelectionCommand
 		if !decode(w, r, &in) {
 			return

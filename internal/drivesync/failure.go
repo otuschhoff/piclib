@@ -3,6 +3,7 @@ package drivesync
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/otuschhoff/piclib/internal/driveprovider"
@@ -15,8 +16,11 @@ func (s *Service) recordRunFailure(ctx context.Context, p *Plan, result error) {
 	statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	current, lookup := s.plan(statusCtx, p.ID)
-	if lookup == nil && current.State == "paused" {
-		return
+	if lookup == nil {
+		if current.State == "paused" {
+			return
+		}
+		p.revision = current.revision
 	}
 	p.State = "needs_review"
 	if errors.Is(result, ErrDisconnected) {
@@ -41,7 +45,25 @@ func (s *Service) recordRunFailure(ctx context.Context, p *Plan, result error) {
 			// Keep p.State = "needs_review".
 		}
 	}
-	// Provider errors can contain credential-bearing upload-session URLs.
-	p.Error = p.State
+	// Record a concise, URL-free reason so upload-session credentials can never leak.
+	if pe != nil {
+		if pe.Operation != "" {
+			p.Error = p.State + " (" + string(pe.Kind) + ": " + pe.Operation + ")"
+		} else if p.State != "needs_review" {
+			p.Error = p.State
+		} else {
+			p.Error = string(pe.Kind)
+		}
+	} else {
+		msg := result.Error()
+		if len(msg) > 160 {
+			msg = msg[:160]
+		}
+		if strings.Contains(msg, "http://") || strings.Contains(msg, "https://") {
+			p.Error = p.State
+		} else {
+			p.Error = msg
+		}
+	}
 	_ = s.savePlan(statusCtx, p)
 }

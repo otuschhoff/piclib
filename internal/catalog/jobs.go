@@ -512,7 +512,7 @@ func (s *Store) JobProgress(ctx context.Context, item JobItem, bytes int64) erro
 	})
 }
 func (s *Store) FinishJobItem(ctx context.Context, item JobItem, result source.Result, failure *source.Failure, interrupted bool) error {
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	return s.writeTimeout(ctx, 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		noteChange(ctx, ChangeJobs|ChangeThumbnailIdle)
 		var state string
 		if err := tx.QueryRowContext(ctx, "SELECT state FROM jobs WHERE id=?", item.JobID).Scan(&state); err != nil {

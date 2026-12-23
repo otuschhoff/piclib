@@ -11,13 +11,15 @@ import (
 // Drive DTOs deliberately copy only display fields. Operational records cannot
 // become UI contracts through reflection or a future added catalog field.
 type DriveStatusDTO struct {
-	Configured bool                `json:"configured"`
-	Connected  bool                `json:"connected"`
-	Account    string              `json:"account"`
-	Selections []DriveSelectionDTO `json:"selections"`
-	Plans      []DrivePlanDTO      `json:"plans"`
-	Limits     DriveLimitsDTO      `json:"limits"`
-	Warnings   []string            `json:"warnings"`
+	Configured       bool                `json:"configured"`
+	Connected        bool                `json:"connected"`
+	Account          string              `json:"account"`
+	UploadWorkers    int                 `json:"uploadWorkers"`
+	MaxUploadWorkers int                 `json:"maxUploadWorkers"`
+	Selections       []DriveSelectionDTO `json:"selections"`
+	Plans            []DrivePlanDTO      `json:"plans"`
+	Limits           DriveLimitsDTO      `json:"limits"`
+	Warnings         []string            `json:"warnings"`
 }
 type DriveLimitsDTO struct {
 	Files     int    `json:"files"`
@@ -130,7 +132,13 @@ type DriveRegionDTO struct {
 }
 
 func driveStatusView(s drivesync.Status) DriveStatusDTO {
-	return DriveStatusDTO{Configured: s.Configured, Connected: s.Connected, Account: s.Account, Selections: driveSelectionsView(s.Selections), Plans: drivePlansView(s.Plans), Limits: DriveLimitsDTO{Files: s.Limits.Files, FileBytes: strconv.FormatInt(s.Limits.FileBytes, 10), RunBytes: strconv.FormatInt(s.Limits.RunBytes, 10)}, Warnings: append([]string{}, s.Warnings...)}
+	// Status is polled every 2s while syncing; omit per-item arrays from historical
+	// plans so status responses stay ~1 KB instead of tens of megabytes.
+	plans := make([]DrivePlanDTO, 0, len(s.Plans))
+	for _, p := range s.Plans {
+		plans = append(plans, DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID)})
+	}
+	return DriveStatusDTO{Configured: s.Configured, Connected: s.Connected, Account: s.Account, UploadWorkers: s.UploadWorkers, MaxUploadWorkers: s.MaxUploadWorkers, Selections: driveSelectionsView(s.Selections), Plans: plans, Limits: DriveLimitsDTO{Files: s.Limits.Files, FileBytes: strconv.FormatInt(s.Limits.FileBytes, 10), RunBytes: strconv.FormatInt(s.Limits.RunBytes, 10)}, Warnings: append([]string{}, s.Warnings...)}
 }
 
 func driveSelectionsView(in []drivesync.Selection) []DriveSelectionDTO {

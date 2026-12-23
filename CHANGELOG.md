@@ -5,6 +5,29 @@ All notable changes to `piclib` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.4] - 2026-12-23
+
+### Added
+- **Google Drive Sync Setup, Parallel Uploads, Subdirectory Mirroring & Private Photo Obfuscation**:
+  - Added desktop-admin-only GUI OAuth credential setup (`POST /api/v1/drive/config` and `POST /api/v1/drive/config/clear` supporting `credentials.json` upload/paste or Client ID + Client Secret), live loopback callback startup/shutdown, and strict `403` enforcement for non-desktop sessions.
+  - Added configurable parallel Google Drive uploads (`1–16` workers, default `6`, `POST /api/v1/drive/workers`), server-computed `SHA256Checksum` verification in `Preview()` and `verifyOwnUpload()`, and live progress bar + speed/ETA + stage spinner with one-click **Sync now** (auto-skipping conflicting files so uncontroversial uploads proceed uninterrupted).
+  - Added local subdirectory mirroring (`remoteFolderTree` / `walkRemoteTree` / `ensureDir` in `internal/drivesync/subdirs.go`) so Google Drive preserves `YYYY/YYYY-MM/...` folder hierarchies without creating duplicate folders under parallel uploads.
+  - Added self-contained reversible `PICLIBOBF1` AES-256-CTR obfuscation + opaque `priv-<hex>.bin` (`application/octet-stream`) naming for private photos synced to Google Drive (`internal/drivesync/obfuscate.go`), keeping private photos unreadable/un-thumbnailed in Drive while 100% recoverable.
+- **Google Takeout Import UX & Default Tags/Album**:
+  - Added a top-level **Import Google Takeout** flow in **Sources → Add & migrate** supporting both ZIP archive(s) and extracted Takeout directories, defaulting to direct import into a managed folder.
+  - Added `DefaultTags` and `DefaultAlbum` support to `TakeoutPrepareCommand` (`internal/runtimehost/collections.go`) and `Collections.svelte` so imported Takeout photos can automatically receive default labels and album membership.
+- **All Photos Directory & Storage Filtering**:
+  - Added `dir` browse filter and `groups=dirs` directory discovery alongside grouped managed/linked folder and `storage=managed|unmanaged` filters.
+- **Live Migration ETA & Large-Batch (10k-Photo) Migration Support**:
+  - Added live remaining-time and throughput estimates (`formatDuration`, `estimateRemaining`, `estimateBytesRemaining`), searchable retired origin paths, bulk-selection mode (>200 photos), lazy-rendered paginated preview lists, and raised `/api/v1/organization/` body limit to `2 MiB` and `InspectDestination` path cap to `40,000`.
+
+### Changed
+- **Unified Settings UX Overhaul**: Standardized all 8 Settings panes (`Overview`, `Storage`, `Appearance`, `Google Drive`, `Users & sessions`, `Labels`, `Performance`, `Server`) on a shared card/row/pill visual system, added compact byte formatting with exact-byte tooltips, human duration presets for tokens/sessions, a 2-column master-detail Labels layout, a live sidebar preview in Appearance, Reset-to-defaults in Performance, and Copy-URL buttons in Server and Drive setup.
+
+### Fixed
+- Fixed Google Drive `CreateFolder` `404` under `drive.file` by omitting `"root"` as `parentID`, desktop OAuth callback cross-site `"Return to Piclib"` link error, `awaiting_review` preview-apply state mismatch, `Apply`/`Run` SQLite revision race, `MaxContentBytes` readback bound for obfuscated files, and SQLite single-connection starvation / `checkpoint_busy` aborts during multi-hour parallel Drive uploads.
+- Fixed macOS volume device-number renumbering in `source.SameObject` and `tryCloneToTemporary`.
+
 ## [0.0.3] - 2026-12-14
 
 ### Added

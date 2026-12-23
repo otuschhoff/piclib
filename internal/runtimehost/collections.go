@@ -81,11 +81,13 @@ type TakeoutPreviewDTO struct {
 	Manifest     string                  `json:"manifest"`
 }
 type TakeoutPrepareCommand struct {
-	ID              string `json:"id"`
-	Snapshot        string `json:"snapshot"`
-	RequestID       string `json:"requestId"`
-	DestinationRoot string `json:"destinationRoot"`
-	Confirmed       bool   `json:"confirmed"`
+	ID              string   `json:"id"`
+	Snapshot        string   `json:"snapshot"`
+	RequestID       string   `json:"requestId"`
+	DestinationRoot string   `json:"destinationRoot"`
+	DefaultTags     []string `json:"defaultTags"`
+	DefaultAlbum    string   `json:"defaultAlbum"`
+	Confirmed       bool     `json:"confirmed"`
 }
 type TakeoutFilesCommand struct {
 	ID    string `json:"id"`
@@ -597,7 +599,125 @@ func (l *listener) prepareTakeout(w http.ResponseWriter, r *http.Request, sessio
 			return
 		}
 	}
-	l.prepareMigrationInput(w, r, session, MigrationPreviewCommand{RequestID: input.RequestID, DestinationRoot: input.DestinationRoot, Manifest: preview.Manifest}, preview.Checks, true)
+	manifestJSON := preview.Manifest
+	if len(input.DefaultTags) > 0 || strings.TrimSpace(input.DefaultAlbum) != "" {
+		updated, err := applyTakeoutDefaults(manifest, input.DefaultTags, input.DefaultAlbum)
+		if err != nil {
+			problem(w, 400, err.Error())
+			return
+		}
+		encoded, err := json.Marshal(updated)
+		if err != nil {
+			l.jobProblem(w, err)
+			return
+		}
+		manifestJSON = string(encoded)
+	}
+	l.prepareMigrationInput(w, r, session, MigrationPreviewCommand{RequestID: input.RequestID, DestinationRoot: input.DestinationRoot, Manifest: manifestJSON}, preview.Checks, true)
+}
+
+func applyTakeoutDefaults(manifest migration.Manifest, rawTags []string, rawAlbum string) (migration.Manifest, error) {
+	if len(rawTags) > 20 {
+		return manifest, fmt.Errorf("at most 20 default tags are allowed")
+	}
+	seenTags := map[string]bool{}
+	defaultTags := make([]string, 0, len(rawTags))
+	for _, raw := range rawTags {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if len(t) > 64 || strings.ContainsRune(t, 0) {
+			return manifest, fmt.Errorf("invalid default tag %q", t)
+		}
+		key := strings.ToLower(t)
+		if !seenTags[key] {
+			seenTags[key] = true
+			defaultTags = append(defaultTags, t)
+		}
+	}
+	defaultAlbum := strings.TrimSpace(rawAlbum)
+	if len(defaultAlbum) > 128 || strings.ContainsRune(defaultAlbum, 0) {
+		return manifest, fmt.Errorf("invalid default album name")
+	}
+	if len(defaultTags) > 0 {
+		for ai := range manifest.Assets {
+			asset := &manifest.Assets[ai]
+			existingIdx := -1
+			merged := []string{}
+			present := map[string]bool{}
+			for fi, field := range asset.Fields {
+				if field.Name != "tags" {
+					continue
+				}
+				existingIdx = fi
+				var cur []string
+				if err := json.Unmarshal(field.Value, &cur); err == nil {
+					for _, t := range cur {
+						if k := strings.ToLower(strings.TrimSpace(t)); k != "" && !present[k] {
+							present[k] = true
+							merged = append(merged, t)
+						}
+					}
+				}
+				break
+			}
+			for _, t := range defaultTags {
+				if k := strings.ToLower(t); !present[k] {
+					present[k] = true
+					merged = append(merged, t)
+				}
+			}
+			encoded, err := json.Marshal(merged)
+			if err != nil {
+				return manifest, err
+			}
+			field := migration.Field{Name: "tags", Value: encoded}
+			if existingIdx >= 0 {
+				asset.Fields[existingIdx] = field
+			} else {
+				asset.Fields = append(asset.Fields, field)
+			}
+		}
+	}
+	if defaultAlbum != "" {
+		assetIDs := make([]string, 0, len(manifest.Assets))
+		for _, a := range manifest.Assets {
+			assetIDs = append(assetIDs, a.ID)
+		}
+		matched := false
+		for i := range manifest.Albums {
+			if manifest.Albums[i].Kind == "manual" && strings.EqualFold(manifest.Albums[i].Name, defaultAlbum) {
+				have := map[string]bool{}
+				for _, id := range manifest.Albums[i].Assets {
+					have[id] = true
+				}
+				for _, id := range assetIDs {
+					if !have[id] {
+						manifest.Albums[i].Assets = append(manifest.Albums[i].Assets, id)
+					}
+				}
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			if len(manifest.Albums) >= 100 {
+				return manifest, fmt.Errorf("manifest already reached the 100-album limit")
+			}
+			albumID := "default-album:" + uuid.NewSHA1(uuid.NameSpaceOID, []byte("piclib-takeout-album:"+strings.ToLower(defaultAlbum))).String()
+			manifest.Albums = append(manifest.Albums, migration.Album{
+				ID:     albumID,
+				Name:   defaultAlbum,
+				Kind:   "manual",
+				Assets: assetIDs,
+			})
+		}
+	}
+	if err := manifest.Validate(); err != nil {
+		return manifest, err
+	}
+	return manifest, nil
 }
 
 func (l *listener) takeoutFiles(w http.ResponseWriter, r *http.Request) {

@@ -223,7 +223,7 @@
     }finally{replayBusy=false}
   }
   let intent=$state<ImportIntent|null>(null),browserIntent=$state(false);
-  let addFlow=$state<'scan'|'copy'|null>(null);
+  let addFlow=$state<'scan'|'copy'|'takeout'|null>(null);
   let sourceWorkspace=$state<'add'|'sources'|'repair'>('add');
   let viewport:HTMLDivElement;
   let gridHeaderHeight=$state(0),gridActionsHeight=$state(0);

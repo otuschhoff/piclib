@@ -1,5 +1,5 @@
 import type {Client} from './api';
-import type {DriveStatusDTO,DrivePlanDTO,DriveSelectionCommand,DriveApplyCommand,DriveFolderDTO,OperationRootDTO} from './contracts';
+import type {DriveStatusDTO,DrivePlanDTO,DriveConfigCommand,DriveSelectionCommand,DriveApplyCommand,DriveFolderDTO,OperationRootDTO} from './contracts';
 
 export function googleAuthorizationURL(value:string):string {
   const url=new URL(value);
@@ -30,9 +30,11 @@ export class DriveSettings {
   private onfailure:(cause:unknown)=>void;
   constructor(client:Client,changed:()=>void,onfailure:(cause:unknown)=>void){this.client=client;this.changed=changed;this.onfailure=onfailure}
   get connectionReady(){return this.receipt!==''}
+  get isDesktopAdmin(){return this.client.isOwner&&this.client.session.role==='desktop'}
   private get allowed(){return this.active&&this.client.isOwner}
   dispose(){this.active=false;this.generation++;this.refreshQueued=false;this.authorizationURL='';this.receipt='';this.plan=null;this.createdFolder=null;this.changed()}
   clearAuthorization(){this.authorizationEpoch++;this.authorizationURL='';this.receipt='';this.changed()}
+  clearPlan(){this.plan=null;this.changed()}
   setVisible(visible:boolean){this.visible=visible;if(!visible){this.refreshQueued=false;this.clearAuthorization()}}
   async load(){
     if(!this.allowed)return;
@@ -54,8 +56,43 @@ export class DriveSettings {
     if(this.busy){this.refreshQueued=true;return}
     void this.run(()=>this.load());
   }
+  async refreshSilent(){
+    if(!this.allowed||!this.visible||this.busy)return;
+    const generation=this.generation;
+    try{
+      const data=await this.client.library.driveStatus();
+      if(this.allowed&&generation===this.generation){this.data=data;this.changed()}
+    }catch{}
+  }
   private refreshIfQueued(){if(this.refreshQueued&&!this.busy&&this.allowed&&this.visible){this.refreshQueued=false;this.refreshStatus()}}
+  async configure(input:DriveConfigCommand){
+    if(!this.isDesktopAdmin)return;
+    await this.run(async()=>{
+      const generation=++this.generation;
+      this.authorizationURL='';this.receipt='';this.plan=null;this.createdFolder=null;
+      const data=await this.client.library.driveConfig(input);
+      if(this.allowed&&generation===this.generation){this.data=data;this.changed()}
+    });
+  }
+  async clearConfig(){
+    if(!this.isDesktopAdmin)return;
+    await this.run(async()=>{
+      const generation=++this.generation;
+      this.authorizationURL='';this.receipt='';this.plan=null;this.createdFolder=null;
+      const data=await this.client.library.driveClearConfig({confirmed:true});
+      if(this.allowed&&generation===this.generation){this.data=data;this.changed()}
+    });
+  }
+  async setUploadWorkers(workers:number){
+    if(!this.isDesktopAdmin)return;
+    await this.run(async()=>{
+      const generation=++this.generation;
+      const data=await this.client.library.driveWorkers({workers});
+      if(this.allowed&&generation===this.generation){this.data=data;this.changed()}
+    });
+  }
   async connect(){
+    if(!this.isDesktopAdmin)return;
     await this.run(async()=>{
       const generation=++this.generation;
       const authorizationEpoch=++this.authorizationEpoch;
@@ -65,7 +102,7 @@ export class DriveSettings {
     });
   }
   async disconnect(){
-    if(!this.allowed||this.disconnecting)return;
+    if(!this.isDesktopAdmin||this.disconnecting)return;
     this.work++;
     this.disconnecting=true;this.busy=true;this.error='';
     this.generation++;this.authorizationURL='';this.receipt='';this.plan=null;this.createdFolder=null;this.changed();
@@ -75,7 +112,20 @@ export class DriveSettings {
     }catch(cause){if(this.allowed){this.error=cause instanceof Error?cause.message:String(cause);this.onfailure(cause)}}
     finally{this.disconnecting=false;this.busy=false;this.refreshIfQueued();if(this.active)this.changed()}
   }
-  async checkConnection(){
+  async checkConnection(silent=false){
+    if(!this.isDesktopAdmin)return;
+    if(silent&&this.busy)return;
+    if(silent){
+      const generation=this.generation;
+      const authorizationEpoch=this.authorizationEpoch;
+      try{
+        const result=await this.client.library.driveConnectionReceipt();
+        if(this.allowed&&generation===this.generation&&authorizationEpoch===this.authorizationEpoch&&result.ready){
+          this.receipt=result.receipt;this.error='';this.changed();
+        }
+      }catch{}
+      return;
+    }
     await this.run(async()=>{
       const generation=this.generation;
       const authorizationEpoch=this.authorizationEpoch;
@@ -84,6 +134,7 @@ export class DriveSettings {
     });
   }
   async finish(){
+    if(!this.isDesktopAdmin)return;
     await this.run(async()=>{
       if(!this.receipt)throw new Error('Check for a completed Google callback before confirming the connection');
       const generation=this.generation;
@@ -92,17 +143,20 @@ export class DriveSettings {
     });
   }
   async createFolder(name:string){
+    if(!this.isDesktopAdmin)return;
     await this.run(async()=>{
-      const generation=this.generation;
+      const generation=++this.generation;
       this.createdFolder=null;
       const result=await this.client.library.driveFolder({name,confirmed:true});
       if(this.allowed&&generation===this.generation){this.createdFolder=result;this.changed()}
     });
   }
   async saveSelection(input:DriveSelectionCommand){
+    if(!this.isDesktopAdmin)return;
     await this.run(async()=>{this.plan=null;await this.client.library.driveSelection(input);await this.load()});
   }
   async selectionState(id:string,enabled:boolean){
+    if(!this.isDesktopAdmin)return;
     await this.run(async()=>{this.generation++;this.plan=null;await this.client.library.driveSelectionState({id,enabled,confirmed:true});await this.load()});
   }
   async preview(id:string){
@@ -114,9 +168,79 @@ export class DriveSettings {
       await this.load();
     });
   }
+  // Runs preview and (when all items are uncontroversial) apply inside a single
+  // `run()` lock so a queued refresh can never set `busy=true` between them and
+  // silently drop the apply request.
+  async syncSelection(
+    id:string,
+    chooseDefault:(classification:string,choices:string[])=>string,
+    onStage?:(stage:string)=>void,
+  ):Promise<{outcome:'started'|'up_to_date'|'needs_review'|'aborted';decisions:Record<string,string>;uploads:number;skipped:number;total:number}>{
+    let outcome:'started'|'up_to_date'|'needs_review'|'aborted'='aborted';
+    let decisions:Record<string,string>={};
+    let uploads=0,skipped=0,total=0;
+    await this.run(async()=>{
+      this.plan=null;
+      const generation=++this.generation;
+      onStage?.('Comparing local folder with Google Drive…');
+      const plan=await this.client.library.drivePreview({selectionId:id});
+      if(!this.allowed||generation!==this.generation)return;
+      if(plan.state!=='awaiting_review'&&plan.state!=='preview'){
+        this.plan=plan;this.changed();return;
+      }
+      total=plan.items.length;
+      const auto:Record<string,string>={};
+      let pending=0;
+      for(const item of plan.items){
+        const chosen=chooseDefault(item.classification,item.choices);
+        if(chosen){
+          auto[item.key]=chosen;
+          if(chosen==='keep-local')uploads++;
+        }else if(item.choices.length>0){
+          pending++;
+        }
+      }
+      decisions=auto;
+      if(uploads===0&&pending>0){
+        this.plan=plan;
+        outcome='needs_review';
+        this.changed();
+        await this.load();
+        return;
+      }
+      if(uploads===0&&pending===0){
+        outcome='up_to_date';
+        await this.load();
+        return;
+      }
+      // Never let conflicting items block uncontroversial uploads: skip them for
+      // now so the user can resolve them later after the main upload completes.
+      if(pending>0){
+        for(const item of plan.items){
+          if(item.choices.length>0&&!auto[item.key]&&item.choices.includes('skip')){
+            auto[item.key]='skip';
+            skipped++;
+          }
+        }
+      }
+      onStage?.(`Starting sync (${uploads.toLocaleString()} file${uploads===1?'':'s'}${skipped?`, ${skipped} conflict${skipped===1?'':'s'} skipped`:''})…`);
+      await this.client.library.driveApply({
+        id:plan.id,
+        snapshot:plan.snapshot,
+        confirmed:true,
+        approveDeletes:false,
+        approveRenames:false,
+        decisions:plan.items.filter(item=>item.choices.length>0).map(item=>({key:item.key,choice:auto[item.key]??''})),
+      });
+      if(!this.allowed||generation!==this.generation)return;
+      outcome='started';
+      await this.load();
+    });
+    return {outcome,decisions,uploads,skipped,total};
+  }
   async apply(input:DriveApplyCommand){
     await this.run(async()=>{
-      if(!this.plan||this.plan.state!=='preview'||input.id!==this.plan.id||input.snapshot!==this.plan.snapshot)throw new Error('Review a fresh Drive preview before applying');
+      if(!this.plan||(this.plan.state!=='awaiting_review'&&this.plan.state!=='preview')||input.id!==this.plan.id||input.snapshot!==this.plan.snapshot)throw new Error('Review a fresh Drive preview before applying');
       const generation=++this.generation;
       const result=await this.client.library.driveApply(input);
       if(this.allowed&&generation===this.generation){this.plan=result;this.changed()}

@@ -48,6 +48,13 @@ func (f *fakeDrive) CreateFolder(ctx context.Context, id, name, parent, intent s
 	if err := ctx.Err(); err != nil {
 		return driveprovider.File{}, err
 	}
+	if parent == "root" {
+		// Under drive.file, files.get("root") returns 404; top-level folders must omit parent.
+		return driveprovider.File{}, &driveprovider.Error{Kind: driveprovider.NotFound}
+	}
+	if parent == "" {
+		parent = "root"
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	file := driveprovider.File{ID: id, Name: name, MIMEType: driveprovider.FolderMIME, OwnedByMe: true, Parents: []string{parent}, ETag: `"folder-new"`, AppProperties: map[string]string{driveprovider.OperationKey: intent}, Capabilities: driveprovider.Capabilities{CanEdit: true}}
@@ -130,6 +137,9 @@ func (f *fakeDrive) Upload(ctx context.Context, in driveprovider.UploadRequest) 
 func (f *fakeDrive) Download(ctx context.Context, id, etag string, max int64) ([]byte, driveprovider.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, driveprovider.File{}, err
+	}
+	if max < 0 || max > driveprovider.MaxContentBytes {
+		return nil, driveprovider.File{}, &driveprovider.Error{Kind: driveprovider.Unsupported}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

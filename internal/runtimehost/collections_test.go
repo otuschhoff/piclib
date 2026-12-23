@@ -264,3 +264,64 @@ func TestTakeoutMixedSiblingIsolationPartialBatchesAndChangedEvidence(t *testing
 		t.Fatal("classification copied/cataloged owned branch without approval", visible, err)
 	}
 }
+
+func TestTakeoutPrepareAppliesDefaultTagsAndAlbumIntoManagedDir(t *testing.T) {
+	h, s, c, engine, original, file := productionMediaHost(t)
+	if err := os.WriteFile(original+".json", []byte(ownedTakeoutJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	waitDiscovery(t, h, catalog.ID(file.RootID))
+	scope := approveTakeout(t, c, currentTakeout(t, c, file.RootID))
+	preview := previewTakeoutForTest(t, c, scope, "managed")
+
+	managedDir := filepath.Join(t.TempDir(), "managed-takeout")
+	if err := os.Mkdir(managedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dest, err := engine.Authorize(context.Background(), managedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest = managedTestRoot(t, s, dest)
+	if err := s.SetWriteAuthority(context.Background(), dest.ID, dest.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+
+	prep := decodeResponse[MigrationDTO](t, c.call("POST", "/api/v1/collections/prepare", encoded(t, TakeoutPrepareCommand{
+		ID:              scope.ID,
+		Snapshot:        preview.Snapshot,
+		RequestID:       uuid.NewString(),
+		DestinationRoot: string(dest.ID),
+		DefaultTags:     []string{"google-takeout", "2024-archive", "Google-Takeout"},
+		DefaultAlbum:    "Takeout Default Album",
+		Confirmed:       true,
+	}), 200))
+	c.call("POST", "/api/v1/migrations/apply", encoded(t, ImportApplyCommand{ID: prep.ID, Token: prep.Token, Confirmed: true}), 200).Body.Close()
+	waitMigration(t, s, prep.ID)
+
+	albums, err := s.Albums(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundAlbum := false
+	for _, a := range albums {
+		if a.Name == "Takeout Default Album" && a.Kind == "manual" {
+			foundAlbum = true
+			break
+		}
+	}
+	if !foundAlbum {
+		t.Fatalf("expected default album 'Takeout Default Album' to be created, got %+v", albums)
+	}
+	tags, err := s.Tags(context.Background(), "", "", 100, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tagNames := map[string]bool{}
+	for _, tg := range tags.Tags {
+		tagNames[tg.Label] = true
+	}
+	if !tagNames["google-takeout"] || !tagNames["2024-archive"] {
+		t.Fatalf("expected default tags google-takeout and 2024-archive, got %+v", tags.Tags)
+	}
+}

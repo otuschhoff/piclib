@@ -47,6 +47,9 @@ func sourcePath(name string) error {
 }
 
 func payloadName(name string) bool {
+	if isObfuscatedName(path.Base(name)) {
+		return true
+	}
 	switch strings.ToLower(path.Ext(name)) {
 	case ".jpg", ".jpeg", ".orf", ".png", ".tif", ".tiff", ".xmp":
 		return true
@@ -245,7 +248,7 @@ func Classify(local, remote, base *Baseline) string {
 		if remote == nil {
 			return "local_added"
 		}
-		if local.Hash == remote.Hash && local.MetadataHash == remote.MetadataHash {
+		if local.Hash == remote.Hash && local.MetadataHash == remote.MetadataHash && isObfuscatedName(local.RemoteName) == isObfuscatedName(remote.RemoteName) {
 			return "in_sync"
 		}
 		return "conflict"
@@ -256,9 +259,10 @@ func Classify(local, remote, base *Baseline) string {
 	if remote == nil {
 		return "remote_missing"
 	}
-	lc := local.Hash != base.Hash || local.MetadataHash != base.MetadataHash
+	obfChanged := local.RemoteName != "" && remote.RemoteName != "" && isObfuscatedName(local.RemoteName) != isObfuscatedName(remote.RemoteName)
+	lc := local.Hash != base.Hash || local.MetadataHash != base.MetadataHash || obfChanged
 	rc := remote.Hash != base.Hash || remote.MetadataHash != base.MetadataHash
-	if local.Hash == remote.Hash && local.MetadataHash == remote.MetadataHash {
+	if local.Hash == remote.Hash && local.MetadataHash == remote.MetadataHash && !obfChanged {
 		if local.Path != base.Path {
 			return "local_renamed"
 		}
@@ -427,19 +431,27 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 			}
 			return Plan{}, err
 		}
-		if sig.Size < 1 || sig.Size > MaxFileBytes {
+		maxPlain := MaxFileBytes
+		if f.Private {
+			maxPlain -= obfuscatedHeaderBytes
+		}
+		if sig.Size < 1 || sig.Size > maxPlain {
 			return Plan{}, ErrUnsupported
 		}
 		total += sig.Size
 		if total > MaxRunBytes {
 			return Plan{}, ErrUnsupported
 		}
-		check, err := (&source.Verifier{}).Verify(ctx, root.Source, f.Path, sig, nil)
-		if err != nil {
-			return Plan{}, err
+		// Reuse the verified scan hash during Preview when the live file signature
+		// still matches the catalog observation; apply re-verifies bytes on upload.
+		if len(f.SHA256) != 64 || !source.Matches(sig, f.Signature) {
+			check, err := (&source.Verifier{}).Verify(ctx, root.Source, f.Path, sig, nil)
+			if err != nil {
+				return Plan{}, err
+			}
+			f.SHA256 = check.SHA256
 		}
 		f.Signature = sig
-		f.SHA256 = check.SHA256
 		key := "file:" + string(f.ID)
 		for k, b := range sel.Baseline {
 			if b.File == f.ID && !strings.HasSuffix(k, ":sidecar") {
@@ -480,7 +492,7 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 	if len(local) > MaxFiles || total > MaxRunBytes {
 		return Plan{}, ErrUnsupported
 	}
-	inventory, err := remoteInventory(ctx, provider, sel.FolderID, nil)
+	inventory, folderTree, err := walkRemoteTree(ctx, provider, sel.FolderID, nil)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -505,7 +517,7 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 	remotePath := map[string]string{}
 	for i := range inventory {
 		f := inventory[i]
-		if f.Trashed || f.DriveID != "" || !f.OwnedByMe || !contains(f.Parents, sel.FolderID) {
+		if f.Trashed || f.DriveID != "" || !f.OwnedByMe || len(f.Parents) != 1 || !folderTree.hasID(f.Parents[0]) {
 			return Plan{}, ErrReview
 		}
 		if strings.HasPrefix(f.MIMEType, "application/vnd.google-apps.") {
@@ -592,20 +604,59 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 			return Plan{}, ErrReview
 		}
 		if remotePath[key] == "" {
-			remotePath[key] = path.Join(sel.Subpath, f.Name)
+			parentRel := ""
+			if len(f.Parents) == 1 {
+				parentRel = folderTree.pathFor(f.Parents[0])
+			}
+			remotePath[key] = path.Join(sel.Subpath, parentRel, f.Name)
 		}
 		if !within(sel.Subpath, remotePath[key]) {
 			return Plan{}, ErrReview
 		}
-		data, verified, err := downloadRemote(ctx, provider, f, MaxFileBytes)
-		if err != nil {
-			return Plan{}, err
+		var plainHash string
+		switch {
+		case !isObfuscatedName(f.Name) && len(f.SHA256Checksum) == 64:
+			// Use Google Drive's server-computed SHA-256 directly during Preview
+			// instead of downloading gigabytes of already-uploaded files.
+			plainHash = strings.ToLower(f.SHA256Checksum)
+		case isObfuscatedName(f.Name) && known && f.Size == item.Bytes+obfuscatedHeaderBytes:
+			plainHash = item.SHA256
+		default:
+			data, verified, err := downloadRemote(ctx, provider, f, MaxFileBytes)
+			if err != nil {
+				return Plan{}, err
+			}
+			if !sameRemote(verified, f) || int64(len(data)) != f.Size {
+				return Plan{}, ErrReview
+			}
+			plain, isObf, err := deobfuscateBytes(data)
+			if err != nil || (isObfuscatedName(f.Name) && !isObf) {
+				return Plan{}, ErrReview
+			}
+			plainHash = hash(plain)
 		}
-		if !sameRemote(verified, f) || int64(len(data)) != f.Size {
-			return Plan{}, ErrReview
+		// If an unmanifested remote file (e.g. from an earlier interrupted run)
+		// already matches a local file's exact expected name and SHA-256, adopt
+		// it under that local key so it classifies as in_sync with nothing to do.
+		if !known && strings.HasPrefix(key, "remote:") {
+			for lk, lf := range local {
+				if remote[lk] != nil {
+					continue
+				}
+				expectedName := path.Base(lf.Path)
+				if lf.Private {
+					expectedName = obfuscatedPayloadName(lk)
+				}
+				if f.Name == expectedName && lf.SHA256 == plainHash {
+					key = lk
+					remotePath[key] = lf.Path
+					remoteMetadata[key] = meta[lk]
+					break
+				}
+			}
 		}
 		remote[key] = &f
-		remoteHash[key] = hash(data)
+		remoteHash[key] = plainHash
 		keys[key] = true
 	}
 	for key := range keys {
@@ -619,7 +670,11 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 			i.LocalMetadataHash = digest(m)
 			i.Path = f.Path
 			i.Bytes = f.Signature.Size
-			l = &Baseline{Path: f.Path, Hash: f.SHA256, MetadataHash: i.LocalMetadataHash}
+			expectedRemoteName := path.Base(f.Path)
+			if f.Private {
+				expectedRemoteName = obfuscatedPayloadName(key)
+			}
+			l = &Baseline{Path: f.Path, Hash: f.SHA256, MetadataHash: i.LocalMetadataHash, RemoteName: expectedRemoteName}
 		}
 		if f := remote[key]; f != nil {
 			m := remoteMetadata[key]

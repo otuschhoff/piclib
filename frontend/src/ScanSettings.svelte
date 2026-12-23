@@ -35,23 +35,34 @@
 </script>
 
 {#if client.isOwner}
-<section data-scan-settings aria-label="Scan performance settings">
-  <h3>Scan performance</h3>
-  <p>Directory walking, full-file hashing and EXIF/metadata discovery use bounded concurrency. Scans never change your source files.</p>
-  <p>Each scan snapshots its limit when it starts. Identity reconciliation and catalog writes stay ordered; full image rendering keeps its separate memory budget.</p>
+<section class="settings-card" style="margin-top:1rem" data-scan-settings aria-label="Scan performance settings">
+  <div class="settings-card-header">
+    <div>
+      <h3>Scan performance</h3>
+      <p>Directory walking, full-file hashing and EXIF/metadata discovery use bounded concurrency. Scans never change your source files.</p>
+    </div>
+    <button class="quiet" data-refresh-scan-settings disabled={busy} onclick={()=>void load()}>Refresh scan settings</button>
+  </div>
   {#if error}<p role="alert">{error} Refresh the settings before retrying if another session changed them.</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
-  {#if !data}<p role="status">{error?'Scan settings are unavailable.':'Loading scan settings...'}</p>{/if}
-  <button data-refresh-scan-settings disabled={busy} onclick={()=>void load()}>Refresh scan settings</button>
+  {#if !data}<p role="status" class="settings-hint">{error?'Scan settings are unavailable.':'Loading scan settings...'}</p>{/if}
   {#if data}
     <form onsubmit={event=>{event.preventDefault();void save()}}>
-      <label>Concurrent scan workers
-        <input data-scan-workers type="number" min="1" max={data.maxWorkers} step="1" required bind:value={workers} disabled={busy}/>
-      </label>
-      <p>Default: {data.defaultWorkers}; range: 1-{data.maxWorkers}. More workers use more CPU, memory and disk bandwidth. Use a smaller pool for slow or shared drives.</p>
-      <button data-save-scan-settings disabled={busy||!valid||workers===data.workers}>Save scan performance</button>
+      <div class="settings-form-grid">
+        <label>Concurrent scan workers
+          <input data-scan-workers type="number" min="1" max={data.maxWorkers} step="1" required bind:value={workers} disabled={busy}/>
+        </label>
+      </div>
+      <p class="settings-hint">Default: {data.defaultWorkers} (range: 1–{data.maxWorkers}). Each scan snapshots its limit when it starts. Use a smaller pool for slow or shared drives.</p>
+      <div class="settings-actions">
+        <button class="primary" data-save-scan-settings disabled={busy||!valid||workers===data.workers}>Save scan performance</button>
+        <button type="button" class="quiet" disabled={busy||workers===data.defaultWorkers} onclick={()=>{workers=data!.defaultWorkers}}>Reset to default</button>
+      </div>
     </form>
   {/if}
+  <details class="settings-disclosure"><summary>Concurrency &amp; ordering details</summary>
+    <p class="settings-hint">Each scan snapshots its limit when it starts. Identity reconciliation and catalog writes stay ordered; full image rendering keeps its separate memory budget.</p>
+  </details>
 </section>
 {:else}
 <p class="settings-restricted">Only the owner can change scan performance.</p>

@@ -1,0 +1,164 @@
+package drivesync
+
+import (
+	"context"
+	"path"
+	"strings"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/otuschhoff/piclib/internal/driveprovider"
+)
+
+const maxRemoteFolderDepth = 32
+
+// remoteFolderTree tracks the mirrored subdirectory hierarchy under a Drive
+// selection's root folder and serializes subfolder creation across parallel
+// upload workers so duplicate folders are never created.
+type remoteFolderTree struct {
+	mu     sync.Mutex
+	rootID string
+	byPath map[string]string
+	byID   map[string]string
+}
+
+func newRemoteFolderTree(rootID string) *remoteFolderTree {
+	return &remoteFolderTree{
+		rootID: rootID,
+		byPath: map[string]string{"": rootID},
+		byID:   map[string]string{rootID: ""},
+	}
+}
+
+func (t *remoteFolderTree) hasID(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.byID[id]
+	return ok
+}
+
+func (t *remoteFolderTree) pathFor(id string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.byID[id]
+}
+
+func (t *remoteFolderTree) idFor(relDir string) (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	id, ok := t.byPath[relDir]
+	return id, ok
+}
+
+// relativeSubdir returns the directory path relative to sel.Subpath (e.g.
+// "2024/2024-06" for "2024/2024-06/photo.jpg" when subpath == "", or "" for
+// files directly inside sel.Subpath).
+func relativeSubdir(subpath, fullPath string) string {
+	rel := fullPath
+	if subpath != "" {
+		if strings.HasPrefix(fullPath, subpath+"/") {
+			rel = strings.TrimPrefix(fullPath, subpath+"/")
+		}
+	}
+	dir := path.Dir(rel)
+	if dir == "." || dir == "/" {
+		return ""
+	}
+	return dir
+}
+
+// walkRemoteTree recursively lists all files and owned subfolders under rootID,
+// returning non-folder files and the discovered folder tree.
+func walkRemoteTree(ctx context.Context, p Provider, rootID string, cache map[string]driveprovider.File) ([]driveprovider.File, *remoteFolderTree, error) {
+	tree := newRemoteFolderTree(rootID)
+	var files []driveprovider.File
+	visited := map[string]bool{rootID: true}
+	var walk func(folderID, relPath string, depth int) error
+	walk = func(folderID, relPath string, depth int) error {
+		if depth > maxRemoteFolderDepth {
+			return ErrUnsupported
+		}
+		entries, err := remoteInventory(ctx, p, folderID, cache)
+		if err != nil {
+			return err
+		}
+		for _, f := range entries {
+			if f.MIMEType == driveprovider.FolderMIME {
+				if f.Trashed || f.DriveID != "" || !f.OwnedByMe || !contains(f.Parents, folderID) {
+					return ErrReview
+				}
+				if path.Base(f.Name) != f.Name || sourcePath(f.Name) != nil {
+					return ErrUnsupported
+				}
+				if visited[f.ID] {
+					return ErrReview
+				}
+				visited[f.ID] = true
+				childRel := f.Name
+				if relPath != "" {
+					childRel = relPath + "/" + f.Name
+				}
+				if existing, dup := tree.byPath[childRel]; dup && existing != f.ID {
+					return ErrReview
+				}
+				tree.byPath[childRel] = f.ID
+				tree.byID[f.ID] = childRel
+				if err := walk(f.ID, childRel, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+			files = append(files, f)
+			if len(files) > MaxRemoteObjects {
+				return ErrUnsupported
+			}
+		}
+		return nil
+	}
+	if err := walk(rootID, "", 0); err != nil {
+		return nil, nil, err
+	}
+	return files, tree, nil
+}
+
+// ensureDir creates any missing Drive subfolders along relDir (e.g. "2024/2024-06")
+// and returns the leaf folder ID. Safe for concurrent calls from parallel workers.
+func (t *remoteFolderTree) ensureDir(ctx context.Context, p Provider, relDir string) (string, error) {
+	if relDir == "" || relDir == "." {
+		return t.rootID, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if id, ok := t.byPath[relDir]; ok {
+		return id, nil
+	}
+	parts := strings.Split(relDir, "/")
+	if len(parts) > maxRemoteFolderDepth {
+		return "", ErrUnsupported
+	}
+	parentID := t.rootID
+	cur := ""
+	for _, part := range parts {
+		if cur == "" {
+			cur = part
+		} else {
+			cur += "/" + part
+		}
+		if id, ok := t.byPath[cur]; ok {
+			parentID = id
+			continue
+		}
+		id, err := p.GenerateID(ctx)
+		if err != nil {
+			return "", err
+		}
+		created, err := p.CreateFolder(ctx, id, part, parentID, uuid.NewString())
+		if err != nil {
+			return "", err
+		}
+		t.byPath[cur] = created.ID
+		t.byID[created.ID] = cur
+		parentID = created.ID
+	}
+	return parentID, nil
+}

@@ -77,7 +77,7 @@ export async function checkTakeoutCollections(client:Client,until:(test:()=>bool
   await press('Preview Takeout metadata and associations');
   await until(()=>panel.textContent?.includes('1 verified existing resources reused')===true);
   const repeat=await client.library.takeoutPreview(scope.id);
-  const plan=await client.library.prepareTakeout({id:scope.id,snapshot:repeat.snapshot,requestId:crypto.randomUUID(),destinationRoot:destination.root.id,confirmed:true});
+  const plan=await client.library.prepareTakeout({id:scope.id,snapshot:repeat.snapshot,requestId:crypto.randomUUID(),destinationRoot:destination.root.id,defaultTags:[],defaultAlbum:'',confirmed:true});
   if(plan.copies!==0)throw Error('Native Takeout reimport duplicated managed bytes');
   await client.library.applyMigration({id:plan.id,token:plan.token,confirmed:true});
   panel.open=false;

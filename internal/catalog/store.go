@@ -207,7 +207,11 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) read(ctx context.Context, fn func(context.Context, *sql.DB) error) error {
-	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	return s.readTimeout(ctx, operationTimeout, fn)
+}
+
+func (s *Store) readTimeout(ctx context.Context, timeout time.Duration, fn func(context.Context, *sql.DB) error) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	s.mu.RLock()
 	defer s.mu.RUnlock()

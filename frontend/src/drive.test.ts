@@ -4,11 +4,11 @@ import {DriveSettings,googleAuthorizationURL} from './drive';
 import type {DriveStatusDTO,DrivePlanDTO,OperationRoots} from './contracts';
 
 const authorization='https://accounts.google.com/o/oauth2/v2/auth?scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file&response_type=code&code_challenge_method=S256&state=state&code_challenge=challenge';
-function clientFor(role='owner'){
-  const client=new Client({role:'browser',smoke:false,csrf:'test',expiresAt:'1797163200'});
+function clientFor(role='owner',host:'desktop'|'browser'='desktop'){
+  const client=new Client({role:host,smoke:false,csrf:'test',expiresAt:'1797163200'});
   client.accessRole=role;return client;
 }
-const offline:DriveStatusDTO={configured:false,connected:false,account:'',selections:[],plans:[],limits:{files:100,fileBytes:'134217728',runBytes:'1073741824'},warnings:[]};
+const offline:DriveStatusDTO={configured:false,connected:false,account:'',uploadWorkers:6,maxUploadWorkers:16,selections:[],plans:[],limits:{files:100,fileBytes:'134217728',runBytes:'1073741824'},warnings:[]};
 const emptyPlan:DrivePlanDTO={id:'plan',selectionId:'selection',snapshot:'snapshot',state:'preview',items:[],warnings:[],bytes:'0',processedBytes:'0',verifiedAt:'',error:'',retryAt:'',jobId:''};
 describe('Drive owner Settings',()=>{
   it('only links the official narrow-scope PKCE authorization endpoint',()=>{
@@ -27,6 +27,63 @@ describe('Drive owner Settings',()=>{
       authorization+'#access_token=must-not-render',
       'javascript:alert(1)',
     ])expect(()=>googleAuthorizationURL(url)).toThrow();
+  });
+  it('restricts Drive backend setup and changes to the local desktop admin',async()=>{
+    const browserOwner=clientFor('owner','browser');
+    const cfg=vi.spyOn(browserOwner.library,'driveConfig');
+    const clear=vi.spyOn(browserOwner.library,'driveClearConfig');
+    const connect=vi.spyOn(browserOwner.library,'driveConnect');
+    const disconnect=vi.spyOn(browserOwner.library,'driveDisconnect');
+    const browserModel=new DriveSettings(browserOwner,()=>{},()=>{});
+    expect(browserModel.isDesktopAdmin).toBe(false);
+    await browserModel.configure({credentialsJson:'',clientId:'x.apps.googleusercontent.com',clientSecret:'s',confirmed:true});
+    await browserModel.clearConfig();
+    await browserModel.connect();
+    await browserModel.disconnect();
+    expect(cfg).not.toHaveBeenCalled();expect(clear).not.toHaveBeenCalled();expect(connect).not.toHaveBeenCalled();expect(disconnect).not.toHaveBeenCalled();
+
+    const desktopOwner=clientFor('owner','desktop');
+    const desktopCfg=vi.spyOn(desktopOwner.library,'driveConfig').mockResolvedValue({...offline,configured:true});
+    const desktopClear=vi.spyOn(desktopOwner.library,'driveClearConfig').mockResolvedValue(offline);
+    const desktopModel=new DriveSettings(desktopOwner,()=>{},()=>{});
+    expect(desktopModel.isDesktopAdmin).toBe(true);
+    await desktopModel.configure({credentialsJson:'',clientId:'x.apps.googleusercontent.com',clientSecret:'s',confirmed:true});
+    expect(desktopCfg).toHaveBeenCalledOnce();expect(desktopModel.data?.configured).toBe(true);
+    await desktopModel.clearConfig();
+    expect(desktopClear).toHaveBeenCalledOnce();expect(desktopModel.data?.configured).toBe(false);
+  });
+  it('applies awaiting_review plans returned by the backend preview endpoint',async()=>{
+    const client=clientFor('owner','desktop');
+    const reviewPlan:DrivePlanDTO={...emptyPlan,state:'awaiting_review'};
+    vi.spyOn(client.library,'drivePreview').mockResolvedValue(reviewPlan);
+    const applySpy=vi.spyOn(client.library,'driveApply').mockResolvedValue({...reviewPlan,state:'queued'});
+    vi.spyOn(client.library,'driveStatus').mockResolvedValue(offline);
+    vi.spyOn(client.library,'operationRoots').mockResolvedValue({roots:[]});
+    const model=new DriveSettings(client,()=>{},()=>{});
+    await model.preview('selection');
+    await model.apply({id:reviewPlan.id,snapshot:reviewPlan.snapshot,confirmed:true,approveDeletes:false,approveRenames:false,decisions:[]});
+    expect(applySpy).toHaveBeenCalledOnce();
+    expect(model.plan?.state).toBe('queued');
+  });
+  it('completes syncSelection preview+apply atomically even when a refresh is queued mid-preview',async()=>{
+    const client=clientFor('owner','desktop');
+    let finishPreview!:(plan:DrivePlanDTO)=>void;
+    const emptyMeta={comments:[],albums:[],version:{present:false,photo:'',version:'',representation:'',role:'',position:'0',preferred:false,preferredRepresentation:false,title:''},people:[],tags:[],tagsIncluded:false};
+    const item={key:'file:1',path:'a.jpg',classification:'local_added',choices:['keep-local','keep-both','skip'],localHash:'h',remoteHash:'',localMetadataHash:'m',remoteMetadataHash:'',remoteId:'',bytes:'100',fieldChanges:[],outgoingMetadata:emptyMeta,incomingMetadata:emptyMeta};
+    const reviewPlan:DrivePlanDTO={...emptyPlan,state:'awaiting_review',items:[item],bytes:'100'};
+    vi.spyOn(client.library,'drivePreview').mockReturnValue(new Promise(resolve=>finishPreview=resolve));
+    const applySpy=vi.spyOn(client.library,'driveApply').mockResolvedValue({...reviewPlan,state:'queued'});
+    vi.spyOn(client.library,'driveStatus').mockResolvedValue({...offline,configured:true,connected:true});
+    vi.spyOn(client.library,'operationRoots').mockResolvedValue({roots:[]});
+    const model=new DriveSettings(client,()=>{},()=>{});
+    const sync=model.syncSelection('selection',(cls,choices)=>cls==='local_added'&&choices.includes('keep-local')?'keep-local':'');
+    // Simulate an SSE invalidation queueing a refresh while preview is in flight.
+    model.refreshStatus();
+    finishPreview(reviewPlan);
+    const result=await sync;
+    expect(result.outcome).toBe('started');
+    expect(applySpy).toHaveBeenCalledOnce();
+    expect(model.plan).toBeNull();
   });
   it('never sends Drive requests for nonowners or after disposal',async()=>{
     for(const role of ['editor','viewer','']){

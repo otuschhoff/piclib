@@ -707,6 +707,8 @@ export interface DriveStatusDTO {
   configured: boolean;
   connected: boolean;
   account: string;
+  uploadWorkers: number;
+  maxUploadWorkers: number;
   selections: DriveSelectionDTO[];
   plans: DrivePlanDTO[];
   limits: DriveLimitsDTO;
@@ -719,6 +721,8 @@ export function parseDriveStatusDTO(value: unknown): DriveStatusDTO {
     configured: booleanValue(data.configured),
     connected: booleanValue(data.connected),
     account: stringValue(data.account),
+    uploadWorkers: integerValue(data.uploadWorkers),
+    maxUploadWorkers: integerValue(data.maxUploadWorkers),
     selections: arrayValue(data.selections).map((item) => parseDriveSelectionDTO(item)),
     plans: arrayValue(data.plans).map((item) => parseDrivePlanDTO(item)),
     limits: parseDriveLimitsDTO(data.limits),
@@ -1115,6 +1119,34 @@ export function parseDriveConfirmCommand(value: unknown): DriveConfirmCommand {
   const data = objectValue(value);
   return {
     confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface DriveConfigCommand {
+  credentialsJson: string;
+  clientId: string;
+  clientSecret: string;
+  confirmed: boolean;
+}
+
+export function parseDriveConfigCommand(value: unknown): DriveConfigCommand {
+  const data = objectValue(value);
+  return {
+    credentialsJson: stringValue(data.credentialsJson),
+    clientId: stringValue(data.clientId),
+    clientSecret: stringValue(data.clientSecret),
+    confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface DriveWorkersCommand {
+  workers: number;
+}
+
+export function parseDriveWorkersCommand(value: unknown): DriveWorkersCommand {
+  const data = objectValue(value);
+  return {
+    workers: integerValue(data.workers),
   };
 }
 
@@ -1813,6 +1845,8 @@ export interface TakeoutPrepareCommand {
   snapshot: string;
   requestId: string;
   destinationRoot: string;
+  defaultTags: string[];
+  defaultAlbum: string;
   confirmed: boolean;
 }
 
@@ -1823,6 +1857,8 @@ export function parseTakeoutPrepareCommand(value: unknown): TakeoutPrepareComman
     snapshot: stringValue(data.snapshot),
     requestId: stringValue(data.requestId),
     destinationRoot: stringValue(data.destinationRoot),
+    defaultTags: arrayValue(data.defaultTags).map((item) => stringValue(item)),
+    defaultAlbum: stringValue(data.defaultAlbum),
     confirmed: booleanValue(data.confirmed),
   };
 }
@@ -5656,6 +5692,9 @@ export class LibraryClient {
   async statistics():Promise<StatisticsDTO>{return parseStatisticsDTO(await this.transport('statistics'));}
   async statisticsRecords(params:URLSearchParams):Promise<StatisticsRecordsDTO>{return parseStatisticsRecordsDTO(await this.transport('statistics/records?'+params.toString()));}
   async rebuildStatistics(input:StatisticsRebuildCommand):Promise<StatisticsRebuildDTO>{return parseStatisticsRebuildDTO(await this.transport('statistics/rebuild','POST',input));}
+  async driveConfig(input:DriveConfigCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/config','POST',input));}
+  async driveClearConfig(input:DriveConfirmCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/config/clear','POST',input));}
+  async driveWorkers(input:DriveWorkersCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/workers','POST',input));}
   async driveConnect(input:DriveConfirmCommand):Promise<DriveConnectDTO>{return parseDriveConnectDTO(await this.transport('drive/connect','POST',input));}
   async driveConnectionReceipt():Promise<DriveConnectReceiptDTO>{return parseDriveConnectReceiptDTO(await this.transport('drive/connect'));}
   async driveFinish(input:DriveFinishCommand):Promise<OK>{return parseOK(await this.transport('drive/finish','POST',input));}

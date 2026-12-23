@@ -18,10 +18,12 @@ import (
 )
 
 const (
-	MaxFiles           = 100
-	MaxFileBytes int64 = 128 << 20
-	MaxRunBytes  int64 = 1 << 30
-	JobKind            = "drive-sync-v1"
+	MaxFiles                   = 20000
+	MaxFileBytes         int64 = 128 << 20
+	MaxRunBytes          int64 = 512 << 30
+	JobKind                    = "drive-sync-v1"
+	DefaultUploadWorkers       = 6
+	MaxUploadWorkers           = 16
 )
 
 var (
@@ -151,6 +153,7 @@ type Progress struct {
 	Metadata      *Metadata
 	ExtraMetadata *Metadata
 	ExpectedHash  string
+	WireHash      string
 }
 type Plan struct {
 	ID                string              `json:"id"`
@@ -189,20 +192,23 @@ type planDisk struct {
 	Principal                              catalog.Principal
 }
 type account struct {
-	ID          string         `json:"id"`
-	Connected   bool           `json:"connected"`
-	Epoch       int64          `json:"epoch"`
-	Folders     []folderIntent `json:"folders,omitempty"`
-	MyDriveRoot string         `json:"myDriveRoot,omitempty"`
+	ID            string         `json:"id"`
+	Connected     bool           `json:"connected"`
+	Epoch         int64          `json:"epoch"`
+	Folders       []folderIntent `json:"folders,omitempty"`
+	MyDriveRoot   string         `json:"myDriveRoot,omitempty"`
+	UploadWorkers int            `json:"uploadWorkers,omitempty"`
 }
 type Status struct {
-	Configured bool        `json:"configured"`
-	Connected  bool        `json:"connected"`
-	Account    string      `json:"account"`
-	Selections []Selection `json:"selections"`
-	Plans      []Plan      `json:"plans"`
-	Limits     Limits      `json:"limits"`
-	Warnings   []string    `json:"warnings"`
+	Configured       bool        `json:"configured"`
+	Connected        bool        `json:"connected"`
+	Account          string      `json:"account"`
+	UploadWorkers    int         `json:"uploadWorkers"`
+	MaxUploadWorkers int         `json:"maxUploadWorkers"`
+	Selections       []Selection `json:"selections"`
+	Plans            []Plan      `json:"plans"`
+	Limits           Limits      `json:"limits"`
+	Warnings         []string    `json:"warnings"`
 }
 type Limits struct {
 	Files     int   `json:"files"`
@@ -231,6 +237,9 @@ type Service struct {
 	flows         map[string]pendingFlow
 	running       map[string]context.CancelFunc
 	selectionRuns map[string]string
+	liveBytes     map[string]int64
+	planSummaries map[string]Plan
+	summariesInit bool
 }
 
 type Manifest struct {
