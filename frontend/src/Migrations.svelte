@@ -57,7 +57,7 @@
     <label>Normalized JSON file<input type="file" accept=".json,application/json" onchange={event=>void read(event.currentTarget.files?.[0])}/></label>
     <label>Manifest JSON<textarea rows="8" bind:value={manifest} oninput={changed}></textarea></label>
     <label>Separate destination<select bind:value={destinationRoot} onchange={changed}><option value="">Select an approved root</option>{#each roots.filter(r=>r.root.active&&r.writeApproved) as r}<option value={r.root.id}>{r.root.name} ({r.root.id})</option>{/each}</select></label>
-    <button disabled={!manifest||!destinationRoot} onclick={()=>void prepare()}>Prepare migration preview</button>
+    <button disabled={busy||!manifest||!destinationRoot} onclick={()=>void prepare()}>Prepare migration preview</button>
     {#if preview}<p>{preview.assets} source assets; {preview.copies} verified copies, {preview.bytes} bytes. Expires {preview.expires}.</p>
       <label><input type="checkbox" bind:checked={approved}/> I reviewed the normalized source data, explicit reuse choices, unavailable/unsupported resources and destination, and approve this migration.</label>
       <button disabled={!approved} onclick={()=>void apply()}>Approve normalized migration</button>

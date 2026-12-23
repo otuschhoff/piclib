@@ -54,7 +54,7 @@
 </script>
 
 {#if client.isOwner}
-<details class="settings-disclosure" data-archives bind:open ontoggle={()=>{if(open)void act(refresh);else epoch++}}>
+<details class="settings-disclosure" data-archives bind:open ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else epoch++}}>
   <summary>Privately stage multipart Takeout ZIP archives</summary>
   <div class="settings-stack" style="margin-top:.75rem">
     <div class="settings-card-header" style="margin-bottom:0">
