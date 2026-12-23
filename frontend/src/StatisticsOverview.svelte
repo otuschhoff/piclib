@@ -54,7 +54,7 @@
         <div class="statistics-summary" data-statistics-total>
           <div><span>Photos</span><strong data-statistic-metric="photos" data-value={tracked.photos}>{formatStatisticCount(tracked.photos)}</strong><small>Logical pictures</small></div>
           <div><span>Files</span><strong data-statistic-metric="files" data-value={tracked.files}>{formatStatisticCount(tracked.files)}</strong><small>Active physical file instances</small></div>
-          <div><span>Known photo bytes</span><strong class="byte-total" data-statistic-metric="bytes" data-value={tracked.bytes} title={formatStatisticBytes(tracked.bytes)}>{formatCompactBytes(tracked.bytes)}</strong><small>{formatStatisticCount(tracked.unknownSizes)} unknown sizes excluded</small></div>
+          <div><span>Known photo bytes</span><strong class="byte-total" data-statistic-metric="bytes" data-value={tracked.bytes}>{formatStatisticBytes(tracked.bytes)}</strong><small>{formatStatisticCount(tracked.unknownSizes)} unknown sizes excluded</small></div>
           <button data-statistics-drill onclick={()=>void showRecords('tracked')}>Show files</button>
         </div>
         <p>{formatStatisticCount(tracked.missing)} missing · {formatStatisticCount(tracked.offline)} offline. Sizes are last recorded observations, not proof that these files are currently available.</p>

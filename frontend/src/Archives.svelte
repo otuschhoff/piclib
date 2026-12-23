@@ -4,7 +4,8 @@
   import {parseArchiveDTO,type ArchiveDTO} from './contracts';
   import {formatBytes} from './format';
   let {client,onfailure,defaultOpen=false,onclassified=()=>{}}:{client:Client;onfailure:(cause:unknown)=>void;defaultOpen?:boolean;onclassified?:()=>void}=$props();
-  let open=false,mounted=false,epoch=0;
+  // svelte-ignore state_referenced_locally
+  let open=$state(defaultOpen),mounted=false,epoch=0;
   let busy=$state(false),error=$state(''),status=$state(''),archives=$state<ArchiveDTO[]>([]),selected=$state('');
   let expectedParts=$state(1),firstPart=$state(1),files=$state<File[]>([]);
   let startApproved=$state(false),extractApproved=$state(false),classifyApproved=$state(false),discardApproved=$state(false);
@@ -53,7 +54,7 @@
 </script>
 
 {#if client.isOwner}
-<details class="settings-disclosure" data-archives open={defaultOpen} ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else epoch++}}>
+<details class="settings-disclosure" data-archives bind:open ontoggle={()=>{if(open)void act(refresh);else epoch++}}>
   <summary>Privately stage multipart Takeout ZIP archives</summary>
   <div class="settings-stack" style="margin-top:.75rem">
     <div class="settings-card-header" style="margin-bottom:0">
@@ -81,9 +82,9 @@
         <div class="settings-card-header">
           <div>
             <h4>Archive {archive.id.slice(0,8)}…</h4>
-            <p>{archive.parts.filter(part=>part.state==='complete').length}/{archive.expectedParts} verified parts{#if Number(archive.expandedBytes)>0} · {formatBytes(archive.expandedBytes)} expanded{/if}</p>
+            <p>{archive.parts.filter(part=>part.state==='complete').length}/{archive.expectedParts} verified numbered parts{#if Number(archive.expandedBytes)>0} · {formatBytes(archive.expandedBytes)} expanded{/if}</p>
           </div>
-          <span class="settings-badge" class:ok={archive.state==='ready'} class:warn={archive.state==='incomplete'||archive.state==='failed'}>{archive.state}</span>
+          <span class="settings-badge" class:ok={archive.state==='ready'} class:warn={archive.state==='incomplete'||archive.state==='failed'}>State {archive.state}</span>
         </div>
         {#if archive.error}<p role="alert">Archive error: {archive.error}.</p>{/if}
         {#if archive.parts.length}
@@ -98,19 +99,19 @@
             <ul class="settings-list" aria-label="Explicit ZIP part mapping">{#each mapping as part}<li class="settings-row"><div class="settings-row-main"><strong>Part {part.number}:</strong> {part.file.name} <span class="settings-hint">({formatBytes(String(part.file.size))})</span></div></li>{/each}</ul>
           {/if}
           <div class="settings-actions">
-            <button class="primary" disabled={busy||!validParts} onclick={()=>void act(upload)}>Upload mapped archive parts</button>
+            <button class="primary" disabled={busy||!validParts} onclick={()=>void act(upload)}>Upload exactly mapped archive parts</button>
           </div>
         {/if}
-        {#if archive.state==='uploaded'}
-          <label style="margin-top:.75rem"><input type="checkbox" bind:checked={extractApproved} disabled={busy}/> I approve bounded extraction into private staging.</label>
+        {#if archive.state==='incomplete'||archive.state==='uploaded'}
+          <label style="margin-top:.75rem"><input type="checkbox" bind:checked={extractApproved} disabled={busy||archive.state!=='uploaded'}/> I approve bounded extraction into private staging.</label>
           <div class="settings-actions">
-            <button class="primary" disabled={busy||!extractApproved} onclick={()=>void act(extract)}>Extract verified private ZIP set</button>
+            <button class="primary" disabled={busy||archive.state!=='uploaded'||!extractApproved} onclick={()=>void act(extract)}>Extract verified private ZIP set</button>
           </div>
         {/if}
         {#if archive.state==='ready'}
           <p class="settings-hint">Extraction verified ({archive.entries.length} entries). Classify to detect Google Photos Takeout collections.</p>
           <details class="settings-disclosure"><summary>Inspect extracted paths ({archive.entries.length})</summary><ul class="settings-list">{#each archive.entries.slice(0,100) as entry}<li class="settings-row"><div class="settings-row-main"><strong>{entry.path}</strong> <span class="settings-hint">{entry.directory?'directory':formatBytes(entry.bytes)} · part {entry.part}</span></div></li>{/each}</ul></details>
-          <label style="margin-top:.75rem"><input type="checkbox" bind:checked={classifyApproved} disabled={busy}/> I approve read-only collection classification.</label>
+          <label style="margin-top:.75rem"><input type="checkbox" bind:checked={classifyApproved} disabled={busy}/> I approve read-only inherited collection classification.</label>
           <div class="settings-actions">
             <button class="primary" disabled={busy||!classifyApproved} onclick={()=>void act(classify)}>Classify private archive collections</button>
           </div>
@@ -118,7 +119,7 @@
         {#if archive.state!=='discarded'}
           <details class="settings-disclosure">
             <summary>Discard private staging</summary>
-            <label style="margin-top:.5rem"><input type="checkbox" bind:checked={discardApproved} disabled={busy}/> Delete this private archive stage after active imports finish.</label>
+            <label style="margin-top:.5rem"><input type="checkbox" bind:checked={discardApproved} disabled={busy}/> I approve deletion of this owned private stage after active imports finish.</label>
             <div class="settings-actions"><button class="settings-danger" disabled={busy||!discardApproved} onclick={()=>void act(discard)}>Discard owned archive staging</button></div>
           </details>
         {/if}

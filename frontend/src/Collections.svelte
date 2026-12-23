@@ -4,10 +4,12 @@
   import {formatBytes} from './format';
   import type {CollectionDTO,TakeoutPreviewDTO,TakeoutFileDTO,TakeoutChoiceDTO,MigrationDTO,MigrationDetailDTO,OperationRootDTO} from './contracts';
   let {client,onfailure,defaultOpen=false,refreshTrigger=0}:{client:Client;onfailure:(cause:unknown)=>void;defaultOpen?:boolean;refreshTrigger?:number}=$props();
-  let open=$state(false),busy=$state(false),error=$state(''),status=$state('');
+  // svelte-ignore state_referenced_locally
+  let open=$state(defaultOpen),busy=$state(false),error=$state(''),status=$state('');
   let scopes=$state<CollectionDTO[]>([]),roots=$state<OperationRootDTO[]>([]),selected=$state('');
   let files=$state<TakeoutFileDTO[]>([]),selection=$state<string[]>([]),choices=$state<TakeoutChoiceDTO[]>([]),next=$state(''),total=$state(0);
-  let media=$state(''),sidecar=$state(''),mode=$state('managed'),destination=$state('');
+  // svelte-ignore state_referenced_locally
+  let media=$state(''),sidecar=$state(''),mode=$state(defaultOpen?'managed':'reference'),destination=$state('');
   let defaultTagsInput=$state(''),defaultAlbum=$state('');
   let reviewApproved=$state(false),importApproved=$state(false),writeApproved=$state(false),applyApproved=$state(false);
   let preview=$state<TakeoutPreviewDTO|null>(null),prepared=$state<MigrationDTO|null>(null),result=$state<MigrationDetailDTO|null>(null);
@@ -102,14 +104,14 @@
     if(!prepared||!applyApproved)return;
     const epoch=generation;
     const value=await client.library.applyMigration({id:prepared.id,token:prepared.token,confirmed:true});
-    if(mounted&&epoch===generation&&open){result=value;applyApproved=false;status='Import started. Originals are untouched.'}
+    if(mounted&&epoch===generation&&open){result=value;applyApproved=false;status='Import accepted. Copy jobs and reports are available under recovery.'}
   }
   $effect(()=>{if(refreshTrigger&&mounted&&open)void act(refresh)});
   onMount(()=>{mounted=true;if(defaultOpen){open=true;void act(refresh)}return()=>{mounted=false;generation++}});
 </script>
 
 {#if client.isOwner}
-<details class="settings-disclosure" data-collections open={defaultOpen} ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else generation++}}>
+<details class="settings-disclosure" data-collections bind:open ontoggle={()=>{if(open)void act(refresh);else generation++}}>
   <summary>Mixed collections and Google Photos Takeout</summary>
   <div class="settings-stack" style="margin-top:.75rem">
     <div class="settings-card-header" style="margin-bottom:0">
@@ -119,7 +121,7 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if status}<p role="status">{status}</p>{/if}
     <section class="settings-card">
-      <label>Detected Takeout / collection<select bind:value={selected} onchange={changedScope} disabled={busy}><option value="">Choose collection</option>{#each scopes as item(item.id)}<option value={item.id}>{item.path||'(root)'} · {item.type.replaceAll('_',' ')} · {item.state}</option>{/each}</select></label>
+      <label>Detected collection<select bind:value={selected} onchange={changedScope} disabled={busy}><option value="">Choose collection</option>{#each scopes as item(item.id)}<option value={item.id}>{item.path||'(root)'} · {item.type.replaceAll('_',' ')} · {item.state}</option>{/each}</select></label>
       {#if !scopes.length}<p class="settings-hint">No Takeout collections detected yet. Stage a ZIP above or scan an extracted Takeout folder, then click Refresh.</p>{/if}
     </section>
     {#if scope}
@@ -136,26 +138,25 @@
           <pre aria-label="Collection classification evidence">{scope.evidence}</pre>
         </details>
         {#if scope.type==='google_photos_takeout'&&scope.state!=='missing'}
-          {#if scope.state!=='reviewed'}
-            <div style="margin-top:.75rem">
-              <label><input type="checkbox" bind:checked={reviewApproved} disabled={busy}/> Approve this detected Google Photos Takeout collection for import.</label>
-              <div class="settings-actions">
-                <button class="primary" disabled={busy||!reviewApproved} onclick={()=>void act(review)}>Approve collection evidence</button>
-              </div>
+          <div style="margin-top:.75rem">
+            <label><input type="checkbox" bind:checked={reviewApproved} disabled={busy}/> I approve this collection evidence or explicitly request reference discovery without moving originals.</label>
+            <div class="settings-actions">
+              <button class="primary" disabled={busy||!reviewApproved} onclick={()=>void act(review)}>Approve collection evidence</button>
+              <button class="quiet" disabled={busy||!reviewApproved||scope.state!=='reviewed'||scope.staged} onclick={()=>void act(discover)}>Discover this collection in place</button>
             </div>
-          {/if}
+          </div>
           {#if scope.state==='reviewed'}
             <div class="settings-form-grid" style="margin-top:.75rem">
-              <label>Import destination mode
+              <label>Takeout import mode
                 <select bind:value={mode} onchange={invalidate} disabled={busy}>
-                  <option value="managed">Import directly into managed folder (recommended)</option>
-                  <option value="reference" disabled={scope.staged}>Reference existing files in place (no copies)</option>
+                  <option value="managed">Copy into managed storage (recommended)</option>
+                  <option value="reference" disabled={scope.staged}>Reference existing files, no copies</option>
                 </select>
               </label>
               {#if mode==='managed'}
-                <label>Managed folder
+                <label>Takeout managed destination
                   <select bind:value={destination} onchange={()=>{prepared=null;applyApproved=false}} disabled={busy}>
-                    <option value="">Choose managed folder</option>
+                    <option value="">Choose managed destination</option>
                     {#each managedRoots as item}<option value={item.root.id}>{item.root.name} · {item.writeApproved?'writes approved':'write consent needed'}</option>{/each}
                   </select>
                 </label>
@@ -181,13 +182,12 @@
               <p class="settings-hint">Leave unselected to preview the whole collection (up to 100 assets / 400 files per batch), or pick up to 100 files below.</p>
               <div class="settings-actions">
                 <button type="button" class="quiet" disabled={busy} onclick={()=>void act(()=>list())}>List collection media</button>
-                {#if next}<button type="button" class="quiet" disabled={busy} onclick={()=>void act(()=>list(next))}>Next page</button>{/if}
-                {#if selection.length}<button type="button" class="quiet" disabled={busy} onclick={()=>{selection=[];choices=[];invalidate()}}>Clear selection</button>{/if}
-                {#if !scope.staged}<label class="settings-hint"><input type="checkbox" bind:checked={reviewApproved} disabled={busy}/> Re-discover in place</label><button type="button" class="quiet" disabled={busy||!reviewApproved} onclick={()=>void act(discover)}>Discover in place</button>{/if}
+                {#if next}<button type="button" class="quiet" disabled={busy} onclick={()=>void act(()=>list(next))}>Next Takeout media page</button>{/if}
+                {#if selection.length}<button type="button" class="quiet" disabled={busy} onclick={()=>{selection=[];choices=[];invalidate()}}>Clear Takeout batch selection</button>{/if}
               </div>
               {#if files.length}
                 <p class="settings-hint">{selection.length} selected · {total} paths in inventory</p>
-                <ul class="settings-list" aria-label="Takeout media selection">{#each files as file(file.path)}<li class="settings-row"><label><input type="checkbox" checked={selection.includes(file.path)} disabled={busy} onchange={event=>choose(file.path,event.currentTarget.checked)}/><span><strong>{file.path}</strong> <span class="settings-hint">{file.kind} · {formatBytes(file.bytes)} {file.error}</span></span></label></li>{/each}</ul>
+                <ul class="settings-list" aria-label="Takeout media selection">{#each files as file(file.path)}<li class="settings-row"><label><input type="checkbox" checked={selection.includes(file.path)} disabled={busy} onchange={event=>choose(file.path,event.currentTarget.checked)}/>{file.path} · {file.kind} · {formatBytes(file.bytes)} {file.error}</label></li>{/each}</ul>
               {/if}
               <form style="margin-top:.75rem" onsubmit={event=>{event.preventDefault();choices=[...choices.filter(item=>item.sidecar!==sidecar),{sidecar,media}];sidecar='';media='';invalidate()}}>
                 <div class="settings-form-grid">
@@ -199,8 +199,8 @@
               {#if choices.length}<ul class="settings-list">{#each choices as choice}<li class="settings-row">{choice.sidecar} → {choice.media}</li>{/each}</ul>{/if}
             </details>
             <div class="settings-actions">
-              <button class="primary" disabled={busy||(scope.staged&&mode!=='managed')} onclick={()=>void act(inspect)}>Preview Takeout import</button>
-              <button class="quiet" disabled={busy} onclick={()=>void act(loadSaved)}>Load saved preview</button>
+              <button class="primary" disabled={busy||(scope.staged&&mode!=='managed')} onclick={()=>void act(inspect)}>Preview Takeout metadata and associations</button>
+              <button class="quiet" disabled={busy} onclick={()=>void act(loadSaved)}>Load saved Takeout coverage</button>
             </div>
           {/if}
           {#if preview}
@@ -208,7 +208,7 @@
               <div class="settings-card-header">
                 <div>
                   <h4>{preview.ready?'Ready to import':'Association review required'}</h4>
-                  <p>{preview.assets} photos · {preview.albums} Takeout albums{#if defaultAlbum.trim()} + "{defaultAlbum.trim()}"{/if}{#if preview.reused} · {preview.reused} already in library{/if} · {preview.complete?'complete':'partial batch'}</p>
+                  <p>{preview.assets} assets · {preview.albums} albums{#if defaultAlbum.trim()} + "{defaultAlbum.trim()}"{/if} · {preview.reused} verified existing resources reused · {preview.complete?'complete collection coverage':'partial/batch coverage'} · mode {preview.mode}</p>
                 </div>
                 <span class="settings-badge" class:ok={preview.ready} class:warn={!preview.ready}>{preview.mode}</span>
               </div>
@@ -219,7 +219,7 @@
                 <pre>{preview.report}</pre>
                 <details><summary>Normalized manifest</summary><pre>{preview.manifest}</pre></details>
               </details>
-              <label style="margin-top:.75rem"><input type="checkbox" bind:checked={importApproved} disabled={busy}/> Approve preparing this Takeout import ({mode==='managed'?'copy into managed folder':'reference in place'}).</label>
+              <label style="margin-top:.75rem"><input type="checkbox" bind:checked={importApproved} disabled={busy}/> I reviewed associations, provenance, and verified reuse, and approve this batch ({mode==='managed'?'copy into managed folder':'reference in place'}).</label>
               <div class="settings-actions">
                 <button class="primary" disabled={busy||!preview.ready||!importApproved||(mode==='managed'&&!destination)} onclick={()=>void act(prepare)}>Prepare approved Takeout import</button>
               </div>
@@ -227,8 +227,8 @@
           {/if}
           {#if prepared}
             <section class="settings-card" style="margin-top:.75rem">
-              <p>Prepared <strong>{prepared.assets} photos</strong> ({prepared.copies} copies · {formatBytes(prepared.bytes)}). Originals are never modified or deleted.</p>
-              <label><input type="checkbox" bind:checked={applyApproved} disabled={busy}/> Start this Takeout import now.</label>
+              <p>Prepared <strong>{prepared.assets} assets</strong> and {prepared.copies} verified copies ({formatBytes(prepared.bytes)}). Originals are never modified or deleted.</p>
+              <label><input type="checkbox" bind:checked={applyApproved} disabled={busy}/> Commit this reviewed reference or managed-copy plan; never modify or remove originals.</label>
               <div class="settings-actions">
                 <button class="primary" disabled={busy||!applyApproved} onclick={()=>void act(apply)}>Commit Takeout import</button>
               </div>

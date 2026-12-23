@@ -106,12 +106,12 @@
       }
       if(!roots.some(x=>x.id===destination&&x.kind==='managed'&&x.active)){destination=roots.find(x=>x.default&&x.active)?.id??roots.find(x=>x.kind==='managed'&&x.active)?.id??'';invalidate()}
       if(!roots.some(root=>root.id===scanRoot&&root.active&&!root.forgotten))scanRoot=roots.find(root=>root.active&&!root.forgotten)?.id??'';
-      if(operation&&active.isOwner){const result=await active.library.operations();if(mounted&&client===active)operation=result.operations.find(x=>x.id===operation?.id)??operation}
       const id=flow==='copy'?operation?.jobId:scanID;
       if(id){
         const result=await active.library.job(id);
         if(mounted&&client===active&&id===(flow==='copy'?operation?.jobId:scanID))job=result.job;
       }
+      if(operation&&active.isOwner){const result=await active.library.operations();if(mounted&&client===active)operation=result.operations.find(x=>x.id===operation?.id)??operation}
       if(mounted&&client===active&&epoch===generation)loadError='';
     }catch(cause){if(mounted&&client===active&&epoch===generation){loadError=cause instanceof Error?cause.message:String(cause);onfailure(cause)}}finally{loading=false}
   }

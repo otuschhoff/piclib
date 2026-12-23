@@ -45,7 +45,7 @@
   }
   async function apply():Promise<void>{
     if(!prepared?.token||!approved)return;busy=true;error='';
-    try{const op=await client.library.applyImport({id:prepared.id,token:prepared.token,confirmed:true});submitted=op;job=null;status='Verified copy queued: '+op.id;changed();await refresh()}catch(cause){if(cause instanceof APIError&&cause.status===409)changed();fail(cause)}finally{busy=false}
+    try{const op=await client.library.applyImport({id:prepared.id,token:prepared.token,confirmed:true});submitted=op;job=null;changed();await refresh();status='Verified copy queued: '+op.id}catch(cause){if(cause instanceof APIError&&cause.status===409)changed();fail(cause)}finally{busy=false}
   }
   async function transfer():Promise<void>{
     const file=uploadFile;if(!file)return;busy=true;transferring=true;error='';paused=false;

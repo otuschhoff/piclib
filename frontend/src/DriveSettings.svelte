@@ -9,7 +9,7 @@
   let originalConsent=$state(false),comments=$state(false),albums=$state(false),relationships=$state(false),people=$state(false),tags=$state(false);
   let folderName=$state('Piclib managed photos'),folderConsent=$state(false),finishConsent=$state(false);
   let connectConsent=$state(false),disconnectConsent=$state(false),deleteConsent=$state(false),renameConsent=$state(false);
-  let configMode=$state<'json'|'fields'>('json'),credentialsJson=$state(''),credentialsFileName=$state(''),clientId=$state(''),clientSecret=$state(''),configConsent=$state(false),clearConfigConsent=$state(false),copiedCallback=$state(false);
+  let configMode=$state<'json'|'fields'>('json'),showConfigForm=$state(false),credentialsJson=$state(''),credentialsFileName=$state(''),clientId=$state(''),clientSecret=$state(''),configConsent=$state(false),clearConfigConsent=$state(false),copiedCallback=$state(false);
   let copyTimer:ReturnType<typeof setTimeout>|undefined;
   const callbackURL='http://localhost:8080/auth/callback';
   function copyCallbackURL():void{
@@ -291,37 +291,45 @@
     {#if !view.data.configured}
       {#if isDesktopAdmin}
         <section class="settings-card">
-        <form data-drive-config-form onsubmit={event=>{event.preventDefault();void saveConfig()}}>
-          <fieldset disabled={view.busy}>
-            <legend>Step 1: Add Google Drive OAuth credentials</legend>
-            <p class="settings-hint">Credentials are stored privately outside your photo library (<code>0600</code> permissions) and never placed in the catalog database.</p>
-            <details class="settings-disclosure"><summary>How to create Google Drive OAuth credentials</summary>
-              <ol>
-                <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloud Console → APIs &amp; Services → Credentials</a> and enable the <strong>Google Drive API</strong>.</li>
-                <li>Create an <strong>OAuth client ID</strong> of type <strong>Desktop app</strong> (or Web application with Authorized redirect URI <code>{callbackURL}</code> <button type="button" class="quiet" style="padding:2px 8px;min-height:24px;font-size:.78rem;margin:0" onclick={copyCallbackURL}>{copiedCallback?'Copied!':'Copy URL'}</button>).</li>
-                <li>Download the JSON file and choose it below, or paste the Client ID and Client Secret directly.</li>
-              </ol>
-            </details>
-            <div class="settings-presets" role="group" aria-label="Credential input method">
-              <button type="button" class="quiet" aria-pressed={configMode==='json'} onclick={()=>{configMode='json'}}>Upload / paste credentials.json</button>
-              <button type="button" class="quiet" aria-pressed={configMode==='fields'} onclick={()=>{configMode='fields'}}>Enter Client ID &amp; Secret</button>
-            </div>
-            {#if configMode==='json'}
-              <label>Choose downloaded Google OAuth JSON<input data-drive-credentials-file type="file" accept=".json,application/json" onchange={onCredentialsFile}/></label>
-              {#if credentialsFileName}<p role="status" class="settings-hint">Loaded {credentialsFileName}</p>{/if}
-              <label>Or paste credentials.json<textarea data-drive-credentials-json rows="4" bind:value={credentialsJson} placeholder={'{"installed":{"client_id":"...apps.googleusercontent.com",...}}'} autocomplete="off" spellcheck="false"></textarea></label>
-            {:else}
-              <div class="settings-form-grid">
-                <label>Google OAuth Client ID<input data-drive-client-id bind:value={clientId} placeholder="1234567890-xxxx.apps.googleusercontent.com" autocomplete="off"/></label>
-                <label>Google OAuth Client Secret<input data-drive-client-secret type="password" bind:value={clientSecret} placeholder="GOCSPX-..." autocomplete="off"/></label>
-              </div>
-            {/if}
-            <label><input data-drive-config-consent type="checkbox" bind:checked={configConsent}/>Save these Google Drive OAuth credentials privately on this desktop host.</label>
+          <p class="settings-hint">Drive is not configured. Add Google Drive OAuth credentials to enable managed-folder sync.</p>
+          {#if !showConfigForm}
             <div class="settings-actions">
-              <button class="primary" data-save-drive-config disabled={!canSaveConfig}>Save Google Drive credentials</button>
+              <button type="button" class="primary" data-open-drive-config onclick={()=>{showConfigForm=true}}>Configure Google Drive credentials</button>
             </div>
-          </fieldset>
-        </form>
+          {:else}
+            <form data-drive-config-form onsubmit={event=>{event.preventDefault();void saveConfig()}}>
+              <fieldset disabled={view.busy}>
+                <legend>Step 1: Add Google Drive OAuth credentials</legend>
+                <p class="settings-hint">Credentials are stored privately outside your photo library (<code>0600</code> permissions) and never placed in the catalog database.</p>
+                <details class="settings-disclosure"><summary>How to create Google Drive OAuth credentials</summary>
+                  <ol>
+                    <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloud Console → APIs &amp; Services → Credentials</a> and enable the <strong>Google Drive API</strong>.</li>
+                    <li>Create an <strong>OAuth client ID</strong> of type <strong>Desktop app</strong> (or Web application with Authorized redirect URI <code>{callbackURL}</code> <button type="button" class="quiet" style="padding:2px 8px;min-height:24px;font-size:.78rem;margin:0" onclick={copyCallbackURL}>{copiedCallback?'Copied!':'Copy URL'}</button>).</li>
+                    <li>Download the JSON file and choose it below, or paste the Client ID and Client Secret directly.</li>
+                  </ol>
+                </details>
+                <div class="settings-presets" role="group" aria-label="Credential input method">
+                  <button type="button" class="quiet" aria-pressed={configMode==='json'} onclick={()=>{configMode='json'}}>Upload / paste credentials.json</button>
+                  <button type="button" class="quiet" aria-pressed={configMode==='fields'} onclick={()=>{configMode='fields'}}>Enter Client ID &amp; Secret</button>
+                </div>
+                {#if configMode==='json'}
+                  <label>Choose downloaded Google OAuth JSON<input data-drive-credentials-file type="file" accept=".json,application/json" onchange={onCredentialsFile}/></label>
+                  {#if credentialsFileName}<p role="status" class="settings-hint">Loaded {credentialsFileName}</p>{/if}
+                  <label>Or paste credentials.json<textarea data-drive-credentials-json rows="4" bind:value={credentialsJson} placeholder={'{"installed":{"client_id":"...apps.googleusercontent.com",...}}'} autocomplete="off" spellcheck="false"></textarea></label>
+                {:else}
+                  <div class="settings-form-grid">
+                    <label>Google OAuth Client ID<input data-drive-client-id bind:value={clientId} placeholder="1234567890-xxxx.apps.googleusercontent.com" autocomplete="off"/></label>
+                    <label>Google OAuth Client Secret<input data-drive-client-secret type="password" bind:value={clientSecret} placeholder="GOCSPX-..." autocomplete="off"/></label>
+                  </div>
+                {/if}
+                <label><input data-drive-config-consent type="checkbox" bind:checked={configConsent}/>Save these Google Drive OAuth credentials privately on this desktop host.</label>
+                <div class="settings-actions">
+                  <button class="primary" data-save-drive-config disabled={!canSaveConfig}>Save Google Drive credentials</button>
+                  <button type="button" class="quiet" onclick={()=>{showConfigForm=false}}>Cancel</button>
+                </div>
+              </fieldset>
+            </form>
+          {/if}
         </section>
       {:else}
         <p class="settings-hint">Drive is not configured. Open Piclib on the local desktop host as admin to add Google Drive OAuth credentials.</p>

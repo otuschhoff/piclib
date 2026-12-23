@@ -61,7 +61,7 @@
             <strong>{token.label}</strong> · {token.username}
             {' '}<span class="settings-badge">{token.role}</span>
             {' '}<span class="settings-badge">{token.scope}</span>
-            {' '}<span class="settings-badge" class:ok={!token.revoked} class:warn={token.revoked}>{token.revoked?'Revoked':'Active'}</span>
+            {' '}<span class="settings-badge" class:ok={!token.revoked} class:warn={token.revoked}>{token.revoked?'revoked':'active'}</span>
             <p class="settings-row-meta">Issued {exactTime(token.createdAt)} · expires {exactTime(token.expiresAt)}</p>
           </div>
           <div class="settings-row-actions">
