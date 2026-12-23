@@ -178,18 +178,17 @@
                 <button disabled={busy||!writeApproved||!destination} onclick={()=>void act(async()=>{const root=roots.find(item=>item.root.id===destination)?.root;if(!root)throw Error('Managed root unavailable');await client.library.approveWrites({rootId:root.id,expectedRevision:root.revision,approved:true});writeApproved=false;await refresh()})}>Approve Takeout destination writes</button>
               </div>
             {/if}
+            <div class="settings-actions">
+              <button type="button" class="quiet" disabled={busy} onclick={()=>void act(()=>list())}>List collection media</button>
+              {#if next}<button type="button" class="quiet" disabled={busy} onclick={()=>void act(()=>list(next))}>Next Takeout media page</button>{/if}
+              {#if selection.length}<button type="button" class="quiet" disabled={busy} onclick={()=>{selection=[];choices=[];invalidate()}}>Clear Takeout batch selection</button>{/if}
+            </div>
+            {#if files.length}
+              <p class="settings-hint">{selection.length} selected · {total} paths in inventory</p>
+              <ul class="settings-list" aria-label="Takeout media selection">{#each files as file(file.path)}<li class="settings-row"><label><input type="checkbox" checked={selection.includes(file.path)} disabled={busy} onchange={event=>choose(file.path,event.currentTarget.checked)}/>{file.path} · {file.kind} · {formatBytes(file.bytes)} {file.error}</label></li>{/each}</ul>
+            {/if}
             <details class="settings-disclosure">
-              <summary>Select a specific batch or resolve ambiguous sidecars ({selection.length} selected)</summary>
-              <p class="settings-hint">Leave unselected to preview the whole collection (up to 100 assets / 400 files per batch), or pick up to 100 files below.</p>
-              <div class="settings-actions">
-                <button type="button" class="quiet" disabled={busy} onclick={()=>void act(()=>list())}>List collection media</button>
-                {#if next}<button type="button" class="quiet" disabled={busy} onclick={()=>void act(()=>list(next))}>Next Takeout media page</button>{/if}
-                {#if selection.length}<button type="button" class="quiet" disabled={busy} onclick={()=>{selection=[];choices=[];invalidate()}}>Clear Takeout batch selection</button>{/if}
-              </div>
-              {#if files.length}
-                <p class="settings-hint">{selection.length} selected · {total} paths in inventory</p>
-                <ul class="settings-list" aria-label="Takeout media selection">{#each files as file(file.path)}<li class="settings-row"><label><input type="checkbox" checked={selection.includes(file.path)} disabled={busy} onchange={event=>choose(file.path,event.currentTarget.checked)}/>{file.path} · {file.kind} · {formatBytes(file.bytes)} {file.error}</label></li>{/each}</ul>
-              {/if}
+              <summary>Resolve ambiguous sidecar associations ({choices.length} overrides)</summary>
               <form style="margin-top:.75rem" onsubmit={event=>{event.preventDefault();choices=[...choices.filter(item=>item.sidecar!==sidecar),{sidecar,media}];sidecar='';media='';invalidate()}}>
                 <div class="settings-form-grid">
                   <label>JSON sidecar path<input bind:value={sidecar} required disabled={busy}/></label>

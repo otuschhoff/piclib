@@ -117,11 +117,10 @@
           </div>
         {/if}
         {#if archive.state!=='discarded'}
-          <details class="settings-disclosure">
-            <summary>Discard private staging</summary>
-            <label style="margin-top:.5rem"><input type="checkbox" bind:checked={discardApproved} disabled={busy}/> I approve deletion of this owned private stage after active imports finish.</label>
+          <div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--line)">
+            <label><input type="checkbox" bind:checked={discardApproved} disabled={busy}/> I approve deletion of this owned private stage after active imports finish.</label>
             <div class="settings-actions"><button class="settings-danger" disabled={busy||!discardApproved} onclick={()=>void act(discard)}>Discard owned archive staging</button></div>
-          </details>
+          </div>
         {/if}
       </section>
     {/if}
