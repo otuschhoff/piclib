@@ -61,7 +61,7 @@ export async function checkNativeTags(client:Client):Promise<void>{
     const selector=`[data-catalog-change="${direction}"]:enabled`;
     await until(()=>!!document.querySelector(selector),`global ${direction} available`);
     click(document.body,selector);
-    await until(()=>document.querySelector('[data-catalog-change-result]')?.textContent?.includes('2 changed')===true,`global ${direction} outcome`);
+    await until(()=>document.querySelector('[data-catalog-change-result]')?.textContent?.includes(`${direction==='undo'?'Undo':'Redo'}: 2 changed`)===true,`global ${direction} outcome`);
     for(const id of selected){
       if((await client.library.metadata(id)).tags.includes(labels[0]!)!==(direction==='redo'))throw Error(`Global ${direction} did not update authoritative labels`);
     }
