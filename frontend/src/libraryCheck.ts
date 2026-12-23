@@ -19,10 +19,10 @@ function showViewerAdvanced():void{
 export async function checkProductionLibrary(client:Client):Promise<void>{
   const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
   let step='initial library load';
-  async function until(test:()=>boolean):Promise<void>{
+  async function until(test:()=>boolean,label?:string):Promise<void>{
     const deadline=Date.now()+15000;
     while(Date.now()<deadline){if(test())return;await wait(30)}
-    throw Error('Production library check timed out after '+step+': '+document.body.innerText.slice(-4000));
+    throw Error('Production library check timed out after '+(label??step)+': '+document.body.innerText.slice(-4000));
   }
   function click(text:string):void{
     const button=[...document.querySelectorAll('button')].find(x=>x.textContent?.trim()===text||x.getAttribute('aria-label')===text);

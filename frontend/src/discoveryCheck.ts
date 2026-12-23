@@ -1,6 +1,6 @@
 import type {Client} from './api';
 
-type Until=(test:()=>boolean)=>Promise<void>;
+type Until=(test:()=>boolean,label?:string)=>Promise<void>;
 type Click=(text:string)=>void;
 const wait=()=>new Promise(resolve=>setTimeout(resolve,60));
 function panel(workspace:'add'|'sources'='add'):HTMLDetailsElement{
@@ -107,7 +107,7 @@ export async function checkDiscovery(client:Client,until:Until,click:Click):Prom
       await wait();
     }
     if(!completed)throw Error('Native discovery import did not settle');
-    await until(()=>view.textContent?.includes(`Import ${completed}: completed`)===true);
+    await until(()=>view.textContent?.includes(`Import ${completed}: completed`)===true,`discovery import ${completed} completed text`);
   }
   await importSelection(false);
   const copied=await client.library.files(photo);

@@ -1,6 +1,6 @@
 import type {Client} from './api';
 
-export async function checkTakeoutCollections(client:Client,until:(test:()=>boolean)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void):Promise<void>{
+export async function checkTakeoutCollections(client:Client,until:(test:()=>boolean,label?:string)=>Promise<void>,click:(text:string)=>void,field:(scope:Element,label:string,value:string)=>void):Promise<void>{
   const intake=document.querySelector<HTMLDetailsElement>('[data-special-intake]');if(intake)intake.open=true;
   const panel=document.querySelector<HTMLDetailsElement>('[data-collections]');
   if(!panel)throw Error('Native mixed collection inspector missing');
@@ -9,16 +9,16 @@ export async function checkTakeoutCollections(client:Client,until:(test:()=>bool
   for(const kind of ['ordinary','aperture','google_photos_takeout'])if(!scopes.some(scope=>scope.type===kind))throw Error('Native mixed parent missing '+kind);
   const scope=scopes.find(scope=>scope.type==='google_photos_takeout'&&scope.path==='Takeout/Google Photos');
   if(!scope)throw Error('Takeout wrapper incorrectly classified or inherited scope missing');
-  await until(()=>!![...panel.querySelectorAll('option')].find(option=>option.value===scope.id));
+  await until(()=>!![...panel.querySelectorAll('option')].find(option=>option.value===scope.id),'Takeout collection option '+scope.id);
   field(panel,'Detected collection',scope.id);
-  await until(()=>panel.textContent?.includes(scope.namespace)===true);
+  await until(()=>panel.textContent?.includes(scope.namespace)===true,'Takeout collection namespace '+scope.namespace);
   function consent(prefix:string):void{
     const checkbox=[...panel!.querySelectorAll('label')].find(label=>label.textContent?.trim().startsWith(prefix))?.querySelector<HTMLInputElement>('input[type=checkbox]');
     if(!checkbox)throw Error('Native Takeout consent missing: '+prefix);
     checkbox.click();
   }
   async function press(text:string):Promise<void>{
-    await until(()=>[...panel!.querySelectorAll<HTMLButtonElement>('button')].some(button=>button.innerText===text&&!button.disabled));
+    await until(()=>[...panel!.querySelectorAll<HTMLButtonElement>('button')].some(button=>button.innerText===text&&!button.disabled),'Takeout button '+text);
     click(text);
   }
   consent('I approve this collection evidence');
