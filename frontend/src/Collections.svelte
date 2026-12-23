@@ -14,6 +14,7 @@
   let reviewApproved=$state(false),importApproved=$state(false),writeApproved=$state(false),applyApproved=$state(false);
   let preview=$state<TakeoutPreviewDTO|null>(null),prepared=$state<MigrationDTO|null>(null),result=$state<MigrationDetailDTO|null>(null);
   let mounted=false,generation=0;
+  let detailsEl=$state<HTMLDetailsElement|null>(null);
   const scope=$derived(scopes.find(item=>item.id===selected));
   const managedRoots=$derived(roots.filter(item=>item.root.kind==='managed'&&item.root.active&&!item.root.forgotten));
   const parsedDefaultTags=$derived([...new Set(defaultTagsInput.split(',').map(t=>t.trim()).filter(Boolean))].slice(0,20));
@@ -107,11 +108,11 @@
     if(mounted&&epoch===generation&&open){result=value;applyApproved=false;status='Import accepted. Copy jobs and reports are available under recovery.'}
   }
   $effect(()=>{if(refreshTrigger&&mounted&&open)void act(refresh)});
-  onMount(()=>{mounted=true;if(defaultOpen){open=true;void act(refresh)}return()=>{mounted=false;generation++}});
+  onMount(()=>{mounted=true;if(defaultOpen&&detailsEl)detailsEl.open=true;return()=>{mounted=false;generation++}});
 </script>
 
 {#if client.isOwner}
-<details class="settings-disclosure" data-collections open={defaultOpen||undefined} ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else generation++}}>
+<details class="settings-disclosure" data-collections bind:this={detailsEl} ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else generation++}}>
   <summary>Mixed collections and Google Photos Takeout</summary>
   <div class="settings-stack" style="margin-top:.75rem">
     <div class="settings-card-header" style="margin-bottom:0">

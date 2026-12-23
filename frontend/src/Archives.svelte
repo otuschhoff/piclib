@@ -4,8 +4,8 @@
   import {parseArchiveDTO,type ArchiveDTO} from './contracts';
   import {formatBytes} from './format';
   let {client,onfailure,defaultOpen=false,onclassified=()=>{}}:{client:Client;onfailure:(cause:unknown)=>void;defaultOpen?:boolean;onclassified?:()=>void}=$props();
-  // svelte-ignore state_referenced_locally
-  let open=$state(defaultOpen),mounted=false,epoch=0;
+  let open=false,mounted=false,epoch=0;
+  let detailsEl=$state<HTMLDetailsElement|null>(null);
   let busy=$state(false),error=$state(''),status=$state(''),archives=$state<ArchiveDTO[]>([]),selected=$state('');
   let expectedParts=$state(1),firstPart=$state(1),files=$state<File[]>([]);
   let startApproved=$state(false),extractApproved=$state(false),classifyApproved=$state(false),discardApproved=$state(false);
@@ -50,11 +50,11 @@
     const active=epoch;const value=await client.library.discardArchive(archive.id);
     if(mounted&&active===epoch&&open){save(value);status='Owned private stage discarded. Managed copies and immutable migration reports are retained.'}
   }
-  onMount(()=>{mounted=true;if(defaultOpen){open=true;void act(refresh)}return()=>{mounted=false;epoch++}});
+  onMount(()=>{mounted=true;if(defaultOpen&&detailsEl)detailsEl.open=true;return()=>{mounted=false;epoch++}});
 </script>
 
 {#if client.isOwner}
-<details class="settings-disclosure" data-archives open={defaultOpen||undefined} ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else epoch++}}>
+<details class="settings-disclosure" data-archives bind:this={detailsEl} ontoggle={event=>{open=event.currentTarget.open;if(open)void act(refresh);else epoch++}}>
   <summary>Privately stage multipart Takeout ZIP archives</summary>
   <div class="settings-stack" style="margin-top:.75rem">
     <div class="settings-card-header" style="margin-bottom:0">
