@@ -3,7 +3,14 @@
   import type {Client} from './api';
   import {formatBytes} from './format';
   import type {CollectionDTO,TakeoutPreviewDTO,TakeoutFileDTO,TakeoutChoiceDTO,MigrationDTO,MigrationDetailDTO,OperationRootDTO} from './contracts';
-  let {client,onfailure,defaultOpen=false,refreshTrigger=0}:{client:Client;onfailure:(cause:unknown)=>void;defaultOpen?:boolean;refreshTrigger?:number}=$props();
+  export interface DetectTypes {
+    ordinary: boolean;
+    takeoutExtracted: boolean;
+    takeoutZip: boolean;
+    apple: boolean;
+  }
+  const allDetectTypes: DetectTypes = {ordinary:true,takeoutExtracted:true,takeoutZip:true,apple:true};
+  let {client,onfailure,defaultOpen=false,refreshTrigger=0,detectTypes=allDetectTypes,onopenzip}:{client:Client;onfailure:(cause:unknown)=>void;defaultOpen?:boolean;refreshTrigger?:number;detectTypes?:DetectTypes;onopenzip?:()=>void}=$props();
   // svelte-ignore state_referenced_locally
   let open=$state(defaultOpen),busy=$state(false),error=$state(''),status=$state('');
   let scopes=$state<CollectionDTO[]>([]),roots=$state<OperationRootDTO[]>([]),selected=$state('');
@@ -15,7 +22,16 @@
   let preview=$state<TakeoutPreviewDTO|null>(null),prepared=$state<MigrationDTO|null>(null),result=$state<MigrationDetailDTO|null>(null);
   let mounted=false,generation=0;
   let detailsEl=$state<HTMLDetailsElement|null>(null);
-  const scope=$derived(scopes.find(item=>item.id===selected));
+  function typeEnabled(kind:string):boolean{
+    if(kind==='ordinary')return detectTypes.ordinary;
+    if(kind==='google_photos_takeout'||kind==='ambiguous')return detectTypes.takeoutExtracted;
+    if(kind==='google_photos_takeout_zip')return detectTypes.takeoutZip;
+    if(kind==='apple'||kind==='photos'||kind==='iphoto'||kind==='aperture')return detectTypes.apple;
+    return true;
+  }
+  const visibleScopes=$derived(scopes.filter(item=>typeEnabled(item.type)));
+  const hiddenScopeCount=$derived(scopes.length-visibleScopes.length);
+  const scope=$derived(visibleScopes.find(item=>item.id===selected)??scopes.find(item=>item.id===selected));
   const managedRoots=$derived(roots.filter(item=>item.root.kind==='managed'&&item.root.active&&!item.root.forgotten));
   const parsedDefaultTags=$derived([...new Set(defaultTagsInput.split(',').map(t=>t.trim()).filter(Boolean))].slice(0,20));
   const destinationApproved=$derived(managedRoots.some(item=>item.root.id===destination&&item.writeApproved));
@@ -122,8 +138,9 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if status}<p role="status">{status}</p>{/if}
     <section class="settings-card">
-      <label>Detected collection<select bind:value={selected} onchange={changedScope} disabled={busy}><option value="">Choose collection</option>{#each scopes as item(item.id)}<option value={item.id}>{item.path||'(root)'} · {item.type.replaceAll('_',' ')} · {item.state}</option>{/each}</select></label>
-      {#if !scopes.length}<p class="settings-hint">No Takeout collections detected yet. Stage a ZIP above or scan an extracted Takeout folder, then click Refresh.</p>{/if}
+      <label>Detected collection<select bind:value={selected} onchange={changedScope} disabled={busy}><option value="">Choose collection</option>{#each visibleScopes as item(item.id)}<option value={item.id}>{item.path||'(root)'} · {item.type.replaceAll('_',' ')} · {item.state}</option>{/each}</select></label>
+      {#if hiddenScopeCount>0}<p class="settings-hint">{hiddenScopeCount} detected item{hiddenScopeCount===1?'':'s'} hidden by your auto-detect filter above.</p>{/if}
+      {#if !visibleScopes.length}<p class="settings-hint">No matching Takeout collections detected yet. Scan a folder above or stage a ZIP, then click Refresh.</p>{/if}
     </section>
     {#if scope}
       <section class="settings-card">
@@ -240,6 +257,13 @@
               {#if result.conflicts.length}<p class="settings-hint">{result.conflicts.length} local-edit conflicts retained for review.</p>{/if}
               {#if result.report}<details class="settings-disclosure"><summary>Completion report</summary><pre>{result.report}</pre></details>{/if}
             </section>
+          {/if}
+        {:else if scope.type==='google_photos_takeout_zip'}
+          <p class="settings-hint" style="margin-top:.5rem">Detected Google Takeout ZIP archive (<code>{scope.path}</code>). Extract it into this folder and rescan for large exports, or stage it directly using the ZIP uploader (up to 128 MiB per set).</p>
+          {#if onopenzip}
+            <div class="settings-actions">
+              <button type="button" class="primary" onclick={onopenzip}>Open ZIP staging uploader</button>
+            </div>
           {/if}
         {:else}
           <p class="settings-hint">Unsupported or changed collection boundary. Supported sibling folders remain independent.</p>

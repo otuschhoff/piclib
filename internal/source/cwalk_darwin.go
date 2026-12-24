@@ -212,6 +212,9 @@ func (f *inventoryFS) readDirectory(relative string) (out []cwalk.DirEntryInfo, 
 						out = append(out, cwalk.DirEntryInfo{Entry: fs.FileInfoToDirEntry(info), Info: info})
 						continue
 					}
+				} else if f.mode == "collections" && stat.Mode&unix.S_IFMT == unix.S_IFREG && IsTakeoutZipName(entry.Name()) {
+					boundary := collectionEvidence(item.Path, "google_photos_takeout_zip", []string{"Google Takeout ZIP archive filename pattern (" + entry.Name() + "); stage or extract to import"})
+					item.Kind, item.Collection = "collection", &boundary
 				} else {
 					item = f.fileEntry(item, stat)
 				}

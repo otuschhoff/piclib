@@ -97,6 +97,7 @@ type Baseline struct {
 	Bytes                                               int64
 	Metadata                                            *Metadata
 }
+
 // ByteBreakdown returns (alreadySyncedBytes, outstandingTransferBytes) for the
 // plan. When Items are present, it computes exact totals (excluding explicitly
 // skipped items when Approval decisions exist); for summarized plans whose

@@ -13,7 +13,8 @@
   import {createRefresh} from './refresh';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,OperationItemsDTO,JobDTO,ScanDTO} from './contracts';
   let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{},onmigrateroot}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|'takeout'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>;onmigrateroot?:(rootId:string)=>void|Promise<void>}=$props();
-  let takeoutSource=$state<'zip'|'dir'>('zip'),takeoutRefresh=$state(0),takeoutExistingRoot=$state(''),lastTakeoutScanCompleted=$state('');
+  let takeoutSource=$state<'dir'|'zip'>('dir'),takeoutRefresh=$state(0),takeoutExistingRoot=$state(''),lastTakeoutScanCompleted=$state('');
+  let detectTypes=$state({ordinary:true,takeoutExtracted:true,takeoutZip:true,apple:true});
   const bulkFileThreshold=200;
   const pageChunk=100;
   let roots=$state<RootDTO[]>([]),files=$state.raw<{photo:string;file:FileDTO}[]>([]);
@@ -449,7 +450,10 @@
               {#if client.isOwner}<button class="quiet" onclick={()=>void showRepair(root.id)}>Repair identity</button>{/if}
             {:else if client.isOwner}
               <button disabled={busy} onclick={()=>void act(()=>manage(root,'reconnect'))}>Reconnect {root.name}</button>
-              {#if kind==='reference'}<button class="quiet" disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'forget'))}>Forget catalog references for {root.name}</button>{/if}
+              {#if kind==='reference'}
+                <label class="inline-check inline-unlock"><input type="checkbox" bind:checked={roleApproved}/> Confirm forgetting offline catalog references</label>
+                <button class="quiet" disabled={busy||!roleApproved} onclick={()=>void act(()=>manage(root,'forget'))}>Forget catalog references for {root.name}</button>
+              {/if}
             {/if}
           </div>
           {#if root.active&&client.isOwner}
@@ -620,33 +624,42 @@
     <section class="intake-step settings-stack" data-intake-step="takeout" aria-label="Import Google Photos Takeout">
       <div class="settings-card-header" style="margin-bottom:0">
         <div>
-          <h4>Import Google Photos Takeout</h4>
-          <p>Import directly into a managed folder with optional default tags and album.</p>
+          <h4>Smart import: Folders &amp; Google Takeout</h4>
+          <p>Point at any folder containing normal photos, extracted Takeouts (<code>Google Photos</code> / <code>Google Fotos</code>), and/or <code>takeout-*.zip</code> archives — or upload ZIPs directly.</p>
         </div>
         <div class="settings-presets" role="group" aria-label="Takeout source format" style="margin:0">
-          <button type="button" class="quiet" aria-pressed={takeoutSource==='zip'} onclick={()=>{takeoutSource='zip'}}>From ZIP file(s)</button>
-          <button type="button" class="quiet" aria-pressed={takeoutSource==='dir'} onclick={()=>{takeoutSource='dir'}}>From extracted folder</button>
+          <button type="button" class="quiet" aria-pressed={takeoutSource==='dir'} onclick={()=>{takeoutSource='dir'}}>From folder (auto-detect)</button>
+          <button type="button" class="quiet" aria-pressed={takeoutSource==='zip'} onclick={()=>{takeoutSource='zip'}}>Upload ZIP file(s)</button>
         </div>
       </div>
       {#if takeoutSource==='zip'}
         <Archives {client} {onfailure} defaultOpen={true} onclassified={()=>{takeoutRefresh++}}/>
       {:else}
         <section class="settings-card">
-          <h4>1. Scan an extracted Takeout directory</h4>
-          <p class="settings-hint">Choose an extracted Google Takeout directory (e.g. <code>Takeout/</code>, <code>Google Photos/</code>, <code>Google Fotos/</code>, or a parent folder containing multiple extracted Takeouts). Scanning is read-only and detects every contained Takeout collection recursively.</p>
+          <h4>1. Choose a folder to scan</h4>
+          <p class="settings-hint">Works on a single <code>Takeout/</code>, <code>Google Photos/</code>, <code>Google Fotos/</code>, a mixed folder of normal photos + Takeouts, or a parent folder with multiple extracted/zipped Takeouts.</p>
           {#if desktop}
             <form onsubmit={event=>{event.preventDefault();void act(scanTakeoutDirectory)}}>
               <div class="path-picker-row">
-                <input bind:value={path} placeholder="Choose or enter extracted Takeout folder path" disabled={busy} required/>
+                <input bind:value={path} placeholder="Choose or enter folder path" disabled={busy} required/>
                 <button type="button" class="quiet" disabled={busy} onclick={()=>void pickFolder('scan')}>Choose folder…</button>
               </div>
               <div class="settings-actions">
-                <button class="primary" disabled={busy||!path.trim()}>Link &amp; scan Takeout folder</button>
+                <button class="primary" disabled={busy||!path.trim()}>Link &amp; scan folder</button>
               </div>
             </form>
           {:else}
-            <p class="settings-hint">Authorize the extracted Takeout directory on the desktop host or server, then select the detected collection below.</p>
+            <p class="settings-hint">Authorize the directory on the desktop host or server, then select the detected collection below.</p>
           {/if}
+          <div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--line)">
+            <span class="settings-hint" style="display:block;margin-bottom:.35rem">Auto-detect types (click to toggle):</span>
+            <div class="settings-presets" role="group" aria-label="Auto-detect source types" style="margin:0">
+              <button type="button" class="quiet" aria-pressed={detectTypes.ordinary} onclick={()=>{detectTypes={...detectTypes,ordinary:!detectTypes.ordinary}}}>Normal photos</button>
+              <button type="button" class="quiet" aria-pressed={detectTypes.takeoutExtracted} onclick={()=>{detectTypes={...detectTypes,takeoutExtracted:!detectTypes.takeoutExtracted}}}>Google Takeout (extracted)</button>
+              <button type="button" class="quiet" aria-pressed={detectTypes.takeoutZip} onclick={()=>{detectTypes={...detectTypes,takeoutZip:!detectTypes.takeoutZip}}}>Google Takeout (ZIPs)</button>
+              <button type="button" class="quiet" aria-pressed={detectTypes.apple} onclick={()=>{detectTypes={...detectTypes,apple:!detectTypes.apple}}}>Apple Photos</button>
+            </div>
+          </div>
           {#if roots.some(r=>r.active&&!r.forgotten)}
             <div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--line)">
               <label>Or rescan an already-linked folder
@@ -657,14 +670,14 @@
                       <option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'linked'})</option>
                     {/each}
                   </select>
-                  <button type="button" class="quiet" disabled={busy||!takeoutExistingRoot} onclick={()=>{const r=roots.find(x=>x.id===takeoutExistingRoot);if(r)void act(async()=>{await scan(r,false,true);takeoutRefresh++})}}>Rescan for Takeout</button>
+                  <button type="button" class="quiet" disabled={busy||!takeoutExistingRoot} onclick={()=>{const r=roots.find(x=>x.id===takeoutExistingRoot);if(r)void act(async()=>{await scan(r,false,true);takeoutRefresh++})}}>Rescan folder</button>
                 </div>
               </label>
             </div>
           {/if}
         </section>
       {/if}
-      <Collections {client} {onfailure} defaultOpen={true} refreshTrigger={takeoutRefresh}/>
+      <Collections {client} {onfailure} defaultOpen={true} refreshTrigger={takeoutRefresh} {detectTypes} onopenzip={()=>{takeoutSource='zip'}}/>
     </section>
   {/if}
   {#if client.isOwner}<details data-special-intake hidden={workspace!=='add'||flow==='scan'||flow==='takeout'}><summary>Other imports: Takeout, archives &amp; Apple libraries</summary>

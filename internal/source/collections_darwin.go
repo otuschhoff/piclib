@@ -53,6 +53,16 @@ func isTakeoutWrapperChild(name string) bool {
 	return lower == "takeout" || strings.HasPrefix(lower, "takeout-") || strings.HasPrefix(lower, "takeout ") || isGooglePhotosDir(name)
 }
 
+// IsTakeoutZipName reports whether name matches a Google Takeout ZIP archive
+// filename (e.g. "takeout-20261130T211648Z-1-003.zip").
+func IsTakeoutZipName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if !strings.HasPrefix(lower, "takeout-") || !strings.HasSuffix(lower, ".zip") {
+		return false
+	}
+	return len(lower) > len("takeout-.zip")
+}
+
 // takeoutSidecarMatches reports whether entryName is a Google Photos Takeout
 // JSON sidecar for any media filename present in names. It handles legacy
 // (<media>.json), full (<media>.supplemental-metadata.json), truncated

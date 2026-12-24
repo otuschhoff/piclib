@@ -152,7 +152,7 @@ func (l *listener) jobsRequest(w http.ResponseWriter, r *http.Request) {
 			root, err := engine.Authorize(r.Context(), command.Path)
 			if err != nil {
 				if tail == "desktop/roots/discover" && errors.Is(err, catalog.ErrRootOverlap) {
-					if resolved, msg, ok := l.resolveOverlappingDiscoverRoot(r.Context(), command.Path); ok {
+					if resolved, msg, reconciled, ok := l.resolveOverlappingDiscoverRoot(r.Context(), command.Path); ok {
 						out, dtoErr := l.rootDTO(r, resolved)
 						if dtoErr != nil {
 							l.jobProblem(w, dtoErr)
@@ -160,6 +160,13 @@ func (l *listener) jobsRequest(w http.ResponseWriter, r *http.Request) {
 						}
 						reply(w, 200, out)
 						return
+					} else if reconciled {
+						root, err = engine.Authorize(r.Context(), command.Path)
+						if err != nil {
+							l.jobProblem(w, err)
+							return
+						}
+						goto authorizedDiscover
 					} else if msg != "" {
 						problemCode(w, 409, "root_policy", msg)
 						return
@@ -168,6 +175,7 @@ func (l *listener) jobsRequest(w http.ResponseWriter, r *http.Request) {
 				l.jobProblem(w, err)
 				return
 			}
+		authorizedDiscover:
 			if tail == "desktop/roots/discover" {
 				if root.Kind != "reference" {
 					problem(w, 409, "This directory is already managed; scan it from Sources instead")
@@ -336,9 +344,9 @@ func (l *listener) jobsRequest(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, result)
 }
 
-func (l *listener) resolveOverlappingDiscoverRoot(ctx context.Context, rawPath string) (catalog.AuthorizedRoot, string, bool) {
+func (l *listener) resolveOverlappingDiscoverRoot(ctx context.Context, rawPath string) (catalog.AuthorizedRoot, string, bool, bool) {
 	if l.host.store == nil {
-		return catalog.AuthorizedRoot{}, "", false
+		return catalog.AuthorizedRoot{}, "", false, false
 	}
 	target := filepath.Clean(strings.TrimSpace(rawPath))
 	if real, err := filepath.EvalSymlinks(target); err == nil {
@@ -346,11 +354,12 @@ func (l *listener) resolveOverlappingDiscoverRoot(ctx context.Context, rawPath s
 	}
 	roots, err := l.host.store.AuthorizedRoots(ctx)
 	if err != nil {
-		return catalog.AuthorizedRoot{}, "", false
+		return catalog.AuthorizedRoot{}, "", false, false
 	}
 	normTarget := strings.ToLower(target)
 	sep := string(filepath.Separator)
-	var childNames []string
+	var activeChildren []string
+	var offlineRefChildren []catalog.AuthorizedRoot
 	for _, existing := range roots {
 		if existing.Forgotten {
 			continue
@@ -363,19 +372,33 @@ func (l *listener) resolveOverlappingDiscoverRoot(ctx context.Context, rawPath s
 		name := filepath.Base(existing.Source.Path)
 		if normTarget == normExisting || strings.HasPrefix(normTarget, normExisting+sep) {
 			if existing.Kind != "reference" {
-				return catalog.AuthorizedRoot{}, "This directory is already inside managed folder \"" + name + "\"; pick a folder outside managed storage or rescan it from Folders.", false
+				return catalog.AuthorizedRoot{}, "This directory is already inside managed folder \"" + name + "\"; pick a folder outside managed storage or rescan it from Folders.", false, false
 			}
 			if !existing.Active {
-				return catalog.AuthorizedRoot{}, "This directory is covered by offline folder \"" + name + "\"; reconnect it in the Folders tab first.", false
+				return catalog.AuthorizedRoot{}, "This directory is covered by offline folder \"" + name + "\"; reconnect it in the Folders tab first.", false, false
 			}
-			return existing, "", true
+			return existing, "", false, true
 		}
 		if strings.HasPrefix(normExisting, normTarget+sep) {
-			childNames = append(childNames, "\""+name+"\"")
+			if !existing.Active && existing.Kind == "reference" {
+				offlineRefChildren = append(offlineRefChildren, existing)
+			} else {
+				activeChildren = append(activeChildren, "\""+name+"\"")
+			}
 		}
 	}
-	if len(childNames) > 0 {
-		return catalog.AuthorizedRoot{}, "This folder contains already-linked subfolder(s) (" + strings.Join(childNames, ", ") + "). Rescan an existing folder below, or remove the subfolder in the Folders tab before linking its parent.", false
+	if len(activeChildren) > 0 {
+		return catalog.AuthorizedRoot{}, "This folder contains already-linked active subfolder(s) (" + strings.Join(activeChildren, ", ") + "). Rescan an existing folder below, or remove the subfolder in the Folders tab before linking its parent.", false, false
 	}
-	return catalog.AuthorizedRoot{}, "", false
+	if len(offlineRefChildren) > 0 {
+		// All overlapping children were already removed by the user (offline reference roots).
+		// Forget their retired registrations so the user can cleanly link the parent folder.
+		for _, child := range offlineRefChildren {
+			if err := l.host.store.ForgetDiscovery(ctx, child.ID, child.Revision); err != nil {
+				return catalog.AuthorizedRoot{}, "Could not clear removed subfolder \"" + filepath.Base(child.Source.Path) + "\"; forget it in the Folders tab first.", false, false
+			}
+		}
+		return catalog.AuthorizedRoot{}, "", true, false
+	}
+	return catalog.AuthorizedRoot{}, "", false, false
 }

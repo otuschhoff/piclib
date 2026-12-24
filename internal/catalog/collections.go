@@ -62,7 +62,7 @@ func (s *Store) ObserveCollection(ctx context.Context, run Scan, input source.Co
 		return ErrInvariant
 	}
 	switch input.Type {
-	case "ordinary", "photos", "iphoto", "aperture", "apple", "google_photos_takeout", "ambiguous":
+	case "ordinary", "photos", "iphoto", "aperture", "apple", "google_photos_takeout", "google_photos_takeout_zip", "ambiguous":
 	default:
 		return ErrInvariant
 	}
@@ -103,7 +103,7 @@ func (s *Store) ObserveCollection(ctx context.Context, run Scan, input source.Co
 			state = "ordinary"
 		case "ambiguous":
 			state = "ambiguous"
-		case "google_photos_takeout":
+		case "google_photos_takeout", "google_photos_takeout_zip":
 			state = "review_required"
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO collection_scopes(id,root_id,relative_path,path_key,type,namespace,classifier,evidence,fingerprint,root_revision,scan_job,scan_epoch,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)

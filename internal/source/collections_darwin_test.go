@@ -137,10 +137,12 @@ func TestCollectionMultipleContainedTakeoutsLocalizedAndDirectRoot(t *testing.T)
 	// 1. Parent directory containing multiple extracted Takeouts (English + German + truncated/numbered sidecars)
 	root, _, _ := fixture(t)
 	files := map[string]string{
-		"takeout-001/Takeout/Google Photos/Photos from 2024/IMG_0001.jpg":                         "img1",
+		"ordinary/normal.jpg":                                                                       "normal",
+		"takeout-20261130T211648Z-1-003.zip":                                                        "PK\x03\x04",
+		"takeout-001/Takeout/Google Photos/Photos from 2024/IMG_0001.jpg":                           "img1",
 		"takeout-001/Takeout/Google Photos/Photos from 2024/IMG_0001.jpg.supplemental-metadat.json": `{"title":"IMG_0001.jpg","photoTakenTime":{"timestamp":"1700000000"}}`,
-		"takeout-002/Takeout/Google Fotos/Fotos aus 2023/nested/IMG_0002(1).jpg":                  "img2",
-		"takeout-002/Takeout/Google Fotos/Fotos aus 2023/nested/IMG_0002.jpg.suppl(1).json":       `{"title":"IMG_0002.jpg","creationTime":{"timestamp":"1690000000"}}`,
+		"takeout-002/Takeout/Google Fotos/Fotos aus 2023/nested/IMG_0002(1).jpg":                    "img2",
+		"takeout-002/Takeout/Google Fotos/Fotos aus 2023/nested/IMG_0002.jpg.suppl(1).json":         `{"title":"IMG_0002.jpg","creationTime":{"timestamp":"1690000000"}}`,
 	}
 	for name, data := range files {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(root.Path, name)), 0700); err != nil {
@@ -151,7 +153,9 @@ func TestCollectionMultipleContainedTakeoutsLocalizedAndDirectRoot(t *testing.T)
 		}
 	}
 	collections := map[string]Collection{}
+	entries := map[string]Entry{}
 	if err := root.WalkCollections(context.Background(), func(e Entry) error {
+		entries[e.Path] = e
 		if e.Collection != nil {
 			collections[e.Path] = *e.Collection
 		}
@@ -163,6 +167,12 @@ func TestCollectionMultipleContainedTakeoutsLocalizedAndDirectRoot(t *testing.T)
 		if collections[want].Type != "google_photos_takeout" {
 			t.Fatalf("missing contained Takeout %s: %+v", want, collections)
 		}
+	}
+	if collections["takeout-20261130T211648Z-1-003.zip"].Type != "google_photos_takeout_zip" {
+		t.Fatalf("missing detected zipped Takeout: %+v", collections)
+	}
+	if entries["ordinary/normal.jpg"].Kind != "image" {
+		t.Fatalf("normal sibling photo not preserved alongside Takeouts: %+v", entries["ordinary/normal.jpg"])
 	}
 	if _, claimedRoot := collections[""]; claimedRoot {
 		t.Fatalf("parent container of multiple Takeouts should not be claimed as a single collection: %+v", collections)
