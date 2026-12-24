@@ -5,6 +5,26 @@ All notable changes to `piclib` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.5] - 2026-12-24
+
+### Added
+- **Google Drive Sync Breakdown & Accurate Outstanding Progress Bar**:
+  - Added `SyncedBytes` and `TransferBytes` (`Plan.ByteBreakdown()`) to `drivesync.Plan` and `DrivePlanDTO` so both new and already-running sync plans distinguish already-synced bytes from outstanding transfer bytes (excluding skipped items).
+  - Updated `DriveSettings.svelte` so the progress bar and ETA track only the outstanding sync (`0% → 100%`) while displaying `Already synced` and `Complete total` (`overall%`) directly underneath.
+- **Google Takeout Recursive Detection, Multiple Contained Takeouts & Truncated Sidecars**:
+  - Extended `takeoutEvidence` (`internal/source/collections_darwin.go`) to probe recursively (up to 3 levels / 256 subdirectories per level) inside localized Google Photos folders (`Google Photos`, `Google Fotos`, etc.) and directly linked `Google Photos/` roots, while preserving multi-Takeout parent folders so each contained extracted Takeout is discovered as its own collection.
+  - Added support for Google's truncated `.supplemental-met*.json` / `.suppl.json` / `.s.json` and numbered duplicate `(N).json` sidecar filenames in both `internal/source/collections_darwin.go` and `internal/importers/takeout/takeout.go`.
+  - Added a quick **"Or rescan an already-linked folder"** selector and automatic collection list refresh on scan completion in `Discovery.svelte`.
+
+### Fixed
+- **Google Drive OAuth Token Self-Healing & Parallel Folder Walk**:
+  - Switched `Session.expires` to wall-clock UTC (`Round(0)`) so macOS sleep (which pauses Go's monotonic clock) cannot mask expired access tokens, widened proactive refresh margin to 5 minutes, added singleflight reactive `401` refresh-and-retry in `Client.do`, and wired `Session.SetOnRefresh` to immediately persist rotated tokens to the `0600` secret file.
+  - Added short-backoff retries for transient `Transport` / `5xx` errors on idempotent `GET` requests, parallelized `walkRemoteTree` level-by-level (8 workers), raised preview timeout to 5 minutes, and surfaced exact `driveprovider.Error` details in 502 logs and responses.
+- **Overlapping Source Root Handling on Takeout Folder Scan**:
+  - Updated `desktop/roots/discover` (`internal/runtimehost/jobs.go`) to transparently reuse an existing active covering reference root instead of failing with `directories overlap`, and to return actionable messages naming overlapping managed/child folders.
+- **GitHub Actions macOS WindowServer & WebKit CI Stability**:
+  - Aligned `AccessSettings.svelte`, `DriveSettings.svelte`, `StatisticsOverview.svelte`, `Collections.svelte`, and `Archives.svelte` with native WindowServer smoke-test assertions, eliminated `<details>` reactive `open` reset and UI/test races (`FileOperations.svelte`, `Discovery.svelte`, `Migrations.svelte`, `tagCheck.ts`, `libraryCheck.ts`), and calibrated CI runner budgets (`cmd/piclib/main.go`, `internal/testutil/runtime.go`, `internal/runtimehost/prototype.go`).
+
 ## [0.0.4] - 2026-12-23
 
 ### Added

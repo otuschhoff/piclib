@@ -9,7 +9,7 @@ function clientFor(role='owner',host:'desktop'|'browser'='desktop'){
   client.accessRole=role;return client;
 }
 const offline:DriveStatusDTO={configured:false,connected:false,account:'',uploadWorkers:6,maxUploadWorkers:16,selections:[],plans:[],limits:{files:100,fileBytes:'134217728',runBytes:'1073741824'},warnings:[]};
-const emptyPlan:DrivePlanDTO={id:'plan',selectionId:'selection',snapshot:'snapshot',state:'preview',items:[],warnings:[],bytes:'0',processedBytes:'0',verifiedAt:'',error:'',retryAt:'',jobId:''};
+const emptyPlan:DrivePlanDTO={id:'plan',selectionId:'selection',snapshot:'snapshot',state:'preview',items:[],warnings:[],bytes:'0',syncedBytes:'0',transferBytes:'0',processedBytes:'0',verifiedAt:'',error:'',retryAt:'',jobId:''};
 describe('Drive owner Settings',()=>{
   it('only links the official narrow-scope PKCE authorization endpoint',()=>{
     expect(googleAuthorizationURL(authorization)).toBe(authorization);

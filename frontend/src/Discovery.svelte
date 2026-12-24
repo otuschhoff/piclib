@@ -13,7 +13,7 @@
   import {createRefresh} from './refresh';
   import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,OperationItemsDTO,JobDTO,ScanDTO} from './contracts';
   let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{},onmigrateroot}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|'takeout'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>;onmigrateroot?:(rootId:string)=>void|Promise<void>}=$props();
-  let takeoutSource=$state<'zip'|'dir'>('zip'),takeoutRefresh=$state(0);
+  let takeoutSource=$state<'zip'|'dir'>('zip'),takeoutRefresh=$state(0),takeoutExistingRoot=$state(''),lastTakeoutScanCompleted=$state('');
   const bulkFileThreshold=200;
   const pageChunk=100;
   let roots=$state<RootDTO[]>([]),files=$state.raw<{photo:string;file:FileDTO}[]>([]);
@@ -119,9 +119,10 @@
     if(busy)return;busy=true;error='';
     try{await work();await load()}catch(cause){if(cause instanceof APIError&&cause.status===409){const hadPlan=!!plan;invalidate();status=hadPlan?'The source, destination or approval changed. Review the current inputs and generate a fresh preview.':'State changed. Refresh the source or job before retrying.'}fail(cause)}finally{busy=false}
   }
-  async function scan(root:RootDTO,repair=false):Promise<void>{
+  async function scan(root:RootDTO,repair=false,keepFlow=false):Promise<void>{
     if(pendingScan?.root!==root.id||pendingScan.repair!==repair)pendingScan={root:root.id,repair,key:crypto.randomUUID()};
-    flow='scan';scanRoot=root.id;startingRoot=root.id;scanID='';job=null;
+    if(!keepFlow)flow='scan';
+    scanRoot=root.id;startingRoot=root.id;scanID='';job=null;
     status=`Starting scan of ${root.name}… Waiting for the server to accept the job.`;
     try{
       const receipt=await client.library.scan({rootId:root.id,requestKey:pendingScan.key,forceHash:repair,repairDeviceChanges:repair,expectedRootRevision:repair?root.revision:''});
@@ -132,6 +133,15 @@
       document.querySelector<HTMLElement>('[data-intake-job]')?.scrollIntoView({block:'start'});
       await onchanged();
     }finally{startingRoot=''}
+  }
+  async function scanTakeoutDirectory():Promise<void>{
+    const raw=path.trim();
+    if(!raw)return;
+    const root=await client.library.discoverRoot(raw);
+    path='';
+    await onchanged();
+    await scan(root,false,true);
+    takeoutRefresh++;
   }
   async function manage(root:RootDTO,action:string):Promise<void>{
     await client.library.manageRoot({rootId:root.id,expectedRevision:root.revision,action,confirmed:true});
@@ -220,6 +230,12 @@
   $effect(()=>{if(active){open=true;void load()}});
   $effect(()=>{revision;const stamp=photos.join(',');untrack(()=>{if(stamp!==selection){generation++;invalidate()}void load()})});
   $effect(()=>{if(workspace==='sources')managerOpen=true});
+  $effect(()=>{
+    if(flow==='takeout'&&job&&job.kind==='scan-reference-v1'&&job.state==='completed'&&job.id!==lastTakeoutScanCompleted){
+      lastTakeoutScanCompleted=job.id;
+      takeoutRefresh++;
+    }
+  });
   $effect(()=>{
     const running=!!job&&['queued','running','cancel_requested'].includes(job.state)&&!!operation&&operation.total>0;
     if(!running)return;
@@ -617,9 +633,9 @@
       {:else}
         <section class="settings-card">
           <h4>1. Scan an extracted Takeout directory</h4>
-          <p class="settings-hint">Choose an extracted Google Takeout directory (e.g. <code>Takeout/</code> or <code>Takeout/Google Photos/</code>). Scanning is read-only and detects the Takeout collection automatically.</p>
+          <p class="settings-hint">Choose an extracted Google Takeout directory (e.g. <code>Takeout/</code>, <code>Google Photos/</code>, <code>Google Fotos/</code>, or a parent folder containing multiple extracted Takeouts). Scanning is read-only and detects every contained Takeout collection recursively.</p>
           {#if desktop}
-            <form onsubmit={event=>{event.preventDefault();void act(async()=>{const root=await client.library.discoverRoot(path);path='';await onchanged();await scan(root);takeoutRefresh++})}}>
+            <form onsubmit={event=>{event.preventDefault();void act(scanTakeoutDirectory)}}>
               <div class="path-picker-row">
                 <input bind:value={path} placeholder="Choose or enter extracted Takeout folder path" disabled={busy} required/>
                 <button type="button" class="quiet" disabled={busy} onclick={()=>void pickFolder('scan')}>Choose folder…</button>
@@ -630,6 +646,21 @@
             </form>
           {:else}
             <p class="settings-hint">Authorize the extracted Takeout directory on the desktop host or server, then select the detected collection below.</p>
+          {/if}
+          {#if roots.some(r=>r.active&&!r.forgotten)}
+            <div style="margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--line)">
+              <label>Or rescan an already-linked folder
+                <div class="path-picker-row" style="margin-top:.35rem">
+                  <select bind:value={takeoutExistingRoot} disabled={busy}>
+                    <option value="">Choose an already-linked folder…</option>
+                    {#each roots.filter(r=>r.active&&!r.forgotten) as r(r.id)}
+                      <option value={r.id}>{r.name} ({r.kind==='managed'?'managed':'linked'})</option>
+                    {/each}
+                  </select>
+                  <button type="button" class="quiet" disabled={busy||!takeoutExistingRoot} onclick={()=>{const r=roots.find(x=>x.id===takeoutExistingRoot);if(r)void act(async()=>{await scan(r,false,true);takeoutRefresh++})}}>Rescan for Takeout</button>
+                </div>
+              </label>
+            </div>
           {/if}
         </section>
       {/if}

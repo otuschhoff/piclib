@@ -318,6 +318,7 @@ func (s *Service) saveSelection(ctx context.Context, v *Selection) error {
 	return err
 }
 func summarizePlan(p Plan) Plan {
+	p.SyncedBytes, p.TransferBytes = p.ByteBreakdown()
 	p.Items = nil
 	p.Manifest = nil
 	p.Approval = nil

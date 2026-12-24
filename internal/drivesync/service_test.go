@@ -318,6 +318,37 @@ func (f *syncFixture) approve(t *testing.T, p Plan, choice string) Plan {
 	return out
 }
 
+func TestPlanByteBreakdown(t *testing.T) {
+	t.Parallel()
+	p := Plan{
+		Bytes: 1000,
+		Items: []Item{
+			{Key: "file:1", Classification: "in_sync", Bytes: 400},
+			{Key: "file:2", Classification: "local_added", Bytes: 500},
+			{Key: "remote:3", Classification: "remote_added", Bytes: 100},
+		},
+		Approval: &ApplyRequest{
+			Decisions: []Decision{
+				{Key: "file:1", Choice: "verify"},
+				{Key: "file:2", Choice: "keep-local"},
+				{Key: "remote:3", Choice: "skip"},
+			},
+		},
+	}
+	synced, transfer := p.ByteBreakdown()
+	if synced != 400 || transfer != 500 {
+		t.Fatalf("expected synced=400 transfer=500, got synced=%d transfer=%d", synced, transfer)
+	}
+	summary := summarizePlan(p)
+	if len(summary.Items) != 0 || summary.SyncedBytes != 400 || summary.TransferBytes != 500 {
+		t.Fatalf("summarizePlan lost breakdown: %+v", summary)
+	}
+	s2, t2 := summary.ByteBreakdown()
+	if s2 != 400 || t2 != 500 {
+		t.Fatalf("summarized ByteBreakdown mismatch: %d, %d", s2, t2)
+	}
+}
+
 func TestUploadVerifiedManifestRestartAndIdempotence(t *testing.T) {
 	f := fixture(t, true)
 	p, err := f.service.Preview(f.ctx, f.selection.ID)

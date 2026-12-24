@@ -97,6 +97,39 @@ type Baseline struct {
 	Bytes                                               int64
 	Metadata                                            *Metadata
 }
+// ByteBreakdown returns (alreadySyncedBytes, outstandingTransferBytes) for the
+// plan. When Items are present, it computes exact totals (excluding explicitly
+// skipped items when Approval decisions exist); for summarized plans whose
+// Items were stripped, it returns the stored breakdown fields.
+func (p Plan) ByteBreakdown() (synced, transfer int64) {
+	if len(p.Items) == 0 {
+		if p.TransferBytes > 0 || p.SyncedBytes > 0 {
+			return p.SyncedBytes, p.TransferBytes
+		}
+		return 0, p.Bytes
+	}
+	var decisions map[string]string
+	if p.Approval != nil && len(p.Approval.Decisions) > 0 {
+		decisions = make(map[string]string, len(p.Approval.Decisions))
+		for _, d := range p.Approval.Decisions {
+			decisions[d.Key] = d.Choice
+		}
+	}
+	for _, item := range p.Items {
+		if item.Classification == "in_sync" {
+			synced += item.Bytes
+			continue
+		}
+		if decisions != nil {
+			if choice, ok := decisions[item.Key]; ok && (choice == "skip" || choice == "verify") {
+				continue
+			}
+		}
+		transfer += item.Bytes
+	}
+	return synced, transfer
+}
+
 type Item struct {
 	Key                string                `json:"key"`
 	Path               string                `json:"path"`
@@ -163,6 +196,8 @@ type Plan struct {
 	Items             []Item              `json:"items"`
 	Warnings          []string            `json:"warnings"`
 	Bytes             int64               `json:"bytes"`
+	SyncedBytes       int64               `json:"syncedBytes,omitempty"`
+	TransferBytes     int64               `json:"transferBytes,omitempty"`
 	VerifiedAt        string              `json:"verifiedAt"`
 	ProcessedBytes    int64               `json:"processedBytes"`
 	Error             string              `json:"error,omitempty"`

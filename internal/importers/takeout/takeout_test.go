@@ -261,6 +261,21 @@ func TestPartialBatchKeepsExactAssociations(t *testing.T) {
 	}
 }
 
+func TestTruncatedAndNumberedSupplementalSidecars(t *testing.T) {
+	req := request(
+		media("Album/IMG_1234.jpg"),
+		sidecar("Album/IMG_1234.jpg.supplemental-metadat.json", minimal),
+		media("Album/IMG_5678(1).jpg"),
+		sidecar("Album/IMG_5678.jpg.supplemental-metadata(1).json", minimal),
+		media("Album/IMG_9999(2).jpg"),
+		sidecar("Album/IMG_9999.jpg.suppl(2).json", minimal),
+	)
+	r := preview(t, req)
+	if !r.Ready || !r.Complete || r.Counts.Associated != 3 {
+		t.Fatalf("expected all 3 truncated/numbered sidecars associated cleanly: counts=%+v findings=%+v", r.Counts, r.Findings)
+	}
+}
+
 func TestMalformedAndUnsupportedEvidence(t *testing.T) {
 	tests := []struct{ raw, finding string }{
 		{`{"title":"photo.jpg",`, "invalid_json"},

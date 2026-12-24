@@ -703,6 +703,11 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 		i.FieldChanges = fieldChanges(i)
 		p.Items = append(p.Items, i)
 		p.Bytes += i.Bytes
+		if i.Classification == "in_sync" {
+			p.SyncedBytes += i.Bytes
+		} else {
+			p.TransferBytes += i.Bytes
+		}
 	}
 	sort.Slice(p.Items, func(i, j int) bool {
 		a, b := strings.HasSuffix(p.Items[i].Key, ":sidecar"), strings.HasSuffix(p.Items[j].Key, ":sidecar")

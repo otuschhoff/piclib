@@ -132,3 +132,60 @@ func TestCollectionEvidenceChangeAndUnsafeScope(t *testing.T) {
 		t.Fatal("cancelled inventory succeeded")
 	}
 }
+
+func TestCollectionMultipleContainedTakeoutsLocalizedAndDirectRoot(t *testing.T) {
+	// 1. Parent directory containing multiple extracted Takeouts (English + German + truncated/numbered sidecars)
+	root, _, _ := fixture(t)
+	files := map[string]string{
+		"takeout-001/Takeout/Google Photos/Photos from 2024/IMG_0001.jpg":                         "img1",
+		"takeout-001/Takeout/Google Photos/Photos from 2024/IMG_0001.jpg.supplemental-metadat.json": `{"title":"IMG_0001.jpg","photoTakenTime":{"timestamp":"1700000000"}}`,
+		"takeout-002/Takeout/Google Fotos/Fotos aus 2023/nested/IMG_0002(1).jpg":                  "img2",
+		"takeout-002/Takeout/Google Fotos/Fotos aus 2023/nested/IMG_0002.jpg.suppl(1).json":       `{"title":"IMG_0002.jpg","creationTime":{"timestamp":"1690000000"}}`,
+	}
+	for name, data := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root.Path, name)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root.Path, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	collections := map[string]Collection{}
+	if err := root.WalkCollections(context.Background(), func(e Entry) error {
+		if e.Collection != nil {
+			collections[e.Path] = *e.Collection
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"takeout-001/Takeout/Google Photos", "takeout-002/Takeout/Google Fotos"} {
+		if collections[want].Type != "google_photos_takeout" {
+			t.Fatalf("missing contained Takeout %s: %+v", want, collections)
+		}
+	}
+	if _, claimedRoot := collections[""]; claimedRoot {
+		t.Fatalf("parent container of multiple Takeouts should not be claimed as a single collection: %+v", collections)
+	}
+
+	// 2. Linking Google Photos directly as the root (relative == "") with nested year folder
+	directBase := t.TempDir()
+	album := filepath.Join(directBase, "Photos from 2025")
+	if err := os.MkdirAll(album, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(album, "pic.jpg"), []byte("pic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(album, "pic.jpg.supplemental-metadata.json"), []byte(`{"title":"pic.jpg","photoTakenTime":{"timestamp":"1710000000"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	directRoot, err := Authorize(directBase, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := directRoot.InspectCollection(context.Background(), "")
+	if err != nil || scope == nil || scope.Type != "google_photos_takeout" {
+		t.Fatalf("direct Google Photos root not detected recursively: scope=%+v err=%v", scope, err)
+	}
+}

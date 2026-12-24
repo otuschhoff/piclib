@@ -381,15 +381,76 @@ func rawJSON(v any) json.RawMessage {
 }
 
 func candidates(f File, p metadata, media []File, partial bool) ([]string, string) {
-	base, method := "", ""
-	if strings.HasSuffix(f.Path, ".supplemental-metadata.json") {
-		base, method = strings.TrimSuffix(f.Path, ".supplemental-metadata.json"), "exact_supplemental"
-	} else if strings.HasSuffix(f.Path, ".json") {
-		base, method = strings.TrimSuffix(f.Path, ".json"), "exact_legacy"
-	}
-	for _, m := range media {
-		if base == m.Path {
-			return []string{m.Path}, method
+	if strings.HasSuffix(f.Path, ".json") {
+		stem := strings.TrimSuffix(f.Path, ".json")
+		// 1. Exact supplemental-metadata.json
+		if strings.HasSuffix(f.Path, ".supplemental-metadata.json") {
+			base := strings.TrimSuffix(f.Path, ".supplemental-metadata.json")
+			for _, m := range media {
+				if base == m.Path {
+					return []string{m.Path}, "exact_supplemental"
+				}
+			}
+		}
+		// 2. Exact legacy <media>.json
+		for _, m := range media {
+			if stem == m.Path {
+				return []string{m.Path}, "exact_legacy"
+			}
+		}
+		// 3. Truncated ".supplemental-metadata" prefix and/or numbered "(N)" suffix
+		//    (e.g. photo.jpg.supplemental-metadat.json, photo.jpg.suppl(1).json -> photo(1).jpg).
+		dir, name := path.Dir(stem), path.Base(stem)
+		dupSuffix := ""
+		baseName := name
+		if strings.HasSuffix(baseName, ")") {
+			if open := strings.LastIndexByte(baseName, '('); open > 0 {
+				num := baseName[open+1 : len(baseName)-1]
+				if len(num) > 0 && len(num) <= 4 {
+					allDigits := true
+					for i := 0; i < len(num); i++ {
+						if num[i] < '0' || num[i] > '9' {
+							allDigits = false
+							break
+						}
+					}
+					if allDigits {
+						dupSuffix = baseName[open:]
+						baseName = baseName[:open]
+					}
+				}
+			}
+		}
+		const fullTag = "supplemental-metadata"
+		var candidateNames []string
+		method := "exact_legacy"
+		if dot := strings.LastIndexByte(baseName, '.'); dot > 0 {
+			suffix := baseName[dot+1:]
+			if len(suffix) > 0 && strings.HasPrefix(fullTag, suffix) {
+				method = "exact_supplemental"
+				trimmed := baseName[:dot]
+				if dupSuffix == "" {
+					candidateNames = append(candidateNames, trimmed)
+				} else {
+					ext := path.Ext(trimmed)
+					candidateNames = append(candidateNames, strings.TrimSuffix(trimmed, ext)+dupSuffix+ext, trimmed+dupSuffix)
+				}
+			}
+		}
+		if dupSuffix != "" {
+			ext := path.Ext(baseName)
+			candidateNames = append(candidateNames, strings.TrimSuffix(baseName, ext)+dupSuffix+ext)
+		}
+		for _, cn := range candidateNames {
+			full := cn
+			if dir != "." {
+				full = dir + "/" + cn
+			}
+			for _, m := range media {
+				if full == m.Path {
+					return []string{m.Path}, method
+				}
+			}
 		}
 	}
 	if partial {

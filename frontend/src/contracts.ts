@@ -779,6 +779,8 @@ export interface DrivePlanDTO {
   items: DriveItemDTO[];
   warnings: string[];
   bytes: string;
+  syncedBytes: string;
+  transferBytes: string;
   verifiedAt: string;
   processedBytes: string;
   error: string;
@@ -796,6 +798,8 @@ export function parseDrivePlanDTO(value: unknown): DrivePlanDTO {
     items: arrayValue(data.items).map((item) => parseDriveItemDTO(item)),
     warnings: arrayValue(data.warnings).map((item) => stringValue(item)),
     bytes: stringValue(data.bytes),
+    syncedBytes: stringValue(data.syncedBytes),
+    transferBytes: stringValue(data.transferBytes),
     verifiedAt: stringValue(data.verifiedAt),
     processedBytes: stringValue(data.processedBytes),
     error: stringValue(data.error),

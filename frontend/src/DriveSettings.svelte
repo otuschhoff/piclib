@@ -259,11 +259,14 @@
       <ul class="settings-list" style="margin:0">
         {#each activePlans as plan(plan.id)}
           {@const sel=view.data?.selections.find(s=>s.id===plan.selectionId)}
-          {@const total=Number(plan.bytes)||0}
+          {@const completeTotal=Number(plan.bytes)||0}
+          {@const alreadySynced=Number(plan.syncedBytes)||0}
+          {@const transferTotal=Number(plan.transferBytes)||(alreadySynced>0?Math.max(0,completeTotal-alreadySynced):completeTotal)}
           {@const processed=Number(plan.processedBytes)||0}
-          {@const pct=total>0?Math.min(100,Math.round((processed/total)*100)):0}
+          {@const pct=transferTotal>0?Math.min(100,Math.round((processed/transferTotal)*100)):100}
+          {@const overallPct=completeTotal>0?Math.min(100,Math.round(((alreadySynced+processed)/completeTotal)*100)):100}
           {@const base=planBaselines[plan.id]}
-          {@const eta=base?estimateBytesRemaining(processed,total,base.startedAt,nowMs,base.initialBytes):null}
+          {@const eta=base?estimateBytesRemaining(processed,transferTotal,base.startedAt,nowMs,base.initialBytes):null}
           <li class="settings-row">
             <div class="settings-row-main">
               <div class="settings-row-actions">
@@ -271,9 +274,18 @@
                 <strong>{sel?(rootNames.get(sel.rootId)??`Folder ${sel.rootId}`)+(sel.subpath?` / ${sel.subpath}`:''):'Google Drive sync'}</strong>
                 <span class="settings-hint" style="margin:0">{planStageLabel(plan.state,processed)}</span>
               </div>
-              {#if total>0&&processed>0}
-                <progress class="job-progress-bar" value={processed} max={total} style="margin-top:.45rem"></progress>
-                <p class="settings-row-meta" role="status">{formatBytes(plan.processedBytes)} / {formatBytes(plan.bytes)} ({pct}%){#if eta} · <span data-drive-eta>{eta.label}</span>{/if}</p>
+              {#if transferTotal>0}
+                <progress class="job-progress-bar" value={Math.min(processed,transferTotal)} max={transferTotal} style="margin-top:.45rem"></progress>
+                <p class="settings-row-meta" role="status">
+                  Outstanding: {formatBytes(plan.processedBytes)} / {formatBytes(String(transferTotal))} ({pct}%){#if eta} · <span data-drive-eta>{eta.label}</span>{/if}
+                </p>
+                {#if alreadySynced>0||completeTotal>transferTotal}
+                  <p class="settings-row-meta">
+                    Already synced: {formatBytes(String(alreadySynced))} · Complete total: {formatBytes(String(completeTotal))} ({overallPct}% overall)
+                  </p>
+                {/if}
+              {:else if completeTotal>0}
+                <p class="settings-row-meta" role="status">Already synced: {formatBytes(String(alreadySynced||completeTotal))} / {formatBytes(String(completeTotal))} (100%)</p>
               {/if}
             </div>
             <div class="settings-row-actions">
@@ -530,9 +542,11 @@
           {@const itemLimit=historyItemLimits[plan.id]??planPageChunk}
           {@const canPause=['queued','transferring','running','pausing'].includes(plan.state)}
           {@const canRetry=['paused','failed','needs_review','awaiting_import'].includes(plan.state)}
+          {@const histSynced=Number(plan.syncedBytes)||0}
+          {@const histTransfer=Number(plan.transferBytes)||Number(plan.bytes)||0}
           <li class="settings-row">
             <div class="settings-row-main">
-              <strong>Plan {plan.id}</strong> <span class="settings-badge" class:ok={plan.state==='verified'||plan.state==='completed'} class:warn={canPause||canRetry}>{plan.state}</span> · {formatBytes(plan.processedBytes)} / {formatBytes(plan.bytes)}
+              <strong>Plan {plan.id}</strong> <span class="settings-badge" class:ok={plan.state==='verified'||plan.state==='completed'} class:warn={canPause||canRetry}>{plan.state}</span> · {formatBytes(plan.processedBytes)} / {formatBytes(String(histTransfer))}{#if histSynced>0} <span class="settings-hint">(already synced {formatBytes(String(histSynced))} · total {formatBytes(plan.bytes)})</span>{/if}
               <p class="settings-row-meta">Last verified: {plan.verifiedAt||'never'}{#if plan.retryAt} · Retry not before {plan.retryAt}{/if}</p>
               {#if plan.error}<p role="alert">{plan.error}</p>{/if}
               <details><summary>Inspect recorded items ({plan.items.length.toLocaleString()})</summary>

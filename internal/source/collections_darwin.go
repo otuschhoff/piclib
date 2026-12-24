@@ -40,6 +40,81 @@ func namedApple(name string) string {
 	return ""
 }
 
+func isGooglePhotosDir(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "google photos", "google fotos", "google フォト", "google фото", "google 相册", "google 相簿", "google 포토", "google zdjęć":
+		return true
+	}
+	return false
+}
+
+func isTakeoutWrapperChild(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return lower == "takeout" || strings.HasPrefix(lower, "takeout-") || strings.HasPrefix(lower, "takeout ") || isGooglePhotosDir(name)
+}
+
+// takeoutSidecarMatches reports whether entryName is a Google Photos Takeout
+// JSON sidecar for any media filename present in names. It handles legacy
+// (<media>.json), full (<media>.supplemental-metadata.json), truncated
+// (<media>.supplemental-met*.json / .suppl.json / .s.json), and numbered
+// duplicate (<stem><ext>[.<prefix>](N).json -> <stem>(N)<ext>) conventions.
+func takeoutSidecarMatches(entryName string, names map[string]bool) bool {
+	if !strings.HasSuffix(entryName, ".json") {
+		return false
+	}
+	stem := strings.TrimSuffix(entryName, ".json")
+	if names[stem] {
+		return true
+	}
+	// Strip optional trailing numbered duplicate suffix like "(1)".
+	dupSuffix := ""
+	base := stem
+	if strings.HasSuffix(base, ")") {
+		if open := strings.LastIndexByte(base, '('); open > 0 {
+			num := base[open+1 : len(base)-1]
+			if len(num) > 0 && len(num) <= 4 {
+				allDigits := true
+				for i := 0; i < len(num); i++ {
+					if num[i] < '0' || num[i] > '9' {
+						allDigits = false
+						break
+					}
+				}
+				if allDigits {
+					dupSuffix = base[open:]
+					base = base[:open]
+				}
+			}
+		}
+	}
+	// Strip ".supplemental-metadata" or any truncated prefix of it (e.g. ".supplemental-metadat", ".suppl", ".s").
+	const fullTag = "supplemental-metadata"
+	if dot := strings.LastIndexByte(base, '.'); dot > 0 {
+		suffix := base[dot+1:]
+		if len(suffix) > 0 && strings.HasPrefix(fullTag, suffix) {
+			candidate := base[:dot]
+			if dupSuffix == "" && names[candidate] {
+				return true
+			}
+			if dupSuffix != "" {
+				ext := path.Ext(candidate)
+				numbered := strings.TrimSuffix(candidate, ext) + dupSuffix + ext
+				if names[numbered] || names[candidate+dupSuffix] {
+					return true
+				}
+			}
+		}
+	}
+	if dupSuffix != "" {
+		ext := path.Ext(base)
+		numbered := strings.TrimSuffix(base, ext) + dupSuffix + ext
+		if names[numbered] {
+			return true
+		}
+	}
+	return false
+}
+
 // Classification reads signatures only; it never opens an Apple database.
 func collectionAt(ctx context.Context, dir *os.File, relative string) (out *Collection, result error) {
 	if err := ctx.Err(); err != nil {
@@ -53,11 +128,11 @@ func collectionAt(ctx context.Context, dir *os.File, relative string) (out *Coll
 		c := collectionEvidence(relative, kind, []string{"Apple package extension or existing catalog marker detector; schema unsupported"})
 		return &c, nil
 	}
-	evidence, limited, err := takeoutEvidence(ctx, dir, relative, 0)
+	product := isGooglePhotosDir(path.Base(relative))
+	evidence, limited, err := takeoutEvidence(ctx, dir, relative, 0, product)
 	if err != nil {
 		return nil, err
 	}
-	product := strings.EqualFold(path.Base(relative), "Google Photos")
 	if len(evidence) == 0 && !product && !limited {
 		return nil, nil
 	}
@@ -135,7 +210,12 @@ func (root Root) collectionDirectory(prefix string) (*os.File, error) {
 	return file, nil
 }
 
-func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth int) (out []string, limited bool, result error) {
+const (
+	maxTakeoutProbeDepth    = 3
+	maxTakeoutProbeChildren = 256
+)
+
+func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth int, insideProduct bool) (out []string, limited bool, result error) {
 	fd, err := unix.Openat(int(dir.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, false, err
@@ -151,12 +231,21 @@ func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth i
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	names := map[string]bool{}
+	hasWrapperChild := false
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
 		names[entry.Name()] = true
+		if relative == "" && depth == 0 && (isTakeoutWrapperChild(entry.Name()) || namedApple(entry.Name()) != "") {
+			hasWrapperChild = true
+		}
 	}
+	// Allow recursive probing inside a Google Photos/Fotos product directory
+	// (up to maxTakeoutProbeDepth) OR when the user linked a Google Photos
+	// folder directly as the root (relative == "") and it is not a container
+	// holding Takeout wrappers / multiple extracted Takeouts.
+	allowRecurse := (insideProduct && depth < maxTakeoutProbeDepth) || (relative == "" && depth == 0 && !hasWrapperChild)
 	var children []string
 	var parent unix.Stat_t
 	if err := unix.Fstat(fd, &parent); err != nil {
@@ -174,7 +263,7 @@ func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth i
 			continue
 		}
 		if before.Mode&unix.S_IFMT == unix.S_IFDIR {
-			if depth == 0 && strings.EqualFold(path.Base(relative), "Google Photos") && namedApple(entry.Name()) == "" && entry.Name() != ".piclib" {
+			if allowRecurse && namedApple(entry.Name()) == "" && entry.Name() != ".piclib" && !isTakeoutWrapperChild(entry.Name()) {
 				children = append(children, entry.Name())
 			}
 			continue
@@ -182,8 +271,7 @@ func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth i
 		if !strings.HasSuffix(entry.Name(), ".json") || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 || before.Size > 64<<10 || before.Size < 2 {
 			continue
 		}
-		media := strings.TrimSuffix(strings.TrimSuffix(entry.Name(), ".json"), ".supplemental-metadata")
-		if !names[media] {
+		if !takeoutSidecarMatches(entry.Name(), names) {
 			continue
 		}
 		child, err := unix.Openat(fd, entry.Name(), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
@@ -212,7 +300,7 @@ func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth i
 			return nil, false, err
 		}
 		var fields map[string]json.RawMessage
-		if json.Unmarshal(data, &fields) != nil || len(fields["title"]) == 0 || len(fields["photoTakenTime"]) == 0 || len(fields["creationTime"]) == 0 {
+		if json.Unmarshal(data, &fields) != nil || len(fields["title"]) == 0 || (len(fields["photoTakenTime"]) == 0 && len(fields["creationTime"]) == 0) {
 			continue
 		}
 		sum := sha256.Sum256(data)
@@ -221,8 +309,8 @@ func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth i
 	if len(out) > 0 {
 		return out, false, nil
 	}
-	if len(children) > 32 {
-		children, limited = children[:32], true
+	if len(children) > maxTakeoutProbeChildren {
+		children, limited = children[:maxTakeoutProbeChildren], true
 	}
 	sort.Strings(children)
 	for _, name := range children {
@@ -247,7 +335,7 @@ func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth i
 		if opened.Dev != before.Dev || opened.Ino != before.Ino || opened.Flags&unix.SF_DATALESS != 0 {
 			return nil, false, errors.Join(fail("inventory_changed", true), file.Close())
 		}
-		evidence, limit, probeErr := takeoutEvidence(ctx, file, path.Join(relative, name), depth+1)
+		evidence, limit, probeErr := takeoutEvidence(ctx, file, path.Join(relative, name), depth+1, insideProduct || relative == "")
 		probeErr = errors.Join(probeErr, file.Close())
 		if probeErr != nil {
 			return nil, false, probeErr

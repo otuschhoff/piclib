@@ -52,6 +52,8 @@ type DrivePlanDTO struct {
 	Items          []DriveItemDTO `json:"items"`
 	Warnings       []string       `json:"warnings"`
 	Bytes          string         `json:"bytes"`
+	SyncedBytes    string         `json:"syncedBytes"`
+	TransferBytes  string         `json:"transferBytes"`
 	VerifiedAt     string         `json:"verifiedAt"`
 	ProcessedBytes string         `json:"processedBytes"`
 	Error          string         `json:"error"`
@@ -136,7 +138,8 @@ func driveStatusView(s drivesync.Status) DriveStatusDTO {
 	// plans so status responses stay ~1 KB instead of tens of megabytes.
 	plans := make([]DrivePlanDTO, 0, len(s.Plans))
 	for _, p := range s.Plans {
-		plans = append(plans, DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID)})
+		synced, transfer := p.ByteBreakdown()
+		plans = append(plans, DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), SyncedBytes: strconv.FormatInt(synced, 10), TransferBytes: strconv.FormatInt(transfer, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID)})
 	}
 	return DriveStatusDTO{Configured: s.Configured, Connected: s.Connected, Account: s.Account, UploadWorkers: s.UploadWorkers, MaxUploadWorkers: s.MaxUploadWorkers, Selections: driveSelectionsView(s.Selections), Plans: plans, Limits: DriveLimitsDTO{Files: s.Limits.Files, FileBytes: strconv.FormatInt(s.Limits.FileBytes, 10), RunBytes: strconv.FormatInt(s.Limits.RunBytes, 10)}, Warnings: append([]string{}, s.Warnings...)}
 }
@@ -162,7 +165,8 @@ func drivePlansView(in []drivesync.Plan) []DrivePlanDTO {
 }
 
 func drivePlanView(p drivesync.Plan) DrivePlanDTO {
-	out := DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID)}
+	synced, transfer := p.ByteBreakdown()
+	out := DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), SyncedBytes: strconv.FormatInt(synced, 10), TransferBytes: strconv.FormatInt(transfer, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID)}
 	for _, i := range p.Items {
 		item := DriveItemDTO{Key: i.Key, Path: i.Path, Classification: i.Classification, LocalHash: i.LocalHash, RemoteHash: i.RemoteHash, RemoteID: i.RemoteID, Choices: append([]string{}, i.Choices...), Bytes: strconv.FormatInt(i.Bytes, 10), LocalMetadataHash: i.LocalMetadataHash, RemoteMetadataHash: i.RemoteMetadataHash, OutgoingMetadata: driveMetadataView(i.OutgoingMetadata), IncomingMetadata: driveMetadataView(i.IncomingMetadata), FieldChanges: []DriveFieldChangeDTO{}}
 		for _, f := range i.FieldChanges {
