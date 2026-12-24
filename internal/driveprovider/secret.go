@@ -43,5 +43,5 @@ func (o *OAuth) Restore(secret []byte) (*Session, error) {
 		record.Expires > time.Now().Add(24*time.Hour).Unix() {
 		return nil, &Error{Kind: Auth}
 	}
-	return &Session{oauth: o, access: record.Access, refresh: record.Refresh, expires: time.Unix(record.Expires, 0)}, nil
+	return &Session{oauth: o, access: record.Access, refresh: record.Refresh, expires: time.Unix(record.Expires, 0).UTC()}, nil
 }

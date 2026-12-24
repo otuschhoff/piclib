@@ -3,6 +3,7 @@ package runtimehost
 import (
 	"errors"
 	"html"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -158,9 +159,11 @@ func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 		case driveprovider.NotFound:
 			problem(w, 404, "Google Drive folder or file not found (or Piclib cannot access it). Piclib can only access folders it created — create a new Drive folder below and use that folder.")
 		case driveprovider.Incomplete, driveprovider.Unsupported, driveprovider.Invalid, driveprovider.Transport, driveprovider.Integrity:
-			problem(w, 502, "Could not verify the Google Drive response. Check your connection and try again.")
+			slog.Warn("google drive provider error", "kind", provider.Kind, "status", provider.Status, "operation", provider.Operation, "error", provider.Error())
+			problem(w, 502, "Could not verify the Google Drive response ("+provider.Error()+"). Check your connection and try again.")
 		default:
-			problem(w, 502, "Could not verify the Google Drive response. Check your connection and try again.")
+			slog.Warn("google drive provider error", "kind", provider.Kind, "status", provider.Status, "operation", provider.Operation, "error", provider.Error())
+			problem(w, 502, "Could not verify the Google Drive response ("+provider.Error()+"). Check your connection and try again.")
 		}
 	default:
 		l.jobProblem(w, err)

@@ -613,6 +613,7 @@ func (s *Service) CompleteConnect(ctx context.Context, binding string, q url.Val
 		_ = os.Remove(filepath.Join(s.cfg.SecretDirectory, "drive.secret"))
 		return err
 	}
+	session.SetOnRefresh(func(data []byte) { _ = s.writeSecretBytes(data) })
 	s.session = session
 	s.provider = client
 	plans, err := s.History(ctx)
@@ -706,6 +707,9 @@ func (s *Service) persistSecret(session *driveprovider.Session) error {
 		return err
 	}
 	defer clear(data)
+	return s.writeSecretBytes(data)
+}
+func (s *Service) writeSecretBytes(data []byte) error {
 	name := filepath.Join(s.cfg.SecretDirectory, "drive.secret")
 	stage := filepath.Join(s.cfg.SecretDirectory, "."+uuid.NewString()+".secret")
 	f, err := os.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -775,6 +779,7 @@ func (s *Service) client(ctx context.Context) (Provider, account, error) {
 		session.Close()
 		return nil, a, ErrDisconnected
 	}
+	session.SetOnRefresh(func(data []byte) { _ = s.writeSecretBytes(data) })
 	s.session = session
 	s.provider = client
 	return client, a, nil

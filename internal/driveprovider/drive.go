@@ -142,8 +142,69 @@ func (c *Client) do(ctx context.Context, method, endpoint string, body io.Reader
 	if headers == nil {
 		headers = make(http.Header)
 	}
-	headers.Set("Authorization", auth)
-	return request(ctx, c.http, method, endpoint, body, headers)
+	var seeker io.ReadSeeker
+	var startOffset int64
+	replayable := body == nil
+	if body != nil {
+		if rs, ok := body.(io.ReadSeeker); ok {
+			if pos, seekErr := rs.Seek(0, io.SeekCurrent); seekErr == nil {
+				seeker, startOffset, replayable = rs, pos, true
+			}
+		}
+	}
+	maxAttempts := 1
+	if method == http.MethodGet && replayable {
+		maxAttempts = 3
+	}
+	refreshedAuth := false
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 && seeker != nil {
+			if _, seekErr := seeker.Seek(startOffset, io.SeekStart); seekErr != nil {
+				return nil, func() {}, &Error{Kind: Incomplete}
+			}
+		}
+		reqHeaders := headers.Clone()
+		reqHeaders.Set("Authorization", auth)
+		resp, cancel, reqErr := request(ctx, c.http, method, endpoint, body, reqHeaders)
+		if reqErr == nil && resp.StatusCode == http.StatusUnauthorized && replayable && !refreshedAuth && c.session.hasRefresh() {
+			resp.Body.Close()
+			cancel()
+			newAuth, refreshErr := c.session.forceRefresh(ctx, auth)
+			if refreshErr != nil {
+				return nil, func() {}, refreshErr
+			}
+			auth = newAuth
+			refreshedAuth = true
+			if seeker != nil {
+				if _, seekErr := seeker.Seek(startOffset, io.SeekStart); seekErr != nil {
+					return nil, func() {}, &Error{Kind: Incomplete}
+				}
+			}
+			attempt--
+			continue
+		}
+		if attempt+1 < maxAttempts {
+			retryable := false
+			if reqErr != nil {
+				var pe *Error
+				retryable = errors.As(reqErr, &pe) && pe.Kind == Transport && ctx.Err() == nil
+			} else if resp.StatusCode >= 500 && resp.StatusCode <= 504 {
+				resp.Body.Close()
+				cancel()
+				retryable = true
+			}
+			if retryable {
+				delay := time.Duration(attempt+1) * 250 * time.Millisecond
+				select {
+				case <-ctx.Done():
+					return nil, func() {}, &Error{Kind: Transport}
+				case <-time.After(delay):
+				}
+				continue
+			}
+		}
+		return resp, cancel, reqErr
+	}
 }
 
 func (c *Client) json(ctx context.Context, method, endpoint string, payload any, etag string, dst any) (string, error) {

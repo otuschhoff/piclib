@@ -10,7 +10,10 @@ import (
 	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
-const maxRemoteFolderDepth = 32
+const (
+	maxRemoteFolderDepth = 32
+	walkTreeConcurrency  = 8
+)
 
 // remoteFolderTree tracks the mirrored subdirectory hierarchy under a Drive
 // selection's root folder and serializes subfolder creation across parallel
@@ -67,55 +70,140 @@ func relativeSubdir(subpath, fullPath string) string {
 	return dir
 }
 
-// walkRemoteTree recursively lists all files and owned subfolders under rootID,
-// returning non-folder files and the discovered folder tree.
+// walkRemoteTree recursively lists all files and owned subfolders under rootID
+// using a bounded concurrent worker pool, returning non-folder files and the
+// discovered folder tree.
 func walkRemoteTree(ctx context.Context, p Provider, rootID string, cache map[string]driveprovider.File) ([]driveprovider.File, *remoteFolderTree, error) {
 	tree := newRemoteFolderTree(rootID)
-	var files []driveprovider.File
-	visited := map[string]bool{rootID: true}
-	var walk func(folderID, relPath string, depth int) error
-	walk = func(folderID, relPath string, depth int) error {
-		if depth > maxRemoteFolderDepth {
-			return ErrUnsupported
-		}
-		entries, err := remoteInventory(ctx, p, folderID, cache)
-		if err != nil {
-			return err
-		}
-		for _, f := range entries {
-			if f.MIMEType == driveprovider.FolderMIME {
-				if f.Trashed || f.DriveID != "" || !f.OwnedByMe || !contains(f.Parents, folderID) {
-					return ErrReview
-				}
-				if path.Base(f.Name) != f.Name || sourcePath(f.Name) != nil {
-					return ErrUnsupported
-				}
-				if visited[f.ID] {
-					return ErrReview
-				}
-				visited[f.ID] = true
-				childRel := f.Name
-				if relPath != "" {
-					childRel = relPath + "/" + f.Name
-				}
-				if existing, dup := tree.byPath[childRel]; dup && existing != f.ID {
-					return ErrReview
-				}
-				tree.byPath[childRel] = f.ID
-				tree.byID[f.ID] = childRel
-				if err := walk(f.ID, childRel, depth+1); err != nil {
-					return err
-				}
-				continue
-			}
-			files = append(files, f)
-			if len(files) > MaxRemoteObjects {
-				return ErrUnsupported
-			}
-		}
-		return nil
+	type folderTask struct {
+		id, relPath string
+		depth       int
 	}
-	if err := walk(rootID, "", 0); err != nil {
+	walkCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		mu       sync.Mutex
+		files    []driveprovider.File
+		visited  = map[string]bool{rootID: true}
+		firstErr error
+	)
+	setErr := func(err error) {
+		mu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			cancel()
+		}
+		mu.Unlock()
+	}
+
+	// Process level-by-level in parallel so all YYYY and YYYY/YYYY-MM folders
+	// are listed concurrently without unbounded goroutines or map races.
+	frontier := []folderTask{{id: rootID, relPath: "", depth: 0}}
+	for len(frontier) > 0 {
+		if walkCtx.Err() != nil {
+			break
+		}
+		workers := min(walkTreeConcurrency, len(frontier))
+		jobs := make(chan folderTask, len(frontier))
+		for _, task := range frontier {
+			jobs <- task
+		}
+		close(jobs)
+
+		var nextFrontier []folderTask
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for task := range jobs {
+					if walkCtx.Err() != nil {
+						return
+					}
+					if task.depth > maxRemoteFolderDepth {
+						setErr(ErrUnsupported)
+						return
+					}
+					// Use a per-folder cache snapshot so remoteInventory never
+					// races on the caller's shared cache map.
+					var localCache map[string]driveprovider.File
+					if cache != nil {
+						localCache = make(map[string]driveprovider.File)
+					}
+					entries, err := remoteInventory(walkCtx, p, task.id, localCache)
+					if err != nil {
+						setErr(err)
+						return
+					}
+					mu.Lock()
+					if firstErr != nil {
+						mu.Unlock()
+						return
+					}
+					if cache != nil {
+						for k, v := range localCache {
+							cache[k] = v
+						}
+					}
+					for _, f := range entries {
+						if f.MIMEType == driveprovider.FolderMIME {
+							if f.Trashed || f.DriveID != "" || !f.OwnedByMe || !contains(f.Parents, task.id) {
+								firstErr = ErrReview
+								cancel()
+								mu.Unlock()
+								return
+							}
+							if path.Base(f.Name) != f.Name || sourcePath(f.Name) != nil {
+								firstErr = ErrUnsupported
+								cancel()
+								mu.Unlock()
+								return
+							}
+							if visited[f.ID] {
+								firstErr = ErrReview
+								cancel()
+								mu.Unlock()
+								return
+							}
+							visited[f.ID] = true
+							childRel := f.Name
+							if task.relPath != "" {
+								childRel = task.relPath + "/" + f.Name
+							}
+							if existing, dup := tree.byPath[childRel]; dup && existing != f.ID {
+								firstErr = ErrReview
+								cancel()
+								mu.Unlock()
+								return
+							}
+							tree.byPath[childRel] = f.ID
+							tree.byID[f.ID] = childRel
+							nextFrontier = append(nextFrontier, folderTask{id: f.ID, relPath: childRel, depth: task.depth + 1})
+							continue
+						}
+						files = append(files, f)
+						if len(files) > MaxRemoteObjects {
+							firstErr = ErrUnsupported
+							cancel()
+							mu.Unlock()
+							return
+						}
+					}
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return nil, nil, firstErr
+		}
+		frontier = nextFrontier
+	}
+	if firstErr != nil {
+		return nil, nil, firstErr
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
 	return files, tree, nil

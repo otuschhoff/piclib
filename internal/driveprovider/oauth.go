@@ -214,7 +214,7 @@ func (f *Flow) Complete(ctx context.Context, callback url.Values) (*Session, err
 	if err != nil {
 		return nil, err
 	}
-	return &Session{oauth: f.oauth, access: token.Access, refresh: token.Refresh, expires: time.Now().Add(time.Duration(token.Expires) * time.Second)}, nil
+	return &Session{oauth: f.oauth, access: token.Access, refresh: token.Refresh, expires: time.Now().UTC().Add(time.Duration(token.Expires) * time.Second).Round(0)}, nil
 }
 
 type tokenReply struct {
@@ -260,32 +260,108 @@ type Session struct {
 	oauth           *OAuth
 	access, refresh string
 	expires         time.Time
+	onRefresh       func([]byte)
 }
 
 func (*Session) String() string               { return "drive session [redacted]" }
 func (s *Session) GoString() string           { return s.String() }
 func (*Session) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
 
-func (s *Session) authorization(ctx context.Context) (string, error) {
+// SetOnRefresh registers a callback invoked with fresh MarshalSecret bytes
+// whenever the session refreshes its OAuth token.
+func (s *Session) SetOnRefresh(fn func([]byte)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.onRefresh = fn
+}
+
+const proactiveRefreshMargin = 5 * time.Minute
+
+func (s *Session) authorization(ctx context.Context) (string, error) {
+	s.mu.Lock()
 	if s.oauth == nil {
+		s.mu.Unlock()
 		return "", &Error{Kind: Auth}
 	}
-	if time.Until(s.expires) < time.Minute {
-		if s.refresh == "" {
-			return "", &Error{Kind: Auth}
-		}
-		token, err := s.oauth.exchange(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.refresh}})
+	var refreshed []byte
+	var cb func([]byte)
+	// Compare wall-clock UTC times so macOS sleep (which pauses Go's monotonic
+	// clock) cannot mask an already-expired access token.
+	if s.expires.Sub(time.Now().UTC()) < proactiveRefreshMargin {
+		var err error
+		refreshed, cb, err = s.refreshLocked(ctx)
 		if err != nil {
+			s.mu.Unlock()
 			return "", err
 		}
-		s.access, s.expires = token.Access, time.Now().Add(time.Duration(token.Expires)*time.Second)
-		if token.Refresh != "" {
-			s.refresh = token.Refresh
-		}
 	}
-	return "Bearer " + s.access, nil
+	auth := "Bearer " + s.access
+	s.mu.Unlock()
+	if cb != nil && len(refreshed) > 0 {
+		defer clear(refreshed)
+		cb(refreshed)
+	}
+	return auth, nil
+}
+
+func (s *Session) hasRefresh() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.oauth != nil && s.refresh != ""
+}
+
+// forceRefresh handles a reactive HTTP 401 by refreshing the access token once
+// across concurrent callers. If another worker already rotated away from
+// failedAuth, the newly refreshed token is returned without another /token call.
+func (s *Session) forceRefresh(ctx context.Context, failedAuth string) (string, error) {
+	s.mu.Lock()
+	if s.oauth == nil {
+		s.mu.Unlock()
+		return "", &Error{Kind: Auth}
+	}
+	if "Bearer "+s.access != failedAuth && s.expires.Sub(time.Now().UTC()) >= time.Minute {
+		auth := "Bearer " + s.access
+		s.mu.Unlock()
+		return auth, nil
+	}
+	refreshed, cb, err := s.refreshLocked(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	auth := "Bearer " + s.access
+	s.mu.Unlock()
+	if cb != nil && len(refreshed) > 0 {
+		defer clear(refreshed)
+		cb(refreshed)
+	}
+	return auth, nil
+}
+
+func (s *Session) refreshLocked(ctx context.Context) ([]byte, func([]byte), error) {
+	if s.refresh == "" {
+		return nil, nil, &Error{Kind: Auth}
+	}
+	token, err := s.oauth.exchange(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s.refresh}})
+	if err != nil {
+		return nil, nil, err
+	}
+	s.access = token.Access
+	s.expires = time.Now().UTC().Add(time.Duration(token.Expires) * time.Second).Round(0)
+	if token.Refresh != "" {
+		s.refresh = token.Refresh
+	}
+	if s.onRefresh == nil {
+		return nil, nil, nil
+	}
+	data, err := json.Marshal(secretRecord{
+		ClientID: s.oauth.config.clientID, Scope: Scope, Access: s.access,
+		Refresh: s.refresh, Expires: s.expires.Unix(),
+	})
+	if err != nil {
+		return nil, nil, nil
+	}
+	return data, s.onRefresh, nil
 }
 
 // Close clears references to credentials; Go does not guarantee memory erasure.

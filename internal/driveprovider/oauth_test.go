@@ -253,3 +253,87 @@ func TestSessionRefreshConcurrentAndRevoke(t *testing.T) {
 		t.Fatal("revoked session still usable")
 	}
 }
+
+func TestClientReactive401SingleflightRefreshAndGETRetry(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	refreshes := 0
+	var persisted [][]byte
+	o, err := NewOAuth(testConfig(t), &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		refreshes++
+		mu.Unlock()
+		return reply(200, `{"access_token":"fresh-token","refresh_token":"rotated-refresh","token_type":"Bearer","expires_in":3600,"scope":"`+Scope+`"}`), nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{oauth: o, access: "stale-token", refresh: "initial-refresh", expires: time.Now().UTC().Add(30 * time.Minute).Round(0)}
+	s.SetOnRefresh(func(b []byte) {
+		mu.Lock()
+		persisted = append(persisted, append([]byte(nil), b...))
+		mu.Unlock()
+	})
+	var calls int
+	client, err := New(s, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		if r.Header.Get("Authorization") == "Bearer stale-token" {
+			return reply(401, `{"error":{"message":"invalid credentials"}}`), nil
+		}
+		if r.Header.Get("Authorization") != "Bearer fresh-token" {
+			return reply(403, `{"error":{"message":"unexpected token"}}`), nil
+		}
+		return reply(200, `{"user":{"permissionId":"perm1","emailAddress":"a@example.com","displayName":"A"}}`), nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, idErr := client.Identity(context.Background())
+			errs <- idErr
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for idErr := range errs {
+		if idErr != nil {
+			t.Fatalf("concurrent reactive 401 refresh failed: %v", idErr)
+		}
+	}
+	if refreshes != 1 {
+		t.Fatalf("expected singleflight refresh (1), got %d", refreshes)
+	}
+	if len(persisted) != 1 {
+		t.Fatalf("expected 1 onRefresh callback, got %d", len(persisted))
+	}
+	restored, err := o.Restore(persisted[0])
+	if err != nil || restored.refresh != "rotated-refresh" {
+		t.Fatalf("rotated refresh token not persisted: err=%v", err)
+	}
+
+	// Verify transient 503 on GET retries and succeeds.
+	var getAttempts int
+	retryClient, err := New(s, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		getAttempts++
+		if getAttempts == 1 {
+			return reply(503, `{"error":{"message":"backendError"}}`), nil
+		}
+		return reply(200, `{"user":{"permissionId":"perm1","emailAddress":"a@example.com","displayName":"A"}}`), nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := retryClient.Identity(context.Background()); err != nil {
+		t.Fatalf("expected GET 503 retry to succeed, got %v", err)
+	}
+	if getAttempts != 2 {
+		t.Fatalf("expected 2 GET attempts, got %d", getAttempts)
+	}
+}

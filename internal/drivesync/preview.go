@@ -371,7 +371,7 @@ func (s *Service) Preview(ctx context.Context, id string) (Plan, error) {
 }
 
 func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	release, err := s.acquireWork(ctx)
 	if err != nil {
