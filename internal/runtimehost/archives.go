@@ -199,7 +199,11 @@ func (l *listener) archivesRequest(w http.ResponseWriter, r *http.Request, sessi
 		return
 	}
 	defer l.host.importMu.Unlock()
-	ctx, cancel := context.WithTimeout(r.Context(), min(3*time.Minute, session.expires.Sub(l.host.now())))
+	budget := 3 * time.Minute
+	if r.Method == "POST" && (r.URL.Path == "/api/v1/archives/extract-local" || strings.HasSuffix(r.URL.Path, "/extract")) {
+		budget = 60 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), min(budget, session.expires.Sub(l.host.now())))
 	defer cancel()
 	ctx = catalog.WithAuthority(ctx, catalog.Authority{Principal: session.principal, Capability: catalog.AdminLibrary, Action: r.Method + " archives"})
 	if session.revoked != nil {
@@ -604,7 +608,7 @@ func (l *listener) extractLocalTakeout(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(zipPaths)
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Minute)
 	defer cancel()
 	srcRoot, err := os.OpenRoot(grant.Source.Path)
 	if err != nil {

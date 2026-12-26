@@ -144,7 +144,7 @@ func driveStatusView(s drivesync.Status) DriveStatusDTO {
 	plans := make([]DrivePlanDTO, 0, len(s.Plans))
 	for _, p := range s.Plans {
 		synced, transfer := p.ByteBreakdown()
-		plans = append(plans, DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), SyncedBytes: strconv.FormatInt(synced, 10), TransferBytes: strconv.FormatInt(transfer, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID)})
+		plans = append(plans, DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), SyncedBytes: strconv.FormatInt(synced, 10), TransferBytes: strconv.FormatInt(transfer, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID), LivePhase: p.LivePhase, LiveDetail: p.LiveDetail, LiveFilesDone: p.LiveFilesDone, LiveFilesTotal: p.LiveFilesTotal, LiveCurrentFile: p.LiveCurrentFile})
 	}
 	return DriveStatusDTO{Configured: s.Configured, Connected: s.Connected, Account: s.Account, UploadWorkers: s.UploadWorkers, MaxUploadWorkers: s.MaxUploadWorkers, Selections: driveSelectionsView(s.Selections), Plans: plans, Limits: DriveLimitsDTO{Files: s.Limits.Files, FileBytes: strconv.FormatInt(s.Limits.FileBytes, 10), RunBytes: strconv.FormatInt(s.Limits.RunBytes, 10)}, Warnings: append([]string{}, s.Warnings...)}
 }

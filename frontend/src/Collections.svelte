@@ -160,15 +160,16 @@
     if(mounted&&epoch===generation&&open){result=value;applyApproved=false;status='Import accepted. Copy jobs and reports are available under recovery.';void onchanged?.()}
   }
   async function waitForMigration(runID:string):Promise<void>{
-    const deadline=Date.now()+180000;
+    const deadline=Date.now()+30*60*1000;
     while(mounted&&Date.now()<deadline){
       const detail=await client.library.migration(runID);
       if(detail.run.state==='needs_review'){
         throw Error(detail.run.detail||'Takeout import batch failed and needs review.');
       }
       if(!['prepared','approved','running','queued'].includes(detail.run.state))return;
-      await new Promise(resolve=>setTimeout(resolve,400));
+      await new Promise(resolve=>setTimeout(resolve,500));
     }
+    if(mounted)throw Error('Current Takeout import batch is still running in the background. Wait for it to finish in Activity, then click Import again to resume.');
   }
   async function settlePendingMigration(namespace:string):Promise<void>{
     const existing=(await client.library.migrations()).runs.find(r=>r.library===namespace&&(r.state==='approved'||r.state==='needs_review'));
@@ -260,15 +261,33 @@
           quickProgress={folder:current.path||'(root)',folderIndex:fi+1,folderTotal:targets.length,batch:batchNum,batchTotal,imported,reused,totalPhotos:imagePaths.length,skippedBatches};
           const prev=await client.library.previewTakeout({id:current.id,mode:'managed',selection:chunk,choices:[]});
           if(!prev.ready){skippedBatches++;continue}
-          const prep=await client.library.prepareTakeout({
-            id:current.id,
-            snapshot:prev.snapshot,
-            requestId:crypto.randomUUID(),
-            destinationRoot:destination,
-            defaultTags:parsedDefaultTags,
-            defaultAlbum:defaultAlbum.trim(),
-            confirmed:true,
-          });
+          let prep:MigrationDTO;
+          try{
+            prep=await client.library.prepareTakeout({
+              id:current.id,
+              snapshot:prev.snapshot,
+              requestId:crypto.randomUUID(),
+              destinationRoot:destination,
+              defaultTags:parsedDefaultTags,
+              defaultAlbum:defaultAlbum.trim(),
+              confirmed:true,
+            });
+          }catch(prepErr){
+            if(prepErr instanceof APIError&&prepErr.status===503&&prepErr.message.includes('pending migration')){
+              await settlePendingMigration(current.namespace);
+              prep=await client.library.prepareTakeout({
+                id:current.id,
+                snapshot:prev.snapshot,
+                requestId:crypto.randomUUID(),
+                destinationRoot:destination,
+                defaultTags:parsedDefaultTags,
+                defaultAlbum:defaultAlbum.trim(),
+                confirmed:true,
+              });
+            }else{
+              throw prepErr;
+            }
+          }
           const applied=await client.library.applyMigration({id:prep.id,token:prep.token,confirmed:true});
           await waitForMigration(applied.run.id);
           imported+=prep.copies;

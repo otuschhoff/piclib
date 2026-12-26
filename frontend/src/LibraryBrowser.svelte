@@ -241,7 +241,7 @@
   },45000);
   let catalogRevision=$state('');
   let mounted=false,generation=0,dirty=false,seenIntent='',anchor=-1;
-  let refreshingRoots=false,grantStamp='';
+  let refreshingRoots=false,grantStamp='',activeRootIds=new Set<string>();
   let refreshingThumbnailSettings=false;
   let thumbnailSettingsReady=$state(false);
   const selectionReady=$derived(!!total&&!awaiting&&!refreshPages&&!filterPending&&query===search&&
@@ -972,14 +972,17 @@
       const data=await client.library.roots();
       if(!mounted)return;
       const stamp=data.roots.map(r=>`${r.id}/${r.revision}/${r.active}`).sort().join(',');
+      const nextActive=new Set(data.roots.filter(r=>r.active&&!r.forgotten).map(r=>r.id));
+      const revoked=!!grantStamp&&[...activeRootIds].some(id=>!nextActive.has(id));
       const grantsChanged=!!grantStamp&&stamp!==grantStamp;
-      if(grantsChanged){
+      if(revoked){
+        const hadContext=!!viewer||selected.size>0;
         pool.clear();clearViewerBrowse();viewer=null;selected=new Map();anchor=-1;
-        message='Source authorization changed; cached pictures and selection were cleared.';
+        if(hadContext)message='A source folder was disconnected; the photo grid has been refreshed.';
       }
-      grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';
-      if(!grantsChanged&&refreshPages)dirty=true;
-      else reset(false,!grantsChanged);
+      activeRootIds=nextActive;grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';
+      if(!revoked&&refreshPages)dirty=true;
+      else reset(false,!revoked&&!grantsChanged);
     }catch(cause){fail(cause)}
     finally{refreshingRoots=false}
   }

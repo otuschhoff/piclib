@@ -387,9 +387,6 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 		}
 	}
 	for _, item := range p.Items {
-		if err := permit(); err != nil {
-			return err
-		}
 		checkpoint := p.Progress[item.Key]
 		if checkpoint.State == "verified" {
 			if checkpoint.Result != nil {
@@ -428,6 +425,9 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			next[baseline.Key] = baseline
 			manifestItems[baseline.Key] = manifestEntry(baseline, m)
 			continue
+		}
+		if err := permit(); err != nil {
+			return err
 		}
 		if checkpoint.Intent == "" {
 			checkpoint.Intent = uuid.NewString()
