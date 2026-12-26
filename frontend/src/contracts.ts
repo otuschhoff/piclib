@@ -786,6 +786,11 @@ export interface DrivePlanDTO {
   error: string;
   retryAt: string;
   jobId: string;
+  livePhase: string;
+  liveDetail: string;
+  liveFilesDone: number;
+  liveFilesTotal: number;
+  liveCurrentFile: string;
 }
 
 export function parseDrivePlanDTO(value: unknown): DrivePlanDTO {
@@ -805,6 +810,11 @@ export function parseDrivePlanDTO(value: unknown): DrivePlanDTO {
     error: stringValue(data.error),
     retryAt: stringValue(data.retryAt),
     jobId: stringValue(data.jobId),
+    livePhase: stringValue(data.livePhase),
+    liveDetail: stringValue(data.liveDetail),
+    liveFilesDone: integerValue(data.liveFilesDone),
+    liveFilesTotal: integerValue(data.liveFilesTotal),
+    liveCurrentFile: stringValue(data.liveCurrentFile),
   };
 }
 

@@ -78,7 +78,8 @@
     document.querySelector<HTMLInputElement>('[data-library-settings] input[autocomplete="new-password"]')?.focus();
   }
   let activity=$state<JobActivity|null>(null);
-  $effect(()=>{client;activity=null});
+  let driveProgressPill=$state('');
+  $effect(()=>{client;activity=null;driveProgressPill=''});
   let settingsOpen=$state(false);
   let requestedLabel=$state<{tag:import('./tagSelection').TagChoice;nonce:number}|null>(null);
   let requestedFile=$state<{photoId:string;fileId:string;nonce:number}|null>(null);
@@ -391,7 +392,7 @@
     <VisitorLogin onauthenticated={connect}/>
   {:else}
   <details data-library-settings bind:open={runtimeSettingsOpen} ontoggle={event=>{const summary=event.currentTarget.querySelector('summary');if(event.currentTarget.open&&document.activeElement===summary)activityOpener=summary}}>
-  <summary data-activity-status>{productionBrowsing?'Account & activity':signedOut?'Sign in':'Library status'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
+  <summary data-activity-status>{productionBrowsing?'Account & activity':signedOut?'Sign in':'Library status'}{#if productionBrowsing&&client?.canEdit&&capabilities?.jobsAvailable}<small class:activity-attention={activity?.error||!!activity?.attention} title="Latest bounded jobs page; open for outcomes, older jobs and controls. This is not a library-wide total.">{driveProgressPill?`${driveProgressPill} · `:''}{activityLabel(activity)}{activity?.more?' (recent page)':''}</small>{/if}</summary>
   <section aria-label="Account and activity">
     {#if activityAvailable}
       <header class="sheet-header"><h2>Activity</h2><button class="quiet icon-button" data-close-activity onclick={()=>void closeActivity()} aria-label="Close Activity" title="Close Activity"><Icon name="close"/></button></header>
@@ -403,7 +404,7 @@
         <button type="button" aria-pressed={showingChanges} onclick={()=>activitySection='changes'}>My changes</button>
       </nav>
     {/if}
-    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&(runtimeTab!=='activity'||showingChanges)}>{#key client}<JobCenter {client} revision={catalogRevision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value}/>{/key}</div>{/if}
+    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&(runtimeTab!=='activity'||showingChanges)}>{#key client}<JobCenter {client} revision={catalogRevision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value} ondriveprogress={value=>driveProgressPill=value} onopendrive={()=>{runtimeSettingsOpen=false;settingsOpen=true}}/>{/key}</div>{/if}
     {#if client && myChangesAvailable}
       <div hidden={runtimeTab!=='activity'||!showingChanges}>
         {#key client}

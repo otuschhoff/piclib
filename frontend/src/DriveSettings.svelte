@@ -19,6 +19,7 @@
     }).catch(()=>{});
   }
   let decisions=$state<Record<string,string>>({});
+  let dismissedFailures=$state<Record<string,boolean>>({});
   let stateConfirmFor=$state('');
   let stateConsent=$state<Record<string,boolean>>({});
   let historyState=$state(''),historySelection=$state('');
@@ -32,6 +33,97 @@
   let planBaselines=$state<Record<string,{startedAt:number;initialBytes:number}>>({});
   const planPageChunk=100;
   let planVisible=$state(planPageChunk);
+  function formatDateTime(iso:string):string{
+    if(!iso)return '';
+    const d=new Date(iso);
+    if(Number.isNaN(d.getTime()))return iso;
+    return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(d);
+  }
+  function formatRetryCountdown(retryAt:string,now:number):string{
+    if(!retryAt)return '';
+    const ts=Date.parse(retryAt);
+    if(Number.isNaN(ts))return '';
+    const sec=Math.max(0,Math.ceil((ts-now)/1000));
+    if(sec<=1)return 'Retrying now…';
+    if(sec<60)return `Retrying automatically in ${sec}s…`;
+    return `Retrying automatically in ${Math.ceil(sec/60)} min…`;
+  }
+  function formatSpeed(processed:number,base:{startedAt:number;initialBytes:number}|undefined,now:number):string{
+    if(!base)return '';
+    const elapsedSec=(now-base.startedAt)/1000;
+    const delta=processed-base.initialBytes;
+    if(elapsedSec<2||delta<=0)return '';
+    return `${formatBytes(String(Math.round(delta/elapsedSec)))}/s`;
+  }
+  function describeDriveFailure(plan:{state:string;error:string}):{title:string;detail:string;action:'repreview'|'retry'|null;actionLabel:string}{
+    const raw=(plan.error||plan.state||'').toLowerCase();
+    if(raw.includes('incomplete')||raw.includes('fresh reviewed plan')||raw.includes('review')||raw.includes('publish-payload-missing')){
+      return {
+        title:'Google Drive changed during sync',
+        detail:'Google Drive returned a partial file list or its contents changed while syncing. Re-check to build a fresh plan and continue.',
+        action:'repreview',
+        actionLabel:'Re-check & continue',
+      };
+    }
+    if(plan.state==='authorization_expired'||raw.includes('auth')){
+      return {
+        title:'Google sign-in expired',
+        detail:'Reconnect your Google account below to continue syncing.',
+        action:null,
+        actionLabel:'',
+      };
+    }
+    if(plan.state==='quota'||raw.includes('quota')||raw.includes('rate')){
+      return {
+        title:'Google Drive rate limit reached',
+        detail:'Google temporarily throttled requests. Wait a moment and retry.',
+        action:'retry',
+        actionLabel:'Retry sync',
+      };
+    }
+    if(plan.state==='offline'||raw.includes('offline')||raw.includes('transport')){
+      return {
+        title:'Connection to Google Drive interrupted',
+        detail:'Network access to Google Drive dropped. Check your connection and retry.',
+        action:'retry',
+        actionLabel:'Retry now',
+      };
+    }
+    if(raw.includes('deadline exceeded')||raw.includes('timeout')){
+      return {
+        title:'Sync step timed out',
+        detail:'A Google Drive request took too long. Re-check & continue to resume from your saved progress.',
+        action:'repreview',
+        actionLabel:'Re-check & continue',
+      };
+    }
+    if(plan.state==='paused'){
+      return {
+        title:'Sync paused',
+        detail:'Your progress is saved. Resume when ready or start a fresh check.',
+        action:'retry',
+        actionLabel:'Resume sync',
+      };
+    }
+    return {
+      title:'Sync stopped',
+      detail:plan.error||`Stopped in state "${plan.state}".`,
+      action:'repreview',
+      actionLabel:'Re-check & continue',
+    };
+  }
+  function friendlyPlanState(state:string):{label:string;tone:'ok'|'warn'|'neutral'}{
+    if(state==='verified'||state==='completed')return {label:'Completed',tone:'ok'};
+    if(state==='transferring'||state==='running')return {label:'Syncing',tone:'ok'};
+    if(state==='queued')return {label:'Queued',tone:'warn'};
+    if(state==='pausing')return {label:'Pausing…',tone:'warn'};
+    if(state==='paused')return {label:'Paused',tone:'neutral'};
+    if(state==='offline')return {label:'Reconnecting',tone:'warn'};
+    if(state==='quota')return {label:'Rate-limited',tone:'warn'};
+    if(state==='authorization_expired')return {label:'Sign-in expired',tone:'warn'};
+    if(state==='needs_review'||state==='failed'||state==='conflicted')return {label:'Needs attention',tone:'warn'};
+    return {label:state.replaceAll('_',' '),tone:'neutral'};
+  }
   const classLabels:Record<string,string>={
     in_sync:'In sync',
     tombstone_verified:'Deleted (verified)',
@@ -93,13 +185,46 @@
     }
     return null;
   }
-  function planStageLabel(state:string,processed:number):string{
-    if(state==='queued')return 'Waiting to start…';
-    if(state==='pausing')return 'Pausing…';
-    if(state==='offline')return 'Reconnecting to Google Drive…';
-    if(state==='quota')return 'Waiting for Google Drive quota…';
+  function planStageLabel(plan:{state:string;livePhase?:string;liveDetail?:string;retryAt?:string},processed:number,now:number):string{
+    if(plan.state==='queued')return 'Waiting to start…';
+    if(plan.state==='pausing')return 'Pausing safely…';
+    if(plan.state==='offline')return formatRetryCountdown(plan.retryAt??'',now)||'Reconnecting to Google Drive…';
+    if(plan.state==='quota')return formatRetryCountdown(plan.retryAt??'',now)||'Waiting for Google Drive quota…';
+    if(plan.liveDetail)return plan.liveDetail;
+    if(plan.livePhase==='listing')return 'Scanning Google Drive folder…';
+    if(plan.livePhase==='verifying')return 'Verifying Google Drive folder…';
+    if(plan.livePhase==='publishing')return 'Saving sync checkpoint…';
     if(processed<=0)return 'Checking Google Drive folder…';
     return 'Uploading photos to Google Drive…';
+  }
+  function topFolderOf(filePath:string):string{
+    const idx=filePath.indexOf('/');
+    return idx>0?filePath.slice(0,idx)+'/':'(root folder)';
+  }
+  const conflictGroups=$derived.by(()=>{
+    const items=view.plan?.items??[];
+    const map=new Map<string,{id:string;folder:string;classification:string;keys:string[];bytes:number;commonChoices:string[];pending:number}>();
+    for(const item of items){
+      if(item.choices.length===0)continue;
+      if(item.classification==='in_sync'||item.classification==='tombstone_verified')continue;
+      const folder=topFolderOf(item.path);
+      const id=`${folder}::${item.classification}`;
+      let g=map.get(id);
+      if(!g){
+        g={id,folder,classification:item.classification,keys:[],bytes:0,commonChoices:[...item.choices],pending:0};
+        map.set(id,g);
+      }
+      g.keys.push(item.key);
+      g.bytes+=Number(item.bytes)||0;
+      g.commonChoices=g.commonChoices.filter(c=>item.choices.includes(c));
+      if(!item.choices.includes(decisions[item.key]??''))g.pending++;
+    }
+    return [...map.values()].filter(g=>g.pending>0||g.classification!=='local_added').sort((a,b)=>b.pending-a.pending||b.keys.length-a.keys.length);
+  });
+  function applyGroupDecision(keys:string[],choice:string):void{
+    const next={...decisions};
+    for(const k of keys)next[k]=choice;
+    decisions=next;
   }
   const decisionsComplete=$derived(view.plan?.items.every(item=>item.choices.length===0||item.choices.includes(decisions[item.key]??''))??false);
   const pendingDecisionsCount=$derived(view.plan?.items.filter(item=>item.choices.length>0&&!item.choices.includes(decisions[item.key]??'')).length??0);
@@ -269,21 +394,27 @@
           {@const overallPct=completeTotal>0?Math.min(100,Math.round(((alreadySynced+processed)/completeTotal)*100)):100}
           {@const base=planBaselines[plan.id]}
           {@const eta=base?estimateBytesRemaining(processed,transferTotal,base.startedAt,nowMs,base.initialBytes):null}
+          {@const speed=formatSpeed(processed,base,nowMs)}
+          {@const stateInfo=friendlyPlanState(plan.state)}
           <li class="settings-row">
             <div class="settings-row-main">
               <div class="settings-row-actions">
                 <span class="settings-spinner" aria-hidden="true"></span>
                 <strong>{sel?(rootNames.get(sel.rootId)??`Folder ${sel.rootId}`)+(sel.subpath?` / ${sel.subpath}`:''):'Google Drive sync'}</strong>
-                <span class="settings-hint" style="margin:0">{planStageLabel(plan.state,processed)}</span>
+                <span class="settings-badge" class:ok={stateInfo.tone==='ok'} class:warn={stateInfo.tone==='warn'}>{stateInfo.label}</span>
               </div>
+              <p class="settings-row-meta" style="margin-top:.3rem">{planStageLabel(plan,processed,nowMs)}</p>
               {#if transferTotal>0}
-                <progress class="job-progress-bar" value={Math.min(processed,transferTotal)} max={transferTotal} style="margin-top:.45rem"></progress>
+                <progress class="job-progress-bar" value={Math.min(processed,transferTotal)} max={transferTotal} style="margin-top:.35rem"></progress>
                 <p class="settings-row-meta" role="status">
-                  Outstanding: {formatBytes(plan.processedBytes)} / {formatBytes(String(transferTotal))} ({pct}%){#if eta} · <span data-drive-eta>{eta.label}</span>{/if}
+                  {#if plan.liveFilesTotal>0}<strong>{plan.liveFilesDone.toLocaleString()} / {plan.liveFilesTotal.toLocaleString()}</strong> files · {/if}{formatBytes(plan.processedBytes)} / {formatBytes(String(transferTotal))} ({pct}%){#if speed} · {speed}{/if}{#if eta} · <span data-drive-eta>{eta.label}</span>{/if}
                 </p>
+                {#if plan.liveCurrentFile}
+                  <p class="settings-row-meta" style="opacity:.85;word-break:break-word">Current: <code>{plan.liveCurrentFile}</code></p>
+                {/if}
                 {#if alreadySynced>0||completeTotal>transferTotal}
                   <p class="settings-row-meta">
-                    Already synced: {formatBytes(String(alreadySynced))} · Complete total: {formatBytes(String(completeTotal))} ({overallPct}% overall)
+                    Already synced: {formatBytes(String(alreadySynced))} · Library total: {formatBytes(String(completeTotal))} ({overallPct}% overall)
                   </p>
                 {/if}
               {:else if completeTotal>0}
@@ -395,12 +526,40 @@
         <ul class="settings-list">{#each view.data.selections as selection(selection.id)}
           {@const isSyncing=activePlans.some(p=>p.selectionId===selection.id)}
           {@const failedPlan=!isSyncing?latestPlanFailure(selection.id):null}
+          {@const visibleFailure=failedPlan&&!dismissedFailures[failedPlan.id]?failedPlan:null}
+          {@const failureInfo=visibleFailure?describeDriveFailure(visibleFailure):null}
           <li class="settings-row" title={`Drive folder ID: ${selection.folderId}`}>
             <div class="settings-row-main">
-              <strong>{rootNames.get(selection.rootId)??`Folder ${selection.rootId}`}{selection.subpath?` / ${selection.subpath}`:''}</strong>
-              {#if !selection.enabled}{' '}<span class="settings-badge">Paused</span>{/if}
-              <p class="settings-row-meta">{selection.verifiedAt?`Last synced ${selection.verifiedAt}`:'Not synced yet'}</p>
-              {#if failedPlan}<p role="alert" style="margin:.35rem 0 0">Sync stopped: {failedPlan.error||failedPlan.state}</p>{/if}
+              <div class="settings-row-actions" style="gap:.45rem">
+                <strong>{rootNames.get(selection.rootId)??`Folder ${selection.rootId}`}{selection.subpath?` / ${selection.subpath}`:''}</strong>
+                {#if !selection.enabled}
+                  <span class="settings-badge">Disabled</span>
+                {:else if isSyncing}
+                  <span class="settings-badge ok">Syncing</span>
+                {:else if visibleFailure}
+                  <span class="settings-badge warn">Needs attention</span>
+                {:else if selection.verifiedAt}
+                  <span class="settings-badge ok">Up to date</span>
+                {:else}
+                  <span class="settings-badge">Not synced yet</span>
+                {/if}
+              </div>
+              <p class="settings-row-meta">{selection.verifiedAt?`Last synced ${formatDateTime(selection.verifiedAt)}`:'No completed sync yet'}</p>
+              {#if visibleFailure&&failureInfo}
+                <div role="alert" style="margin-top:.5rem;padding:.55rem .7rem;border:1px solid var(--warn, #d97706);border-radius:var(--radius);background:var(--surface)">
+                  <strong style="display:block;font-size:.88rem">{failureInfo.title}</strong>
+                  <p class="settings-hint" style="margin:.15rem 0 .45rem">{failureInfo.detail}</p>
+                  <div class="settings-actions" style="margin:0">
+                    {#if failureInfo.action==='repreview'}
+                      <button type="button" class="primary" disabled={view.busy||!selection.enabled} onclick={()=>{dismissedFailures={...dismissedFailures,[visibleFailure.id]:true};void syncNow(selection.id)}}>{failureInfo.actionLabel}</button>
+                    {:else if failureInfo.action==='retry'}
+                      <button type="button" class="primary" disabled={view.busy||!selection.enabled} onclick={()=>{dismissedFailures={...dismissedFailures,[visibleFailure.id]:true};void model.control(visibleFailure.id,'retry')}}>{failureInfo.actionLabel}</button>
+                      <button type="button" class="quiet" disabled={view.busy||!selection.enabled} onclick={()=>{dismissedFailures={...dismissedFailures,[visibleFailure.id]:true};void syncNow(selection.id)}}>Re-check &amp; continue</button>
+                    {/if}
+                    <button type="button" class="quiet" onclick={()=>{dismissedFailures={...dismissedFailures,[visibleFailure.id]:true}}}>Dismiss</button>
+                  </div>
+                </div>
+              {/if}
             </div>
             <div class="settings-row-actions">
               <button class="primary" disabled={view.busy||!selection.enabled||isSyncing} onclick={()=>void syncNow(selection.id)}>{isSyncing?'Syncing…':'Sync now'}</button>
@@ -497,6 +656,26 @@
             {/if}
             <button type="button" class="quiet" onclick={()=>{model.clearPlan();resetReview()}}>Dismiss</button>
           </div>
+          {#if conflictGroups.length>0 && pendingDecisionsCount>0}
+            <div style="margin-bottom:.75rem;padding:.65rem .75rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)">
+              <strong style="display:block;font-size:.88rem;margin-bottom:.35rem">Quick bulk actions by folder ({conflictGroups.length} group{conflictGroups.length===1?'':'s'})</strong>
+              <ul class="settings-list" style="margin:0">
+                {#each conflictGroups as group(group.id)}
+                  <li class="settings-row" style="padding:.35rem .5rem">
+                    <div class="settings-row-main">
+                      <strong>{group.folder}</strong> · <span class="settings-badge warn">{formatClass(group.classification)}</span> · {group.keys.length.toLocaleString()} file{group.keys.length===1?'':'s'} ({formatBytes(String(group.bytes))})
+                      {#if group.pending>0}<span class="settings-hint"> · {group.pending.toLocaleString()} undecided</span>{:else}<span class="settings-badge ok">Decided</span>{/if}
+                    </div>
+                    <div class="settings-row-actions">
+                      {#each group.commonChoices.filter(c=>c!=='verify') as choice}
+                        <button type="button" class="quiet" onclick={()=>applyGroupDecision(group.keys,choice)}>{formatChoice(choice)}</button>
+                      {/each}
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
           <details class="settings-disclosure" open={pendingDecisionsCount>0}>
             <summary>{pendingDecisionsCount>0?`Items needing your decision (${pendingDecisionsCount.toLocaleString()})`:`Inspect planned files (${planSummary.total.toLocaleString()})`}</summary>
             <div class="settings-presets" role="group" aria-label="Filter preview items" style="margin-top:.5rem">
@@ -546,15 +725,24 @@
           {@const canRetry=['paused','failed','needs_review','awaiting_import'].includes(plan.state)}
           {@const histSynced=Number(plan.syncedBytes)||0}
           {@const histTransfer=Number(plan.transferBytes)||Number(plan.bytes)||0}
+          {@const stateInfo=friendlyPlanState(plan.state)}
+          {@const sel=view.data?.selections.find(s=>s.id===plan.selectionId)}
+          {@const histErr=plan.error?describeDriveFailure(plan):null}
           <li class="settings-row">
             <div class="settings-row-main">
-              <strong>Plan {plan.id}</strong> <span class="settings-badge" class:ok={plan.state==='verified'||plan.state==='completed'} class:warn={canPause||canRetry}>{plan.state}</span> · {formatBytes(plan.processedBytes)} / {formatBytes(String(histTransfer))}{#if histSynced>0} <span class="settings-hint">(already synced {formatBytes(String(histSynced))} · total {formatBytes(plan.bytes)})</span>{/if}
-              <p class="settings-row-meta">Last verified: {plan.verifiedAt||'never'}{#if plan.retryAt} · Retry not before {plan.retryAt}{/if}</p>
-              {#if plan.error}<p role="alert">{plan.error}</p>{/if}
-              <details><summary>Inspect recorded items ({plan.items.length.toLocaleString()})</summary>
-                <ul>{#each plan.items.slice(0,itemLimit) as item}<li>{item.path} · {formatClass(item.classification)} · {formatBytes(item.bytes)}{#each item.fieldChanges as change}<p>{change.field}: {change.classification}</p>{/each}</li>{/each}</ul>
-                {#if plan.items.length>itemLimit}<button type="button" class="quiet" onclick={()=>{historyItemLimits={...historyItemLimits,[plan.id]:itemLimit+planPageChunk}}}>Show {Math.min(planPageChunk,plan.items.length-itemLimit)} more ({(plan.items.length-itemLimit).toLocaleString()} remaining)</button>{/if}
-              </details>
+              <div class="settings-row-actions" style="gap:.45rem">
+                <span class="settings-badge" class:ok={stateInfo.tone==='ok'} class:warn={stateInfo.tone==='warn'}>{stateInfo.label}</span>
+                <strong>{sel?(rootNames.get(sel.rootId)??`Folder ${sel.rootId}`)+(sel.subpath?` / ${sel.subpath}`:''):'Drive sync'}</strong>
+                <span class="settings-hint" style="margin:0">{formatBytes(plan.processedBytes)} / {formatBytes(String(histTransfer))}{#if histSynced>0} · {formatBytes(String(histSynced))} already synced{/if}</span>
+              </div>
+              <p class="settings-row-meta">{plan.verifiedAt?`Completed ${formatDateTime(plan.verifiedAt)}`:'Not yet completed'}{#if plan.retryAt} · {formatRetryCountdown(plan.retryAt,nowMs)||`Retry at ${formatDateTime(plan.retryAt)}`}{/if} · Run <code>{plan.id.slice(0,8)}</code></p>
+              {#if histErr}<p class="settings-hint" role="alert" style="margin:.25rem 0 0"><strong>{histErr.title}:</strong> {histErr.detail}</p>{/if}
+              {#if plan.items.length>0}
+                <details><summary>Inspect recorded items ({plan.items.length.toLocaleString()})</summary>
+                  <ul>{#each plan.items.slice(0,itemLimit) as item}<li>{item.path} · {formatClass(item.classification)} · {formatBytes(item.bytes)}{#each item.fieldChanges as change}<p>{change.field}: {change.classification}</p>{/each}</li>{/each}</ul>
+                  {#if plan.items.length>itemLimit}<button type="button" class="quiet" onclick={()=>{historyItemLimits={...historyItemLimits,[plan.id]:itemLimit+planPageChunk}}}>Show {Math.min(planPageChunk,plan.items.length-itemLimit)} more ({(plan.items.length-itemLimit).toLocaleString()} remaining)</button>{/if}
+                </details>
+              {/if}
             </div>
             {#if canPause||canRetry}
               <div class="settings-row-actions">

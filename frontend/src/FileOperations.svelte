@@ -18,6 +18,31 @@
   let items=$state<OperationItemsDTO|null>(null);
   let submitted=$state<OperationDTO|null>(null),job=$state<JobDTO|null>(null);
   function fail(cause:unknown):void{error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
+  function formatTime(iso:string):string{
+    if(!iso)return '';
+    const d=new Date(iso);
+    if(Number.isNaN(d.getTime()))return iso;
+    return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(d);
+  }
+  function isJobActive(state:string):boolean{
+    return state==='queued'||state==='running'||state==='cancel_requested';
+  }
+  function opStatus(op:OperationDTO):{label:string;tone:'ok'|'warn'|'neutral';hint:string}{
+    if(op.jobState==='queued')return {label:'Queued',tone:'warn',hint:'Waiting in the I/O queue (e.g. behind an active Google Drive sync) — starts automatically when the active job finishes or is paused.'};
+    if(op.jobState==='running')return {label:'Running',tone:'ok',hint:'Copying and verifying files now…'};
+    if(op.jobState==='cancel_requested')return {label:'Stopping…',tone:'warn',hint:'Will stop safely after the current file finishes.'};
+    if(op.state==='completed')return {label:'Completed',tone:'ok',hint:''};
+    if(op.state==='undone')return {label:'Undone',tone:'neutral',hint:'Restored original files and retained copies in recovery.'};
+    if(op.state==='needs_review'||op.jobState==='failed')return {label:'Needs attention',tone:'warn',hint:'Stopped with an error. Retry after resolving the issue.'};
+    if(op.jobState==='cancelled')return {label:'Cancelled',tone:'neutral',hint:'Cancelled before completion. You can resume from the last checkpoint.'};
+    return {label:op.state||op.jobState,tone:'neutral',hint:''};
+  }
+  const hasActiveOperations=$derived(operations.some(op=>isJobActive(op.jobState)));
+  $effect(()=>{
+    if(!opened||!hasActiveOperations)return;
+    const timer=setInterval(()=>{void refresh()},2000);
+    return()=>clearInterval(timer);
+  });
   function changed():void{prepared=null;approved=false;requestID=''}
   function clearPurge():void{purgeApproved=false;purgePending=null}
   function recoveryKey(item:RecoveryItemDTO):string{return `${item.operationId}:${item.ordinal}`}
@@ -70,7 +95,15 @@
   }
   async function control(op:OperationDTO,action:'cancel'|'retry'):Promise<void>{
     busy=true;error='';
-    try{const current=await client.library.job(op.jobId);if(!client.canControlJob(current.job))throw Error('Only the initiating editor or owner can control this copy job');await client.library.controlJob(op.jobId,action,current.job.revision);await refresh()}catch(cause){fail(cause)}finally{busy=false}
+    try{
+      const current=await client.library.job(op.jobId);
+      if(!client.canControlJob(current.job))throw Error('Only the initiating editor or owner can control this copy job');
+      await client.library.controlJob(op.jobId,action,current.job.revision);
+      status=action==='retry'
+        ? 'Retry queued — will start automatically as soon as the active background I/O job finishes (or if you pause Google Drive sync).'
+        : 'Cancellation requested — will stop safely after the current file.';
+      await refresh();
+    }catch(cause){fail(cause)}finally{busy=false}
   }
   async function undo(op:OperationDTO):Promise<void>{
     if(!undoApproved)return;busy=true;error='';
@@ -165,21 +198,74 @@
       {/if}
     </section>
   {/if}
-  {#if client.isOwner}<details data-import-recovery><summary>Copy progress, per-file outcomes &amp; recovery</summary><section aria-label="File operation recovery">
-    <h3>Recent operations and recovery manifests</h3>
-    {#if recovery}<p class="sources-meta">Recovery retained: <strong>{formatBytes(recovery.trackedBytes)}</strong> · 30-day eligible: <strong>{formatBytes(recovery.eligibleBytes)}</strong> · previously reclaimed: <strong>{formatBytes(recovery.purgedBytes)}</strong> · staging: {formatBytes(recovery.stagingCommittedBytes)} / {formatBytes(recovery.stagingReservedBytes)} reserved.</p>{/if}
-    <p class="sources-hint">Retired files stay in root-local recovery until you explicitly undo or purge them. Export any operation's manifest below for an offline audit trail.</p>
-    <label><input type="checkbox" bind:checked={undoApproved}/> Approve conditional undo of the next chosen operation, restoring moved originals and retaining publications in destination recovery.</label>
+  {#if client.isOwner}<details data-import-recovery><summary>Copy progress, per-file outcomes &amp; recovery</summary><section aria-label="File operation recovery" class="settings-stack" style="margin-top:.6rem">
+    <div class="settings-card-header" style="margin-bottom:0">
+      <div>
+        <h3 style="margin:0">Recent operations and recovery manifests</h3>
+        {#if recovery}<p class="sources-meta" style="margin:.2rem 0 0">Retained: <strong>{formatBytes(recovery.trackedBytes)}</strong> · 30-day eligible: <strong>{formatBytes(recovery.eligibleBytes)}</strong> · Reclaimed: <strong>{formatBytes(recovery.purgedBytes)}</strong>{#if Number(recovery.stagingReservedBytes)>0} · Staging: {formatBytes(recovery.stagingCommittedBytes)} / {formatBytes(recovery.stagingReservedBytes)}{/if}</p>{/if}
+      </div>
+      <button type="button" class="quiet" disabled={busy} onclick={()=>void refresh()}>Refresh</button>
+    </div>
+    <label class="sources-hint" style="display:flex;align-items:center;gap:.4rem;margin:0"><input type="checkbox" bind:checked={undoApproved}/> Enable undo / restore buttons for eligible move &amp; copy operations</label>
+    {#if !operations.length}
+      <p class="sources-hint">No file operations recorded yet.</p>
+    {/if}
     {#each operations as op(op.id)}
+      {@const info=opStatus(op)}
+      {@const active=isJobActive(op.jobState)}
+      {@const canRetry=!active&&(op.state==='needs_review'||op.jobState==='failed'||op.jobState==='cancelled')}
       {@const opEta=op.jobState==='running'?estimateRemaining(op.processed,op.total,Date.parse(op.createdAt),Math.max(Date.now(),Date.parse(op.updatedAt)||0)):null}
-      <details><summary>{op.mode} {op.state}: {op.id}</summary>
-        <p>Job: {op.jobState}; checkpoints: {op.processed} / {op.total}{#if opEta} ({opEta.label}){/if}. {op.error||'No operation error reported.'} Created {op.createdAt}; updated {op.updatedAt}.</p>
-        <a href={'/api/v1/operations/'+encodeURIComponent(op.id)+'/manifest'} download={'piclib-operation-'+op.id+'.json'}>Export recovery manifest</a>
-        <button disabled={busy} onclick={()=>{void client.library.operationItems(op.id).then(result=>{items=result}).catch(fail)}}>Show per-file outcomes</button>
-        {#if items?.id===op.id}<ul aria-label="Per-file operation outcomes">{#each items.items as item(item.ordinal)}<li>{item.source} to {item.destination}: {item.reuse?'verified reuse':item.sidecar?'sidecar copy':'verified copy'} · {item.state} {item.error}</li>{/each}</ul>{/if}
-        <button disabled={busy} onclick={()=>void control(op,'cancel')}>Request safe cancellation</button>
-        <button disabled={busy} onclick={()=>void control(op,'retry')}>Resume / retry after resolving errors</button>
-        <button disabled={busy||!undoApproved||op.state==='undone'||op.mode==='migration-copy'} onclick={()=>void undo(op)}>Queue conditional undo / restore</button>
+      <details class="settings-disclosure">
+        <summary style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
+          <span class="settings-badge" class:ok={info.tone==='ok'} class:warn={info.tone==='warn'}>{info.label}</span>
+          <span style="font-weight:600">{op.mode} {op.state}: {op.id.slice(0,8)}</span>
+          <span class="sources-meta" style="margin-left:auto">{op.processed} / {op.total} files · {formatTime(op.updatedAt)}</span>
+          <span style="display:none">{op.id}</span>
+        </summary>
+        <div class="settings-stack" style="margin-top:.6rem;gap:.5rem">
+          {#if op.total>0}
+            <div>
+              <progress class="job-progress-bar" value={op.processed} max={op.total}></progress>
+              <p class="sources-meta" style="margin:.25rem 0 0">
+                <strong>{op.processed} / {op.total}</strong> files completed{#if opEta} · {opEta.label}{/if} · Started {formatTime(op.createdAt)}
+              </p>
+            </div>
+          {/if}
+          {#if info.hint}
+            <p class="sources-hint" style="margin:0">{info.hint}</p>
+          {/if}
+          {#if op.error}
+            <div style="padding:.5rem .65rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);font-size:.86rem">
+              <strong style="display:block;margin-bottom:.15rem">{active?'Previous error (retrying now)':'Error'}</strong>
+              <span style="word-break:break-word">{op.error}</span>
+            </div>
+          {/if}
+          <div class="settings-actions" style="margin:0;flex-wrap:wrap">
+            {#if canRetry}
+              <button type="button" class="primary" disabled={busy} onclick={()=>void control(op,'retry')}>Retry</button>
+            {/if}
+            {#if active}
+              <button type="button" class="quiet" disabled={busy} onclick={()=>void control(op,'cancel')}>Cancel</button>
+            {/if}
+            <button type="button" class="quiet" disabled={busy} onclick={()=>{if(items?.id===op.id){items=null}else{void client.library.operationItems(op.id).then(result=>{items=result}).catch(fail)}}}>{items?.id===op.id?'Hide files':'View files'}</button>
+            <a class="quiet" style="display:inline-flex;align-items:center;padding:.35rem .65rem;border:1px solid var(--line);border-radius:var(--radius);text-decoration:none;font-size:.85rem" href={'/api/v1/operations/'+encodeURIComponent(op.id)+'/manifest'} download={'piclib-operation-'+op.id+'.json'}>Export recovery manifest</a>
+            {#if op.mode!=='migration-copy'&&op.state!=='undone'}
+              <button type="button" class="quiet" disabled={busy||!undoApproved} onclick={()=>void undo(op)}>Queue conditional undo / restore</button>
+            {/if}
+          </div>
+          {#if items?.id===op.id}
+            <ul class="settings-list" aria-label="Per-file operation outcomes" style="max-height:14rem;overflow:auto;margin:0">
+              {#each items.items as item(item.ordinal)}
+                <li class="settings-row" style="padding:.35rem .55rem;font-size:.85rem">
+                  <div class="settings-row-main">
+                    <strong>{item.source}</strong> → {item.destination}
+                    <p class="settings-row-meta">{item.reuse?'Verified reuse':item.sidecar?'Sidecar copy':'Verified copy'} · {item.state}{#if item.error} · {item.error}{/if}</p>
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
       </details>
     {/each}
     <details data-recovery-purge>

@@ -475,7 +475,8 @@ func (s *Store) ClaimJobItem(ctx context.Context, kind, pool string) (job Job, i
 			WHERE j.kind=? AND j.pool=? AND j.state IN ('queued','running','interrupted') AND i.state='pending' AND i.retry_ns<=?
 			AND (a.actor_id IS NULL OR NOT EXISTS(
 				SELECT 1 FROM job_items active JOIN jobs work ON work.id=active.job_id JOIN job_actors other ON other.job_id=work.id
-				WHERE other.actor_id=a.actor_id AND work.pool=j.pool AND active.state='running'))
+				WHERE other.actor_id=a.actor_id AND work.pool=j.pool AND active.state='running'
+				AND ((work.kind='drive-sync-v1')=(j.kind='drive-sync-v1'))))
 			ORDER BY coalesce((SELECT last_ns FROM principal_worker_claims WHERE actor_id=a.actor_id AND pool=j.pool),0),j.id,i.ordinal LIMIT 1`, kind, pool, time.Now().UnixNano()).Scan(&jobID, &ordinal)
 		if err != nil {
 			return err
@@ -598,7 +599,8 @@ func (s *Store) NextJobRetry(ctx context.Context, kind, pool string) (deadline t
 			WHERE j.kind=? AND j.pool=? AND j.state IN ('queued','running','interrupted') AND i.state='pending' AND i.retry_ns>0
 			AND (a.actor_id IS NULL OR NOT EXISTS(
 				SELECT 1 FROM job_items active JOIN jobs work ON work.id=active.job_id JOIN job_actors other ON other.job_id=work.id
-				WHERE other.actor_id=a.actor_id AND work.pool=j.pool AND active.state='running'))`,
+				WHERE other.actor_id=a.actor_id AND work.pool=j.pool AND active.state='running'
+				AND ((work.kind='drive-sync-v1')=(j.kind='drive-sync-v1'))))`,
 			kind, pool).Scan(&ns)
 		if ns.Valid {
 			deadline = time.Unix(0, ns.Int64)

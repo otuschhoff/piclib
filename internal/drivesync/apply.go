@@ -264,12 +264,17 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	s.selectionRuns[p.SelectionID] = id
 	s.running[id] = cancel
 	s.liveBytes[id] = p.ProcessedBytes
+	if s.liveActivity == nil {
+		s.liveActivity = map[string]LiveActivity{}
+	}
+	s.liveActivity[id] = LiveActivity{Phase: "listing", Detail: "Connecting to Google Drive…"}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.running, id)
 		delete(s.selectionRuns, p.SelectionID)
 		delete(s.liveBytes, id)
+		delete(s.liveActivity, id)
 		s.mu.Unlock()
 	}()
 	release, err := s.acquireWork(ctx)
@@ -336,6 +341,24 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	for _, d := range p.Approval.Decisions {
 		decisions[d.Key] = d.Choice
 	}
+	transferFilesTotal := 0
+	transferFilesDone := 0
+	for _, item := range p.Items {
+		ch := decisions[item.Key]
+		if ch == "skip" || ch == "verify" || ch == "" {
+			continue
+		}
+		transferFilesTotal++
+		if p.Progress[item.Key].State == "verified" {
+			transferFilesDone++
+		}
+	}
+	s.setLiveActivity(id, LiveActivity{
+		Phase:      "uploading",
+		Detail:     fmt.Sprintf("Syncing %d file(s) with Google Drive…", transferFilesTotal),
+		FilesDone:  transferFilesDone,
+		FilesTotal: transferFilesTotal,
+	})
 	next := map[string]Baseline{}
 	for k, b := range sel.Baseline {
 		next[k] = b
@@ -645,6 +668,19 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 		next[item.Key] = baseline
 		manifestItems[item.Key] = manifestEntry(baseline, m)
 		p.ProcessedBytes += item.Bytes
+		s.mu.Lock()
+		if s.liveBytes != nil {
+			s.liveBytes[p.ID] = p.ProcessedBytes
+		}
+		if s.liveActivity != nil {
+			act := s.liveActivity[p.ID]
+			act.Phase = "uploading"
+			act.FilesDone++
+			act.CurrentFile = item.Path
+			act.Detail = fmt.Sprintf("Synced %d / %d files", act.FilesDone, act.FilesTotal)
+			s.liveActivity[p.ID] = act
+		}
+		s.mu.Unlock()
 		if err := s.savePlan(ctx, &p); err != nil {
 			return err
 		}
@@ -676,6 +712,12 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	}
 	// Complete pagination and revalidate each object immediately before making
 	// the manifest generation visible. No complete baseline follows a partial run.
+	s.setLiveActivity(id, LiveActivity{
+		Phase:      "verifying",
+		Detail:     "Verifying Google Drive folder before saving sync checkpoint…",
+		FilesDone:  transferFilesTotal,
+		FilesTotal: transferFilesTotal,
+	})
 	if err := permit(); err != nil {
 		return err
 	}
@@ -683,6 +725,12 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if err != nil {
 		return err
 	}
+	s.setLiveActivity(id, LiveActivity{
+		Phase:      "publishing",
+		Detail:     fmt.Sprintf("Verified %d remote object(s); saving sync manifest…", len(files)),
+		FilesDone:  transferFilesTotal,
+		FilesTotal: transferFilesTotal,
+	})
 	folderTree = verifiedTree
 	byID := map[string]driveprovider.File{}
 	for _, f := range files {
@@ -1269,6 +1317,14 @@ func (s *Service) runParallelUploads(
 				s.mu.Lock()
 				if s.liveBytes != nil {
 					s.liveBytes[p.ID] = processedNow
+				}
+				if s.liveActivity != nil {
+					act := s.liveActivity[p.ID]
+					act.Phase = "uploading"
+					act.FilesDone++
+					act.CurrentFile = item.Path
+					act.Detail = fmt.Sprintf("Uploaded %d / %d files", act.FilesDone, act.FilesTotal)
+					s.liveActivity[p.ID] = act
 				}
 				s.mu.Unlock()
 				if shouldSave {

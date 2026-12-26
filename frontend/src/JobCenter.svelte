@@ -2,14 +2,16 @@
   import { onMount } from 'svelte';
   import { APIError, type Client } from './api';
   import { createRefresh } from './refresh';
-  import type { RootDTO, JobDTO, JobDetail, ScanDTO } from './contracts';
+  import type { RootDTO, JobDTO, JobDetail, ScanDTO, DrivePlanDTO } from './contracts';
+  import { formatBytes } from './format';
   import JobActions from './JobActions.svelte';
   import ScanProgress from './ScanProgress.svelte';
   import {jobActivity,type JobActivity} from './jobActivity';
-  let { client, revision, desktop, onfailure, onactivity }: { client: Client; revision: number; desktop: boolean; onfailure: (cause: unknown) => void; onactivity?:(activity:JobActivity)=>void } = $props();
+  let { client, revision, desktop, onfailure, onactivity, ondriveprogress, onopendrive }: { client: Client; revision: number; desktop: boolean; onfailure: (cause: unknown) => void; onactivity?:(activity:JobActivity)=>void; ondriveprogress?:(summary:string)=>void; onopendrive?:()=>void } = $props();
   let roots = $state<RootDTO[]>([]);
   let jobs = $state<JobDTO[]>([]);
   let scans = $state<ScanDTO[]>([]);
+  let drivePlans = $state<DrivePlanDTO[]>([]);
   let detail = $state<JobDetail | null>(null);
   let selected = $state('');
   let rootID = $state('');
@@ -25,6 +27,51 @@
   let mounted = false;
   let loading = false;
   let pending: { key: string; intent: string } | null = null;
+  const rootNames = $derived(new Map(roots.map((r) => [r.id, r.name])));
+  const hasActiveJobs = $derived(
+    jobs.some((j) => ['running', 'queued', 'cancel_requested'].includes(j.state)) ||
+      drivePlans.some((p) => ['queued', 'transferring', 'running', 'pausing'].includes(p.state) || ((p.state === 'offline' || p.state === 'quota') && !!p.retryAt))
+  );
+  function friendlyJobKind(kind: string): string {
+    switch (kind) {
+      case 'drive-sync-v1': return 'Google Drive sync';
+      case 'verified-publication-v1': return 'Photo copy / import';
+      case 'scan-reference-v1': return 'Folder scan';
+      case 'verify-files-v1': return 'File verification';
+      case 'similarity-analysis-v1': return 'Similarity analysis';
+      case 'archive-classification-v1': return 'Takeout ZIP scan';
+      default: return kind.replace(/-v\d+$/, '').replaceAll('-', ' ');
+    }
+  }
+  function friendlyJobState(state: string): { label: string; tone: 'ok' | 'warn' | 'neutral' } {
+    if (state === 'completed') return { label: 'Completed', tone: 'ok' };
+    if (state === 'running') return { label: 'Running', tone: 'ok' };
+    if (state === 'queued') return { label: 'Queued', tone: 'warn' };
+    if (state === 'cancel_requested') return { label: 'Stopping…', tone: 'warn' };
+    if (state === 'failed' || state === 'completed_with_errors' || state === 'interrupted') return { label: 'Needs attention', tone: 'warn' };
+    if (state === 'cancelled') return { label: 'Cancelled', tone: 'neutral' };
+    return { label: state.replaceAll('_', ' '), tone: 'neutral' };
+  }
+  function drivePlanForJob(jobId: string): DrivePlanDTO | undefined {
+    return drivePlans.find((p) => p.jobId === jobId);
+  }
+  function computeDrivePill(plans: DrivePlanDTO[]): string {
+    const active = plans.find((p) => ['queued', 'transferring', 'running', 'pausing'].includes(p.state) || ((p.state === 'offline' || p.state === 'quota') && !!p.retryAt));
+    if (!active) return '';
+    if (active.state === 'offline') return 'Drive · reconnecting…';
+    if (active.state === 'quota') return 'Drive · waiting on quota…';
+    const transfer = Number(active.transferBytes) || Number(active.bytes) || 0;
+    const done = Number(active.processedBytes) || 0;
+    if (active.liveFilesTotal > 0) {
+      const pct = transfer > 0 ? Math.min(100, Math.round((done / transfer) * 100)) : 0;
+      return `Drive · ${active.liveFilesDone}/${active.liveFilesTotal} (${pct}%)`;
+    }
+    if (transfer > 0 && done > 0) {
+      const pct = Math.min(100, Math.round((done / transfer) * 100));
+      return `Drive · ${pct}%`;
+    }
+    return active.livePhase === 'verifying' ? 'Drive · verifying…' : active.livePhase === 'publishing' ? 'Drive · saving…' : 'Drive · syncing…';
+  }
 
   function failure(cause: unknown,loadingFailure=false): void {
     if (!mounted) return;
@@ -43,14 +90,17 @@
     const jobCursor = before;
     const itemCursor = after;
     try {
-      const [rootPage, jobPage, itemPage, latestPage, scanPage] = await Promise.all([
+      const [rootPage, jobPage, itemPage, latestPage, scanPage, drivePage] = await Promise.all([
         active.library.roots(), active.library.jobs(jobCursor), selection ? active.library.job(selection, itemCursor) : Promise.resolve(null),
         jobCursor?active.library.jobs():Promise.resolve(null),
         active.library.scans(),
+        active.isOwner ? active.library.driveStatus().catch(() => null) : Promise.resolve(null),
       ]);
       if (!mounted || client !== active) return;
       roots = rootPage.roots;
       scans = scanPage.scans;
+      drivePlans = drivePage?.plans ?? [];
+      ondriveprogress?.(computeDrivePill(drivePlans));
       loaded = true;
       if (before === jobCursor) { jobs = jobPage.jobs; nextBefore = jobPage.nextBefore; }
       if (selected === selection && after === itemCursor) detail = itemPage;
@@ -85,6 +135,11 @@
     if (detail) { after = detail.nextAfter; void load(); }
   }
   $effect(() => { revision; void load(); });
+  $effect(() => {
+    if (!hasActiveJobs) return;
+    const timer = setInterval(() => { void load(); }, 2500);
+    return () => clearInterval(timer);
+  });
   onMount(() => {
     mounted = true; void load();
     return () => { mounted = false; refresh.dispose(); };
@@ -92,26 +147,58 @@
 </script>
 
 <section aria-labelledby="job-center-heading" data-job-center>
-  <h3 id="job-center-heading" tabindex="-1">Background jobs</h3>
-  <p>Closing Activity does not cancel work. Completed items are durable checkpoints; reopen a job for its current progress, failures and available actions.</p>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;margin-bottom:.35rem">
+    <h3 id="job-center-heading" tabindex="-1" style="margin:0">Background jobs</h3>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+      <button class="quiet" disabled={busy} onclick={() => { before = ''; void load(); }}>Refresh</button>
+      {#if nextBefore}<button class="quiet" disabled={busy} onclick={() => { before = nextBefore; void load(); }}>Older jobs</button>{/if}
+      {#if before}<button class="quiet" disabled={busy} onclick={() => { before = ''; void load(); }}>Latest</button>{/if}
+    </div>
+  </div>
+  <p class="settings-hint" style="margin:0 0 .6rem">Closing Activity does not cancel work. Active jobs update automatically every few seconds.{#if loadError} Last observed results below may be out of date.{/if}</p>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if loadError}<p role="alert">{loadError} <button onclick={()=>void load()}>Retry activity</button></p>{/if}
-  <button disabled={busy} onclick={() => { before = ''; void load(); }}>Latest jobs / refresh</button>
-  <button disabled={busy || !nextBefore} onclick={() => { before = nextBefore; void load(); }}>Older jobs</button>
-  <p>Showing one bounded {before?'older':'latest'} page, not library-wide totals.{#if loadError} Last observed results below may be out of date.{/if}</p>
   {#if !loaded&&!loadError}<p role="status">Loading background jobs...</p>{/if}
-  {#if loaded&&!loadError&&!jobs.length}<p>No jobs on this page. Start a scan in Add photos, or explicitly choose another task.</p>{/if}
+  {#if loaded&&!loadError&&!jobs.length}<p class="settings-hint">No recent jobs yet. Start a scan or import in Add photos.</p>{/if}
   <ul class="activity-jobs" aria-label="Durable jobs">
     {#each jobs as job (job.id)}
+      {@const stateInfo = friendlyJobState(job.state)}
+      {@const folderName = rootNames.get(job.rootId)}
+      {@const drivePlan = job.kind === 'drive-sync-v1' ? drivePlanForJob(job.id) : undefined}
       <li class:needs-attention={['failed','interrupted','completed_with_errors'].includes(job.state)} data-job-state={job.state}>
-        <button aria-pressed={selected===job.id} data-job-id={job.id} onclick={() => { selected = job.id; detail = null; after = 0; void load(); }}>{job.kind.replace(/-v\d+$/,'').replaceAll('-',' ')} · Job {job.id}</button>
-        <strong>{job.state.replaceAll('_',' ')}</strong>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap">
+          <button class="quiet" aria-pressed={selected===job.id} data-job-id={job.id} onclick={() => { selected = selected === job.id ? '' : job.id; detail = null; after = 0; if (selected) void load(); }}>
+            <strong>{friendlyJobKind(job.kind)}</strong>{#if folderName} · {folderName}{/if} <span style="opacity:.65">#{job.id}</span>
+          </button>
+          <span class="settings-badge" class:ok={stateInfo.tone==='ok'} class:warn={stateInfo.tone==='warn'}>{stateInfo.label}</span>
+        </div>
         {#if job.kind==='scan-reference-v1'}
           {@const run=scans.find(run=>run.id===job.id)}
-          {#if run}<ScanProgress {run}/>{:else}<p>Per-file scan progress is not available on this history page. Open Source management &amp; scan history for the recorded run.</p>{/if}
+          {#if run}<ScanProgress {run}/>{:else}<p class="settings-hint" style="margin:0">Scan summary recorded; open Add photos → Folders for per-file scan history.</p>{/if}
+        {:else if drivePlan}
+          {@const dTransfer = Number(drivePlan.transferBytes) || Number(drivePlan.bytes) || 0}
+          {@const dDone = Number(drivePlan.processedBytes) || 0}
+          {@const dPct = dTransfer > 0 ? Math.min(100, Math.round((dDone / dTransfer) * 100)) : 100}
+          {#if dTransfer > 0}
+            <progress aria-label={`Google Drive progress for job ${job.id}`} max={dTransfer} value={Math.min(dDone, dTransfer)}></progress>
+            <span class="settings-row-meta">
+              {#if drivePlan.liveDetail}{drivePlan.liveDetail} · {/if}{formatBytes(drivePlan.processedBytes)} / {formatBytes(String(dTransfer))} ({dPct}%)
+            </span>
+          {/if}
+          {#if drivePlan.liveCurrentFile}
+            <span class="settings-row-meta" style="opacity:.8">Current: <code>{drivePlan.liveCurrentFile}</code></span>
+          {/if}
+          {#if drivePlan.error && job.state !== 'completed'}
+            <span class="settings-row-meta">{drivePlan.error}</span>
+          {/if}
+          {#if onopendrive}
+            <div><button type="button" class="quiet" onclick={onopendrive}>Open Google Drive settings</button></div>
+          {/if}
         {:else}
           <progress aria-label={`Processed items for job ${job.id}`} max={Math.max(1,job.total)} value={job.total?job.completed+job.failed+job.cancelled:undefined}></progress>
-          <span>{job.completed} completed · {job.failed} failed · {job.cancelled} cancelled · {job.running} running / {job.total} total</span>
+          <span class="settings-row-meta">
+            {job.completed} / {job.total} completed{#if job.running} · {job.running} running{/if}{#if job.failed} · {job.failed} failed{/if}{#if job.cancelled} · {job.cancelled} cancelled{/if}
+          </span>
         {/if}
         <JobActions {client} {job}/>
       </li>

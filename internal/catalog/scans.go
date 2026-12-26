@@ -140,14 +140,14 @@ func (s *Store) createScan(ctx context.Context, root AuthorizedRoot, key string,
 				return err
 			}
 			if mutations > 0 {
-				return ErrBusy
+				return fmt.Errorf("%w: a pending or failed file operation holds locks on this folder; retry or resolve it under Recovery & purge", ErrBusy)
 			}
 			var active int
 			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE root_id=? AND kind=? AND state IN ('queued','running','interrupted','cancel_requested')", root.ID, ScanKind).Scan(&active); err != nil {
 				return err
 			}
 			if active > 0 {
-				return ErrBusy
+				return fmt.Errorf("%w: a scan is already running for this folder", ErrBusy)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE scan_runs SET state=(SELECT state FROM jobs WHERE id=job_id) WHERE state IN ('queued','inventory','processing','reconciling') AND job_id IN(SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled','completed_with_errors'))"); err != nil {

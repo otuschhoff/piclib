@@ -161,7 +161,11 @@ func (l *listener) catalogProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, catalog.ErrNotFound):
 		problemCode(w, 404, "not_found", "Record not found")
 	case errors.Is(err, catalog.ErrBusy):
-		problemCode(w, 503, "busy", "Catalog busy; retry later")
+		msg := "Catalog busy; retry later"
+		if detail, ok := strings.CutPrefix(err.Error(), catalog.ErrBusy.Error()+": "); ok && detail != "" {
+			msg = detail
+		}
+		problemCode(w, 503, "busy", msg)
 	case errors.Is(err, context.Canceled):
 		slog.Debug("catalog API request canceled", "request_id", w.Header().Get("X-Piclib-Request-ID"))
 		problemCode(w, 503, "canceled", "Request canceled; refresh after reconnecting")

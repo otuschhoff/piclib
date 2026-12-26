@@ -204,6 +204,11 @@ type Plan struct {
 	Error             string              `json:"error,omitempty"`
 	RetryAt           string              `json:"retryAt,omitempty"`
 	JobID             catalog.ID          `json:"jobId,omitempty"`
+	LivePhase         string              `json:"-"`
+	LiveDetail        string              `json:"-"`
+	LiveFilesDone     int                 `json:"-"`
+	LiveFilesTotal    int                 `json:"-"`
+	LiveCurrentFile   string              `json:"-"`
 	Epoch             int64               `json:"-"`
 	SelectionRevision int64               `json:"-"`
 	CatalogRevision   int64               `json:"-"`
@@ -261,6 +266,13 @@ type pendingFlow struct {
 	receipt  string
 	epoch    int64
 }
+type LiveActivity struct {
+	Phase       string
+	Detail      string
+	FilesDone   int
+	FilesTotal  int
+	CurrentFile string
+}
 type Service struct {
 	cfg           Config
 	admission     sync.Mutex
@@ -274,6 +286,7 @@ type Service struct {
 	running       map[string]context.CancelFunc
 	selectionRuns map[string]string
 	liveBytes     map[string]int64
+	liveActivity  map[string]LiveActivity
 	planSummaries map[string]Plan
 	summariesInit bool
 }

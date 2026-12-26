@@ -350,6 +350,15 @@ func compactTerminalPlan(p *Plan) bool {
 	return true
 }
 
+func (s *Service) setLiveActivity(planID string, act LiveActivity) {
+	s.mu.Lock()
+	if s.liveActivity == nil {
+		s.liveActivity = map[string]LiveActivity{}
+	}
+	s.liveActivity[planID] = act
+	s.mu.Unlock()
+}
+
 func (s *Service) savePlan(ctx context.Context, p *Plan) error {
 	toSave := *p
 	compactTerminalPlan(&toSave)
@@ -509,6 +518,13 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	for _, p := range s.planSummaries {
 		if live, ok := s.liveBytes[p.ID]; ok && live > p.ProcessedBytes {
 			p.ProcessedBytes = live
+		}
+		if act, ok := s.liveActivity[p.ID]; ok {
+			p.LivePhase = act.Phase
+			p.LiveDetail = act.Detail
+			p.LiveFilesDone = act.FilesDone
+			p.LiveFilesTotal = act.FilesTotal
+			p.LiveCurrentFile = act.CurrentFile
 		}
 		out.Plans = append(out.Plans, p)
 	}

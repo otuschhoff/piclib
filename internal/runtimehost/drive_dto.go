@@ -45,20 +45,25 @@ type DriveSelectionDTO struct {
 	VerifiedAt              string `json:"verifiedAt"`
 }
 type DrivePlanDTO struct {
-	ID             string         `json:"id"`
-	SelectionID    string         `json:"selectionId"`
-	Snapshot       string         `json:"snapshot"`
-	State          string         `json:"state"`
-	Items          []DriveItemDTO `json:"items"`
-	Warnings       []string       `json:"warnings"`
-	Bytes          string         `json:"bytes"`
-	SyncedBytes    string         `json:"syncedBytes"`
-	TransferBytes  string         `json:"transferBytes"`
-	VerifiedAt     string         `json:"verifiedAt"`
-	ProcessedBytes string         `json:"processedBytes"`
-	Error          string         `json:"error"`
-	RetryAt        string         `json:"retryAt"`
-	JobID          string         `json:"jobId"`
+	ID              string         `json:"id"`
+	SelectionID     string         `json:"selectionId"`
+	Snapshot        string         `json:"snapshot"`
+	State           string         `json:"state"`
+	Items           []DriveItemDTO `json:"items"`
+	Warnings        []string       `json:"warnings"`
+	Bytes           string         `json:"bytes"`
+	SyncedBytes     string         `json:"syncedBytes"`
+	TransferBytes   string         `json:"transferBytes"`
+	VerifiedAt      string         `json:"verifiedAt"`
+	ProcessedBytes  string         `json:"processedBytes"`
+	Error           string         `json:"error"`
+	RetryAt         string         `json:"retryAt"`
+	JobID           string         `json:"jobId"`
+	LivePhase       string         `json:"livePhase"`
+	LiveDetail      string         `json:"liveDetail"`
+	LiveFilesDone   int            `json:"liveFilesDone"`
+	LiveFilesTotal  int            `json:"liveFilesTotal"`
+	LiveCurrentFile string         `json:"liveCurrentFile"`
 }
 type DriveItemDTO struct {
 	Key                string                `json:"key"`
@@ -166,7 +171,7 @@ func drivePlansView(in []drivesync.Plan) []DrivePlanDTO {
 
 func drivePlanView(p drivesync.Plan) DrivePlanDTO {
 	synced, transfer := p.ByteBreakdown()
-	out := DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), SyncedBytes: strconv.FormatInt(synced, 10), TransferBytes: strconv.FormatInt(transfer, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID)}
+	out := DrivePlanDTO{ID: p.ID, SelectionID: p.SelectionID, Snapshot: p.Snapshot, State: p.State, Items: []DriveItemDTO{}, Warnings: append([]string{}, p.Warnings...), Bytes: strconv.FormatInt(p.Bytes, 10), SyncedBytes: strconv.FormatInt(synced, 10), TransferBytes: strconv.FormatInt(transfer, 10), VerifiedAt: p.VerifiedAt, ProcessedBytes: strconv.FormatInt(p.ProcessedBytes, 10), Error: p.Error, RetryAt: p.RetryAt, JobID: string(p.JobID), LivePhase: p.LivePhase, LiveDetail: p.LiveDetail, LiveFilesDone: p.LiveFilesDone, LiveFilesTotal: p.LiveFilesTotal, LiveCurrentFile: p.LiveCurrentFile}
 	for _, i := range p.Items {
 		item := DriveItemDTO{Key: i.Key, Path: i.Path, Classification: i.Classification, LocalHash: i.LocalHash, RemoteHash: i.RemoteHash, RemoteID: i.RemoteID, Choices: append([]string{}, i.Choices...), Bytes: strconv.FormatInt(i.Bytes, 10), LocalMetadataHash: i.LocalMetadataHash, RemoteMetadataHash: i.RemoteMetadataHash, OutgoingMetadata: driveMetadataView(i.OutgoingMetadata), IncomingMetadata: driveMetadataView(i.IncomingMetadata), FieldChanges: []DriveFieldChangeDTO{}}
 		for _, f := range i.FieldChanges {
