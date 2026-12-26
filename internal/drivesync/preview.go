@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -373,7 +374,7 @@ func (s *Service) Preview(ctx context.Context, id string) (Plan, error) {
 func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	release, err := s.acquireWork(ctx)
+	release, err := s.acquireWorkOrBusy(ctx, 2*time.Second)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -515,6 +516,7 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 	remoteHash := map[string]string{}
 	remoteMetadata := map[string]Metadata{}
 	remotePath := map[string]string{}
+	redundantRemoteDups := 0
 	for i := range inventory {
 		f := inventory[i]
 		if f.Trashed || f.DriveID != "" || !f.OwnedByMe || len(f.Parents) != 1 || !folderTree.hasID(f.Parents[0]) {
@@ -626,8 +628,8 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 			if err != nil {
 				return Plan{}, err
 			}
-			if !sameRemote(verified, f) || int64(len(data)) != f.Size {
-				return Plan{}, ErrReview
+			if !sameListedRemote(f, verified) || int64(len(data)) != f.Size {
+				return Plan{}, fmt.Errorf("preview-remote-verify (%s): %w", f.Name, ErrReview)
 			}
 			plain, isObf, err := deobfuscateBytes(data)
 			if err != nil || (isObfuscatedName(f.Name) && !isObf) {
@@ -638,21 +640,31 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 		// If an unmanifested remote file (e.g. from an earlier interrupted run)
 		// already matches a local file's exact expected name and SHA-256, adopt
 		// it under that local key so it classifies as in_sync with nothing to do.
+		// If that exact local file is already matched by another identical remote
+		// copy on Drive, ignore this redundant remote duplicate rather than
+		// surfacing a spurious "New on Drive" conflict.
 		if !known && strings.HasPrefix(key, "remote:") {
+			redundantDup := false
 			for lk, lf := range local {
-				if remote[lk] != nil {
-					continue
-				}
 				expectedName := path.Base(lf.Path)
 				if lf.Private {
 					expectedName = obfuscatedPayloadName(lk)
 				}
-				if f.Name == expectedName && lf.SHA256 == plainHash {
+				if f.Name != expectedName || lf.SHA256 != plainHash {
+					continue
+				}
+				if remote[lk] == nil {
 					key = lk
 					remotePath[key] = lf.Path
 					remoteMetadata[key] = meta[lk]
+					redundantDup = false
 					break
 				}
+				redundantDup = true
+			}
+			if redundantDup && strings.HasPrefix(key, "remote:") {
+				redundantRemoteDups++
+				continue
 			}
 		}
 		remote[key] = &f
@@ -716,6 +728,9 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 		}
 		return p.Items[i].Key < p.Items[j].Key
 	})
+	if redundantRemoteDups > 0 {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("Auto-resolved %d identical duplicate remote copy(s) already in sync on Google Drive.", redundantRemoteDups))
+	}
 	if len(p.Items) > MaxFiles || p.Bytes > MaxRunBytes {
 		return Plan{}, ErrUnsupported
 	}

@@ -159,6 +159,8 @@ func main() {
 		runtimehost.SourceVerificationsDTO{},
 		runtimehost.ArchiveClassificationCommand{},
 		runtimehost.ArchiveStartCommand{},
+		runtimehost.ExtractLocalTakeoutCommand{},
+		runtimehost.ExtractLocalTakeoutDTO{},
 		runtimehost.ArchiveActionCommand{},
 		runtimehost.ArchivePartDTO{},
 		runtimehost.ArchiveEntryDTO{},
@@ -421,6 +423,7 @@ export class LibraryClient {
   async archive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)));}
   async startArchive(input:ArchiveStartCommand):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/start','POST',input));}
   async extractArchive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)+'/extract','POST',{confirmed:true}));}
+  async extractLocalTakeout(input:ExtractLocalTakeoutCommand):Promise<ExtractLocalTakeoutDTO>{return parseExtractLocalTakeoutDTO(await this.transport('archives/extract-local','POST',input));}
   async discardArchive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)+'/discard','POST',{confirmed:true}));}
   async classifyArchive(input:ArchiveClassificationCommand):Promise<JobDTO>{return parseJobDTO(await this.transport('collections/archive','POST',input));}
   async reviewCollection(input:CollectionCommand):Promise<CollectionDTO>{return parseCollectionDTO(await this.transport('collections/review','POST',input));}

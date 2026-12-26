@@ -121,7 +121,10 @@ func putFilenameDate(ctx context.Context, tx *sql.Tx, file, photo, version, repr
 		VALUES(?,?,?,'capture_date',?,'inferred',?,?,1)`, photo, version, representation, string(data), ref, revision); err != nil {
 		return false, err
 	}
-	if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND deleted=0", photo)); err != nil {
+	// Note: omit AND deleted=0 so reserved migration photos (which remain
+	// deleted=1 until CompleteMigration finalizes the batch) can record
+	// inferred filename dates without triggering ErrConflict.
+	if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=?", photo)); err != nil {
 		return false, err
 	}
 	return true, nil

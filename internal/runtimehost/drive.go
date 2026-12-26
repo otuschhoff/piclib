@@ -145,6 +145,7 @@ func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, drivesync.ErrDisconnected):
 		problem(w, 409, "Google Drive is disconnected. Reconnect your Google account first.")
 	case errors.Is(err, drivesync.ErrReview), errors.Is(err, catalog.ErrConflict):
+		slog.Warn("google drive review required", "error", err)
 		problem(w, 409, "Files changed since the last preview. Run a fresh preview before syncing.")
 	case errors.Is(err, drivesync.ErrUnsupported):
 		problem(w, 422, "Unsupported folder or transfer size (max 20,000 files, 128 MiB/file, 512 GiB/run).")

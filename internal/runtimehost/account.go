@@ -163,7 +163,11 @@ func (l *listener) issueSession(w http.ResponseWriter, r *http.Request, principa
 	if l.desktop {
 		cookie.Options.MaxAge = 0
 	}
-	session := ownerSession{principal: principal, csrf: secret(), expires: now.Add(8 * time.Hour), revoked: make(chan struct{}), token: token}
+	desktopTTL := 8 * time.Hour
+	if l.desktop {
+		desktopTTL = 30 * 24 * time.Hour
+	}
+	session := ownerSession{principal: principal, csrf: secret(), expires: now.Add(desktopTTL), revoked: make(chan struct{}), token: token}
 	if !l.desktop && l.host.store != nil {
 		device.PrincipalID, device.PrincipalRevision = principal.ID, principal.Revision
 		device.Role, device.Origin = principal.Role, l.url

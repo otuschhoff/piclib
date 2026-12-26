@@ -1,6 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte';
-  import type {Client} from './api';
+  import {APIError,type Client} from './api';
   import {formatBytes} from './format';
   import type {CollectionDTO,TakeoutPreviewDTO,TakeoutFileDTO,TakeoutChoiceDTO,MigrationDTO,MigrationDetailDTO,OperationRootDTO} from './contracts';
   export interface DetectTypes {
@@ -10,7 +10,7 @@
     apple: boolean;
   }
   const allDetectTypes: DetectTypes = {ordinary:true,takeoutExtracted:true,takeoutZip:true,apple:true};
-  let {client,onfailure,defaultOpen=false,refreshTrigger=0,detectTypes=allDetectTypes,onopenzip}:{client:Client;onfailure:(cause:unknown)=>void;defaultOpen?:boolean;refreshTrigger?:number;detectTypes?:DetectTypes;onopenzip?:()=>void}=$props();
+  let {client,onfailure,defaultOpen=false,refreshTrigger=0,detectTypes=allDetectTypes,onchanged}:{client:Client;onfailure:(cause:unknown)=>void;defaultOpen?:boolean;refreshTrigger?:number;detectTypes?:DetectTypes;onchanged?:()=>void|Promise<void>}=$props();
   // svelte-ignore state_referenced_locally
   let open=$state(defaultOpen),busy=$state(false),error=$state(''),status=$state('');
   let scopes=$state<CollectionDTO[]>([]),roots=$state<OperationRootDTO[]>([]),selected=$state('');
@@ -18,7 +18,18 @@
   // svelte-ignore state_referenced_locally
   let media=$state(''),sidecar=$state(''),mode=$state(defaultOpen?'managed':'reference'),destination=$state('');
   let defaultTagsInput=$state(''),defaultAlbum=$state('');
-  let reviewApproved=$state(false),importApproved=$state(false),writeApproved=$state(false),applyApproved=$state(false);
+  let reviewApproved=$state(false),importApproved=$state(false),writeApproved=$state(false),applyApproved=$state(false),quickApproved=$state(false);
+  let quickRunning=$state(false),quickStop=$state(false);
+  let quickSelected=$state<string[]>([]),quickSelectionTouched=$state(false);
+  let zipExtractStage=$state('');
+  let lowSpaceWarning=$state<{message:string;targets:CollectionDTO[]}|null>(null);
+  let quickProgress=$state<{folder:string;folderIndex:number;folderTotal:number;batch:number;batchTotal:number;imported:number;reused:number;totalPhotos:number;skippedBatches:number}|null>(null);
+  function formatImportedWhen(iso:string):string{
+    if(!iso)return '';
+    const d=new Date(iso);
+    if(Number.isNaN(d.getTime()))return iso;
+    return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(d);
+  }
   let preview=$state<TakeoutPreviewDTO|null>(null),prepared=$state<MigrationDTO|null>(null),result=$state<MigrationDetailDTO|null>(null);
   let mounted=false,generation=0;
   let detailsEl=$state<HTMLDetailsElement|null>(null);
@@ -31,6 +42,31 @@
   }
   const visibleScopes=$derived(scopes.filter(item=>typeEnabled(item.type)));
   const hiddenScopeCount=$derived(scopes.length-visibleScopes.length);
+  const takeoutScopes=$derived(visibleScopes.filter(item=>item.type==='google_photos_takeout'||item.type==='google_photos_takeout_zip'));
+  const extractedTakeoutScopes=$derived(visibleScopes.filter(item=>item.type==='google_photos_takeout'&&item.state!=='missing'));
+  const zipTakeoutScopes=$derived(visibleScopes.filter(item=>item.type==='google_photos_takeout_zip'&&item.state!=='missing'));
+  const importableTakeoutScopes=$derived([...extractedTakeoutScopes,...zipTakeoutScopes]);
+  const quickSelectedSet=$derived(new Set(quickSelected));
+  const quickSelectedScopes=$derived(importableTakeoutScopes.filter(item=>quickSelectedSet.has(item.id)));
+  const hasTrashTakeout=$derived(importableTakeoutScopes.some(item=>/(?:^|\/)(papierkorb|trash|bin)(?:\/|$)/i.test(item.path)));
+  const alreadyImportedCount=$derived(importableTakeoutScopes.filter(item=>!!item.importedAt).length);
+  function toggleQuickScope(id:string,checked:boolean):void{
+    quickSelectionTouched=true;
+    lowSpaceWarning=null;
+    quickSelected=checked?[...new Set([...quickSelected,id])]:quickSelected.filter(item=>item!==id);
+  }
+  $effect(()=>{
+    const ids=importableTakeoutScopes.map(item=>item.id);
+    if(!quickSelectionTouched){
+      // Uncheck already-imported ZIPs (SHA-256 verified) and already-imported
+      // Takeout directories by default so users don't re-process completed sources.
+      quickSelected=importableTakeoutScopes.filter(item=>!item.importedAt).map(item=>item.id);
+    }else{
+      const valid=new Set(ids);
+      const pruned=quickSelected.filter(id=>valid.has(id));
+      if(pruned.length!==quickSelected.length)quickSelected=pruned;
+    }
+  });
   const scope=$derived(visibleScopes.find(item=>item.id===selected)??scopes.find(item=>item.id===selected));
   const managedRoots=$derived(roots.filter(item=>item.root.kind==='managed'&&item.root.active&&!item.root.forgotten));
   const parsedDefaultTags=$derived([...new Set(defaultTagsInput.split(',').map(t=>t.trim()).filter(Boolean))].slice(0,20));
@@ -121,7 +157,141 @@
     if(!prepared||!applyApproved)return;
     const epoch=generation;
     const value=await client.library.applyMigration({id:prepared.id,token:prepared.token,confirmed:true});
-    if(mounted&&epoch===generation&&open){result=value;applyApproved=false;status='Import accepted. Copy jobs and reports are available under recovery.'}
+    if(mounted&&epoch===generation&&open){result=value;applyApproved=false;status='Import accepted. Copy jobs and reports are available under recovery.';void onchanged?.()}
+  }
+  async function waitForMigration(runID:string):Promise<void>{
+    const deadline=Date.now()+180000;
+    while(mounted&&Date.now()<deadline){
+      const detail=await client.library.migration(runID);
+      if(detail.run.state==='needs_review'){
+        throw Error(detail.run.detail||'Takeout import batch failed and needs review.');
+      }
+      if(!['prepared','approved','running','queued'].includes(detail.run.state))return;
+      await new Promise(resolve=>setTimeout(resolve,400));
+    }
+  }
+  async function settlePendingMigration(namespace:string):Promise<void>{
+    const existing=(await client.library.migrations()).runs.find(r=>r.library===namespace&&(r.state==='approved'||r.state==='needs_review'));
+    if(!existing)return;
+    if(existing.state==='needs_review'){
+      const ops=(await client.library.operations()).operations;
+      const op=ops.find(o=>o.id===existing.id);
+      if(op?.jobId){
+        const jobDetail=await client.library.job(op.jobId);
+        if(jobDetail.job.state==='failed'||jobDetail.job.state==='cancelled'){
+          await client.library.controlJob(jobDetail.job.id,'retry',jobDetail.job.revision);
+        }
+      }
+    }
+    await waitForMigration(existing.id);
+  }
+  async function extractZipGroup(rootId:string,zipPaths:string[],ignoreSpaceWarning=false):Promise<CollectionDTO[]>{
+    zipExtractStage=`Extracting & merging ${zipPaths.length} Takeout ZIP${zipPaths.length===1?'':'s'}…`;
+    const res=await client.library.extractLocalTakeout({rootId,zipPaths,confirmed:true,ignoreSpaceWarning});
+    zipExtractStage='Scanning merged Takeout for Google Photos collections…';
+    const deadline=Date.now()+180000;
+    while(mounted&&Date.now()<deadline){
+      const jd=await client.library.job(res.job.id);
+      if(!['queued','running','cancel_requested'].includes(jd.job.state))break;
+      await new Promise(resolve=>setTimeout(resolve,400));
+    }
+    const latest=(await client.library.collections()).collections;
+    scopes=latest;
+    const stagedRootId=res.archive.rootId;
+    return latest.filter(item=>item.rootId===stagedRootId&&item.type==='google_photos_takeout'&&item.state!=='missing');
+  }
+  async function quickImport(selectedTargets:CollectionDTO[],ignoreSpaceWarning=false):Promise<void>{
+    if(!selectedTargets.length||!destination||!destinationApproved||(!quickApproved&&!ignoreSpaceWarning)||busy||quickRunning)return;
+    quickRunning=true;quickStop=false;busy=true;error='';zipExtractStage='';lowSpaceWarning=null;
+    let imported=0,reused=0,skippedBatches=0;
+    const batchSize=50;
+    try{
+      // 1. If any selected items are local takeout-*.zip files, extract & merge
+      //    each directory's ZIP parts into unified Takeout collections first.
+      const targets:CollectionDTO[]=selectedTargets.filter(item=>item.type==='google_photos_takeout');
+      const selectedZips=selectedTargets.filter(item=>item.type==='google_photos_takeout_zip');
+      if(selectedZips.length){
+        const byRoot=new Map<string,string[]>();
+        for(const item of selectedZips){
+          const list=byRoot.get(item.rootId)??[];
+          list.push(item.path);
+          byRoot.set(item.rootId,list);
+        }
+        for(const [rootId,zipPaths] of byRoot.entries()){
+          if(!mounted||quickStop)break;
+          const merged=await extractZipGroup(rootId,zipPaths,ignoreSpaceWarning);
+          targets.push(...merged);
+        }
+        zipExtractStage='';
+      }
+      if(!targets.length){
+        status='Extraction finished, but no Google Photos / Google Fotos collection with JSON metadata was found inside the selected ZIP(s).';
+        return;
+      }
+      // 2. Auto-batch import every extracted & merged Takeout collection.
+      for(let fi=0;fi<targets.length;fi++){
+        if(!mounted||quickStop)break;
+        let current=targets[fi]!;
+        quickProgress={folder:current.path||'(root)',folderIndex:fi+1,folderTotal:targets.length,batch:0,batchTotal:1,imported,reused,totalPhotos:0,skippedBatches};
+        await settlePendingMigration(current.namespace);
+        if(current.state!=='reviewed'){
+          current=await client.library.reviewCollection({id:current.id,revision:current.revision,fingerprint:current.fingerprint,confirmed:true});
+          scopes=scopes.map(item=>item.id===current.id?current:item);
+        }
+        // Paginate all supported image files in this Takeout collection.
+        const imagePaths:string[]=[];
+        let cursor='';
+        for(let pageIdx=0;pageIdx<2000;pageIdx++){
+          if(!mounted||quickStop)break;
+          const page=await client.library.takeoutFiles({id:current.id,after:cursor});
+          for(const f of page.files){
+            if(f.kind==='image')imagePaths.push(f.path);
+          }
+          if(!page.next)break;
+          cursor=page.next;
+        }
+        if(!mounted||quickStop)break;
+        const batchTotal=Math.max(1,Math.ceil(imagePaths.length/batchSize));
+        quickProgress={folder:current.path||'(root)',folderIndex:fi+1,folderTotal:targets.length,batch:0,batchTotal,imported,reused,totalPhotos:imagePaths.length,skippedBatches};
+        for(let b=0;b<imagePaths.length;b+=batchSize){
+          if(!mounted||quickStop)break;
+          const chunk=imagePaths.slice(b,b+batchSize);
+          const batchNum=Math.floor(b/batchSize)+1;
+          quickProgress={folder:current.path||'(root)',folderIndex:fi+1,folderTotal:targets.length,batch:batchNum,batchTotal,imported,reused,totalPhotos:imagePaths.length,skippedBatches};
+          const prev=await client.library.previewTakeout({id:current.id,mode:'managed',selection:chunk,choices:[]});
+          if(!prev.ready){skippedBatches++;continue}
+          const prep=await client.library.prepareTakeout({
+            id:current.id,
+            snapshot:prev.snapshot,
+            requestId:crypto.randomUUID(),
+            destinationRoot:destination,
+            defaultTags:parsedDefaultTags,
+            defaultAlbum:defaultAlbum.trim(),
+            confirmed:true,
+          });
+          const applied=await client.library.applyMigration({id:prep.id,token:prep.token,confirmed:true});
+          await waitForMigration(applied.run.id);
+          imported+=prep.copies;
+          reused+=prev.reused;
+          quickProgress={folder:current.path||'(root)',folderIndex:fi+1,folderTotal:targets.length,batch:batchNum,batchTotal,imported,reused,totalPhotos:imagePaths.length,skippedBatches};
+          void onchanged?.();
+        }
+      }
+      status=quickStop
+        ? `Takeout import stopped after current batch. Imported ${imported} new photos (${reused} duplicates skipped/reused).`
+        : `Takeout import complete: ${imported} new photos copied into managed storage (${reused} duplicates skipped/reused)${skippedBatches?`, ${skippedBatches} batch(es) skipped`:''}. Your photos are now available in the library grid.`;
+      quickApproved=false;
+      await refresh();
+      await onchanged?.();
+    }catch(cause){
+      if(mounted){
+        if(cause instanceof APIError&&(cause.code==='insufficient_disk_space'||cause.status===507)){
+          lowSpaceWarning={message:cause.message,targets:selectedTargets};
+        }else{
+          fail(cause);
+        }
+      }
+    }finally{busy=false;quickRunning=false;quickStop=false;zipExtractStage=''}
   }
   $effect(()=>{if(refreshTrigger&&mounted&&open)void act(refresh)});
   onMount(()=>{mounted=true;if(defaultOpen&&detailsEl)detailsEl.open=true;return()=>{mounted=false;generation++}});
@@ -138,16 +308,125 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if status}<p role="status">{status}</p>{/if}
     <section class="settings-card">
-      <label>Detected collection<select bind:value={selected} onchange={changedScope} disabled={busy}><option value="">Choose collection</option>{#each visibleScopes as item(item.id)}<option value={item.id}>{item.path||'(root)'} · {item.type.replaceAll('_',' ')} · {item.state}</option>{/each}</select></label>
-      {#if hiddenScopeCount>0}<p class="settings-hint">{hiddenScopeCount} detected item{hiddenScopeCount===1?'':'s'} hidden by your auto-detect filter above.</p>{/if}
-      {#if !visibleScopes.length}<p class="settings-hint">No matching Takeout collections detected yet. Scan a folder above or stage a ZIP, then click Refresh.</p>{/if}
+      {#if takeoutScopes.length}
+        <div class="settings-card-header" style="margin-bottom:.5rem">
+          <div>
+            <strong>{takeoutScopes.length} Google Takeout {takeoutScopes.length===1?'source':'sources'} detected</strong>
+            <p class="settings-hint" style="margin:.15rem 0 0">Select any combination of extracted folders and/or <code>takeout-*.zip</code> files below to import them in one batch into managed storage.</p>
+          </div>
+          <span class="settings-badge ok">{quickSelectedScopes.length}/{importableTakeoutScopes.length} selected</span>
+        </div>
+        {#if importableTakeoutScopes.length}
+          <div style="margin:.75rem 0;padding:.85rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)">
+            <strong style="display:block;margin-bottom:.25rem">Quick import into managed storage (auto-batched)</strong>
+            <p class="settings-hint" style="margin:0 0 .7rem">Extracts &amp; merges selected <code>takeout-*.zip</code> files, pairs <code>.json</code> metadata, skips exact SHA-256 duplicates automatically, and copies only new photos into managed storage.</p>
+
+            <div style="margin-bottom:.75rem">
+              <div class="settings-row-actions" style="justify-content:space-between;margin-bottom:.35rem">
+                <span class="settings-hint" style="margin:0"><strong>1. Choose sources</strong> — {quickSelectedScopes.length} of {importableTakeoutScopes.length} selected</span>
+                {#if importableTakeoutScopes.length>1}
+                  <div class="settings-presets" style="margin:0">
+                    {#if alreadyImportedCount>0}
+                      <button type="button" class="quiet" disabled={busy} onclick={()=>{quickSelectionTouched=true;lowSpaceWarning=null;quickSelected=importableTakeoutScopes.filter(i=>!i.importedAt).map(i=>i.id)}}>Select new only</button>
+                    {/if}
+                    <button type="button" class="quiet" disabled={busy||quickSelectedScopes.length===importableTakeoutScopes.length} onclick={()=>{quickSelectionTouched=true;lowSpaceWarning=null;quickSelected=importableTakeoutScopes.map(i=>i.id)}}>Select all</button>
+                    <button type="button" class="quiet" disabled={busy||quickSelectedScopes.length===0} onclick={()=>{quickSelectionTouched=true;lowSpaceWarning=null;quickSelected=[]}}>None</button>
+                    {#if hasTrashTakeout}
+                      <button type="button" class="quiet" disabled={busy} onclick={()=>{quickSelectionTouched=true;lowSpaceWarning=null;quickSelected=importableTakeoutScopes.filter(i=>!/(?:^|\/)(papierkorb|trash|bin)(?:\/|$)/i.test(i.path)).map(i=>i.id)}}>Exclude Trash</button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+              <ul class="settings-list" aria-label="Takeout folders to import" style="max-height:13rem;overflow:auto;margin:0">
+                {#each importableTakeoutScopes as item(item.id)}
+                  <li class="settings-row" style="padding:.4rem .6rem">
+                    <label style="display:flex;align-items:center;gap:.45rem;margin:0;width:100%;cursor:pointer;flex-wrap:wrap">
+                      <input type="checkbox" checked={quickSelectedSet.has(item.id)} disabled={busy} onchange={event=>toggleQuickScope(item.id,event.currentTarget.checked)}/>
+                      <span style="flex:1;min-width:10rem;word-break:break-word">{item.path||'(root)'}</span>
+                      {#if item.importedAt}
+                        <span class="settings-badge ok" title={item.type==='google_photos_takeout_zip'?`SHA-256 matched previously imported Takeout ZIP (${item.importedAt})`:`Previously imported Takeout folder (${item.importedAt})`}>
+                          Imported · {formatImportedWhen(item.importedAt)}
+                        </span>
+                      {/if}
+                      <span class="settings-badge" class:ok={item.type==='google_photos_takeout'}>{item.type==='google_photos_takeout_zip'?'ZIP':'folder'}</span>
+                    </label>
+                  </li>
+                {/each}
+              </ul>
+              {#if alreadyImportedCount>0}
+                <p class="settings-hint" style="margin:.35rem 0 0">
+                  {alreadyImportedCount} {alreadyImportedCount===1?'source was':'sources were'} already imported and {alreadyImportedCount===1?'is':'are'} unchecked by default. Check manually to re-import (exact duplicates are still skipped).
+                </p>
+              {/if}
+            </div>
+
+            <span class="settings-hint" style="display:block;margin:0 0 .35rem"><strong>2. Destination &amp; options</strong></span>
+            <div class="settings-form-grid">
+              <label>Managed destination
+                <select bind:value={destination} disabled={busy}>
+                  <option value="">Choose managed folder…</option>
+                  {#each managedRoots as item}<option value={item.root.id}>{item.root.name} · {item.writeApproved?'writes approved':'needs write consent'}</option>{/each}
+                </select>
+              </label>
+              <label>Default tags (optional, comma-separated)<input bind:value={defaultTagsInput} placeholder="e.g. google-takeout, sophie" disabled={busy}/></label>
+              <label>Default album (optional)<input bind:value={defaultAlbum} placeholder="e.g. Google Photos Import" maxlength="160" disabled={busy}/></label>
+            </div>
+            {#if destination&&!destinationApproved}
+              <label><input type="checkbox" bind:checked={writeApproved} disabled={busy}/> Approve writes to this managed folder</label>
+              <div class="settings-actions" style="margin-bottom:.5rem">
+                <button type="button" class="quiet" disabled={busy||!writeApproved} onclick={()=>void act(async()=>{const root=roots.find(item=>item.root.id===destination)?.root;if(!root)throw Error('Managed root unavailable');await client.library.approveWrites({rootId:root.id,expectedRevision:root.revision,approved:true});writeApproved=false;await refresh()})}>Approve destination writes</button>
+              </div>
+            {/if}
+            <label><input type="checkbox" bind:checked={quickApproved} disabled={busy}/> Approve evidence{#if quickSelectedScopes.some(i=>i.type==='google_photos_takeout_zip')}, extract &amp; merge selected ZIPs,{/if} and copy new photos from <strong>{quickSelectedScopes.length} selected source{quickSelectedScopes.length===1?'':'s'}</strong> into managed storage (originals stay untouched).</label>
+            <div class="settings-actions">
+              <button type="button" class="primary" disabled={busy||!quickSelectedScopes.length||!destination||!destinationApproved||!quickApproved} onclick={()=>void quickImport(quickSelectedScopes)}>
+                Import {quickSelectedScopes.length} selected Takeout{quickSelectedScopes.length===1?'':'s'}
+              </button>
+              {#if quickRunning}
+                <button type="button" class="quiet" disabled={quickStop} onclick={()=>{quickStop=true}}>{quickStop?'Stopping…':'Stop after current batch'}</button>
+              {/if}
+            </div>
+            {#if lowSpaceWarning}
+              <div role="alert" style="margin-top:.7rem;padding:.7rem .8rem;border:1px solid var(--warn, #d97706);border-radius:var(--radius);background:var(--bg)">
+                <strong style="display:block;margin-bottom:.25rem">Low free disk space</strong>
+                <p style="margin:0 0 .45rem;font-size:.9rem">{lowSpaceWarning.message}</p>
+                <p class="settings-hint" style="margin:0 0 .55rem">ZIP extraction stages files temporarily before importing. If most photos are already in your library, duplicates are skipped via SHA-256 and won't copy extra files into managed storage. If the disk fills up mid-extraction, Piclib cleanly discards the temporary stage.</p>
+                <div class="settings-actions" style="margin:0">
+                  <button type="button" class="primary" disabled={busy} onclick={()=>{const t=lowSpaceWarning?.targets??quickSelectedScopes;void quickImport(t,true)}}>Proceed anyway</button>
+                  <button type="button" class="quiet" disabled={busy} onclick={()=>{lowSpaceWarning=null}}>Cancel</button>
+                </div>
+              </div>
+            {/if}
+            {#if zipExtractStage}
+              <p role="status" class="settings-row-actions" style="margin:.55rem 0 0"><span class="settings-spinner" aria-hidden="true"></span><span>{zipExtractStage}</span></p>
+            {/if}
+            {#if quickProgress}
+              <div style="margin-top:.6rem">
+                <progress class="job-progress-bar" value={quickProgress.batch} max={quickProgress.batchTotal}></progress>
+                <p class="settings-row-meta" role="status">
+                  Folder {quickProgress.folderIndex}/{quickProgress.folderTotal}: <strong>{quickProgress.folder}</strong> · Batch {quickProgress.batch}/{quickProgress.batchTotal} ({quickProgress.totalPhotos} photos in folder) · {quickProgress.imported} imported, {quickProgress.reused} duplicates skipped
+                </p>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      {/if}
+      <div style={takeoutScopes.length?'margin-top:.75rem;padding-top:.75rem;border-top:1px solid var(--line)':''}>
+        {#if takeoutScopes.length}
+          <strong style="display:block;font-size:.88rem;margin-bottom:.2rem">Single-collection inspection &amp; manual review (optional)</strong>
+          <p class="settings-hint" style="margin:0 0 .45rem">Inspect evidence or resolve ambiguous JSON sidecars for one folder at a time. Does not affect the Quick import selection above.</p>
+        {/if}
+        <label>Detected collection<select bind:value={selected} onchange={changedScope} disabled={busy}><option value="">Choose collection</option>{#each visibleScopes as item(item.id)}<option value={item.id}>{item.path||'(root)'} · {item.type.replaceAll('_',' ')} · {item.state}{#if item.importedAt} · imported {formatImportedWhen(item.importedAt)}{/if}</option>{/each}</select></label>
+        {#if hiddenScopeCount>0}<p class="settings-hint">{hiddenScopeCount} detected item{hiddenScopeCount===1?'':'s'} hidden by your auto-detect filter above.</p>{/if}
+        {#if !visibleScopes.length}<p class="settings-hint">No matching Takeout collections detected yet. Scan a folder above or stage a ZIP, then click Refresh.</p>{/if}
+      </div>
     </section>
     {#if scope}
       <section class="settings-card">
         <div class="settings-card-header">
           <div>
             <h4>{scope.path||'(root collection)'}</h4>
-            <p>{scope.type.replaceAll('_',' ')}{#if scope.staged} · Private ZIP stage{/if}</p>
+            <p>{scope.type.replaceAll('_',' ')}{#if scope.staged} · Private ZIP stage{/if}{#if scope.importedAt} · Already imported {formatImportedWhen(scope.importedAt)}{/if}</p>
           </div>
           <span class="settings-badge" class:ok={scope.state==='reviewed'} class:warn={scope.state!=='reviewed'}>{scope.state}</span>
         </div>
@@ -259,12 +538,9 @@
             </section>
           {/if}
         {:else if scope.type==='google_photos_takeout_zip'}
-          <p class="settings-hint" style="margin-top:.5rem">Detected Google Takeout ZIP archive (<code>{scope.path}</code>). Extract it into this folder and rescan for large exports, or stage it directly using the ZIP uploader (up to 128 MiB per set).</p>
-          {#if onopenzip}
-            <div class="settings-actions">
-              <button type="button" class="primary" onclick={onopenzip}>Open ZIP staging uploader</button>
-            </div>
-          {/if}
+          <p class="settings-hint" style="margin-top:.5rem">Detected Google Takeout ZIP archive (<code>{scope.path}</code>). Select it (along with any sibling <code>takeout-*.zip</code> parts) in <strong>Quick import into managed storage</strong> above to extract, merge, and import automatically.</p>
+        {:else if scope.type==='ambiguous'}
+          <p class="settings-hint" style="margin-top:.5rem">No paired <code>.json</code> sidecars were found inside <code>{scope.path}</code>. In multi-part Google Takeouts, Google often splits <code>.jpg</code> files and their <code>.json</code> sidecars into different <code>Takeout N</code> folders — merge the <code>Google Fotos</code> / <code>Google Photos</code> folders into one directory and rescan to pair them.</p>
         {:else}
           <p class="settings-hint">Unsupported or changed collection boundary. Supported sibling folders remain independent.</p>
         {/if}

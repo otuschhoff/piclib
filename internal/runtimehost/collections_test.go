@@ -325,3 +325,27 @@ func TestTakeoutPrepareAppliesDefaultTagsAndAlbumIntoManagedDir(t *testing.T) {
 		t.Fatalf("expected default tags google-takeout and 2024-archive, got %+v", tags.Tags)
 	}
 }
+
+func TestDeduplicateBatchAssets(t *testing.T) {
+	t.Parallel()
+	hashA := strings.Repeat("a", 64)
+	hashB := strings.Repeat("b", 64)
+	m := migration.Manifest{
+		Assets: []migration.Asset{
+			{ID: "asset-1", Versions: []migration.Version{{ID: "v1", Resources: []migration.Resource{{ID: "r1", Kind: "media", Availability: "present", SHA256: hashA}}}}},
+			{ID: "asset-2", Versions: []migration.Version{{ID: "v2", Resources: []migration.Resource{{ID: "r2", Kind: "media", Availability: "present", SHA256: hashA}}}}},
+			{ID: "asset-3", Versions: []migration.Version{{ID: "v3", Resources: []migration.Resource{{ID: "r3", Kind: "media", Availability: "present", SHA256: hashB}}}}},
+		},
+		Albums: []migration.Album{
+			{ID: "alb-year", Name: "Fotos von 2024", Assets: []string{"asset-1", "asset-3"}},
+			{ID: "alb-trip", Name: "Vacation", Assets: []string{"asset-2"}},
+		},
+	}
+	removed := deduplicateBatchAssets(&m)
+	if removed != 1 || len(m.Assets) != 2 {
+		t.Fatalf("expected 1 duplicate removed and 2 assets kept, got removed=%d len=%d", removed, len(m.Assets))
+	}
+	if len(m.Albums[1].Assets) != 1 || m.Albums[1].Assets[0] != "asset-1" {
+		t.Fatalf("expected duplicate's album membership remapped to keeper asset-1, got %+v", m.Albums[1].Assets)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -61,6 +62,39 @@ type ArchivesDTO struct {
 	Archives []ArchiveDTO `json:"archives"`
 }
 
+type ExtractLocalTakeoutCommand struct {
+	RootID             string   `json:"rootId"`
+	ZipPaths           []string `json:"zipPaths"`
+	Confirmed          bool     `json:"confirmed"`
+	IgnoreSpaceWarning bool     `json:"ignoreSpaceWarning"`
+}
+
+func formatHumanBytes(n int64) string {
+	if n < 0 {
+		n = 0
+	}
+	const (
+		kib = 1024
+		mib = 1024 * kib
+		gib = 1024 * mib
+	)
+	switch {
+	case n >= gib:
+		return fmt.Sprintf("%.1f GiB", float64(n)/float64(gib))
+	case n >= mib:
+		return fmt.Sprintf("%.1f MiB", float64(n)/float64(mib))
+	case n >= kib:
+		return fmt.Sprintf("%.1f KiB", float64(n)/float64(kib))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+type ExtractLocalTakeoutDTO struct {
+	Archive ArchiveDTO `json:"archive"`
+	Job     JobDTO     `json:"job"`
+}
+
 func archiveDTO(a catalog.Archive) ArchiveDTO {
 	out := ArchiveDTO{
 		ID: a.ID, ExpectedParts: a.ExpectedParts, State: a.State, Revision: strconv.FormatInt(a.Revision, 10),
@@ -92,6 +126,7 @@ func (l *listener) archiveProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, catalog.ErrInvariant):
 		problem(w, 400, "Invalid archive command or duplicate part")
 	default:
+		slog.Warn("archive operation failed", "error", err)
 		problem(w, 500, "Archive journal unavailable; staging retained")
 	}
 }
@@ -204,6 +239,10 @@ func (l *listener) archivesRequest(w http.ResponseWriter, r *http.Request, sessi
 	}
 	if r.URL.Path == prefix+"/start" && r.Method == "POST" {
 		l.startArchive(w, r)
+		return
+	}
+	if r.URL.Path == prefix+"/extract-local" && r.Method == "POST" {
+		l.extractLocalTakeout(w, r)
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, prefix+"/") {
@@ -520,6 +559,177 @@ func (l *listener) extractArchive(w http.ResponseWriter, r *http.Request, a cata
 		return
 	}
 	l.archiveResponse(w, r.Context(), a.ID, 200)
+}
+
+func (l *listener) extractLocalTakeout(w http.ResponseWriter, r *http.Request) {
+	if !l.desktop {
+		problem(w, 403, "Extracting local Takeout ZIPs from disk requires the local desktop host")
+		return
+	}
+	if l.host.scanner == nil || l.host.root == "" {
+		problem(w, 503, "Local archive extraction unavailable")
+		return
+	}
+	var input ExtractLocalTakeoutCommand
+	if !decode(w, r, &input) {
+		return
+	}
+	if !input.Confirmed || len(input.ZipPaths) == 0 || len(input.ZipPaths) > catalog.LocalArchiveMaxParts {
+		problem(w, 400, "Select 1 to 64 Takeout ZIP files and confirm extraction")
+		return
+	}
+	rootID, err := catalog.ParseID(input.RootID)
+	if err != nil {
+		problem(w, 400, "Invalid source root ID")
+		return
+	}
+	grant, err := l.host.store.AuthorizedRoot(r.Context(), rootID)
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	if !grant.Active || grant.Forgotten {
+		problem(w, 409, "Source folder is offline or unavailable")
+		return
+	}
+	seen := map[string]bool{}
+	zipPaths := make([]string, 0, len(input.ZipPaths))
+	for _, zp := range input.ZipPaths {
+		if source.Relative(zp) != nil || !source.IsTakeoutZipName(path.Base(zp)) || seen[zp] {
+			problem(w, 400, "Every selected path must be a unique safe relative takeout-*.zip path")
+			return
+		}
+		seen[zp] = true
+		zipPaths = append(zipPaths, zp)
+	}
+	sort.Strings(zipPaths)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	defer cancel()
+	srcRoot, err := os.OpenRoot(grant.Source.Path)
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	defer srcRoot.Close()
+
+	var openFiles []*os.File
+	defer func() {
+		for _, f := range openFiles {
+			f.Close()
+		}
+	}()
+	parts := make([]takeoutarchive.Part, 0, len(zipPaths))
+	var totalCompressed int64
+	for i, zp := range zipPaths {
+		f, openErr := srcRoot.Open(zp)
+		if openErr != nil {
+			problem(w, 404, "Could not open Takeout ZIP: "+zp)
+			return
+		}
+		openFiles = append(openFiles, f)
+		info, statErr := f.Stat()
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+			problem(w, 400, "Invalid Takeout ZIP file: "+zp)
+			return
+		}
+		totalCompressed += info.Size()
+		parts = append(parts, takeoutarchive.Part{
+			Number: i + 1,
+			Name:   fmt.Sprintf("part-%03d-%s", i+1, path.Base(zp)),
+			Reader: f,
+			Size:   info.Size(),
+		})
+	}
+
+	id := uuid.NewString()
+	base, err := source.ArchiveStagingRoot(l.host.root, true)
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	stageRoot, stageStamp, err := base.CreateArchiveStage(id)
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	cleanupStage := true
+	defer func() {
+		if cleanupStage {
+			_ = base.RemoveArchiveStage(id, &stageStamp)
+		}
+	}()
+	_, partsStamp, partsDir, err := stageRoot.ArchiveDirectory("parts", true)
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	partsDir.Close()
+
+	state, err := stageRoot.InspectDestination(ctx, nil)
+	if err != nil || state.ReadOnly {
+		problem(w, 507, "The Piclib library directory is read-only or unavailable for staging extracted Takeout ZIPs")
+		return
+	}
+	requiredBytes := totalCompressed + 512<<20
+	if !input.IgnoreSpaceWarning && state.AvailableBytes < requiredBytes {
+		missingBytes := requiredBytes - state.AvailableBytes
+		problemCode(w, 507, "insufficient_disk_space", fmt.Sprintf(
+			"Not enough free disk space to extract these Takeout ZIPs: need %s, %s available (%s short). If most photos are already imported, duplicates won't use extra space in your library — you can proceed anyway.",
+			formatHumanBytes(requiredBytes), formatHumanBytes(state.AvailableBytes), formatHumanBytes(missingBytes),
+		))
+		return
+	}
+	extractedRoot, expandedStamp, destination, err := stageRoot.ArchiveDirectory("expanded", true)
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	defer destination.Close()
+
+	report, err := takeoutarchive.Extract(ctx, destination, len(parts), parts, catalog.LocalArchiveLimits())
+	if err != nil {
+		problem(w, 422, "Takeout ZIP extraction failed: "+err.Error())
+		return
+	}
+	if err := syncArchiveTree(ctx, destination, report); err != nil {
+		problem(w, 500, "Failed to flush extracted Takeout files: "+err.Error())
+		return
+	}
+	stage := catalog.ArchiveStage{Root: stageRoot, Stamp: stageStamp, Parts: partsStamp}
+	stagedGrant, err := l.host.store.CreateAndCompleteLocalArchive(ctx, id, len(parts), stage, expandedStamp, extractedRoot, report)
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	cleanupStage = false
+	// Cache the SHA-256 of each extracted local ZIP so subsequent collection
+	// listings advise "Already imported" instantly without re-hashing.
+	l.host.zipHashMu.Lock()
+	if l.host.zipHashes == nil {
+		l.host.zipHashes = map[string]string{}
+	}
+	for i, zp := range zipPaths {
+		if i < len(report.Parts) && i < len(openFiles) {
+			if info, sErr := openFiles[i].Stat(); sErr == nil {
+				cacheKey := fmt.Sprintf("%s:%s:%d:%d", grant.ID, zp, info.Size(), info.ModTime().UnixNano())
+				l.host.zipHashes[cacheKey] = report.Parts[i].SHA256
+			}
+		}
+	}
+	l.host.zipHashMu.Unlock()
+
+	archive, err := l.host.store.Archive(ctx, id)
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	job, err := l.host.scanner.ClassifyArchive(ctx, stagedGrant, uuid.NewString())
+	if err != nil {
+		l.archiveProblem(w, err)
+		return
+	}
+	reply(w, 200, ExtractLocalTakeoutDTO{Archive: archiveDTO(archive), Job: jobDTO(job)})
 }
 
 func syncArchiveTree(ctx context.Context, root *os.Root, report takeoutarchive.Report) error {

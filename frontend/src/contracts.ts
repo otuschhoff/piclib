@@ -1715,6 +1715,7 @@ export interface CollectionDTO {
   revision: string;
   rootRevision: string;
   scanJob: string;
+  importedAt: string;
 }
 
 export function parseCollectionDTO(value: unknown): CollectionDTO {
@@ -1733,6 +1734,7 @@ export function parseCollectionDTO(value: unknown): CollectionDTO {
     revision: stringValue(data.revision),
     rootRevision: stringValue(data.rootRevision),
     scanJob: stringValue(data.scanJob),
+    importedAt: stringValue(data.importedAt),
   };
 }
 
@@ -2306,6 +2308,36 @@ export function parseArchiveStartCommand(value: unknown): ArchiveStartCommand {
     id: stringValue(data.id),
     expectedParts: integerValue(data.expectedParts),
     confirmed: booleanValue(data.confirmed),
+  };
+}
+
+export interface ExtractLocalTakeoutCommand {
+  rootId: string;
+  zipPaths: string[];
+  confirmed: boolean;
+  ignoreSpaceWarning: boolean;
+}
+
+export function parseExtractLocalTakeoutCommand(value: unknown): ExtractLocalTakeoutCommand {
+  const data = objectValue(value);
+  return {
+    rootId: stringValue(data.rootId),
+    zipPaths: arrayValue(data.zipPaths).map((item) => stringValue(item)),
+    confirmed: booleanValue(data.confirmed),
+    ignoreSpaceWarning: booleanValue(data.ignoreSpaceWarning),
+  };
+}
+
+export interface ExtractLocalTakeoutDTO {
+  archive: ArchiveDTO;
+  job: JobDTO;
+}
+
+export function parseExtractLocalTakeoutDTO(value: unknown): ExtractLocalTakeoutDTO {
+  const data = objectValue(value);
+  return {
+    archive: parseArchiveDTO(data.archive),
+    job: parseJobDTO(data.job),
   };
 }
 
@@ -5715,6 +5747,7 @@ export class LibraryClient {
   async archive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)));}
   async startArchive(input:ArchiveStartCommand):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/start','POST',input));}
   async extractArchive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)+'/extract','POST',{confirmed:true}));}
+  async extractLocalTakeout(input:ExtractLocalTakeoutCommand):Promise<ExtractLocalTakeoutDTO>{return parseExtractLocalTakeoutDTO(await this.transport('archives/extract-local','POST',input));}
   async discardArchive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)+'/discard','POST',{confirmed:true}));}
   async classifyArchive(input:ArchiveClassificationCommand):Promise<JobDTO>{return parseJobDTO(await this.transport('collections/archive','POST',input));}
   async reviewCollection(input:CollectionCommand):Promise<CollectionDTO>{return parseCollectionDTO(await this.transport('collections/review','POST',input));}

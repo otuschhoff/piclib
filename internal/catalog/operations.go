@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"path"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -294,7 +295,7 @@ func (s *Store) CreateOperation(ctx context.Context, op Operation, expected int6
 	}
 	op.Plan.RetireSources = op.Mode == "move"
 	op.Plan.CatalogRevision = expected
-	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	err := s.writeTimeout(ctx, 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		if err := requireOperationAccess(ctx, tx, op); err != nil {
 			return err
 		}
@@ -555,7 +556,7 @@ func (s *Store) OperationStatus(ctx context.Context, id, state, detail string) e
 // transaction. Recovery may repeat it; an already cataloged item is idempotent.
 func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int, sig source.Signature) (ID, error) {
 	var file ID
-	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	err := s.writeTimeout(ctx, 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		if err := requireOperationAccess(ctx, tx, op); err != nil {
 			return err
 		}
@@ -724,7 +725,7 @@ func (s *Store) CommitPublication(ctx context.Context, op Operation, ordinal int
 
 func (s *Store) RetireOperationSource(ctx context.Context, op Operation, ordinal int) error {
 	f := op.Plan.Files[ordinal-1]
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	return s.writeTimeout(ctx, 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		if err := requireOperationAccess(ctx, tx, op); err != nil {
 			return err
 		}

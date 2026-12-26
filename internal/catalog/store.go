@@ -25,7 +25,7 @@ var (
 	ErrInvariant = errors.New("catalog invariant violation")
 )
 
-const operationTimeout = 5 * time.Second
+const operationTimeout = 15 * time.Second
 const projectionMaintenanceTimeout = 2 * time.Minute
 
 type Store struct {

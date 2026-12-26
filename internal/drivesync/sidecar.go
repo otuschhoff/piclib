@@ -59,7 +59,7 @@ func (s *Service) downloadSidecar(ctx context.Context, p *Plan, sel Selection, i
 		if err != nil {
 			return Baseline{}, false, err
 		}
-		if hash(data) != i.RemoteHash || !sameRemote(verified, *i.Remote) {
+		if hash(data) != i.RemoteHash || !sameListedRemote(*i.Remote, verified) {
 			return Baseline{}, false, ErrReview
 		}
 		fields, err := metasync.ParseXMP(data)

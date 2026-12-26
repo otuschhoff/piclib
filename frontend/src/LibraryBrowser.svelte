@@ -443,7 +443,12 @@
     });
   }
   function key(photo:BrowseItem):string{return `${photo.fileId}/${photo.sourceRevision}`}
-  function image(photo:BrowseItem){void poolRevision;return photo.status==='missing'?{url:'',error:'Source file is missing'}:pool.get(key(photo))}
+  function thumbnailUnavailable(photo:BrowseItem):string{
+    if(photo.status==='missing')return 'Source file is missing';
+    if(photo.status==='revoked'||photo.status==='retired')return 'Source folder disconnected';
+    return '';
+  }
+  function image(photo:BrowseItem){void poolRevision;const unavailable=thumbnailUnavailable(photo);return unavailable?{url:'',error:unavailable}:pool.get(key(photo))}
   function media(photo:BrowseItem,kind:'preview'|'original'):string{return `/api/v1/media/files/${encodeURIComponent(photo.fileId)}/${kind}?revision=${encodeURIComponent(photo.sourceRevision)}`}
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function parameters(offset:number):URLSearchParams{
@@ -1007,11 +1012,11 @@
   $effect(()=>{readAhead;pages;updatePages()});
   $effect(()=>{
     for(const photo of [...Object.values(pages).flatMap(page=>page.items),...filmstrip]){
-      if(photo.status==='missing')pool.forget(key(photo));
+      if(thumbnailUnavailable(photo))pool.forget(key(photo));
     }
-    const available=(indices:number[])=>indices.flatMap(index=>{const photo=at(index);return photo?.fileId&&photo.status!=='missing'?[key(photo)]:[]});
+    const available=(indices:number[])=>indices.flatMap(index=>{const photo=at(index);return photo?.fileId&&!thumbnailUnavailable(photo)?[key(photo)]:[]});
     pool.want(
-      thumbnailSettingsReady?[...(viewer?[...filmstrip,...bufferedThumbnails].filter(photo=>photo.fileId&&photo.status!=='missing').map(key):[]),...available(readAhead.foreground)]:[],
+      thumbnailSettingsReady?[...(viewer?[...filmstrip,...bufferedThumbnails].filter(photo=>photo.fileId&&!thumbnailUnavailable(photo)).map(key):[]),...available(readAhead.foreground)]:[],
       thumbnailSettingsReady?available(readAhead.prefetch):[],
     );
   });
@@ -1210,7 +1215,7 @@
                     {#if privacyState(photo)!=='public'}<span class="photo-lock" data-photo-private={photo.id} title={privacyLabel(photo)} aria-hidden="true"><Icon name="lock"/></span>{/if}
                     <span class="photo-caption"><span class="photo-caption-row"><span class="photo-title">{photoFilename(photo)}</span>{#if photo.fileId}<span class="photo-storage" class:managed={photo.managed} data-photo-managed={photo.managed?'managed':'unmanaged'} title={photo.managed?'Managed storage':'Unmanaged (read-only reference)'}>{photo.managed?'M':'U'}</span>{/if}<span class="photo-type">{photoType(photo)}</span></span>{#if photo.status!=='present'}<small>{photo.status}</small>{/if}</span>
                   </button>
-                  {#if thumbnail?.error&&photo.status!=='missing'}<button class="retry-image" onclick={()=>pool.retry(key(photo))}>Retry thumbnail</button>{/if}
+                  {#if thumbnail?.error&&!thumbnailUnavailable(photo)}<button class="retry-image" onclick={()=>{if(thumbnail.error.includes('revision_conflict'))reset(false,true);pool.retry(key(photo))}}>Retry thumbnail</button>{/if}
                 {:else}<span class="loading">{failures[Math.floor(index/browsePageSize)*browsePageSize]||'Loading library window…'}</span>{/if}
               </div>
             {/each}
@@ -1252,7 +1257,7 @@
   <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure}/>
     {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} selected={[...selected.values()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
   </section>
-  <section data-tool-section="duplicates" hidden={toolSection!=='duplicates'} tabindex="-1"><DuplicateReview {client} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)} onrecovery={()=>void showRecovery()} onversions={()=>{if(client.canEdit)void showTools('organize');else{const photo=selected.values().next().value;if(photo)open(photo)}}}/></section>
+  <section data-tool-section="duplicates" hidden={toolSection!=='duplicates'} tabindex="-1"><DuplicateReview {client} active={toolsOpen&&toolSection==='duplicates'} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)} onrecovery={()=>void showRecovery()} onversions={()=>{if(client.canEdit)void showTools('organize');else{const photo=selected.values().next().value;if(photo)open(photo)}}}/></section>
   <section data-tool-section="people" hidden={toolSection!=='people'} tabindex="-1">{#if toolsOpen&&toolSection==='people'}<PeopleView {client} {revision} selected={[...selected.values()]} photo={selected.values().next().value} onfilter={(id,state,name)=>{choosePerson(id,state,name);closeTools()}} onchanged={()=>reset(false)} {onfailure}/>{/if}</section>
   <section data-tool-section="maps" hidden={toolSection!=='maps'} tabindex="-1">{#if toolsOpen&&toolSection==='maps'}<MapServices {client} photo={selected.values().next().value} ontiles={()=>{}} onchanged={()=>reset(false)} {onfailure}/>{/if}</section>
   <section data-tool-section="versions" hidden={toolSection!=='versions'} tabindex="-1"><p>Compare representations and versions of a selected photo. Selection alone never groups separate pictures.</p>{#if toolsOpen&&toolSection==='versions'}{@const photo=selected.values().next().value}{#if photo}{#key photo.id}<Versions {client} photo={photo.id} {onfailure} onchanged={()=>reset(false)}/>{/key}<SourceDetails {client} photo={photo.id} {revision} {onfailure}/>{:else}<p>Select a photo in the grid first.</p>{/if}{/if}</section>

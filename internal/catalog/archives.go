@@ -15,14 +15,28 @@ import (
 )
 
 const (
-	ArchiveMaxParts             = 16
-	ArchiveMaxPartBytes   int64 = 64 << 20
-	ArchiveMaxInputBytes  int64 = 128 << 20
-	ArchiveMaxExpanded    int64 = 512 << 20
-	ArchiveDiskHeadroom   int64 = 128 << 20
-	ArchiveGlobalSessions       = 4
-	ArchiveOwnerSessions        = 2
+	ArchiveMaxParts                 = 16
+	ArchiveMaxPartBytes       int64 = 64 << 20
+	ArchiveMaxInputBytes      int64 = 128 << 20
+	ArchiveMaxExpanded        int64 = 512 << 20
+	ArchiveDiskHeadroom       int64 = 128 << 20
+	ArchiveGlobalSessions           = 4
+	ArchiveOwnerSessions            = 2
+	LocalArchiveMaxParts            = 64
+	LocalArchiveMaxCompressed       = 256 << 30
+	LocalArchiveMaxExpanded         = 512 << 30
 )
+
+// LocalArchiveLimits apply to desktop-local multi-part Takeout ZIP extraction
+// from an already-authorized directory on disk (never HTTP uploads).
+func LocalArchiveLimits() takeoutarchive.Limits {
+	l := takeoutarchive.DefaultLimits()
+	l.MaxParts, l.MaxEntries = LocalArchiveMaxParts, 200_000
+	l.MaxDirectories, l.MaxDepth = 100_000, 32
+	l.MaxFileBytes, l.MaxExpandedBytes = 2<<30, uint64(LocalArchiveMaxExpanded)
+	l.MaxCompressedBytes, l.MaxMetadataBytes = LocalArchiveMaxCompressed, 256<<20
+	return l
+}
 
 var ErrArchiveStage = errors.New("private archive staging requires an explicit owner managed-import action")
 
@@ -486,6 +500,110 @@ func (s *Store) CompleteArchive(ctx context.Context, id string, root source.Root
 		return archiveTransition(ctx, tx, a, "ready", "")
 	})
 	return
+}
+
+// CreateAndCompleteLocalArchive atomically registers a private staging session
+// extracted directly from owner-authorized local Takeout ZIPs on disk.
+func (s *Store) CreateAndCompleteLocalArchive(ctx context.Context, id string, expectedParts int, stage ArchiveStage, expanded source.DirectoryStamp, root source.Root, evidence takeoutarchive.Report) (grant AuthorizedRoot, err error) {
+	if expectedParts < 1 || expectedParts > LocalArchiveMaxParts || !evidence.Complete ||
+		!canonicalHash(evidence.ManifestSHA256) || evidence.ExpandedBytes > uint64(LocalArchiveMaxExpanded) ||
+		stage.Stamp.Mode&0077 != 0 || expanded.Mode&0077 != 0 {
+		return grant, ErrInvariant
+	}
+	stored := evidence
+	if len(stored.Entries) > 500 {
+		stored.Entries = stored.Entries[:500]
+	}
+	stageData, err := json.Marshal(stage)
+	if err != nil {
+		return grant, err
+	}
+	expandedData, err := json.Marshal(expanded)
+	if err != nil {
+		return grant, err
+	}
+	evidenceData, err := json.Marshal(stored)
+	if err != nil {
+		return grant, err
+	}
+	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		p, err := archivePrincipal(ctx, tx)
+		if err != nil {
+			return err
+		}
+		library, err := archiveLibrary(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if stage.Root.Path != filepath.Join(library, "staging", "archives", id) ||
+			root.Path != filepath.Join(stage.Root.Path, "expanded") || root.Identity != expanded.Identity {
+			return ErrArchiveStage
+		}
+		if err := authorizeRoot(ctx, tx, root, &grant); err != nil {
+			return err
+		}
+		if grant.Kind != "reference" {
+			return ErrArchiveStage
+		}
+		now := time.Now().UnixNano()
+		storedExpected := expectedParts
+		if storedExpected > ArchiveMaxParts {
+			storedExpected = ArchiveMaxParts
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO archive_sessions(id,principal_id,principal_revision,expected_parts,state,revision,stage,expanded,root_id,evidence,created_ns,updated_ns)
+			VALUES(?,?,?,?,'ready',1,?,?,?,?,?,?)`,
+			id, p.ID, p.Revision, storedExpected, string(stageData), string(expandedData), grant.ID, string(evidenceData), now, now)
+		if err != nil {
+			return err
+		}
+		// Note: archive_parts is for HTTP multipart uploads (capped at 64 MiB/part
+		// by schema CHECK); local multi-GB Takeout ZIP parts are recorded in evidence.
+		return nil
+	})
+	return grant, err
+}
+
+// ImportedArchiveParts returns a size -> sha256 -> RFC3339 timestamp index of
+// all ZIP parts from completed (ready or discarded) Takeout archive sessions
+// owned by the current principal.
+func (s *Store) ImportedArchiveParts(ctx context.Context) (bySize map[int64]map[string]string, err error) {
+	bySize = map[int64]map[string]string{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		p, err := archivePrincipal(ctx, db)
+		if err != nil {
+			return err
+		}
+		rows, err := db.QueryContext(ctx, "SELECT evidence,updated_ns FROM archive_sessions WHERE principal_id=? AND state IN ('ready','discarded') AND evidence!='null'", p.ID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			var updatedNS int64
+			if err := rows.Scan(&raw, &updatedNS); err != nil {
+				return err
+			}
+			var report takeoutarchive.Report
+			if json.Unmarshal([]byte(raw), &report) != nil || !report.Complete {
+				continue
+			}
+			ts := time.Unix(0, updatedNS).UTC().Format(time.RFC3339)
+			for _, part := range report.Parts {
+				if part.Size <= 0 || part.SHA256 == "" {
+					continue
+				}
+				if bySize[part.Size] == nil {
+					bySize[part.Size] = map[string]string{}
+				}
+				if prev := bySize[part.Size][part.SHA256]; prev == "" || ts > prev {
+					bySize[part.Size][part.SHA256] = ts
+				}
+			}
+		}
+		return rows.Err()
+	})
+	return bySize, err
 }
 
 func (s *Store) FailArchive(ctx context.Context, id, code string) error {

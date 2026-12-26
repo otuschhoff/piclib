@@ -154,7 +154,7 @@ func (c *Client) do(ctx context.Context, method, endpoint string, body io.Reader
 	}
 	maxAttempts := 1
 	if method == http.MethodGet && replayable {
-		maxAttempts = 3
+		maxAttempts = 5
 	}
 	refreshedAuth := false
 	for attempt := 0; ; attempt++ {
@@ -185,16 +185,38 @@ func (c *Client) do(ctx context.Context, method, endpoint string, body io.Reader
 		}
 		if attempt+1 < maxAttempts {
 			retryable := false
+			delay := time.Duration(1<<attempt) * 400 * time.Millisecond
+			if delay > 5*time.Second {
+				delay = 5 * time.Second
+			}
 			if reqErr != nil {
 				var pe *Error
 				retryable = errors.As(reqErr, &pe) && pe.Kind == Transport && ctx.Err() == nil
-			} else if resp.StatusCode >= 500 && resp.StatusCode <= 504 {
+			} else if resp.StatusCode >= 500 && resp.StatusCode <= 504 || resp.StatusCode == http.StatusTooManyRequests {
+				if parsed, ok := responseError(resp).(*Error); ok && parsed.RetryAfter > 0 && parsed.RetryAfter <= 10*time.Second {
+					delay = parsed.RetryAfter
+				}
 				resp.Body.Close()
 				cancel()
 				retryable = true
+			} else if resp.StatusCode == http.StatusForbidden {
+				// Peek bounded body to distinguish rate-limit 403s (Quota) from real Auth 403s.
+				raw, readErr := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
+				resp.Body.Close()
+				resp.Body = io.NopCloser(bytes.NewReader(raw))
+				if readErr == nil {
+					probe := *resp
+					probe.Body = io.NopCloser(bytes.NewReader(raw))
+					if parsed, ok := responseError(&probe).(*Error); ok && parsed.Kind == Quota {
+						if parsed.RetryAfter > 0 && parsed.RetryAfter <= 10*time.Second {
+							delay = parsed.RetryAfter
+						}
+						cancel()
+						retryable = true
+					}
+				}
 			}
 			if retryable {
-				delay := time.Duration(attempt+1) * 250 * time.Millisecond
 				select {
 				case <-ctx.Done():
 					return nil, func() {}, &Error{Kind: Transport}

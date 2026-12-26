@@ -16,7 +16,7 @@ func readManifestSnapshot(ctx context.Context, p Provider, listed driveprovider.
 	current := listed
 	var last error
 	for attempt := range 6 {
-		data, verified, err := downloadRemote(ctx, p, current, 2<<20)
+		data, verified, err := downloadRemote(ctx, p, current, 32<<20)
 		if err == nil && sameRemote(current, verified) {
 			return data, verified, nil
 		}

@@ -318,12 +318,15 @@ func TestClientReactive401SingleflightRefreshAndGETRetry(t *testing.T) {
 		t.Fatalf("rotated refresh token not persisted: err=%v", err)
 	}
 
-	// Verify transient 503 on GET retries and succeeds.
+	// Verify transient 503 and 403 rateLimitExceeded on GET retry and succeed.
 	var getAttempts int
 	retryClient, err := New(s, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		getAttempts++
 		if getAttempts == 1 {
 			return reply(503, `{"error":{"message":"backendError"}}`), nil
+		}
+		if getAttempts == 2 {
+			return reply(403, `{"error":{"errors":[{"reason":"userRateLimitExceeded"}],"message":"Rate Limit Exceeded"}}`), nil
 		}
 		return reply(200, `{"user":{"permissionId":"perm1","emailAddress":"a@example.com","displayName":"A"}}`), nil
 	})})
@@ -331,9 +334,9 @@ func TestClientReactive401SingleflightRefreshAndGETRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := retryClient.Identity(context.Background()); err != nil {
-		t.Fatalf("expected GET 503 retry to succeed, got %v", err)
+		t.Fatalf("expected GET 503 + 403 rateLimitExceeded retry to succeed, got %v", err)
 	}
-	if getAttempts != 2 {
-		t.Fatalf("expected 2 GET attempts, got %d", getAttempts)
+	if getAttempts != 3 {
+		t.Fatalf("expected 3 GET attempts, got %d", getAttempts)
 	}
 }

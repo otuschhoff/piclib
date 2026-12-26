@@ -11,13 +11,14 @@
   import {estimateRemaining,formatBytes} from './format';
   import {explainOperationError} from './operationErrors';
   import {createRefresh} from './refresh';
-  import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,OperationItemsDTO,JobDTO,ScanDTO} from './contracts';
+  import type {RootDTO,FileDTO,OrganizationCommand,OrganizationResult,OperationDTO,OperationItemsDTO,JobDTO,ScanDTO,CollectionDTO} from './contracts';
   let {client,revision,desktop,photos,active=false,flow=$bindable(null),workspace=$bindable('add'),onfailure,onchanged=()=>{},onmigrateroot}:{client:Client;revision:number;desktop:boolean;photos:string[];active?:boolean;flow?:'scan'|'copy'|'takeout'|null;workspace?:'add'|'sources'|'repair';onfailure:(cause:unknown)=>void;onchanged?:()=>void|Promise<void>;onmigrateroot?:(rootId:string)=>void|Promise<void>}=$props();
   let takeoutSource=$state<'dir'|'zip'>('dir'),takeoutRefresh=$state(0),takeoutExistingRoot=$state(''),lastTakeoutScanCompleted=$state('');
   let detectTypes=$state({ordinary:true,takeoutExtracted:true,takeoutZip:true,apple:true});
   const bulkFileThreshold=200;
   const pageChunk=100;
   let roots=$state<RootDTO[]>([]),files=$state.raw<{photo:string;file:FileDTO}[]>([]);
+  let detectedCollections=$state<CollectionDTO[]>([]);
   let approvedRoots=$state<string[]>([]);
   let chosen=$state.raw<string[]>([]),path=$state(''),destination=$state(''),prefix=$state('');
   let managedPath=$state(''),managedCreateDir=$state(true),managedMakeDefault=$state(true),managedApproveWrites=$state(false);
@@ -66,7 +67,7 @@
     const active=client,stamp=photos.join(','),epoch=generation;
     const shouldFetchFiles=workspace==='add'&&flow==='copy'&&photos.length>0&&photos.length<=bulkFileThreshold&&selection!==stamp;
     try{
-      const [current,history]=await Promise.all([active.library.operationRoots(),active.library.scans()]);
+      const [current,history,colls]=await Promise.all([active.library.operationRoots(),active.library.scans(),active.isOwner?active.library.collections().catch(()=>({collections:[]})):Promise.resolve({collections:[]})]);
       const entries:{photo:string;result:{files:FileDTO[]}}[]=[];
       if(shouldFetchFiles){
         for(let i=0;i<photos.length;i+=24){
@@ -78,7 +79,7 @@
       const grants=JSON.stringify(current.roots.map(item=>[item.root.id,item.root.revision,item.root.active,item.root.kind,item.writeApproved]));
       if(grantStamp&&grantStamp!==grants){invalidate();repairApprovedFor='';pendingScan=null;status='Source or destination authorization changed. Generate a fresh preview; previous approval is no longer current.'}
       grantStamp=grants;loaded=true;
-      roots=current.roots.map(x=>x.root);runs=history.scans;approvedRoots=current.roots.filter(x=>x.writeApproved).map(x=>x.root.id);
+      roots=current.roots.map(x=>x.root);runs=history.scans;approvedRoots=current.roots.filter(x=>x.writeApproved).map(x=>x.root.id);detectedCollections=colls.collections;
       const sources=new Set(roots.filter(x=>x.kind==='reference'&&!x.forgotten).map(x=>x.id));
       if(photos.length===0||photos.length>bulkFileThreshold){
         if(files.length)files=[];
@@ -281,7 +282,23 @@
         {#if settled}<button type="button" class="quiet" onclick={dismissJobCard}>Dismiss</button>{/if}
       </div>
       {#if isScan}
+        {@const jobTakeouts=detectedCollections.filter(c=>c.rootId===job?.rootId&&(c.type==='google_photos_takeout'||c.type==='google_photos_takeout_zip')&&c.state!=='missing')}
         {#if scanRun}<ScanProgress run={scanRun}/>{:else}<p role="status" class="sources-meta">Reading per-file scan progress…</p>{/if}
+        {#if isDone && jobTakeouts.length > 0}
+          <div class="job-success-box" role="status" style="margin-top:.5rem">
+            <strong>{jobTakeouts.length} Google Takeout {jobTakeouts.length===1?'collection':'collections'} detected in this folder.</strong>
+            {#if flow==='takeout'}
+              <span>Use <strong>Quick import into managed storage</strong> below to import all {jobTakeouts.length} into your photo library.</span>
+            {:else}
+              <span>Takeout folders are imported separately so their <code>.json</code> timestamps, GPS, and albums are preserved.</span>
+              <div class="source-card-actions" style="margin-top:.4rem">
+                <button type="button" class="primary" onclick={()=>{workspace='add';flow='takeout';takeoutRefresh++}}>Import {jobTakeouts.length} Takeout{jobTakeouts.length===1?'':'s'} →</button>
+              </div>
+            {/if}
+          </div>
+        {:else if isDone && flow==='takeout'}
+          <p class="sources-hint" role="status">Ordinary files outside Takeout folders are counted above. Detected Google Takeout collections appear in the <strong>Detected collection</strong> panel below.</p>
+        {/if}
       {:else}
         {#if operation && operation.total > 0}
           {@const startedMs=Date.parse(operation.createdAt)}
@@ -440,7 +457,11 @@
           {/if}
           <div class="source-card-actions">
             {#if root.active}
+              {@const rootTakeouts=detectedCollections.filter(c=>c.rootId===root.id&&(c.type==='google_photos_takeout'||c.type==='google_photos_takeout_zip')&&c.state!=='missing')}
               <button disabled={busy||root.availability!=='available'||scanRunning(root)} onclick={()=>void act(()=>scan(root))}>Discover / rescan {root.name}</button>
+              {#if client.isOwner&&rootTakeouts.length>0}
+                <button type="button" class="primary" disabled={busy} onclick={()=>{workspace='add';flow='takeout';takeoutRefresh++}}>Import {rootTakeouts.length} Takeout{rootTakeouts.length===1?'':'s'}…</button>
+              {/if}
               {#if kind==='reference'&&root.photos>0&&onmigrateroot}
                 <button type="button" class="quiet" data-migrate-root={root.id} disabled={busy||root.availability!=='available'} onclick={()=>{migratingRootId=root.id;void onmigrateroot(root.id)}}>Migrate folder…</button>
               {/if}
@@ -677,7 +698,7 @@
           {/if}
         </section>
       {/if}
-      <Collections {client} {onfailure} defaultOpen={true} refreshTrigger={takeoutRefresh} {detectTypes} onopenzip={()=>{takeoutSource='zip'}}/>
+      <Collections {client} {onfailure} defaultOpen={true} refreshTrigger={takeoutRefresh} {detectTypes} {onchanged}/>
     </section>
   {/if}
   {#if client.isOwner}<details data-special-intake hidden={workspace!=='add'||flow==='scan'||flow==='takeout'}><summary>Other imports: Takeout, archives &amp; Apple libraries</summary>

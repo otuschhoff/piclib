@@ -60,6 +60,8 @@ type Host struct {
 	enrollmentMu        sync.Mutex
 	visitors            map[string]*visitorRequest
 	enrollments         map[string]*connectionRequest
+	zipHashMu           sync.Mutex
+	zipHashes           map[string]string
 	enrollmentRates     map[string]enrollmentRate
 	admissionMu         sync.Mutex
 	admissions          map[catalog.ID]admission

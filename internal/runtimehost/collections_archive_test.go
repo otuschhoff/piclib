@@ -214,6 +214,109 @@ func TestArchiveHTTPPrivateClassificationManagedImportAndDiscard(t *testing.T) {
 	}
 }
 
+func TestExtractLocalTakeoutMultiPartMerge(t *testing.T) {
+	h, s, c, engine, original, _ := productionMediaHost(t)
+	ctx := context.Background()
+	mediaBytes, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makePart := func(name string, data []byte) []byte {
+		var buffer bytes.Buffer
+		z := zip.NewWriter(&buffer)
+		f, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buffer.Bytes()
+	}
+	sidecarBytes := []byte(`{"title":"photo.jpg","description":"Merged across local ZIP parts","photoTakenTime":{"timestamp":"1700000000"},"creationTime":{"timestamp":"1700000000"}}`)
+	part1 := makePart("Takeout/Google Fotos/Fotos von 2026/photo.jpg", mediaBytes)
+	part2 := makePart("Takeout/Google Fotos/Fotos von 2026/photo.jpg.supplemental-metadata.json", sidecarBytes)
+
+	zipDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(zipDir, "takeout-20261130T211648Z-1-001.zip"), part1, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(zipDir, "takeout-20261130T211648Z-1-002.zip"), part2, 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := engine.Authorize(ctx, zipDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := encoded(t, ExtractLocalTakeoutCommand{
+		RootID:    string(root.ID),
+		ZipPaths:  []string{"takeout-20261130T211648Z-1-001.zip", "takeout-20261130T211648Z-1-002.zip"},
+		Confirmed: true,
+	})
+	// Browser sessions must be rejected with 403.
+	c.call("POST", "/api/v1/archives/extract-local", payload, 403).Body.Close()
+
+	// Desktop owner extracts & merges both split ZIP parts cleanly.
+	h.desktop.mu.Lock()
+	h.desktop.code, h.desktop.codeExpires, h.desktop.failures = "test-local-zip-code", time.Now().Add(time.Minute), 0
+	h.desktop.mu.Unlock()
+	desktop := desktopClient(t, h.desktop.url+"#desktop=test-local-zip-code")
+	res := decodeResponse[ExtractLocalTakeoutDTO](t, desktop.call("POST", "/api/v1/archives/extract-local", payload, 200))
+	if res.Archive.State != "ready" || res.Archive.RootID == "" || res.Job.ID == "" {
+		t.Fatalf("unexpected extract-local result: %+v", res)
+	}
+	until := time.Now().Add(5 * time.Second)
+	for {
+		run, err := s.Scan(ctx, catalog.ID(res.Job.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.State == "completed" {
+			break
+		}
+		if time.Now().After(until) || run.State == "failed" {
+			t.Fatalf("classification did not complete: %+v", run)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	scope := currentTakeout(t, c, res.Archive.RootID)
+	if scope.Path != "Takeout/Google Fotos" || !scope.Staged {
+		t.Fatalf("merged local Takeout ZIPs did not reunite photo + sidecar: %+v", scope)
+	}
+	// Scan zipDir and verify GET /api/v1/collections marks both local ZIPs as ImportedAt != "".
+	scanJob, err := h.scanner.Start(ctx, root.ID, "verify-zip-imported", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until = time.Now().Add(5 * time.Second)
+	for {
+		run, err := s.Scan(ctx, scanJob.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.State == "completed" {
+			break
+		}
+		if time.Now().After(until) || run.State == "failed" {
+			t.Fatalf("zipDir scan did not complete: %+v", run)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	listed := decodeResponse[CollectionsDTO](t, desktop.call("GET", "/api/v1/collections", "", 200))
+	matchedZips := 0
+	for _, item := range listed.Collections {
+		if item.RootID == string(root.ID) && item.Type == "google_photos_takeout_zip" && item.ImportedAt != "" {
+			matchedZips++
+		}
+	}
+	if matchedZips != 2 {
+		t.Fatalf("expected 2 ZIPs marked ImportedAt via SHA-256 checksum, got %d (%+v)", matchedZips, listed.Collections)
+	}
+}
+
 func fileHash(t *testing.T, s *catalog.Store, id string) string {
 	t.Helper()
 	file, err := s.ObservedFile(context.Background(), catalog.ID(id))

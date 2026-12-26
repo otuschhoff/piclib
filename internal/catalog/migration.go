@@ -78,6 +78,31 @@ func (s *Store) MigrationRuns(ctx context.Context) (out []MigrationRun, err erro
 	})
 	return
 }
+
+// CompletedMigrationLibraries returns a map of migration library namespace to
+// the latest completion timestamp (RFC3339) for libraries that have at least
+// one completed migration run.
+func (s *Store) CompletedMigrationLibraries(ctx context.Context) (out map[string]string, err error) {
+	out = map[string]string{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT library, MAX(created_at) FROM migration_runs WHERE state IN ('completed','completed_with_gaps') GROUP BY library`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var lib, ts string
+			if err := rows.Scan(&lib, &ts); err != nil {
+				return err
+			}
+			if lib != "" && ts != "" {
+				out[lib] = ts
+			}
+		}
+		return rows.Err()
+	})
+	return
+}
 func migrationObject(ctx context.Context, tx *sql.Tx, library, kind, id string) (out MigrationObject, err error) {
 	var p, v, r, f, a sql.NullInt64
 	err = tx.QueryRowContext(ctx, `SELECT kind,source_id,parent,sha256,state,resource_kind,resource_role,resource_format,photo_id,version_id,representation_id,file_id,album_id FROM migration_objects WHERE library=? AND kind=? AND source_id=?`, library, kind, id).Scan(&out.Kind, &out.Source, &out.Parent, &out.SHA256, &out.State, &out.ResourceKind, &out.Role, &out.Format, &p, &v, &r, &f, &a)

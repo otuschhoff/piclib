@@ -59,7 +59,7 @@ func (s *Store) DriveRecord(ctx context.Context, kind, id string) (out DriveReco
 
 func (s *Store) DriveRecords(ctx context.Context, kind string) (out []DriveRecord, err error) {
 	out = []DriveRecord{}
-	err = s.readTimeout(ctx, 30*time.Second, func(ctx context.Context, db *sql.DB) error {
+	err = s.readTimeout(ctx, 60*time.Second, func(ctx context.Context, db *sql.DB) error {
 		if err := driveOwner(ctx, db); err != nil {
 			return err
 		}

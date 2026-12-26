@@ -38,6 +38,13 @@ func bindRemoteInventory(ctx context.Context, p Provider, folder string, cache m
 		if listed.ETag != "" || listed.HeadRevisionID == "" {
 			continue
 		}
+		// Drive v3 List already returns immutable SHA256Checksum + HeadRevisionID
+		// for regular photo files; avoid firing 2 extra HTTP requests (v3 Get +
+		// v2 ETag) per already-synced file on large libraries. Manifest files
+		// still bind ETag eagerly; Trash/Rename bind ETag lazily on mutation.
+		if listed.SHA256Checksum != "" && !isManifest(listed.Name) {
+			continue
+		}
 		if current, ok := cache[listed.ID]; ok && sameListedRemote(listed, current) {
 			files[i] = current
 			continue
@@ -47,7 +54,7 @@ func bindRemoteInventory(ctx context.Context, p Provider, folder string, cache m
 	if len(toFetch) == 0 {
 		return files, nil
 	}
-	workers := 10
+	workers := 4
 	if len(toFetch) < workers {
 		workers = len(toFetch)
 	}

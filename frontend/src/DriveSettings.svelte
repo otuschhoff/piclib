@@ -83,7 +83,7 @@
     if(plan.state==='awaiting_review'||plan.state==='superseded')return false;
     return !historySelection||plan.selectionId===historySelection;
   })??[]);
-  const activePlans=$derived(view.data?.plans.filter(plan=>['queued','transferring','running','pausing'].includes(plan.state))??[]);
+  const activePlans=$derived(view.data?.plans.filter(plan=>['queued','transferring','running','pausing'].includes(plan.state)||((plan.state==='offline'||plan.state==='quota')&&!!plan.retryAt))??[]);
   function latestPlanFailure(selectionId:string){
     const plans=(view.data?.plans??[]).filter(p=>p.selectionId===selectionId&&p.state!=='awaiting_review'&&p.state!=='superseded');
     for(let i=plans.length-1;i>=0;i--){
@@ -96,6 +96,8 @@
   function planStageLabel(state:string,processed:number):string{
     if(state==='queued')return 'Waiting to start…';
     if(state==='pausing')return 'Pausing…';
+    if(state==='offline')return 'Reconnecting to Google Drive…';
+    if(state==='quota')return 'Waiting for Google Drive quota…';
     if(processed<=0)return 'Checking Google Drive folder…';
     return 'Uploading photos to Google Drive…';
   }

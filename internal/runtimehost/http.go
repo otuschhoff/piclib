@@ -782,9 +782,15 @@ func (l *listener) authenticate(w http.ResponseWriter, r *http.Request) (ownerSe
 	}
 	l.mu.Lock()
 	session, ok := l.sessions[token]
-	if ok && !l.host.now().Before(session.expires) {
+	now := l.host.now()
+	if ok && !now.Before(session.expires) {
 		l.revokeLocked(token)
 		ok = false
+	} else if ok && l.desktop && session.expires.Sub(now) < 15*24*time.Hour {
+		// Slide live desktop sessions forward so long-running native windows never
+		// lock the local owner out overnight, while still honoring explicit expiry.
+		session.expires = now.Add(30 * 24 * time.Hour)
+		l.sessions[token] = session
 	}
 	l.mu.Unlock()
 	if ok && l.host.store != nil {

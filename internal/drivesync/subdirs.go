@@ -12,7 +12,7 @@ import (
 
 const (
 	maxRemoteFolderDepth = 32
-	walkTreeConcurrency  = 8
+	walkTreeConcurrency  = 4
 )
 
 // remoteFolderTree tracks the mirrored subdirectory hierarchy under a Drive

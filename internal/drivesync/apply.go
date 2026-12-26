@@ -391,6 +391,21 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 		if choice == "skip" {
 			continue
 		}
+		if choice == "verify" {
+			var baseline Baseline
+			if item.Baseline != nil && item.Baseline.Tombstone && item.Local == nil && item.Remote == nil {
+				baseline = *item.Baseline
+			} else {
+				if item.Local == nil || item.Remote == nil {
+					return ErrReview
+				}
+				baseline = baselineFor(item, *item.Local, item.Remote.ID, item.LocalHash, item.LocalMetadataHash, item.Remote.Name)
+			}
+			m := itemMetadata(item, choice)
+			next[baseline.Key] = baseline
+			manifestItems[baseline.Key] = manifestEntry(baseline, m)
+			continue
+		}
 		if checkpoint.Intent == "" {
 			checkpoint.Intent = uuid.NewString()
 			p.Progress[item.Key] = checkpoint
@@ -398,20 +413,11 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 				return err
 			}
 		}
-		if err := s.recheckItem(ctx, sel, item, checkpoint, provider); err != nil {
+		if err := s.recheckItem(ctx, sel, item, checkpoint, provider, folderTree); err != nil {
 			return err
 		}
 		var baseline Baseline
 		switch choice {
-		case "verify":
-			if item.Baseline != nil && item.Baseline.Tombstone && item.Local == nil && item.Remote == nil {
-				baseline = *item.Baseline
-				break
-			}
-			if item.Local == nil || item.Remote == nil {
-				return ErrReview
-			}
-			baseline = baselineFor(item, *item.Local, item.Remote.ID, item.LocalHash, item.LocalMetadataHash, item.Remote.Name)
 		case "keep-local":
 			if item.Local == nil {
 				return ErrReview
@@ -520,7 +526,14 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			if current.Trashed && current.AppProperties[driveprovider.OperationKey] == checkpoint.Intent {
 				f = current
 			} else {
-				f, err = provider.Trash(ctx, item.Remote.ID, item.Remote.ETag, checkpoint.Intent)
+				etag := item.Remote.ETag
+				if etag == "" {
+					if !sameListedRemote(*item.Remote, current) {
+						return ErrReview
+					}
+					etag = current.ETag
+				}
+				f, err = provider.Trash(ctx, item.Remote.ID, etag, checkpoint.Intent)
 			}
 			if err != nil {
 				return err
@@ -575,7 +588,14 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			if current.Name == path.Base(item.Path) && current.AppProperties[driveprovider.OperationKey] == checkpoint.Intent {
 				f = current
 			} else {
-				f, err = provider.Rename(ctx, item.Remote.ID, item.Remote.ETag, path.Base(item.Path), checkpoint.Intent)
+				etag := item.Remote.ETag
+				if etag == "" {
+					if !sameListedRemote(*item.Remote, current) {
+						return ErrReview
+					}
+					etag = current.ETag
+				}
+				f, err = provider.Rename(ctx, item.Remote.ID, etag, path.Base(item.Path), checkpoint.Intent)
 			}
 			if err != nil {
 				return err
@@ -753,7 +773,7 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if err != nil {
 		return err
 	}
-	if len(data) > 2<<20 {
+	if len(data) > 32<<20 {
 		return ErrUnsupported
 	}
 	manifestLocal := catalog.PlanningFile{Path: manifestName(m.Generation, p.ID), SHA256: hash(data), Signature: source.Signature{Size: int64(len(data))}}
@@ -826,7 +846,7 @@ func (s *Service) recheckLocal(ctx context.Context, sel Selection, f catalog.Pla
 	_ = m
 	return nil
 }
-func (s *Service) recheckItem(ctx context.Context, sel Selection, i Item, checkpoint Progress, p Provider) error {
+func (s *Service) recheckItem(ctx context.Context, sel Selection, i Item, checkpoint Progress, p Provider, folderTree *remoteFolderTree) error {
 	if checkpoint.OperationID != "" || checkpoint.State == "uploaded" || checkpoint.State == "moving" {
 		return nil
 	}
@@ -847,7 +867,8 @@ func (s *Service) recheckItem(ctx context.Context, sel Selection, i Item, checkp
 		if err != nil {
 			return err
 		}
-		if (!sameRemote(f, *i.Remote) || f.Trashed) && f.AppProperties[driveprovider.OperationKey] != checkpoint.Intent || !contains(f.Parents, sel.FolderID) {
+		inTree := len(f.Parents) == 1 && (f.Parents[0] == sel.FolderID || (folderTree != nil && folderTree.hasID(f.Parents[0])))
+		if (!sameListedRemote(*i.Remote, f) || f.Trashed) && f.AppProperties[driveprovider.OperationKey] != checkpoint.Intent || !inTree {
 			return ErrReview
 		}
 	}
@@ -916,7 +937,7 @@ func (s *Service) upload(ctx context.Context, p *Plan, sel Selection, i Item, f 
 		if err != nil {
 			return result, err
 		}
-		if !sameRemote(current, *i.Remote) {
+		if !sameListedRemote(*i.Remote, current) {
 			return result, ErrReview
 		}
 	}
@@ -1379,7 +1400,7 @@ func (s *Service) download(ctx context.Context, p *Plan, sel Selection, i Item, 
 			return Baseline{}, false, err
 		}
 		plain, isObf, deobfErr := deobfuscateBytes(data)
-		if deobfErr != nil || (isObfuscatedName(i.Remote.Name) && !isObf) || hash(plain) != i.RemoteHash || !sameRemote(verified, *i.Remote) {
+		if deobfErr != nil || (isObfuscatedName(i.Remote.Name) && !isObf) || hash(plain) != i.RemoteHash || !sameListedRemote(*i.Remote, verified) {
 			return Baseline{}, false, ErrReview
 		}
 		if err := permit(); err != nil {

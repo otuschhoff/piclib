@@ -533,7 +533,11 @@ func (l *listener) prepareMigrationInput(w http.ResponseWriter, r *http.Request,
 			return fmt.Sprintf("Migration artifacts/%s/%x.bin", manifest.Library, sha256.Sum256([]byte(f.MigrationResource))), nil
 		}
 		date := dates[f.MigrationResource]
-		plan, err := organize.Build([]organize.File{{Photo: *f.Photo, Version: *f.Version, Representation: *f.Representation, ID: *f.File, Root: destination, Revision: 1, VersionNumber: f.VersionNumber, Description: f.Description, Path: f.Source, Format: f.Extraction.Format, Date: date, SHA256: f.SHA256, Signature: f.Signature}}, organize.Options{Prefix: "Migration/" + manifest.Library, BaseBytes: len(dest.Source.Path) + 1, NameBytes: 255, PathBytes: 1023, LabelOriginal: true})
+		prefix := "Migration/" + manifest.Library
+		if manifest.Schema == "takeout-json-v1" {
+			prefix = ""
+		}
+		plan, err := organize.Build([]organize.File{{Photo: *f.Photo, Version: *f.Version, Representation: *f.Representation, ID: *f.File, Root: destination, Revision: 1, VersionNumber: f.VersionNumber, Description: f.Description, Path: f.Source, Format: f.Extraction.Format, Date: date, SHA256: f.SHA256, Signature: f.Signature}}, organize.Options{Prefix: prefix, BaseBytes: len(dest.Source.Path) + 1, NameBytes: 255, PathBytes: 1023, LabelOriginal: true})
 		if err != nil {
 			return "", err
 		}

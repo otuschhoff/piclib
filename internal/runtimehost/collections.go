@@ -2,6 +2,8 @@ package runtimehost
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +38,7 @@ type CollectionDTO struct {
 	Revision     string `json:"revision"`
 	RootRevision string `json:"rootRevision"`
 	ScanJob      string `json:"scanJob"`
+	ImportedAt   string `json:"importedAt"`
 }
 type CollectionsDTO struct {
 	Collections []CollectionDTO `json:"collections"`
@@ -106,7 +109,39 @@ type TakeoutFilesDTO struct {
 }
 
 func collectionDTO(scope catalog.CollectionScope) CollectionDTO {
-	return CollectionDTO{scope.Staged, scope.ID, string(scope.RootID), scope.Path, scope.Type, scope.State, scope.Namespace, scope.Classifier, scope.Evidence, scope.Fingerprint, strconv.FormatInt(scope.Revision, 10), strconv.FormatInt(scope.RootRevision, 10), string(scope.ScanJob)}
+	return CollectionDTO{scope.Staged, scope.ID, string(scope.RootID), scope.Path, scope.Type, scope.State, scope.Namespace, scope.Classifier, scope.Evidence, scope.Fingerprint, strconv.FormatInt(scope.Revision, 10), strconv.FormatInt(scope.RootRevision, 10), string(scope.ScanJob), ""}
+}
+
+func (h *Host) cachedZipSHA256(rootPath string, rootID catalog.ID, relPath string, size, modNS int64) (string, error) {
+	cacheKey := fmt.Sprintf("%s:%s:%d:%d", rootID, relPath, size, modNS)
+	h.zipHashMu.Lock()
+	if sha, ok := h.zipHashes[cacheKey]; ok {
+		h.zipHashMu.Unlock()
+		return sha, nil
+	}
+	h.zipHashMu.Unlock()
+	srcRoot, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return "", err
+	}
+	defer srcRoot.Close()
+	f, err := srcRoot.Open(relPath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sum := sha256.New()
+	if _, err := io.Copy(sum, f); err != nil {
+		return "", err
+	}
+	sha := hex.EncodeToString(sum.Sum(nil))
+	h.zipHashMu.Lock()
+	if h.zipHashes == nil {
+		h.zipHashes = map[string]string{}
+	}
+	h.zipHashes[cacheKey] = sha
+	h.zipHashMu.Unlock()
+	return sha, nil
 }
 
 func (l *listener) collectionsRequest(w http.ResponseWriter, r *http.Request, session ownerSession) {
@@ -125,6 +160,17 @@ func (l *listener) collectionsRequest(w http.ResponseWriter, r *http.Request, se
 			l.jobProblem(w, err)
 			return
 		}
+		var importedBySize map[int64]map[string]string
+		var completedDirs map[string]string
+		for _, scope := range scopes {
+			if scope.Type == "google_photos_takeout_zip" && scope.State != "missing" && importedBySize == nil {
+				importedBySize, _ = l.host.store.ImportedArchiveParts(r.Context())
+			}
+			if scope.Type == "google_photos_takeout" && scope.State != "missing" && completedDirs == nil {
+				completedDirs, _ = l.host.store.CompletedMigrationLibraries(r.Context())
+			}
+		}
+		rootPaths := map[catalog.ID]string{}
 		out := CollectionsDTO{Collections: []CollectionDTO{}}
 		for _, scope := range scopes {
 			if scope.Staged {
@@ -135,7 +181,36 @@ func (l *listener) collectionsRequest(w http.ResponseWriter, r *http.Request, se
 					return
 				}
 			}
-			out.Collections = append(out.Collections, collectionDTO(scope))
+			dto := collectionDTO(scope)
+			if scope.Type == "google_photos_takeout" && scope.State != "missing" && len(completedDirs) > 0 {
+				if ts, matched := completedDirs[scope.Namespace]; matched {
+					dto.ImportedAt = ts
+				}
+			}
+			if scope.Type == "google_photos_takeout_zip" && scope.State != "missing" && len(importedBySize) > 0 {
+				rp, seenRoot := rootPaths[scope.RootID]
+				if !seenRoot {
+					if g, gErr := l.host.store.AuthorizedRoot(r.Context(), scope.RootID); gErr == nil && g.Active && !g.Forgotten {
+						rp = g.Source.Path
+					}
+					rootPaths[scope.RootID] = rp
+				}
+				if rp != "" {
+					if srcRoot, openErr := os.OpenRoot(rp); openErr == nil {
+						if info, statErr := srcRoot.Stat(scope.Path); statErr == nil && info.Mode().IsRegular() {
+							if hashes, sizeMatch := importedBySize[info.Size()]; sizeMatch {
+								if sha, hashErr := l.host.cachedZipSHA256(rp, scope.RootID, scope.Path, info.Size(), info.ModTime().UnixNano()); hashErr == nil {
+									if ts, matched := hashes[sha]; matched {
+										dto.ImportedAt = ts
+									}
+								}
+							}
+						}
+						srcRoot.Close()
+					}
+				}
+			}
+			out.Collections = append(out.Collections, dto)
 		}
 		reply(w, 200, out)
 		return
@@ -310,7 +385,7 @@ func (l *listener) takeoutInventory(ctx context.Context, scope catalog.Collectio
 	var metadataBytes int64
 	found := map[string]bool{}
 	err = grant.Source.WalkTakeout(ctx, scope.Path, func(entry source.Entry) error {
-		if len(selection) > 0 && !selected[entry.Path] && !sidecars[entry.Path] {
+		if len(selection) > 0 && !selected[entry.Path] && !sidecars[entry.Path] && !(entry.Kind == "metadata" && takeoutSidecarMatchesSelection(entry.Path, selected)) {
 			return nil
 		}
 		if entry.Error != "" && entry.Error != "unsupported_format" {
@@ -377,6 +452,68 @@ func (l *listener) takeoutInventory(ctx context.Context, scope catalog.Collectio
 		}
 	}
 	return
+}
+
+// takeoutSidecarMatchesSelection checks whether a JSON metadata path is a
+// truncated supplemental-metadata or numbered-duplicate sidecar for any media
+// path in selected (e.g. "dir/IMG.jpg.supplemental-metadat.json" or
+// "dir/IMG.jpg.supplemental-metadata(1).json" -> "dir/IMG(1).jpg").
+func takeoutSidecarMatchesSelection(entryPath string, selected map[string]bool) bool {
+	if !strings.HasSuffix(entryPath, ".json") {
+		return false
+	}
+	stem := strings.TrimSuffix(entryPath, ".json")
+	dir, name := path.Dir(stem), path.Base(stem)
+	dupSuffix := ""
+	baseName := name
+	if strings.HasSuffix(baseName, ")") {
+		if open := strings.LastIndexByte(baseName, '('); open > 0 {
+			num := baseName[open+1 : len(baseName)-1]
+			if len(num) > 0 && len(num) <= 4 {
+				allDigits := true
+				for i := 0; i < len(num); i++ {
+					if num[i] < '0' || num[i] > '9' {
+						allDigits = false
+						break
+					}
+				}
+				if allDigits {
+					dupSuffix = baseName[open:]
+					baseName = baseName[:open]
+				}
+			}
+		}
+	}
+	check := func(candidate string) bool {
+		full := candidate
+		if dir != "." {
+			full = dir + "/" + candidate
+		}
+		return selected[full]
+	}
+	const fullTag = "supplemental-metadata"
+	if dot := strings.LastIndexByte(baseName, '.'); dot > 0 {
+		suffix := baseName[dot+1:]
+		if len(suffix) > 0 && strings.HasPrefix(fullTag, suffix) {
+			trimmed := baseName[:dot]
+			if dupSuffix == "" && check(trimmed) {
+				return true
+			}
+			if dupSuffix != "" {
+				ext := path.Ext(trimmed)
+				if check(strings.TrimSuffix(trimmed, ext)+dupSuffix+ext) || check(trimmed+dupSuffix) {
+					return true
+				}
+			}
+		}
+	}
+	if dupSuffix != "" {
+		ext := path.Ext(baseName)
+		if check(strings.TrimSuffix(baseName, ext) + dupSuffix + ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func takeoutPreviewDTO(scope catalog.CollectionScope, preview catalog.CollectionPreview, report takeout.Report) TakeoutPreviewDTO {
@@ -476,9 +613,10 @@ func (l *listener) previewTakeout(w http.ResponseWriter, r *http.Request) {
 						}
 						candidates = managed
 					}
-					if len(candidates) != 1 {
+					if len(candidates) == 0 || (input.Mode != "managed" && len(candidates) != 1) {
 						continue
 					}
+					sort.Slice(candidates, func(i, j int) bool { return candidates[i].ID < candidates[j].ID })
 					existing, err = candidates[0], nil
 				}
 				if err != nil {
@@ -503,6 +641,11 @@ func (l *listener) previewTakeout(w http.ResponseWriter, r *http.Request) {
 				resource.ReuseFile = string(existing.ID)
 			}
 		}
+	}
+	var batchDeduped int
+	if input.Mode == "managed" {
+		batchDeduped = deduplicateBatchAssets(&report.Manifest)
+		report.Counts.Assets = len(report.Manifest.Assets)
 	}
 	manifest, err := json.Marshal(report.Manifest)
 	if err != nil {
@@ -532,7 +675,61 @@ func (l *listener) previewTakeout(w http.ResponseWriter, r *http.Request) {
 		l.jobProblem(w, err)
 		return
 	}
-	reply(w, 200, takeoutPreviewDTO(current, preview, report))
+	dto := takeoutPreviewDTO(current, preview, report)
+	dto.Reused += batchDeduped
+	reply(w, 200, dto)
+}
+
+// deduplicateBatchAssets removes exact-SHA-256 duplicate assets within a single
+// managed Takeout batch (e.g. a photo appearing in both a year folder and an
+// album folder) while merging album memberships onto the kept asset.
+func deduplicateBatchAssets(manifest *migration.Manifest) int {
+	if manifest == nil || len(manifest.Assets) < 2 {
+		return 0
+	}
+	firstByHash := map[string]string{}
+	remap := map[string]string{}
+	kept := make([]migration.Asset, 0, len(manifest.Assets))
+	removed := 0
+	for _, asset := range manifest.Assets {
+		sha := ""
+		reused := false
+		if len(asset.Versions) == 1 && len(asset.Versions[0].Resources) == 1 {
+			res := asset.Versions[0].Resources[0]
+			if res.Kind == "media" && res.Availability == "present" && res.SHA256 != "" {
+				sha = res.SHA256
+				reused = res.ReuseFile != ""
+			}
+		}
+		if sha != "" && !reused {
+			if keeper, dup := firstByHash[sha]; dup {
+				remap[asset.ID] = keeper
+				removed++
+				continue
+			}
+			firstByHash[sha] = asset.ID
+		}
+		kept = append(kept, asset)
+	}
+	if removed == 0 {
+		return 0
+	}
+	manifest.Assets = kept
+	for i := range manifest.Albums {
+		seen := map[string]bool{}
+		merged := make([]string, 0, len(manifest.Albums[i].Assets))
+		for _, id := range manifest.Albums[i].Assets {
+			if target, ok := remap[id]; ok {
+				id = target
+			}
+			if !seen[id] {
+				seen[id] = true
+				merged = append(merged, id)
+			}
+		}
+		manifest.Albums[i].Assets = merged
+	}
+	return removed
 }
 
 func (l *listener) prepareTakeout(w http.ResponseWriter, r *http.Request, session ownerSession) {

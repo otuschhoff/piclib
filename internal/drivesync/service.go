@@ -335,12 +335,29 @@ func (s *Service) cachePlanSummary(p Plan) {
 	s.mu.Unlock()
 }
 
+func compactTerminalPlan(p *Plan) bool {
+	if len(p.Items) <= 500 {
+		return false
+	}
+	if p.State != "superseded" && p.State != "verified" && p.State != "authorization_expired" && p.State != "needs_review" {
+		return false
+	}
+	p.SyncedBytes, p.TransferBytes = p.ByteBreakdown()
+	p.Items = []Item{}
+	p.Progress = nil
+	p.Approval = nil
+	p.Manifest = nil
+	return true
+}
+
 func (s *Service) savePlan(ctx context.Context, p *Plan) error {
-	d := planDocument(p)
+	toSave := *p
+	compactTerminalPlan(&toSave)
+	d := planDocument(&toSave)
 	rev, err := s.save(ctx, "plan", p.ID, p.revision, d)
 	if err == nil {
 		p.revision = rev
-		s.cachePlanSummary(*p)
+		s.cachePlanSummary(toSave)
 	}
 	return err
 }
@@ -469,6 +486,23 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		}
 		s.summariesInit = true
 		s.mu.Unlock()
+		// Compact any large historical plan blobs already on disk so future
+		// startups read kilobytes instead of hundreds of megabytes. Any older
+		// awaiting_review plan superseded by a newer plan for the same
+		// selection is also marked superseded and compacted.
+		latestBySel := map[string]string{}
+		for _, p := range all {
+			latestBySel[p.SelectionID] = p.ID
+		}
+		for _, p := range all {
+			cp := p
+			if cp.State == "awaiting_review" && latestBySel[cp.SelectionID] != cp.ID {
+				cp.State = "superseded"
+			}
+			if compactTerminalPlan(&cp) {
+				_ = s.savePlan(ctx, &cp)
+			}
+		}
 	}
 	s.mu.Lock()
 	out.Plans = make([]Plan, 0, len(s.planSummaries))
