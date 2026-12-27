@@ -658,6 +658,9 @@
               {pendingDecisionsCount>0?`Resolve ${pendingDecisionsCount.toLocaleString()} decision${pendingDecisionsCount===1?'':'s'} first`:`Start sync (${planSummary.toUpload.toLocaleString()} upload${planSummary.toUpload===1?'':'s'})`}
             </button>
             {#if pendingDecisionsCount>0}
+              {#if view.plan.items.some(i=>i.choices.includes('rename-remote')&&!i.choices.includes(decisions[i.key]??''))}
+                <button type="button" class="quiet" onclick={()=>applyBulkDecision('rename-remote',true)}>Rename remaining on Drive</button>
+              {/if}
               <button type="button" class="quiet" onclick={()=>applyBulkDecision('keep-local',true)}>Upload remaining local</button>
               <button type="button" class="quiet" onclick={()=>applyBulkDecision('skip',true)}>Skip remaining</button>
             {/if}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,12 +57,56 @@ func reservedName(value string) bool {
 	return upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || upper == "CLOCK$" || len(upper) == 4 && (strings.HasPrefix(upper, "COM") || strings.HasPrefix(upper, "LPT")) && upper[3] >= '1' && upper[3] <= '9'
 }
 
-func description(value, original string) (string, []string) {
+var (
+	redundantExtPattern = regexp.MustCompile(`(?i)\.(?:jpe?g|png|heic|heif|webp|tiff?|orf|cr2|cr3|nef|arw|dng|rw2|gif|bmp)$`)
+	embeddedDateTimeRe  = []*regexp.Regexp{
+		regexp.MustCompile(`(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01])[T_ .\-]+(?:[01]\d|2[0-3])[-_.:]?[0-5]\d(?:[-_.:]?[0-5]\d)?(?:\.\d+)?`),
+		regexp.MustCompile(`(?:19|20)\d{2}[-_.](?:0[1-9]|1[0-2])[-_.](?:0[1-9]|[12]\d|3[01])`),
+		regexp.MustCompile(`(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])`),
+	}
+	bareCameraNameRe = regexp.MustCompile(`(?i)^(?:img|pxl|dsc|dscn|dscf|vid|mov|photo|pic|image|screenshot|bildschirmfoto|whatsapp\s*image|signal|mvimg|burst|pano|hdr|raw)(?:\s*\(\d+\))?$`)
+	sepCollapseRe    = regexp.MustCompile(`[\s\-_.,]+`)
+)
+
+// CleanManagedName strips redundant embedded date/time tokens (when a capture
+// date is already known) and redundant media extensions, returning "(no name)"
+// when only a date/time or bare camera prefix remains.
+func CleanManagedName(raw string, hasResolvedDate bool) string {
+	s := strings.TrimSpace(raw)
+	if !hasResolvedDate || s == "" {
+		return s
+	}
+	if strings.EqualFold(s, "(no name)") || strings.EqualFold(s, "no name") {
+		return "(no name)"
+	}
+	noExt := strings.TrimSpace(redundantExtPattern.ReplaceAllString(s, ""))
+	candidate := noExt
+	stripped := false
+	for _, re := range embeddedDateTimeRe {
+		next := re.ReplaceAllString(candidate, " ")
+		if next != candidate {
+			stripped = true
+			candidate = next
+		}
+	}
+	if !stripped {
+		return noExt
+	}
+	candidate = strings.Trim(candidate, " \t-_.,")
+	candidate = strings.Join(strings.Fields(candidate), " ")
+	if candidate == "" || bareCameraNameRe.MatchString(candidate) || strings.Trim(sepCollapseRe.ReplaceAllString(candidate, ""), " ") == "" {
+		return "(no name)"
+	}
+	return candidate
+}
+
+func description(value, original string, hasResolvedDate bool) (string, []string) {
 	warnings := []string{}
 	if value == "" {
 		value = strings.TrimSuffix(path.Base(original), path.Ext(original))
 		warnings = append(warnings, "Description uses the original filename stem")
 	}
+	value = CleanManagedName(value, hasResolvedDate)
 	before := value
 	value = norm.NFC.String(value)
 	value = strings.Map(func(r rune) rune {
@@ -215,7 +260,8 @@ func Build(files []File, options Options) (Plan, error) {
 			item.Errors = append(item.Errors, err.Error())
 		}
 		item.Warnings = append(item.Warnings, dateWarnings...)
-		human, warnings := description(file.Description, file.Path)
+		hasResolvedDate := file.Date.Precision != "" && file.Date.Precision != "unknown"
+		human, warnings := description(file.Description, file.Path, hasResolvedDate)
 		item.Warnings = append(item.Warnings, warnings...)
 		qualifier := ""
 		if file.VersionNumber > 1 || options.LabelOriginal {

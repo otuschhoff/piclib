@@ -40,7 +40,7 @@
   import {validateViewerPage,viewerBuffer,viewerPageOffset,viewerScrollStart,viewerWindowOffsets,viewerWindowSize,viewerWindowStart} from './viewerBrowse';
   import {advanceViewerRun,viewerReadAhead,type ViewerDirection,type ViewerRun} from './viewerReadAhead';
   import PhotoLocationPicker from './PhotoLocationPicker.svelte';
-  import {photoFilename,photoType,photoVariant,viewedVariant,refreshVariantSource,refreshViewerTile} from './photoVariants';
+  import {photoDisplayTitle,photoFilename,photoType,photoVariant,viewedVariant,refreshVariantSource,refreshViewerTile} from './photoVariants';
   import ViewerViewport from './ViewerViewport.svelte';
   import ViewerRotation from './ViewerRotation.svelte';
   import Icon from './Icon.svelte';
@@ -1211,12 +1211,13 @@
               <div class="photo-cell" role="gridcell" aria-selected={photo?selected.has(photo.id):false}>
                 {#if photo}
                   {@const thumbnail=image(photo)}
+                  {@const displayTitle=photoDisplayTitle(photo)}
                   <button class="photo-button" data-photo-id={photo.id} title={(photo.description?`${photo.description}\n${photo.path}`:photo.path||'Photo '+photo.id)+'\n'+privacyLabel(photo)+(photo.fileId?'\n'+(photo.managed?'Managed storage':'Unmanaged (read-only reference)'):'')} draggable="true" ondragstart={event=>dragPicture(event,photo)} class:focused={focus===index} tabindex={focus===index?0:-1} onfocus={()=>focus=index} onclick={event=>select(index,event)} ondblclick={()=>open(photo)} oncontextmenu={event=>contextPointer(event,photo)} aria-keyshortcuts={client.canEdit?'Shift+F10':undefined} aria-label={`${photo.path||photo.description||'Photo '+photo.id}; ${photoType(photo)}; ${photo.status}; ${photo.managed?'managed':'unmanaged'}; ${privacyLabel(photo)}`}>
                     <span class="thumbnail" style:height={`${size}px`}>
                       {#if thumbnail?.url}<img src={thumbnail.url} alt={photo.path||'Photo '+photo.id} style:object-fit={fit?'contain':'cover'}/>{:else}<span>{thumbnail?.error||(!photo.fileId?'No source': 'Loading thumbnail…')}</span>{/if}
                     </span>
                     {#if privacyState(photo)!=='public'}<span class="photo-lock" data-photo-private={photo.id} title={privacyLabel(photo)} aria-hidden="true"><Icon name="lock"/></span>{/if}
-                    <span class="photo-caption"><span class="photo-caption-row"><span class="photo-title">{photoFilename(photo)}</span>{#if photo.fileId}<span class="photo-storage" class:managed={photo.managed} data-photo-managed={photo.managed?'managed':'unmanaged'} title={photo.managed?'Managed storage':'Unmanaged (read-only reference)'}>{photo.managed?'M':'U'}</span>{/if}<span class="photo-type">{photoType(photo)}</span></span>{#if photo.status!=='present'}<small>{photo.status}</small>{/if}</span>
+                    <span class="photo-caption"><span class="photo-caption-row"><span class="photo-title" class:unnamed={displayTitle.unnamed}>{displayTitle.text}</span>{#if photo.fileId}<span class="photo-storage" class:managed={photo.managed} data-photo-managed={photo.managed?'managed':'unmanaged'} title={photo.managed?'Managed storage':'Unmanaged (read-only reference)'}>{photo.managed?'M':'U'}</span>{/if}<span class="photo-type">{photoType(photo)}</span></span>{#if photo.status!=='present'}<small>{photo.status}</small>{/if}</span>
                   </button>
                   {#if thumbnail?.error&&!thumbnailUnavailable(photo)}<button class="retry-image" onclick={()=>{if(thumbnail.error.includes('revision_conflict'))reset(false,true);pool.retry(key(photo))}}>Retry thumbnail</button>{/if}
                 {:else}<span class="loading">{failures[Math.floor(index/browsePageSize)*browsePageSize]||'Loading library window…'}</span>{/if}
@@ -1279,10 +1280,11 @@
     {#snippet viewerHeader(rotation?:Snippet)}
     {@const state=viewer?privacyState(viewerTile??viewer):'public'}
     {@const privacyAction=state==='private'?'Make public':'Make private'}
+    {@const viewerTitle=viewer?photoDisplayTitle(viewer):{text:'Photo',unnamed:false}}
     <header class="viewer-header">
       <div class="viewer-heading">
       <button class="quiet icon-button" onclick={closeViewer} data-close-viewer aria-label="Close viewer" title="Close viewer (Escape)"><Icon name="close"/></button>
-      <h2>{viewer?.description||viewer?.path.split('/').pop()||'Photo'}</h2>
+      <h2 class:unnamed={viewerTitle.unnamed}>{viewerTitle.text}</h2>
       {#if viewer&&state!=='public'}<span class="viewer-privacy-state" title={privacyLabel(viewerTile??viewer)}><Icon name="lock"/><span class="sr-only">{privacyLabel(viewerTile??viewer)}</span></span>{/if}
       </div>
       <div class="viewer-controls" role="group" aria-label="Photo viewer controls">

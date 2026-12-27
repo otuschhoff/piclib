@@ -385,6 +385,19 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 				return err
 			}
 		}
+		if p.Approval.ApproveRenames {
+			var renameItems []Item
+			for _, item := range p.Items {
+				if decisions[item.Key] == "rename-remote" && item.Local != nil && item.Remote != nil && item.Baseline != nil && p.Progress[item.Key].State != "verified" {
+					renameItems = append(renameItems, item)
+				}
+			}
+			if len(renameItems) > 1 {
+				if err := s.runParallelRenames(ctx, &p, sel, renameItems, min(workers, 4), provider, next, manifestItems, progress); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	for _, item := range p.Items {
 		checkpoint := p.Progress[item.Key]
@@ -1347,6 +1360,218 @@ func (s *Service) runParallelUploads(
 							// Transient SQLite busy during a periodic checkpoint must not
 							// abort a long-running parallel upload; retry on the next tick.
 							slog.Warn("drive sync periodic checkpoint skipped; will retry", "plan", p.ID, "error", saveErr)
+							lastSave = time.Now()
+						} else {
+							planMu.Unlock()
+							recordErr(saveErr)
+							return
+						}
+					} else {
+						lastSave = time.Now()
+						unsaved = 0
+					}
+				}
+				if shouldProgress {
+					lastProgress = time.Now()
+				}
+				planMu.Unlock()
+				if shouldProgress && progress != nil {
+					if err := progress(processedNow); err != nil && !errors.Is(err, catalog.ErrBusy) && !errors.Is(err, context.DeadlineExceeded) {
+						recordErr(err)
+						return
+					}
+				}
+			}
+		}()
+	}
+	for _, item := range items {
+		select {
+		case jobsCh <- item:
+		case <-workCtx.Done():
+		}
+		if workCtx.Err() != nil {
+			break
+		}
+	}
+	close(jobsCh)
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	if unsaved > 0 {
+		if err := s.savePlan(ctx, p); err != nil {
+			return err
+		}
+		if progress != nil {
+			if err := progress(p.ProcessedBytes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// runParallelRenames executes approved in-place Google Drive renames across a
+// bounded worker pool (max 4 to stay gentle on Drive write quotas), avoiding
+// per-file full-tree walks and checkpointing periodically.
+func (s *Service) runParallelRenames(
+	ctx context.Context,
+	p *Plan,
+	sel Selection,
+	items []Item,
+	workers int,
+	provider Provider,
+	next map[string]Baseline,
+	manifestItems map[string]ManifestItem,
+	progress func(int64) error,
+) error {
+	workCtx, cancelWork := context.WithCancel(ctx)
+	defer cancelWork()
+
+	var (
+		planMu       sync.Mutex
+		errMu        sync.Mutex
+		firstErr     error
+		unsaved      int
+		lastSave     = time.Now()
+		lastProgress = time.Now()
+		lastPermit   time.Time
+		permitMu     sync.Mutex
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
+		}
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			cancelWork()
+		}
+		errMu.Unlock()
+	}
+	fastPermit := func() error {
+		permitMu.Lock()
+		defer permitMu.Unlock()
+		if time.Since(lastPermit) < 5*time.Second {
+			return workCtx.Err()
+		}
+		if err := s.permit(workCtx, sel, p.Epoch); err != nil {
+			return err
+		}
+		lastPermit = time.Now()
+		return nil
+	}
+
+	jobsCh := make(chan Item, workers*2)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobsCh {
+				if workCtx.Err() != nil {
+					return
+				}
+				if err := fastPermit(); err != nil {
+					recordErr(err)
+					return
+				}
+				planMu.Lock()
+				checkpoint := p.Progress[item.Key]
+				if checkpoint.Intent == "" {
+					checkpoint.Intent = uuid.NewString()
+					p.Progress[item.Key] = checkpoint
+				}
+				planMu.Unlock()
+
+				var renamed driveprovider.File
+				var renameErr error
+				for attempt := range 4 {
+					if attempt > 0 {
+						select {
+						case <-workCtx.Done():
+							return
+						case <-time.After(time.Duration(attempt) * time.Second):
+						}
+					}
+					current, gErr := provider.Get(workCtx, item.Remote.ID)
+					if gErr != nil {
+						renameErr = gErr
+						var pe *driveprovider.Error
+						if errors.As(gErr, &pe) && (pe.Kind == driveprovider.Quota || pe.Kind == driveprovider.Transport || pe.Kind == driveprovider.Incomplete) {
+							continue
+						}
+						break
+					}
+					if current.Name == path.Base(item.Path) && current.AppProperties[driveprovider.OperationKey] == checkpoint.Intent {
+						renamed = current
+						renameErr = nil
+						break
+					}
+					etag := item.Remote.ETag
+					if etag == "" {
+						if !sameListedRemote(*item.Remote, current) {
+							renameErr = ErrReview
+							break
+						}
+						etag = current.ETag
+					}
+					f, rErr := provider.Rename(workCtx, item.Remote.ID, etag, path.Base(item.Path), checkpoint.Intent)
+					if rErr != nil {
+						renameErr = rErr
+						var pe *driveprovider.Error
+						if errors.As(rErr, &pe) && (pe.Kind == driveprovider.Quota || pe.Kind == driveprovider.Transport || pe.Kind == driveprovider.Incomplete) {
+							continue
+						}
+						break
+					}
+					if f.Name != path.Base(item.Path) {
+						renameErr = ErrReview
+						break
+					}
+					renamed = f
+					renameErr = nil
+					break
+				}
+				if renameErr != nil {
+					recordErr(renameErr)
+					return
+				}
+
+				baseline := baselineFor(item, *item.Local, renamed.ID, item.LocalHash, item.LocalMetadataHash, renamed.Name)
+				m := itemMetadata(item, "rename-remote")
+				baseline.Metadata = &m
+				checkpoint.RemoteID = renamed.ID
+				checkpoint.State = "verified"
+				checkpoint.Bytes = item.Bytes
+				checkpoint.Result = &baseline
+				checkpoint.Metadata = &m
+
+				planMu.Lock()
+				p.Progress[item.Key] = checkpoint
+				next[item.Key] = baseline
+				manifestItems[item.Key] = manifestEntry(baseline, m)
+				p.ProcessedBytes += item.Bytes
+				unsaved++
+				shouldSave := unsaved >= 250 || time.Since(lastSave) >= 30*time.Second
+				shouldProgress := shouldSave || time.Since(lastProgress) >= 2*time.Second
+				processedNow := p.ProcessedBytes
+				s.mu.Lock()
+				if s.liveBytes != nil {
+					s.liveBytes[p.ID] = processedNow
+				}
+				if s.liveActivity != nil {
+					act := s.liveActivity[p.ID]
+					act.Phase = "uploading"
+					act.FilesDone++
+					act.CurrentFile = item.Path
+					act.Detail = fmt.Sprintf("Renamed %d / %d files on Google Drive", act.FilesDone, act.FilesTotal)
+					s.liveActivity[p.ID] = act
+				}
+				s.mu.Unlock()
+				if shouldSave {
+					if saveErr := s.savePlan(workCtx, p); saveErr != nil {
+						if errors.Is(saveErr, catalog.ErrBusy) || errors.Is(saveErr, context.DeadlineExceeded) {
 							lastSave = time.Now()
 						} else {
 							planMu.Unlock()
