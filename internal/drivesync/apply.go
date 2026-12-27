@@ -398,6 +398,19 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 				}
 			}
 		}
+		if p.Approval.ApproveDeletes {
+			var trashItems []Item
+			for _, item := range p.Items {
+				if decisions[item.Key] == "trash-remote" && item.Remote != nil && item.Baseline != nil && p.Progress[item.Key].State != "verified" {
+					trashItems = append(trashItems, item)
+				}
+			}
+			if len(trashItems) > 1 {
+				if err := s.runParallelTrashes(ctx, &p, sel, trashItems, min(workers, 4), provider, next, manifestItems, progress); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	for _, item := range p.Items {
 		checkpoint := p.Progress[item.Key]
@@ -576,6 +589,20 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			}
 			if !f.Trashed {
 				return ErrReview
+			}
+			if item.Classification == "remote_duplicate" {
+				delete(next, item.Key)
+				delete(manifestItems, item.Key)
+				checkpoint = p.Progress[item.Key]
+				checkpoint.State = "verified"
+				checkpoint.Bytes = item.Bytes
+				checkpoint.Result = nil
+				p.Progress[item.Key] = checkpoint
+				p.ProcessedBytes += item.Bytes
+				if err := s.savePlan(ctx, &p); err != nil {
+					return err
+				}
+				continue
 			}
 			baseline = *item.Baseline
 			baseline.Tombstone = true
@@ -757,6 +784,10 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	for _, f := range localFiles {
 		localByID[f.ID] = f
 	}
+	root, err := s.cfg.Store.AuthorizedRoot(ctx, sel.RootID)
+	if err != nil {
+		return err
+	}
 	for key, i := range manifestItems {
 		if i.Tombstone {
 			continue
@@ -779,34 +810,42 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			if err != nil {
 				return err
 			}
+		} else if !isObfuscatedName(f.Name) && f.SHA256Checksum != "" && strings.EqualFold(f.SHA256Checksum, i.SHA256) && f.Size == expectedWireBytes && f.Name == next[key].RemoteName {
+			// Drive v3 List already returned the immutable SHA-256 and exact
+			// size for this non-obfuscated object; avoid re-downloading the
+			// entire library before publishing the manifest.
 		} else {
 			data, verified, err := downloadRemote(ctx, provider, f, MaxFileBytes)
 			if err != nil {
 				return err
 			}
 			plain, isObf, deobfErr := deobfuscateBytes(data)
-			if deobfErr != nil || (isObfuscatedName(f.Name) && !isObf) || hash(plain) != i.SHA256 || !sameRemote(verified, f) {
+			if deobfErr != nil || (isObfuscatedName(f.Name) && !isObf) || hash(plain) != i.SHA256 || !sameListedRemote(f, verified) {
 				return fmt.Errorf("publish-payload-readback: %w", ErrReview)
 			}
 		}
 		if b, ok := next[key]; ok && !b.Tombstone {
-			root, err := s.cfg.Store.AuthorizedRoot(ctx, sel.RootID)
-			if err != nil {
-				return err
-			}
 			sig, err := root.Source.Inspect(b.Path)
 			if err != nil {
 				return err
 			}
-			check, err := (&source.Verifier{}).Verify(ctx, root.Source, b.Path, sig, nil)
-			if err != nil || check.SHA256 != b.Hash {
-				return errors.Join(ErrReview, err)
+			local, hasLocal := localByID[b.File]
+			if !strings.HasSuffix(key, ":sidecar") && !hasLocal {
+				return fmt.Errorf("publish-native-instance: %w", ErrReview)
+			}
+			// Reuse the verified catalog SHA-256 when the live file signature
+			// still matches the catalog observation; re-hash if anything moved.
+			if hasLocal && len(local.SHA256) == 64 && source.Matches(sig, local.Signature) {
+				if local.SHA256 != b.Hash {
+					return ErrReview
+				}
+			} else {
+				check, err := (&source.Verifier{}).Verify(ctx, root.Source, b.Path, sig, nil)
+				if err != nil || check.SHA256 != b.Hash {
+					return errors.Join(ErrReview, err)
+				}
 			}
 			if !strings.HasSuffix(key, ":sidecar") {
-				local, ok := localByID[b.File]
-				if !ok {
-					return fmt.Errorf("publish-native-instance: %w", ErrReview)
-				}
 				m, err := s.metadata(ctx, sel, local)
 				if err != nil {
 					return err
@@ -1566,6 +1605,223 @@ func (s *Service) runParallelRenames(
 					act.FilesDone++
 					act.CurrentFile = item.Path
 					act.Detail = fmt.Sprintf("Renamed %d / %d files on Google Drive", act.FilesDone, act.FilesTotal)
+					s.liveActivity[p.ID] = act
+				}
+				s.mu.Unlock()
+				if shouldSave {
+					if saveErr := s.savePlan(workCtx, p); saveErr != nil {
+						if errors.Is(saveErr, catalog.ErrBusy) || errors.Is(saveErr, context.DeadlineExceeded) {
+							lastSave = time.Now()
+						} else {
+							planMu.Unlock()
+							recordErr(saveErr)
+							return
+						}
+					} else {
+						lastSave = time.Now()
+						unsaved = 0
+					}
+				}
+				if shouldProgress {
+					lastProgress = time.Now()
+				}
+				planMu.Unlock()
+				if shouldProgress && progress != nil {
+					if err := progress(processedNow); err != nil && !errors.Is(err, catalog.ErrBusy) && !errors.Is(err, context.DeadlineExceeded) {
+						recordErr(err)
+						return
+					}
+				}
+			}
+		}()
+	}
+	for _, item := range items {
+		select {
+		case jobsCh <- item:
+		case <-workCtx.Done():
+		}
+		if workCtx.Err() != nil {
+			break
+		}
+	}
+	close(jobsCh)
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	if unsaved > 0 {
+		if err := s.savePlan(ctx, p); err != nil {
+			return err
+		}
+		if progress != nil {
+			if err := progress(p.ProcessedBytes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// runParallelTrashes executes approved Google Drive trash operations across a
+// bounded worker pool (max 4), checkpointing periodically and updating live
+// progress telemetry.
+func (s *Service) runParallelTrashes(
+	ctx context.Context,
+	p *Plan,
+	sel Selection,
+	items []Item,
+	workers int,
+	provider Provider,
+	next map[string]Baseline,
+	manifestItems map[string]ManifestItem,
+	progress func(int64) error,
+) error {
+	workCtx, cancelWork := context.WithCancel(ctx)
+	defer cancelWork()
+
+	var (
+		planMu       sync.Mutex
+		errMu        sync.Mutex
+		firstErr     error
+		unsaved      int
+		lastSave     = time.Now()
+		lastProgress = time.Now()
+		lastPermit   time.Time
+		permitMu     sync.Mutex
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
+		}
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			cancelWork()
+		}
+		errMu.Unlock()
+	}
+	fastPermit := func() error {
+		permitMu.Lock()
+		defer permitMu.Unlock()
+		if time.Since(lastPermit) < 5*time.Second {
+			return workCtx.Err()
+		}
+		if err := s.permit(workCtx, sel, p.Epoch); err != nil {
+			return err
+		}
+		lastPermit = time.Now()
+		return nil
+	}
+
+	jobsCh := make(chan Item, workers*2)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobsCh {
+				if workCtx.Err() != nil {
+					return
+				}
+				if err := fastPermit(); err != nil {
+					recordErr(err)
+					return
+				}
+				planMu.Lock()
+				checkpoint := p.Progress[item.Key]
+				if checkpoint.Intent == "" {
+					checkpoint.Intent = uuid.NewString()
+					p.Progress[item.Key] = checkpoint
+				}
+				planMu.Unlock()
+
+				var trashErr error
+				for attempt := range 4 {
+					if attempt > 0 {
+						select {
+						case <-workCtx.Done():
+							return
+						case <-time.After(time.Duration(attempt) * time.Second):
+						}
+					}
+					current, gErr := provider.Get(workCtx, item.Remote.ID)
+					if gErr != nil {
+						trashErr = gErr
+						var pe *driveprovider.Error
+						if errors.As(gErr, &pe) && (pe.Kind == driveprovider.Quota || pe.Kind == driveprovider.Transport || pe.Kind == driveprovider.Incomplete) {
+							continue
+						}
+						break
+					}
+					if current.Trashed {
+						trashErr = nil
+						break
+					}
+					etag := item.Remote.ETag
+					if etag == "" {
+						if !sameListedRemote(*item.Remote, current) {
+							trashErr = ErrReview
+							break
+						}
+						etag = current.ETag
+					}
+					f, tErr := provider.Trash(workCtx, item.Remote.ID, etag, checkpoint.Intent)
+					if tErr != nil {
+						trashErr = tErr
+						var pe *driveprovider.Error
+						if errors.As(tErr, &pe) && (pe.Kind == driveprovider.Quota || pe.Kind == driveprovider.Transport || pe.Kind == driveprovider.Incomplete) {
+							continue
+						}
+						break
+					}
+					if !f.Trashed {
+						trashErr = ErrReview
+						break
+					}
+					trashErr = nil
+					break
+				}
+				if trashErr != nil {
+					recordErr(trashErr)
+					return
+				}
+
+				planMu.Lock()
+				checkpoint.State = "verified"
+				checkpoint.Bytes = item.Bytes
+				if item.Classification == "remote_duplicate" {
+					checkpoint.Result = nil
+					delete(next, item.Key)
+					delete(manifestItems, item.Key)
+				} else {
+					baseline := *item.Baseline
+					baseline.Tombstone = true
+					m := itemMetadata(item, "trash-remote")
+					if baseline.Metadata != nil {
+						m = *baseline.Metadata
+					}
+					baseline.Metadata = &m
+					checkpoint.Result = &baseline
+					checkpoint.Metadata = &m
+					next[item.Key] = baseline
+					manifestItems[item.Key] = manifestEntry(baseline, m)
+				}
+				p.Progress[item.Key] = checkpoint
+				p.ProcessedBytes += item.Bytes
+				unsaved++
+				shouldSave := unsaved >= 250 || time.Since(lastSave) >= 30*time.Second
+				shouldProgress := shouldSave || time.Since(lastProgress) >= 2*time.Second
+				processedNow := p.ProcessedBytes
+				s.mu.Lock()
+				if s.liveBytes != nil {
+					s.liveBytes[p.ID] = processedNow
+				}
+				if s.liveActivity != nil {
+					act := s.liveActivity[p.ID]
+					act.Phase = "uploading"
+					act.FilesDone++
+					act.CurrentFile = item.Path
+					act.Detail = fmt.Sprintf("Trashed %d / %d redundant Drive files", act.FilesDone, act.FilesTotal)
 					s.liveActivity[p.ID] = act
 				}
 				s.mu.Unlock()

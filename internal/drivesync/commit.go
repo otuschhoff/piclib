@@ -25,7 +25,9 @@ func (s *Service) commitVerified(ctx context.Context, sel *Selection, p *Plan) e
 	if err != nil {
 		return err
 	}
-	plan, err := json.Marshal(planDocument(p))
+	toSave := *p
+	compactTerminalPlan(&toSave)
+	plan, err := json.Marshal(planDocument(&toSave))
 	if err != nil {
 		return err
 	}
@@ -34,6 +36,6 @@ func (s *Service) commitVerified(ctx context.Context, sel *Selection, p *Plan) e
 	}
 	sel.revision++
 	p.revision++
-	s.cachePlanSummary(*p)
+	s.cachePlanSummary(toSave)
 	return nil
 }

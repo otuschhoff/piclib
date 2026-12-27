@@ -14,7 +14,7 @@ func (s *Store) CommitDriveVerification(ctx context.Context, account string, epo
 		return ErrInvariant
 	}
 	for _, r := range []DriveRecord{selection, plan} {
-		if r.ID == "" || len(r.Data) > 4<<20 || !json.Valid(r.Data) {
+		if r.ID == "" || len(r.Data) > 64<<20 || !json.Valid(r.Data) {
 			return ErrInvariant
 		}
 	}

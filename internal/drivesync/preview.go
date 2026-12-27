@@ -288,6 +288,8 @@ func choices(class string) []string {
 		return []string{"rename-remote", "keep-both", "skip"}
 	case "remote_renamed":
 		return []string{"rename-local", "keep-both", "skip"}
+	case "remote_duplicate":
+		return []string{"trash-remote", "skip"}
 	case "missing_both":
 		return []string{"skip"}
 	default:
@@ -296,7 +298,7 @@ func choices(class string) []string {
 }
 
 func decodeManifest(data []byte, namespace, selection string) (*Manifest, error) {
-	if len(data) > 2<<20 {
+	if len(data) > 32<<20 {
 		return nil, ErrUnsupported
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
@@ -659,6 +661,98 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 		remoteHash[key] = plainHash
 		keys[key] = true
 	}
+	// Second pass: match remaining unmanifested remote:* files by (same folder +
+	// exact SHA-256) so local renames without a committed baseline become
+	// in-place local_renamed -> rename-remote instead of re-uploading duplicates,
+	// and any old-name copies left behind alongside an already-synced new name
+	// become remote_duplicate -> trash-remote.
+	inferredBaseline := map[string]Baseline{}
+	remoteDuplicate := map[string]bool{}
+	unmatchedLocalByDirHash := map[string][]string{}
+	matchedLocalByDirHash := map[string]*catalog.PlanningFile{}
+	localKeysSorted := make([]string, 0, len(local))
+	for lk := range local {
+		localKeysSorted = append(localKeysSorted, lk)
+	}
+	sort.Strings(localKeysSorted)
+	for _, lk := range localKeysSorted {
+		lf := local[lk]
+		if lf == nil || lf.Private || lf.SHA256 == "" {
+			continue
+		}
+		dh := path.Dir(lf.Path) + "\x00" + lf.SHA256
+		if remote[lk] == nil {
+			unmatchedLocalByDirHash[dh] = append(unmatchedLocalByDirHash[dh], lk)
+		} else if matchedLocalByDirHash[dh] == nil {
+			matchedLocalByDirHash[dh] = lf
+		}
+	}
+	remoteOnlyKeys := make([]string, 0)
+	for rk, rf := range remote {
+		if rf == nil || !strings.HasPrefix(rk, "remote:") || isObfuscatedName(rf.Name) {
+			continue
+		}
+		if _, inManifest := manifestItems[rf.ID]; inManifest {
+			continue
+		}
+		remoteOnlyKeys = append(remoteOnlyKeys, rk)
+	}
+	sort.Strings(remoteOnlyKeys)
+	for _, rk := range remoteOnlyKeys {
+		rf := remote[rk]
+		rhash := remoteHash[rk]
+		rpath := remotePath[rk]
+		if rf == nil || rhash == "" {
+			continue
+		}
+		dh := path.Dir(rpath) + "\x00" + rhash
+		if candidates := unmatchedLocalByDirHash[dh]; len(candidates) > 0 {
+			lk := candidates[0]
+			unmatchedLocalByDirHash[dh] = candidates[1:]
+			lf := local[lk]
+			m := meta[lk]
+			remote[lk] = rf
+			remoteHash[lk] = rhash
+			remotePath[lk] = rpath
+			remoteMetadata[lk] = m
+			inferredBaseline[lk] = Baseline{
+				Key:          lk,
+				Path:         rpath,
+				RemoteID:     rf.ID,
+				Hash:         rhash,
+				MetadataHash: digest(m),
+				RemoteName:   rf.Name,
+				File:         lf.ID,
+				Photo:        lf.Photo,
+				Version:      lf.Version,
+				Bytes:        lf.Signature.Size,
+			}
+			if matchedLocalByDirHash[dh] == nil {
+				matchedLocalByDirHash[dh] = lf
+			}
+			delete(remote, rk)
+			delete(remoteHash, rk)
+			delete(remotePath, rk)
+			delete(remoteMetadata, rk)
+			delete(keys, rk)
+			continue
+		}
+		if keeper := matchedLocalByDirHash[dh]; keeper != nil {
+			remoteDuplicate[rk] = true
+			inferredBaseline[rk] = Baseline{
+				Key:          rk,
+				Path:         rpath,
+				RemoteID:     rf.ID,
+				Hash:         rhash,
+				MetadataHash: digest(Metadata{}),
+				RemoteName:   rf.Name,
+				File:         keeper.ID,
+				Photo:        keeper.Photo,
+				Version:      keeper.Version,
+				Bytes:        rf.Size,
+			}
+		}
+	}
 	for key := range keys {
 		i := Item{Key: key, Path: remotePath[key], Local: local[key], Remote: remote[key]}
 		var l, r, b *Baseline
@@ -697,8 +791,18 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 			if i.Path == "" {
 				i.Path = b.Path
 			}
+		} else if inferred, ok := inferredBaseline[key]; ok {
+			b = &inferred
+			i.Baseline = b
+			if i.Path == "" {
+				i.Path = b.Path
+			}
 		}
-		i.Classification = Classify(l, r, b)
+		if remoteDuplicate[key] {
+			i.Classification = "remote_duplicate"
+		} else {
+			i.Classification = Classify(l, r, b)
+		}
 		i.Choices = choices(i.Classification)
 		i.FieldChanges = fieldChanges(i)
 		p.Items = append(p.Items, i)

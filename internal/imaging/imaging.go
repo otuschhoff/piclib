@@ -398,10 +398,18 @@ func (t *Tools) RenderFile(ctx context.Context, file *os.File, edge int, forceDe
 		return Preview{}, err
 	}
 	meta, err := t.Metadata.ReadFile(ctx, file)
-	if err != nil {
-		return Preview{}, err
-	}
 	provenance := Provenance{Orientation: meta.Orientation, OrientationBasis: "EXIF IFD0", OrientationKnown: !meta.Assumed}
+	if err != nil {
+		// Some real-world cameras/Android screenshot tools write a malformed
+		// EXIF Orientation tag (e.g. LONG type 4 with value 0) on otherwise
+		// valid JPEGs; render unrotated with explicit provenance instead of
+		// failing thumbnail/preview generation with HTTP 500.
+		if strings.Contains(err.Error(), "invalid EXIF orientation") {
+			provenance = Provenance{Orientation: 1, OrientationBasis: "assumed (invalid EXIF orientation)", OrientationKnown: false}
+		} else {
+			return Preview{}, err
+		}
+	}
 	var pixels image.Image
 	if format != "ORF" {
 		if forceDecode {

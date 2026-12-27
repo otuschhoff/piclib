@@ -135,6 +135,7 @@
     remote_changed:'Changed on Drive',
     remote_renamed:'Renamed on Drive',
     remote_missing:'Missing on Drive',
+    remote_duplicate:'Redundant old copy on Drive',
     missing_both:'Missing on both sides',
     conflict:'Conflict',
   };
@@ -660,6 +661,9 @@
             {#if pendingDecisionsCount>0}
               {#if view.plan.items.some(i=>i.choices.includes('rename-remote')&&!i.choices.includes(decisions[i.key]??''))}
                 <button type="button" class="quiet" onclick={()=>applyBulkDecision('rename-remote',true)}>Rename remaining on Drive</button>
+              {/if}
+              {#if view.plan.items.some(i=>i.classification==='remote_duplicate'&&!i.choices.includes(decisions[i.key]??''))}
+                <button type="button" class="quiet" onclick={()=>applyBulkDecision('trash-remote',true)}>Trash redundant Drive copies</button>
               {/if}
               <button type="button" class="quiet" onclick={()=>applyBulkDecision('keep-local',true)}>Upload remaining local</button>
               <button type="button" class="quiet" onclick={()=>applyBulkDecision('skip',true)}>Skip remaining</button>
