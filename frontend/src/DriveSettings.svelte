@@ -6,7 +6,7 @@
   let {client,onfailure,libraryRevision=0,active=true}:{client:Client;onfailure:(cause:unknown)=>void;libraryRevision?:number;active?:boolean}=$props();
   let mounted=$state(false);
   let revision=$state(0),selectionId=$state(''),rootId=$state(''),subpath=$state(''),folderId=$state('');
-  let originalConsent=$state(false),comments=$state(false),albums=$state(false),relationships=$state(false),people=$state(false),tags=$state(false);
+  let originalConsent=$state(false),comments=$state(false),albums=$state(false),relationships=$state(false),people=$state(false),tags=$state(false),backupCatalog=$state(true);
   let folderName=$state('Piclib managed photos'),folderConsent=$state(false),finishConsent=$state(false);
   let connectConsent=$state(false),disconnectConsent=$state(false),deleteConsent=$state(false),renameConsent=$state(false);
   let configMode=$state<'json'|'fields'>('json'),showConfigForm=$state(false),credentialsJson=$state(''),credentialsFileName=$state(''),clientId=$state(''),clientSecret=$state(''),configConsent=$state(false),clearConfigConsent=$state(false),copiedCallback=$state(false);
@@ -544,7 +544,12 @@
                   <span class="settings-badge">Not synced yet</span>
                 {/if}
               </div>
-              <p class="settings-row-meta">{selection.verifiedAt?`Last synced ${formatDateTime(selection.verifiedAt)}`:'No completed sync yet'}</p>
+              <p class="settings-row-meta">
+                {selection.verifiedAt?`Last synced ${formatDateTime(selection.verifiedAt)}`:'No completed sync yet'}
+                · {selection.catalogBackupAt
+                  ? `DB backup ${formatDateTime(selection.catalogBackupAt)} (${formatBytes(selection.catalogBackupBytes)})`
+                  : selection.backupCatalog?'Auto DB backup enabled':'Auto DB backup off'}
+              </p>
               {#if visibleFailure&&failureInfo}
                 <div role="alert" style="margin-top:.5rem;padding:.55rem .7rem;border:1px solid var(--warn, #d97706);border-radius:var(--radius);background:var(--surface)">
                   <strong style="display:block;font-size:.88rem">{failureInfo.title}</strong>
@@ -564,7 +569,8 @@
             <div class="settings-row-actions">
               <button class="primary" disabled={view.busy||!selection.enabled||isSyncing} onclick={()=>void syncNow(selection.id)}>{isSyncing?'Syncing…':'Sync now'}</button>
               {#if isDesktopAdmin}
-                <button class="quiet" disabled={view.busy} onclick={()=>{selectionId=selection.id;rootId=selection.rootId;subpath=selection.subpath;folderId=selection.folderId;originalConsent=false;comments=selection.comments;albums=selection.albums;relationships=selection.relationships;people=selection.people;tags=selection.tags;showAddBinding=true;resetReview()}}>Edit</button>
+                <button type="button" class="quiet" disabled={view.busy||!selection.enabled||isSyncing} onclick={async()=>{syncStage='Backing up SQLite catalog database to Google Drive…';syncMessage='';try{await model.backupCatalog(selection.id);if(!model.error)syncMessage='Catalog SQLite database backed up to Google Drive (retaining latest 3 compressed snapshots).'}finally{syncStage=''}}}>Back up DB now</button>
+                <button class="quiet" disabled={view.busy} onclick={()=>{selectionId=selection.id;rootId=selection.rootId;subpath=selection.subpath;folderId=selection.folderId;originalConsent=false;comments=selection.comments;albums=selection.albums;relationships=selection.relationships;people=selection.people;tags=selection.tags;backupCatalog=selection.backupCatalog;showAddBinding=true;resetReview()}}>Edit</button>
                 {#if stateConfirmFor===selection.id}
                   <label class="settings-hint"><input type="checkbox" checked={stateConsent[selection.id]??false} onchange={event=>{stateConsent={...stateConsent,[selection.id]:event.currentTarget.checked}}}/>Confirm</label>
                   <button class="quiet" disabled={view.busy||!stateConsent[selection.id]} onclick={()=>{stateConsent={...stateConsent,[selection.id]:false};stateConfirmFor='';resetReview();void model.selectionState(selection.id,!selection.enabled)}}>{selection.enabled?'Disable':'Enable'}</button>
@@ -584,11 +590,11 @@
             if(!selectedRoot||!originalConsent)return;
             resetReview();
             showAddBinding=false;
-            void model.saveSelection({id:selectionId,rootId,subpath,folderId:normalizeFolderInput(folderId),originalMetadataConsent:originalConsent,comments,albums,relationships,people,tags});
+            void model.saveSelection({id:selectionId,rootId,subpath,folderId:normalizeFolderInput(folderId),originalMetadataConsent:originalConsent,comments,albums,relationships,people,tags,backupCatalog});
           }}>
             <fieldset disabled={view.busy}>
               <legend>{selectionId?'Edit sync folder':'Sync a managed folder to Google Drive'}</legend>
-              {#if selectionId}<p class="settings-hint">Editing selection {selectionId}. <button type="button" class="quiet" onclick={()=>{selectionId='';rootId='';subpath='';folderId='';originalConsent=false;comments=false;albums=false;relationships=false;people=false;tags=false;showAddBinding=false;resetReview()}}>Cancel edit</button></p>{/if}
+              {#if selectionId}<p class="settings-hint">Editing selection {selectionId}. <button type="button" class="quiet" onclick={()=>{selectionId='';rootId='';subpath='';folderId='';originalConsent=false;comments=false;albums=false;relationships=false;people=false;tags=false;backupCatalog=true;showAddBinding=false;resetReview()}}>Cancel edit</button></p>{/if}
               <details class="settings-disclosure" open={!folderId&&view.data.selections.length===0}>
                 <summary>Create a Google Drive folder (recommended)</summary>
                 <p class="settings-hint">Piclib can only sync into folders it creates in your Google Drive. Create one here and its folder ID will be filled in automatically.</p>
@@ -607,6 +613,7 @@
                 <label>Google Drive folder ID<input bind:value={folderId} oninput={event=>{folderId=normalizeFolderInput(event.currentTarget.value)}} required maxlength="256" autocomplete="off" placeholder="Auto-filled when you create a folder above"/></label>
               </div>
               <label><input type="checkbox" bind:checked={originalConsent} required/>Approve uploading original photos (embedded EXIF/metadata is kept as-is)</label>
+              <label><input type="checkbox" bind:checked={backupCatalog}/>Back up Piclib SQLite catalog database (<code>.piclib-catalog-backup.*.sqlite.gz</code>) after every sync (keeps latest 3 snapshots; excludes session tokens &amp; OAuth credentials)</label>
               <details class="settings-disclosure">
                 <summary>Optional catalog metadata to sync</summary>
                 <label><input type="checkbox" bind:checked={comments}/>Comments</label>
@@ -755,7 +762,7 @@
       </details>
       <details class="settings-disclosure">
         <summary>Transfer limits &amp; safety</summary>
-        <p class="settings-hint">Limits: {view.data.limits.files.toLocaleString()} files, {formatBytes(view.data.limits.fileBytes)} per file, {formatBytes(view.data.limits.runBytes)} per sync run. Private photos are obfuscated before upload. Unmanaged folders, the catalog DB, and credentials are never uploaded.</p>
+        <p class="settings-hint">Limits: {view.data.limits.files.toLocaleString()} files, {formatBytes(view.data.limits.fileBytes)} per file, {formatBytes(view.data.limits.runBytes)} per sync run. Private photos are obfuscated before upload. Unmanaged folders, active session tokens, and OAuth credentials are never uploaded. Optional compressed SQLite catalog backups retain the latest 3 snapshots.</p>
       </details>
       {#if isDesktopAdmin}
         <details class="settings-disclosure">

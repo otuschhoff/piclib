@@ -744,9 +744,12 @@ export interface DriveSelectionDTO {
   relationships: boolean;
   people: boolean;
   tags: boolean;
+  backupCatalog: boolean;
   rootRevision: string;
   generation: string;
   verifiedAt: string;
+  catalogBackupAt: string;
+  catalogBackupBytes: string;
 }
 
 export function parseDriveSelectionDTO(value: unknown): DriveSelectionDTO {
@@ -765,9 +768,12 @@ export function parseDriveSelectionDTO(value: unknown): DriveSelectionDTO {
     relationships: booleanValue(data.relationships),
     people: booleanValue(data.people),
     tags: booleanValue(data.tags),
+    backupCatalog: booleanValue(data.backupCatalog),
     rootRevision: stringValue(data.rootRevision),
     generation: stringValue(data.generation),
     verifiedAt: stringValue(data.verifiedAt),
+    catalogBackupAt: stringValue(data.catalogBackupAt),
+    catalogBackupBytes: stringValue(data.catalogBackupBytes),
   };
 }
 
@@ -1025,6 +1031,7 @@ export interface DriveSelectionCommand {
   relationships: boolean;
   people: boolean;
   tags: boolean;
+  backupCatalog: boolean;
 }
 
 export function parseDriveSelectionCommand(value: unknown): DriveSelectionCommand {
@@ -1040,6 +1047,7 @@ export function parseDriveSelectionCommand(value: unknown): DriveSelectionComman
     relationships: booleanValue(data.relationships),
     people: booleanValue(data.people),
     tags: booleanValue(data.tags),
+    backupCatalog: booleanValue(data.backupCatalog),
   };
 }
 
@@ -5752,6 +5760,7 @@ export class LibraryClient {
   async driveApply(input:DriveApplyCommand):Promise<DrivePlanDTO>{return parseDrivePlanDTO(await this.transport('drive/apply','POST',input));}
   async drivePause(input:DriveActionCommand):Promise<DrivePlanDTO>{return parseDrivePlanDTO(await this.transport('drive/pause','POST',input));}
   async driveRetry(input:DriveActionCommand):Promise<DrivePlanDTO>{return parseDrivePlanDTO(await this.transport('drive/retry','POST',input));}
+  async driveBackup(input:DriveActionCommand):Promise<DriveSelectionDTO>{return parseDriveSelectionDTO(await this.transport('drive/backup','POST',input));}
   async collections():Promise<CollectionsDTO>{return parseCollectionsDTO(await this.transport('collections'));}
   async archives():Promise<ArchivesDTO>{return parseArchivesDTO(await this.transport('archives'));}
   async archive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)));}

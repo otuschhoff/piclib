@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -112,14 +113,92 @@ func collectionDTO(scope catalog.CollectionScope) CollectionDTO {
 	return CollectionDTO{scope.Staged, scope.ID, string(scope.RootID), scope.Path, scope.Type, scope.State, scope.Namespace, scope.Classifier, scope.Evidence, scope.Fingerprint, strconv.FormatInt(scope.Revision, 10), strconv.FormatInt(scope.RootRevision, 10), string(scope.ScanJob), ""}
 }
 
-func (h *Host) cachedZipSHA256(rootPath string, rootID catalog.ID, relPath string, size, modNS int64) (string, error) {
+func (h *Host) zipHashCachePath() string {
+	if h.root == "" {
+		return ""
+	}
+	return filepath.Join(h.root, "zip-hashes.json")
+}
+
+func (h *Host) loadZipHashesLocked() {
+	if h.zipHashLoaded {
+		return
+	}
+	h.zipHashLoaded = true
+	if h.zipHashes == nil {
+		h.zipHashes = map[string]string{}
+	}
+	p := h.zipHashCachePath()
+	if p == "" {
+		return
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var loaded map[string]string
+	if json.Unmarshal(raw, &loaded) == nil {
+		for k, v := range loaded {
+			if len(v) == 64 {
+				h.zipHashes[k] = v
+			}
+		}
+	}
+}
+
+func (h *Host) saveZipHashesLocked() {
+	p := h.zipHashCachePath()
+	if p == "" || len(h.zipHashes) == 0 {
+		return
+	}
+	raw, err := json.Marshal(h.zipHashes)
+	if err != nil {
+		return
+	}
+	tmp := p + ".tmp"
+	if os.WriteFile(tmp, raw, 0600) == nil {
+		_ = os.Rename(tmp, p)
+	}
+}
+
+func (h *Host) lookupZipSHA256(rootPath string, rootID catalog.ID, relPath string, size, modNS int64) (string, bool) {
 	cacheKey := fmt.Sprintf("%s:%s:%d:%d", rootID, relPath, size, modNS)
 	h.zipHashMu.Lock()
+	h.loadZipHashesLocked()
 	if sha, ok := h.zipHashes[cacheKey]; ok {
 		h.zipHashMu.Unlock()
-		return sha, nil
+		return sha, true
+	}
+	// Hash small ZIPs (<64 MiB) synchronously; warm multi-GB Takeout ZIPs in
+	// the background so GET /api/v1/collections responds immediately instead of
+	// hanging the UI for 10+ seconds on startup.
+	if size > 64<<20 {
+		if h.zipHashInFlight == nil {
+			h.zipHashInFlight = map[string]bool{}
+		}
+		if !h.zipHashInFlight[cacheKey] {
+			h.zipHashInFlight[cacheKey] = true
+			go func() {
+				defer func() {
+					h.zipHashMu.Lock()
+					delete(h.zipHashInFlight, cacheKey)
+					h.zipHashMu.Unlock()
+				}()
+				_, _ = h.computeZipSHA256(rootPath, cacheKey, relPath)
+			}()
+		}
+		h.zipHashMu.Unlock()
+		return "", false
 	}
 	h.zipHashMu.Unlock()
+	sha, err := h.computeZipSHA256(rootPath, cacheKey, relPath)
+	if err != nil {
+		return "", false
+	}
+	return sha, true
+}
+
+func (h *Host) computeZipSHA256(rootPath, cacheKey, relPath string) (string, error) {
 	srcRoot, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return "", err
@@ -136,10 +215,9 @@ func (h *Host) cachedZipSHA256(rootPath string, rootID catalog.ID, relPath strin
 	}
 	sha := hex.EncodeToString(sum.Sum(nil))
 	h.zipHashMu.Lock()
-	if h.zipHashes == nil {
-		h.zipHashes = map[string]string{}
-	}
+	h.loadZipHashesLocked()
 	h.zipHashes[cacheKey] = sha
+	h.saveZipHashesLocked()
 	h.zipHashMu.Unlock()
 	return sha, nil
 }
@@ -199,7 +277,7 @@ func (l *listener) collectionsRequest(w http.ResponseWriter, r *http.Request, se
 					if srcRoot, openErr := os.OpenRoot(rp); openErr == nil {
 						if info, statErr := srcRoot.Stat(scope.Path); statErr == nil && info.Mode().IsRegular() {
 							if hashes, sizeMatch := importedBySize[info.Size()]; sizeMatch {
-								if sha, hashErr := l.host.cachedZipSHA256(rp, scope.RootID, scope.Path, info.Size(), info.ModTime().UnixNano()); hashErr == nil {
+								if sha, ready := l.host.lookupZipSHA256(rp, scope.RootID, scope.Path, info.Size(), info.ModTime().UnixNano()); ready {
 									if ts, matched := hashes[sha]; matched {
 										dto.ImportedAt = ts
 									}
@@ -384,7 +462,60 @@ func (l *listener) takeoutInventory(ctx context.Context, scope catalog.Collectio
 	files, checks = []takeout.File{}, []catalog.MigrationCheck{}
 	var metadataBytes int64
 	found := map[string]bool{}
-	err = grant.Source.WalkTakeout(ctx, scope.Path, func(entry source.Entry) error {
+	seenWalked := map[string]bool{}
+	walkPrefixes := []string{scope.Path}
+	if len(selection) > 0 {
+		// Walk only the unique subdirectories containing the selected batch
+		// instead of re-walking all tens of thousands of files in the Takeout
+		// root on every 50-photo batch.
+		dirSet := map[string]bool{}
+		fallbackFull := false
+		addDir := func(rel string) {
+			d := path.Dir(rel)
+			if d == "." {
+				d = ""
+			}
+			if d == scope.Path || !catalog.WithinCollection(d, scope.Path) {
+				fallbackFull = true
+				return
+			}
+			dirSet[d] = true
+		}
+		for _, name := range selection {
+			addDir(name)
+		}
+		for _, c := range choices {
+			addDir(c.Media)
+			addDir(c.Sidecar)
+		}
+		if !fallbackFull && len(dirSet) > 0 {
+			dirs := make([]string, 0, len(dirSet))
+			for d := range dirSet {
+				dirs = append(dirs, d)
+			}
+			sort.Strings(dirs)
+			// Drop any subdir already covered by a shorter ancestor in dirs.
+			minimal := make([]string, 0, len(dirs))
+			for _, d := range dirs {
+				covered := false
+				for _, prev := range minimal {
+					if strings.HasPrefix(d, prev+"/") {
+						covered = true
+						break
+					}
+				}
+				if !covered {
+					minimal = append(minimal, d)
+				}
+			}
+			walkPrefixes = minimal
+		}
+	}
+	visitEntry := func(entry source.Entry) error {
+		if seenWalked[entry.Path] {
+			return nil
+		}
+		seenWalked[entry.Path] = true
 		if len(selection) > 0 && !selected[entry.Path] && !sidecars[entry.Path] && !(entry.Kind == "metadata" && takeoutSidecarMatchesSelection(entry.Path, selected)) {
 			return nil
 		}
@@ -442,7 +573,12 @@ func (l *listener) takeoutInventory(ctx context.Context, scope catalog.Collectio
 		found[entry.Path] = true
 		checks = append(checks, catalog.MigrationCheck{Root: grant.ID, Revision: grant.Revision, Path: entry.Path, SHA256: result.SHA256, Signature: sig})
 		return nil
-	})
+	}
+	for _, prefix := range walkPrefixes {
+		if err = grant.Source.WalkTakeout(ctx, prefix, visitEntry); err != nil {
+			break
+		}
+	}
 	if err == nil {
 		for name := range selected {
 			if !found[name] {
@@ -550,7 +686,7 @@ func (l *listener) previewTakeout(w http.ResponseWriter, r *http.Request) {
 		problem(w, 429, "Takeout inspection capacity busy")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	scope, grant, err := l.takeoutScope(ctx, input.ID, true)
 	if err != nil {
@@ -764,7 +900,7 @@ func (l *listener) prepareTakeout(w http.ResponseWriter, r *http.Request, sessio
 		problem(w, 409, "Saved Takeout manifest is not ready for this collection")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	var report takeout.Report
 	if err := json.Unmarshal([]byte(preview.Report), &report); err != nil {
@@ -917,12 +1053,17 @@ func applyTakeoutDefaults(manifest migration.Manifest, rawTags []string, rawAlbu
 	return manifest, nil
 }
 
+type cachedTakeoutFiles struct {
+	entries []source.Entry
+	expires time.Time
+}
+
 func (l *listener) takeoutFiles(w http.ResponseWriter, r *http.Request) {
 	var input TakeoutFilesCommand
 	if !decode(w, r, &input) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	scope, grant, err := l.takeoutScope(ctx, input.ID, true)
 	if err != nil {
@@ -933,48 +1074,59 @@ func (l *listener) takeoutFiles(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "Invalid collection pagination cursor")
 		return
 	}
-	boundary, err := grant.Source.InspectCollection(ctx, scope.Path)
-	if err != nil {
-		l.uploadFailure(w, err)
-		return
+	const pageSize = 500
+	cacheKey := scope.ID + ":" + scope.Fingerprint
+	var all []source.Entry
+	fromCache := false
+	if input.After != "" {
+		l.host.takeoutFilesMu.Lock()
+		if cached, ok := l.host.takeoutFilesCache[cacheKey]; ok && time.Now().Before(cached.expires) {
+			all = cached.entries
+			fromCache = true
+		}
+		l.host.takeoutFilesMu.Unlock()
 	}
-	if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
-		problem(w, 409, "Collection evidence changed; rediscover and review again")
-		return
+	if !fromCache {
+		boundary, err := grant.Source.InspectCollection(ctx, scope.Path)
+		if err != nil {
+			l.uploadFailure(w, err)
+			return
+		}
+		if boundary == nil || boundary.Type != scope.Type || boundary.Fingerprint != scope.Fingerprint {
+			problem(w, 409, "Collection evidence changed; rediscover and review again")
+			return
+		}
+		err = grant.Source.WalkTakeout(ctx, scope.Path, func(entry source.Entry) error {
+			if entry.Kind != "image" && entry.Kind != "unsupported" {
+				return nil
+			}
+			all = append(all, entry)
+			return nil
+		})
+		if err != nil {
+			l.uploadFailure(w, err)
+			return
+		}
+		sort.Slice(all, func(i, j int) bool { return all[i].Path < all[j].Path })
+		l.host.takeoutFilesMu.Lock()
+		if l.host.takeoutFilesCache == nil {
+			l.host.takeoutFilesCache = map[string]cachedTakeoutFiles{}
+		}
+		l.host.takeoutFilesCache[cacheKey] = cachedTakeoutFiles{entries: all, expires: time.Now().Add(10 * time.Minute)}
+		l.host.takeoutFilesMu.Unlock()
 	}
-	page := []source.Entry{}
-	total := 0
-	err = grant.Source.WalkTakeout(ctx, scope.Path, func(entry source.Entry) error {
-		if entry.Kind != "image" && entry.Kind != "unsupported" {
-			return nil
-		}
-		total++
-		if entry.Path <= input.After {
-			return nil
-		}
-		position := sort.Search(len(page), func(i int) bool { return page[i].Path >= entry.Path })
-		if position >= 51 {
-			return nil
-		}
-		page = append(page, source.Entry{})
-		copy(page[position+1:], page[position:])
-		page[position] = entry
-		if len(page) > 51 {
-			page = page[:51]
-		}
-		return nil
-	})
-	if err != nil {
-		l.uploadFailure(w, err)
-		return
+	start := 0
+	if input.After != "" {
+		start = sort.Search(len(all), func(i int) bool { return all[i].Path > input.After })
 	}
-	out := TakeoutFilesDTO{Files: []TakeoutFileDTO{}, Total: total}
-	if len(page) > 50 {
-		page = page[:50]
+	end := min(len(all), start+pageSize)
+	page := all[start:end]
+	out := TakeoutFilesDTO{Files: make([]TakeoutFileDTO, 0, len(page)), Total: len(all)}
+	if end < len(all) && len(page) > 0 {
 		out.Next = page[len(page)-1].Path
 	}
 	for _, entry := range page {
-		if entry.Kind == "unsupported" {
+		if entry.Kind == "unsupported" && entry.Signature.Size == 0 {
 			signature, err := grant.Source.Inspect(entry.Path)
 			if err != nil {
 				l.uploadFailure(w, err)

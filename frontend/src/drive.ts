@@ -159,6 +159,10 @@ export class DriveSettings {
     if(!this.isDesktopAdmin)return;
     await this.run(async()=>{this.generation++;this.plan=null;await this.client.library.driveSelectionState({id,enabled,confirmed:true});await this.load()});
   }
+  async backupCatalog(id:string){
+    if(!this.isDesktopAdmin)return;
+    await this.run(async()=>{await this.client.library.driveBackup({id});await this.load()});
+  }
   async preview(id:string){
     await this.run(async()=>{
       this.plan=null;

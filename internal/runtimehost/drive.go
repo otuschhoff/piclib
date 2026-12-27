@@ -23,6 +23,7 @@ type DriveSelectionCommand struct {
 	Relationships           bool   `json:"relationships"`
 	People                  bool   `json:"people"`
 	Tags                    bool   `json:"tags"`
+	BackupCatalog           bool   `json:"backupCatalog"`
 }
 type DrivePreviewCommand struct {
 	SelectionID string `json:"selectionId"`
@@ -444,7 +445,7 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 			problem(w, 400, "Managed root ID required")
 			return
 		}
-		out, err := service.SaveSelection(ctx, drivesync.Selection{ID: in.ID, RootID: id, Subpath: in.Subpath, FolderID: in.FolderID, Privacy: drivesync.Privacy{OriginalMetadataConsent: in.OriginalMetadataConsent, Comments: in.Comments, Albums: in.Albums, Relationships: in.Relationships, People: in.People, Tags: in.Tags}})
+		out, err := service.SaveSelection(ctx, drivesync.Selection{ID: in.ID, RootID: id, Subpath: in.Subpath, FolderID: in.FolderID, Privacy: drivesync.Privacy{OriginalMetadataConsent: in.OriginalMetadataConsent, Comments: in.Comments, Albums: in.Albums, Relationships: in.Relationships, People: in.People, Tags: in.Tags, BackupCatalog: in.BackupCatalog}})
 		if err != nil {
 			l.driveProblem(w, err)
 			return
@@ -479,6 +480,20 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 			l.host.jobs.Notify()
 		}
 		reply(w, 200, drivePlanView(out))
+	case r.Method == "POST" && route == "backup":
+		if !requireDesktopAdmin() {
+			return
+		}
+		var in DriveActionCommand
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := service.BackupCatalog(ctx, in.ID)
+		if err != nil {
+			l.driveProblem(w, err)
+			return
+		}
+		reply(w, 200, driveSelectionView(out))
 	case r.Method == "POST" && (route == "pause" || route == "retry"):
 		var in DriveActionCommand
 		if !decode(w, r, &in) {

@@ -918,6 +918,9 @@ func (s *Service) SaveSelection(ctx context.Context, in Selection) (Selection, e
 			in.ManifestID = v.ManifestID
 			in.ManifestETag = v.ManifestETag
 			in.Generation = v.Generation
+			in.VerifiedAt = v.VerifiedAt
+			in.CatalogBackupAt = v.CatalogBackupAt
+			in.CatalogBackupBytes = v.CatalogBackupBytes
 			in.Superseded = v.Superseded
 			in.revision = v.revision
 			continue

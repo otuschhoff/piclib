@@ -40,9 +40,12 @@ type DriveSelectionDTO struct {
 	Relationships           bool   `json:"relationships"`
 	People                  bool   `json:"people"`
 	Tags                    bool   `json:"tags"`
+	BackupCatalog           bool   `json:"backupCatalog"`
 	RootRevision            string `json:"rootRevision"`
 	Generation              string `json:"generation"`
 	VerifiedAt              string `json:"verifiedAt"`
+	CatalogBackupAt         string `json:"catalogBackupAt"`
+	CatalogBackupBytes      string `json:"catalogBackupBytes"`
 }
 type DrivePlanDTO struct {
 	ID              string         `json:"id"`
@@ -158,7 +161,7 @@ func driveSelectionsView(in []drivesync.Selection) []DriveSelectionDTO {
 }
 
 func driveSelectionView(s drivesync.Selection) DriveSelectionDTO {
-	return DriveSelectionDTO{ID: s.ID, RootID: string(s.RootID), Subpath: s.Subpath, FolderID: s.FolderID, Account: s.Account, Enabled: s.Enabled, State: s.State, OriginalMetadataConsent: s.OriginalMetadataConsent, Comments: s.Comments, Albums: s.Albums, Relationships: s.Relationships, People: s.People, Tags: s.Tags, RootRevision: strconv.FormatInt(s.RootRevision, 10), Generation: strconv.FormatInt(s.Generation, 10), VerifiedAt: s.VerifiedAt}
+	return DriveSelectionDTO{ID: s.ID, RootID: string(s.RootID), Subpath: s.Subpath, FolderID: s.FolderID, Account: s.Account, Enabled: s.Enabled, State: s.State, OriginalMetadataConsent: s.OriginalMetadataConsent, Comments: s.Comments, Albums: s.Albums, Relationships: s.Relationships, People: s.People, Tags: s.Tags, BackupCatalog: s.BackupCatalog, RootRevision: strconv.FormatInt(s.RootRevision, 10), Generation: strconv.FormatInt(s.Generation, 10), VerifiedAt: s.VerifiedAt, CatalogBackupAt: s.CatalogBackupAt, CatalogBackupBytes: strconv.FormatInt(s.CatalogBackupBytes, 10)}
 }
 
 func drivePlansView(in []drivesync.Plan) []DrivePlanDTO {

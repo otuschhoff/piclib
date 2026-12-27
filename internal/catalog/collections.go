@@ -37,7 +37,10 @@ func (s *Store) Collection(ctx context.Context, id string) (out CollectionScope,
 func (s *Store) Collections(ctx context.Context) (out []CollectionScope, err error) {
 	out = []CollectionScope{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+collectionColumns+" FROM collection_scopes ORDER BY root_id,relative_path LIMIT 1001")
+		rows, err := db.QueryContext(ctx, `SELECT c.id,c.namespace,c.relative_path,c.type,c.classifier,c.evidence,c.fingerprint,c.state,c.root_id,c.scan_job,c.root_revision,c.revision,
+			EXISTS(SELECT 1 FROM archive_sessions WHERE archive_sessions.root_id=c.root_id)
+			FROM collection_scopes c JOIN roots r ON r.id=c.root_id JOIN authorized_roots a ON a.root_id=c.root_id
+			WHERE r.forgotten=0 AND a.active=1 ORDER BY c.root_id,c.relative_path LIMIT 1001`)
 		if err != nil {
 			return err
 		}

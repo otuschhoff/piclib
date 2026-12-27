@@ -273,7 +273,7 @@ func (l *listener) prepareMigrationInput(w http.ResponseWriter, r *http.Request,
 		problem(w, 429, "Migration inspection capacity busy")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	var destination catalog.ID
 	var dest catalog.AuthorizedRoot
@@ -619,7 +619,7 @@ func (l *listener) applyMigration(w http.ResponseWriter, r *http.Request, sessio
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	for _, check := range p.Plan.MigrationChecks {
 		grant, err := l.host.store.AuthorizedRoot(ctx, check.Root)

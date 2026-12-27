@@ -155,7 +155,11 @@ func (l *listener) catalogProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, catalog.ErrForbidden):
 		problemCode(w, 403, "forbidden", "Principal changed or does not permit this action; sign in again")
 	case errors.Is(err, catalog.ErrConflict):
-		problemCode(w, 409, "revision_conflict", "Record changed; refresh before retrying")
+		msg := "Record changed; refresh before retrying"
+		if detail, ok := strings.CutPrefix(err.Error(), catalog.ErrConflict.Error()+": "); ok && detail != "" {
+			msg = detail
+		}
+		problemCode(w, 409, "revision_conflict", msg)
 	case errors.Is(err, catalog.ErrStaleCursor):
 		problemCode(w, 409, "stale_cursor", "Catalog changed; restart pagination")
 	case errors.Is(err, catalog.ErrNotFound):

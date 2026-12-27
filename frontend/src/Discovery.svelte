@@ -147,6 +147,7 @@
   }
   async function manage(root:RootDTO,action:string):Promise<void>{
     await client.library.manageRoot({rootId:root.id,expectedRevision:root.revision,action,confirmed:true});
+    takeoutRefresh++;
     await onchanged();
     roleApproved=false;invalidate();
     status=action==='forget'?'Catalog references retired. Source files and retained annotations/history were not deleted.':action==='pause'?'Scan cancellation requested; completed observations remain. Rescan to continue.':'Directory configuration updated. Write consent, if needed, is separate.';
@@ -264,9 +265,9 @@
   </div>
   {#if workspace==='add'&&!flow}<p class="sources-hint">Choose how to add photos. Opening this panel never starts a scan, uploads a file or grants write access.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if status}<p role="status">{status}</p>{/if}
+  {#if status}<p role="status" class="settings-row-actions">{#if busy}<span class="settings-spinner" aria-hidden="true"></span>{/if}<span>{status}</span></p>{/if}
   {#if loadError}<p role="alert">Could not refresh authorized sources: {loadError}. {loaded?'Previously observed sources are retained; refresh before approving copies.':'Storage availability is unknown, not empty.'}</p>{/if}
-  {#if !loaded}<p role="status">{loading?'Loading authorized sources and storage…':'Sources have not been loaded yet.'}</p>{/if}
+  {#if !loaded}<p role="status" class="settings-row-actions">{#if loading}<span class="settings-spinner" aria-hidden="true"></span>{/if}<span>{loading?'Loading authorized sources and storage…':'Sources have not been loaded yet.'}</span></p>{/if}
   {#if !loaded||loadError}<button data-retry-intake-sources disabled={loading} onclick={()=>void load()}>Load / retry authorized sources</button>{/if}
   {#if flow&&job}
     {@const settled=!['queued','running','cancel_requested'].includes(job.state)}

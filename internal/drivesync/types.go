@@ -61,6 +61,7 @@ type Privacy struct {
 	Relationships           bool `json:"relationships"`
 	People                  bool `json:"people"`
 	Tags                    bool `json:"tags"`
+	BackupCatalog           bool `json:"backupCatalog"`
 }
 type Selection struct {
 	ID       string     `json:"id"`
@@ -71,15 +72,17 @@ type Selection struct {
 	Enabled  bool       `json:"enabled"`
 	State    string     `json:"state"`
 	Privacy
-	RootRevision int64               `json:"rootRevision"`
-	Ancestors    []string            `json:"ancestors,omitempty"`
-	Baseline     map[string]Baseline `json:"-"`
-	ManifestID   string              `json:"-"`
-	ManifestETag string              `json:"-"`
-	Generation   int64               `json:"generation"`
-	VerifiedAt   string              `json:"verifiedAt"`
-	Superseded   []catalog.ID        `json:"-"`
-	revision     int64
+	RootRevision       int64               `json:"rootRevision"`
+	Ancestors          []string            `json:"ancestors,omitempty"`
+	Baseline           map[string]Baseline `json:"-"`
+	ManifestID         string              `json:"-"`
+	ManifestETag       string              `json:"-"`
+	Generation         int64               `json:"generation"`
+	VerifiedAt         string              `json:"verifiedAt"`
+	CatalogBackupAt    string              `json:"catalogBackupAt,omitempty"`
+	CatalogBackupBytes int64               `json:"catalogBackupBytes,omitempty"`
+	Superseded         []catalog.ID        `json:"-"`
+	revision           int64
 }
 
 // selectionDisk deliberately separates private operational mappings from DTOs.

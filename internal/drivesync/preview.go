@@ -116,24 +116,12 @@ func (s *Service) metadata(ctx context.Context, selection Selection, f catalog.P
 		}
 	}
 	if selection.Albums {
-		albums, err := s.cfg.Store.Albums(ctx)
+		albums, err := s.cfg.Store.PhotoAlbums(ctx, f.Photo)
 		if err != nil {
 			return out, err
 		}
 		for _, a := range albums {
-			if a.Kind != "manual" {
-				continue
-			}
-			members, err := s.cfg.Store.AlbumMembers(ctx, a.ID)
-			if err != nil {
-				return out, err
-			}
-			for _, p := range members {
-				if p == f.Photo {
-					out.Albums = append(out.Albums, SyncAlbum{string(a.ID), a.Name, a.Description})
-					break
-				}
-			}
+			out.Albums = append(out.Albums, SyncAlbum{string(a.ID), a.Name, a.Description})
 		}
 	}
 	if selection.Relationships {
@@ -525,7 +513,7 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 		if strings.HasPrefix(f.MIMEType, "application/vnd.google-apps.") {
 			return Plan{}, ErrUnsupported
 		}
-		if isManifest(f.Name) {
+		if isManifest(f.Name) || isCatalogBackup(f.Name) {
 			continue
 		}
 		if !payloadMIME(f.MIMEType) || !payloadName(f.Name) || path.Base(f.Name) != f.Name || sourcePath(f.Name) != nil || f.Size < 1 || f.Size > MaxFileBytes {
@@ -571,7 +559,7 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 	var remoteBytes int64
 	for i := range inventory {
 		f := inventory[i]
-		if log.manifests[f.ID] {
+		if log.manifests[f.ID] || isCatalogBackup(f.Name) {
 			continue
 		}
 		if _, current := manifestItems[f.ID]; !current && log.historical[f.ID] {

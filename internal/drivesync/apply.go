@@ -844,7 +844,21 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	p.State = "verified"
 	p.VerifiedAt = sel.VerifiedAt
 	p.Error = ""
-	return s.commitVerified(ctx, &sel, &p)
+	if err := s.commitVerified(ctx, &sel, &p); err != nil {
+		return err
+	}
+	if sel.BackupCatalog {
+		s.setLiveActivity(id, LiveActivity{
+			Phase:      "publishing",
+			Detail:     "Backing up catalog SQLite database to Google Drive…",
+			FilesDone:  transferFilesTotal,
+			FilesTotal: transferFilesTotal,
+		})
+		if err := s.uploadCatalogBackup(ctx, &sel, provider); err != nil {
+			slog.Warn("drive catalog backup failed after verified photo sync", "selection", sel.ID, "error", err)
+		}
+	}
+	return nil
 }
 func valueMetadata(m *Metadata) Metadata {
 	if m == nil {

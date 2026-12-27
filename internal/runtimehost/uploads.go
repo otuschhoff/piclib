@@ -53,6 +53,14 @@ func (h *Host) uploadRoot() (source.Root, error) {
 }
 func (l *listener) uploadFailure(w http.ResponseWriter, err error) {
 	slog.Warn("upload rejected", "request_id", w.Header().Get("X-Piclib-Request-ID"), "error", err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		problemCode(w, 503, "busy", "Takeout file inspection timed out; retry or use a smaller batch")
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		problemCode(w, 503, "canceled", "Request canceled; retry when ready")
+		return
+	}
 	problem(w, 409, err.Error())
 }
 func (l *listener) uploadsRequest(w http.ResponseWriter, r *http.Request) {

@@ -249,12 +249,17 @@ func (l *listener) authorize(w http.ResponseWriter, r *http.Request, s ownerSess
 		h.admissions = make(map[catalog.ID]admission)
 	}
 	a := h.admissions[p.ID]
-	write := r.Method != "GET" && capability != catalog.ReadLibrary
+	readOnlyPost := r.Method == "POST" && (r.URL.Path == "/api/v1/collections/files" || r.URL.Path == "/api/v1/drive/preview")
+	write := r.Method != "GET" && capability != catalog.ReadLibrary && !readOnlyPost
+	maxWrites := 1
+	if l.desktop && p.Role == "owner" {
+		maxWrites = 4
+	}
 	event := r.URL.Path == "/api/v1/events"
 	plan := r.Method == "POST" && (strings.HasPrefix(r.URL.Path, "/api/v1/organization/") || strings.HasPrefix(r.URL.Path, "/api/v1/imports/") || r.URL.Path == "/api/v1/duplicates/compare")
 	thumbnail := r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/media/files/") && strings.HasSuffix(r.URL.Path, "/thumbnail")
 	media := !thumbnail && (r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/media/files/") || r.Method == "POST" && r.URL.Path == "/api/v1/people/context")
-	if thumbnail && a.thumbnails >= 2*catalog.MaxThumbnailWorkers || !thumbnail && a.reads >= 12 || write && a.writes >= 1 || event && a.events >= 2 || plan && a.plans >= 1 {
+	if thumbnail && a.thumbnails >= 2*catalog.MaxThumbnailWorkers || !thumbnail && a.reads >= 12 || write && a.writes >= maxWrites || event && a.events >= 2 || plan && a.plans >= 1 {
 		h.admissionMu.Unlock()
 		problemCode(w, 429, "principal_busy", "Your concurrent request limit is reached; retry after current work finishes")
 		return r, nil, false

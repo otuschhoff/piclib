@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/otuschhoff/piclib/internal/source"
@@ -128,6 +130,55 @@ func (s *Store) Snapshot(ctx context.Context, destination string, companions fun
 	}
 	if companions != nil {
 		return companions(inventory)
+	}
+	return nil
+}
+
+// BackupSQLite creates an atomic online SQLite snapshot via VACUUM INTO (safe
+// to run even while background Drive sync jobs are active), then scrubs
+// ephemeral auth tokens and rebuildable cache/plan tables from the temporary
+// copy so the backup stays lean and free of active session credentials.
+func (s *Store) BackupSQLite(ctx context.Context, destination string) (result error) {
+	if !filepath.IsAbs(destination) {
+		return ErrInvariant
+	}
+	if err := s.readTimeout(ctx, 3*time.Minute, func(ctx context.Context, db *sql.DB) error {
+		if err := driveOwner(ctx, db); err != nil {
+			return err
+		}
+		_, err := db.ExecContext(ctx, "VACUUM INTO ?", destination)
+		return err
+	}); err != nil {
+		_ = os.Remove(destination)
+		return err
+	}
+	if err := PrepareSnapshotDatabase(ctx, destination, false); err != nil {
+		_ = os.Remove(destination)
+		return err
+	}
+	db, err := storage.Open(destination)
+	if err != nil {
+		_ = os.Remove(destination)
+		return err
+	}
+	defer func() {
+		result = errors.Join(result, db.Close())
+		if result != nil {
+			_ = os.Remove(destination)
+		}
+	}()
+	for _, query := range []string{
+		"DELETE FROM drive_records WHERE kind='plan'",
+		"DELETE FROM map_cache",
+		"VACUUM",
+	} {
+		if _, err := db.ExecContext(ctx, query); err != nil {
+			return err
+		}
+	}
+	var busy, log, checkpointed int
+	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed); err != nil {
+		return err
 	}
 	return nil
 }

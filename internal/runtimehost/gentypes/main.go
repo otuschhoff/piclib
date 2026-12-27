@@ -418,6 +418,7 @@ export class LibraryClient {
   async driveApply(input:DriveApplyCommand):Promise<DrivePlanDTO>{return parseDrivePlanDTO(await this.transport('drive/apply','POST',input));}
   async drivePause(input:DriveActionCommand):Promise<DrivePlanDTO>{return parseDrivePlanDTO(await this.transport('drive/pause','POST',input));}
   async driveRetry(input:DriveActionCommand):Promise<DrivePlanDTO>{return parseDrivePlanDTO(await this.transport('drive/retry','POST',input));}
+  async driveBackup(input:DriveActionCommand):Promise<DriveSelectionDTO>{return parseDriveSelectionDTO(await this.transport('drive/backup','POST',input));}
   async collections():Promise<CollectionsDTO>{return parseCollectionsDTO(await this.transport('collections'));}
   async archives():Promise<ArchivesDTO>{return parseArchivesDTO(await this.transport('archives'));}
   async archive(id:string):Promise<ArchiveDTO>{return parseArchiveDTO(await this.transport('archives/'+encodeURIComponent(id)));}

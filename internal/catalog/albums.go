@@ -215,6 +215,31 @@ func (s *Store) AlbumMembers(ctx context.Context, id ID) (out []ID, err error) {
 	return
 }
 
+// PhotoAlbums returns manual albums containing photo without loading or capping
+// the full membership list of large (>1000-photo) albums.
+func (s *Store) PhotoAlbums(ctx context.Context, photo ID) (out []Album, err error) {
+	out = []Album{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT a.id,a.parent_id,a.kind,a.name,a.description,a.rule,a.position,a.revision,a.deleted
+			FROM albums a JOIN album_photos ap ON ap.album_id=a.id JOIN photos p ON p.id=ap.photo_id
+			WHERE ap.photo_id=? AND a.kind='manual' AND a.deleted=0 AND p.deleted=0 AND (p.private=0 OR ?)
+			ORDER BY a.position,a.id LIMIT 101`, photo, privateAccess(ctx))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			a, err := scanAlbum(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, a)
+		}
+		return rows.Err()
+	})
+	return
+}
+
 func validIDs(ids []ID, max int) error {
 	if len(ids) < 1 || len(ids) > max {
 		return fmt.Errorf("%w: select between 1 and %d IDs", ErrInvariant, max)

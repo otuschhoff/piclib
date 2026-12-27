@@ -273,12 +273,17 @@ func (s *Store) PrepareMigration(ctx context.Context, p MigrationRun, probes []M
 			p.Plan.MigrationChecks = append(p.Plan.MigrationChecks, MigrationCheck{Root: *probe.File.SourceRoot, Revision: probe.File.SourceRevision, Path: probe.File.Source, SHA256: probe.File.SHA256, Signature: probe.File.Signature})
 			p.Plan.MigrationChecks = append(p.Plan.MigrationChecks, probe.Checks...)
 		}
+		// Auto-heal stale unapplied previews for this source library so a retry
+		// after a cancelled/interrupted preview never hits a 10-minute lockout.
+		if _, err := tx.ExecContext(ctx, `UPDATE migration_runs SET expires=0 WHERE library=? AND state='prepared' AND expires>unixepoch()`, p.Manifest.Library); err != nil {
+			return err
+		}
 		var busy bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM migration_runs WHERE library=? AND (state='approved' OR (state='prepared' AND expires>unixepoch())))`, p.Manifest.Library).Scan(&busy); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM migration_runs WHERE library=? AND state='approved')`, p.Manifest.Library).Scan(&busy); err != nil {
 			return err
 		}
 		if busy {
-			return fmt.Errorf("%w: source already has a pending migration; finish/retry it or wait for preview expiry", ErrBusy)
+			return fmt.Errorf("%w: this Takeout folder already has an active import batch in progress — wait for it to finish (or retry it in Activity)", ErrBusy)
 		}
 		for _, asset := range p.Manifest.Assets {
 			a, lookup := migrationObject(ctx, tx, p.Manifest.Library, "asset", asset.ID)
