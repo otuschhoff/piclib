@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -115,10 +116,14 @@ func (s *Store) CachedFileThumbnail(ctx context.Context, file ObservedFile, revi
 }
 
 func (s *Store) CacheFileThumbnail(ctx context.Context, file ObservedFile, revision, kind, key string, jpeg []byte, provenance string) error {
-	if !canonicalHash(key) || !canonicalHash(revision) || key != ThumbnailCacheKey(file.ID, revision, kind) ||
-		revision != ThumbnailSourceRevision(file) || (kind != ThumbnailDerivative && kind != PreviewDerivative) ||
-		len(jpeg) == 0 || len(jpeg) > 2<<20 {
-		return ErrInvariant
+	if kind != ThumbnailDerivative && kind != PreviewDerivative {
+		return fmt.Errorf("%w: unsupported thumbnail derivative kind %q", ErrInvariant, kind)
+	}
+	if !canonicalHash(key) || !canonicalHash(revision) || key != ThumbnailCacheKey(file.ID, revision, kind) || revision != ThumbnailSourceRevision(file) {
+		return fmt.Errorf("%w: thumbnail cache key or revision mismatch for file %s (%s)", ErrInvariant, file.ID, kind)
+	}
+	if len(jpeg) == 0 || len(jpeg) > 2<<20 {
+		return fmt.Errorf("%w: rendered %s JPEG for file %s out of bounds (%d bytes; max 2 MiB)", ErrInvariant, kind, file.ID, len(jpeg))
 	}
 	return s.thumbnailWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if err := requireFileAccess(ctx, tx, file.ID); err != nil {
@@ -201,8 +206,11 @@ func (s *Store) CachedThumbnail(ctx context.Context, key string) (jpeg []byte, p
 	return
 }
 func (s *Store) CacheThumbnail(ctx context.Context, key string, jpeg []byte, provenance string) error {
-	if !canonicalHash(key) || len(jpeg) == 0 || len(jpeg) > 2<<20 {
-		return ErrInvariant
+	if !canonicalHash(key) {
+		return fmt.Errorf("%w: invalid thumbnail cache key", ErrInvariant)
+	}
+	if len(jpeg) == 0 || len(jpeg) > 2<<20 {
+		return fmt.Errorf("%w: rendered thumbnail JPEG out of bounds (%d bytes; max 2 MiB)", ErrInvariant, len(jpeg))
 	}
 	return s.thumbnailWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		digest, err := s.writeThumbnailFile(ctx, key, ThumbnailDerivative, jpeg)

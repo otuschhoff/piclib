@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -11,11 +12,17 @@ import (
 // atomically, fenced by current owner, account epoch and managed-root authority.
 func (s *Store) CommitDriveVerification(ctx context.Context, account string, epoch int64, root ID, rootRevision int64, selection, plan DriveRecord) error {
 	if selection.Kind != "selection" || plan.Kind != "plan" || selection.Revision < 1 || plan.Revision < 1 {
-		return ErrInvariant
+		return fmt.Errorf("%w: drive verification requires positive selection and plan revisions (selection=%d, plan=%d)", ErrInvariant, selection.Revision, plan.Revision)
 	}
 	for _, r := range []DriveRecord{selection, plan} {
-		if r.ID == "" || len(r.Data) > 64<<20 || !json.Valid(r.Data) {
-			return ErrInvariant
+		if r.ID == "" {
+			return fmt.Errorf("%w: drive verification %s record missing ID", ErrInvariant, r.Kind)
+		}
+		if len(r.Data) > 64<<20 {
+			return fmt.Errorf("%w: drive verification %s record exceeds 64 MiB (%d bytes)", ErrInvariant, r.Kind, len(r.Data))
+		}
+		if !json.Valid(r.Data) {
+			return fmt.Errorf("%w: drive verification %s record is not valid JSON", ErrInvariant, r.Kind)
 		}
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {

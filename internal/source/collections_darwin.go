@@ -143,7 +143,7 @@ func collectionAt(ctx context.Context, dir *os.File, relative string) (out *Coll
 	if err != nil {
 		return nil, err
 	}
-	if len(evidence) == 0 && !product && !limited {
+	if len(evidence) == 0 && !product {
 		return nil, nil
 	}
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -51,7 +52,7 @@ func (s *Store) DrivePerson(ctx context.Context, id string) (out Person, err err
 // when a received entity has a different native catalog identifier.
 func (s *Store) DriveMetadataIdentity(ctx context.Context, namespace, kind, local string) (string, error) {
 	if namespace == "" || local == "" || (kind != "comment" && kind != "album" && kind != "face" && kind != "person" && kind != "photo" && kind != "version" && kind != "representation" && kind != "tag") {
-		return "", ErrInvariant
+		return "", fmt.Errorf("%w: invalid drive metadata identity (kind=%q)", ErrInvariant, kind)
 	}
 	remote := local
 	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
@@ -72,11 +73,11 @@ func (s *Store) DriveMetadataIdentity(ctx context.Context, namespace, kind, loca
 // The caller obtains fresh review and supplies the current catalog clock.
 func (s *Store) MergeDriveMetadata(ctx context.Context, namespace string, file ID, expected int64, in DriveMetadata) error {
 	if len(namespace) > 256 || namespace == "" || len(in.Comments) > 100 || len(in.Albums) > 100 || len(in.Faces) > 100 {
-		return ErrInvariant
+		return fmt.Errorf("%w: drive metadata merge exceeds limits (comments=%d, albums=%d, faces=%d)", ErrInvariant, len(in.Comments), len(in.Albums), len(in.Faces))
 	}
 	for _, c := range in.Comments {
 		if c.ID == "" {
-			return ErrInvariant
+			return fmt.Errorf("%w: drive metadata comment missing ID", ErrInvariant)
 		}
 		if err := (CommentInput{Source: c.Source, Readable: c.Source, Format: c.Format, Author: c.Author}).Validate(); err != nil {
 			return err
@@ -84,7 +85,7 @@ func (s *Store) MergeDriveMetadata(ctx context.Context, namespace string, file I
 	}
 	for _, a := range in.Albums {
 		if a.ID == "" {
-			return ErrInvariant
+			return fmt.Errorf("%w: drive metadata album missing ID", ErrInvariant)
 		}
 		if err := (Album{Kind: "manual", Name: a.Name, Description: a.Description}).Validate(); err != nil {
 			return err
@@ -92,22 +93,22 @@ func (s *Store) MergeDriveMetadata(ctx context.Context, namespace string, file I
 	}
 	for _, f := range in.Faces {
 		if f.ID == "" || !text(f.Name, 128) || (f.State != "confirmed" && f.State != "unknown" && f.State != "ignored" && f.State != "not_face") {
-			return ErrInvariant
+			return fmt.Errorf("%w: drive metadata face has invalid ID, name or state %q", ErrInvariant, f.State)
 		}
 		if err := f.Region.Validate(); err != nil {
 			return err
 		}
 	}
 	if in.VersionTitle != nil && !text(*in.VersionTitle, 512) {
-		return ErrInvariant
+		return fmt.Errorf("%w: drive metadata version title exceeds 512 bytes or is invalid UTF-8", ErrInvariant)
 	}
 	if in.Role != "" && !validDriveRole(in.Role, in.Position) {
-		return ErrInvariant
+		return fmt.Errorf("%w: drive metadata invalid representation role %q or position %d", ErrInvariant, in.Role, in.Position)
 	}
 	for _, id := range []string{in.SourcePhoto, in.SourceVersion, in.SourceRepresentation} {
 		if id != "" {
 			if _, err := ParseID(id); err != nil {
-				return ErrInvariant
+				return fmt.Errorf("%w: drive metadata invalid source identity", ErrInvariant)
 			}
 		}
 	}
@@ -304,7 +305,7 @@ func (s *Store) MergeDriveMetadata(ctx context.Context, namespace string, file I
 			var person any
 			if f.State == "confirmed" {
 				if strings.TrimSpace(f.Name) == "" {
-					return ErrInvariant
+					return fmt.Errorf("%w: confirmed drive metadata face requires a non-empty person name", ErrInvariant)
 				}
 				pid, err := driveEntity(ctx, tx, namespace, "person", f.Person, "")
 				if err != nil {
@@ -407,7 +408,7 @@ func driveEntity(ctx context.Context, tx *sql.Tx, namespace, kind, remote, local
 // durable sync plan retains both names and the signature before touching bytes.
 func (s *Store) CommitDriveMove(ctx context.Context, root ID, rootRevision int64, file ID, fileRevision int64, from, to, hash string, sig source.Signature, recovery bool) error {
 	if source.Relative(from) != nil || source.Relative(to) != nil || !canonicalHash(hash) {
-		return ErrInvariant
+		return fmt.Errorf("%w: drive move requires safe relative paths and a canonical SHA-256 hash", ErrInvariant)
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if err := driveOwner(ctx, tx); err != nil {

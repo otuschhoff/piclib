@@ -78,11 +78,11 @@ func (s *Store) CreateArchiveClassification(ctx context.Context, root Authorized
 
 func (s *Store) createScan(ctx context.Context, root AuthorizedRoot, key string, force bool, scope CollectionScope, classificationOnly, repairDeviceChanges bool) (ID, error) {
 	if len(key) < 8 || len(key) > 128 {
-		return "", ErrInvariant
+		return "", fmt.Errorf("%w: scan request key must be 8-128 characters (got %d)", ErrInvariant, len(key))
 	}
 	for _, b := range []byte(key) {
 		if b < 33 || b > 126 {
-			return "", ErrInvariant
+			return "", fmt.Errorf("%w: scan request key must contain printable ASCII without whitespace", ErrInvariant)
 		}
 	}
 	intentData := fmt.Sprintf("%s:%s:%d:%t", ScanKind, root.ID, root.Revision, force)

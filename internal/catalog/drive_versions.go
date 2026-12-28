@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"fmt"
 )
 
 // ReserveDriveRepresentation retains the normal recoverable native import
@@ -24,7 +25,7 @@ func (s *Store) ReserveDriveRepresentation(ctx context.Context, root ID, descrip
 
 func (s *Store) DriveRepresentationRole(ctx context.Context, file ID, expected int64, role string, position int, preferred bool) error {
 	if !validDriveRole(role, position) {
-		return ErrInvariant
+		return fmt.Errorf("%w: invalid drive representation role %q or position %d", ErrInvariant, role, position)
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if err := driveOwner(ctx, tx); err != nil {

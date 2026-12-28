@@ -237,6 +237,7 @@
     if(flow==='takeout'&&job&&job.kind==='scan-reference-v1'&&job.state==='completed'&&job.id!==lastTakeoutScanCompleted){
       lastTakeoutScanCompleted=job.id;
       takeoutRefresh++;
+      void load();
     }
   });
   $effect(()=>{

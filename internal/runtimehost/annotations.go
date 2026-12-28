@@ -75,7 +75,7 @@ func (l *listener) organizationProblem(w http.ResponseWriter, err error) {
 		l.catalogProblem(w, err)
 		return
 	}
-	slog.Warn("catalog organization edit rejected", "request_id", w.Header().Get("X-Piclib-Request-ID"), "error", err)
+	slog.Warn("catalog organization edit rejected", requestLogAttrs(w, "error", err)...)
 	problemCode(w, 400, "invalid_catalog_edit", err.Error())
 }
 func (l *listener) annotationsRequest(w http.ResponseWriter, r *http.Request) {

@@ -132,7 +132,40 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	return true
 }
 
+type requestResponseWriter struct {
+	http.ResponseWriter
+	method string
+	path   string
+}
+
+func (rw *requestResponseWriter) Unwrap() http.ResponseWriter { return rw.ResponseWriter }
+
+func requestLogAttrs(w http.ResponseWriter, extra ...any) []any {
+	attrs := make([]any, 0, 6+len(extra))
+	if id := w.Header().Get("X-Piclib-Request-ID"); id != "" {
+		attrs = append(attrs, "request_id", id)
+	}
+	for current := w; current != nil; {
+		if rw, ok := current.(*requestResponseWriter); ok {
+			if rw.method != "" {
+				attrs = append(attrs, "method", rw.method)
+			}
+			if rw.path != "" {
+				attrs = append(attrs, "path", rw.path)
+			}
+			break
+		}
+		u, ok := current.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		current = u.Unwrap()
+	}
+	return append(attrs, extra...)
+}
+
 func (l *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w = &requestResponseWriter{ResponseWriter: w, method: r.Method, path: r.URL.Path}
 	role := "browser"
 	if l.desktop {
 		role = "desktop"

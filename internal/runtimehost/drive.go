@@ -128,7 +128,7 @@ func (h *Host) DriveCallback(w http.ResponseWriter, r *http.Request) {
 			current := !h.closed && (h.desktop == l || h.browser == l || h.browserHTTP == l)
 			h.mu.Unlock()
 			if current && service.MatchesCallback(r.URL.Query().Get("state"), session.token, session.principal) && l.active(session) {
-				l.driveRequest(w, r, session)
+				l.driveRequest(&requestResponseWriter{ResponseWriter: w, method: r.Method, path: r.URL.Path}, r, session)
 				return
 			}
 		}
@@ -146,10 +146,18 @@ func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, drivesync.ErrDisconnected):
 		problem(w, 409, "Google Drive is disconnected. Reconnect your Google account first.")
 	case errors.Is(err, drivesync.ErrReview), errors.Is(err, catalog.ErrConflict):
-		slog.Warn("google drive review required", "error", err)
+		slog.Warn("google drive review required", requestLogAttrs(w, "error", err)...)
 		problem(w, 409, "Files changed since the last preview. Run a fresh preview before syncing.")
 	case errors.Is(err, drivesync.ErrUnsupported):
+		slog.Warn("google drive unsupported request", requestLogAttrs(w, "error", err)...)
 		problem(w, 422, "Unsupported folder or transfer size (max 20,000 files, 128 MiB/file, 512 GiB/run).")
+	case errors.Is(err, catalog.ErrInvariant):
+		if detail, ok := strings.CutPrefix(err.Error(), catalog.ErrInvariant.Error()+": "); ok && detail != "" && !strings.ContainsRune(detail, '\n') {
+			slog.Warn("google drive invariant rejected", requestLogAttrs(w, "error", err)...)
+			problemCode(w, 400, "invalid_request", detail)
+			return
+		}
+		l.jobProblem(w, err)
 	case errors.As(err, &provider):
 		switch provider.Kind {
 		case driveprovider.Auth:
@@ -161,10 +169,10 @@ func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 		case driveprovider.NotFound:
 			problem(w, 404, "Google Drive folder or file not found (or Piclib cannot access it). Piclib can only access folders it created — create a new Drive folder below and use that folder.")
 		case driveprovider.Incomplete, driveprovider.Unsupported, driveprovider.Invalid, driveprovider.Transport, driveprovider.Integrity:
-			slog.Warn("google drive provider error", "kind", provider.Kind, "status", provider.Status, "operation", provider.Operation, "error", provider.Error())
+			slog.Warn("google drive provider error", requestLogAttrs(w, "kind", provider.Kind, "status", provider.Status, "operation", provider.Operation, "error", provider.Error())...)
 			problem(w, 502, "Could not verify the Google Drive response ("+provider.Error()+"). Check your connection and try again.")
 		default:
-			slog.Warn("google drive provider error", "kind", provider.Kind, "status", provider.Status, "operation", provider.Operation, "error", provider.Error())
+			slog.Warn("google drive provider error", requestLogAttrs(w, "kind", provider.Kind, "status", provider.Status, "operation", provider.Operation, "error", provider.Error())...)
 			problem(w, 502, "Could not verify the Google Drive response ("+provider.Error()+"). Check your connection and try again.")
 		}
 	default:

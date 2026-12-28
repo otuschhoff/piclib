@@ -171,13 +171,13 @@ func (l *listener) catalogProblem(w http.ResponseWriter, err error) {
 		}
 		problemCode(w, 503, "busy", msg)
 	case errors.Is(err, context.Canceled):
-		slog.Debug("catalog API request canceled", "request_id", w.Header().Get("X-Piclib-Request-ID"))
+		slog.Debug("catalog API request canceled", requestLogAttrs(w)...)
 		problemCode(w, 503, "canceled", "Request canceled; refresh after reconnecting")
 	case errors.Is(err, context.DeadlineExceeded):
-		slog.Warn("catalog API deadline exceeded", "request_id", w.Header().Get("X-Piclib-Request-ID"))
+		slog.Warn("catalog API deadline exceeded", requestLogAttrs(w)...)
 		problemCode(w, 503, "busy", "Catalog operation timed out; refresh before retrying")
 	default:
-		slog.Error("catalog API failed", "request_id", w.Header().Get("X-Piclib-Request-ID"), "error", err)
+		slog.Error("catalog API failed", requestLogAttrs(w, "error", err)...)
 		problemCode(w, 500, "internal_error", "Catalog operation failed; see application log")
 	}
 }

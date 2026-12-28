@@ -3,6 +3,7 @@ package drivesync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -31,11 +32,11 @@ func (s *Service) CreateFolder(ctx context.Context, name string) (Folder, error)
 		return Folder{}, err
 	}
 	if name == "" || name != strings.TrimSpace(name) || len(name) > 128 || !utf8.ValidString(name) || strings.ContainsAny(name, "/\\") {
-		return Folder{}, catalog.ErrInvariant
+		return Folder{}, fmt.Errorf("%w: Google Drive folder name must be 1-128 trimmed UTF-8 bytes without slashes", catalog.ErrInvariant)
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) {
-			return Folder{}, catalog.ErrInvariant
+			return Folder{}, fmt.Errorf("%w: Google Drive folder name must not contain control characters", catalog.ErrInvariant)
 		}
 	}
 	provider, a, err := s.client(ctx)

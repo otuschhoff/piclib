@@ -36,7 +36,7 @@ func (s *Service) resolveSecretDirectory() (string, error) {
 		dir = filepath.Join(filepath.Dir(library), ".piclib-drive-"+hash([]byte(library))[:24])
 	}
 	if !filepath.IsAbs(dir) {
-		return "", catalog.ErrInvariant
+		return "", fmt.Errorf("%w: Drive secret directory must be an absolute path", catalog.ErrInvariant)
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
 	if err != nil || parent != filepath.Clean(filepath.Dir(dir)) {
@@ -44,7 +44,7 @@ func (s *Service) resolveSecretDirectory() (string, error) {
 	}
 	rel, err := filepath.Rel(library, dir)
 	if err != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, "../") {
-		return "", catalog.ErrInvariant
+		return "", fmt.Errorf("%w: Drive secret directory must be outside the library directory", catalog.ErrInvariant)
 	}
 	return dir, nil
 }
@@ -74,7 +74,7 @@ func (s *Service) ensureSecretDirectory() (string, error) {
 	}
 	rel, err := filepath.Rel(library, secret)
 	if err != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, "../") {
-		return "", catalog.ErrInvariant
+		return "", fmt.Errorf("%w: resolved Drive secret directory must be outside the library directory", catalog.ErrInvariant)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || secret != filepath.Clean(dir) {
@@ -98,7 +98,7 @@ func (s *Service) buildOAuth(c *driveprovider.Config) (*driveprovider.OAuth, err
 // configured by the local desktop admin.
 func New(cfg Config) (*Service, error) {
 	if cfg.Store == nil || cfg.Library == "" {
-		return nil, catalog.ErrInvariant
+		return nil, fmt.Errorf("%w: Drive sync requires a catalog store and library path", catalog.ErrInvariant)
 	}
 	s := &Service{cfg: cfg, flows: map[string]pendingFlow{}, running: map[string]context.CancelFunc{}}
 	configPath := cfg.OAuthConfigPath
@@ -113,7 +113,7 @@ func New(cfg Config) (*Service, error) {
 		}
 		configPath = savedPath
 	} else if !filepath.IsAbs(configPath) {
-		return nil, catalog.ErrInvariant
+		return nil, fmt.Errorf("%w: Drive OAuth config path must be absolute", catalog.ErrInvariant)
 	}
 	if _, err := s.ensureSecretDirectory(); err != nil {
 		return nil, err
@@ -437,7 +437,7 @@ func (s *Service) SetUploadWorkers(ctx context.Context, workers int) (Status, er
 		return Status{}, err
 	}
 	if workers < 1 || workers > MaxUploadWorkers {
-		return Status{}, catalog.ErrInvariant
+		return Status{}, fmt.Errorf("%w: Drive upload workers must be between 1 and %d", catalog.ErrInvariant, MaxUploadWorkers)
 	}
 	a, rev, err := s.loadAccount(ctx)
 	if err != nil {
@@ -844,7 +844,7 @@ func (s *Service) SaveSelection(ctx context.Context, in Selection) (Selection, e
 		in.ID = uuid.NewString()
 	}
 	if id, err := uuid.Parse(in.ID); err != nil || id.String() != in.ID {
-		return Selection{}, catalog.ErrInvariant
+		return Selection{}, fmt.Errorf("%w: Drive selection ID must be a canonical UUID", catalog.ErrInvariant)
 	}
 	if in.Subpath != "" {
 		if err := sourcePath(in.Subpath); err != nil {

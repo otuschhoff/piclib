@@ -1,5 +1,5 @@
 <script lang="ts">
-  import {onMount} from 'svelte';
+  import {onMount,untrack} from 'svelte';
   import {APIError,type Client} from './api';
   import {formatBytes} from './format';
   import type {CollectionDTO,TakeoutPreviewDTO,TakeoutFileDTO,TakeoutChoiceDTO,MigrationDTO,MigrationDetailDTO,OperationRootDTO} from './contracts';
@@ -31,7 +31,7 @@
     return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(d);
   }
   let preview=$state<TakeoutPreviewDTO|null>(null),prepared=$state<MigrationDTO|null>(null),result=$state<MigrationDetailDTO|null>(null);
-  let mounted=false,generation=0;
+  let mounted=false,generation=0,lastRefreshTrigger=0;
   let detailsEl=$state<HTMLDetailsElement|null>(null);
   function typeEnabled(kind:string):boolean{
     if(kind==='ordinary')return detectTypes.ordinary;
@@ -373,7 +373,13 @@
       }
     }finally{busy=false;quickRunning=false;quickStop=false;zipExtractStage=''}
   }
-  $effect(()=>{if(refreshTrigger&&mounted&&open)void act(refresh)});
+  $effect(()=>{
+    const trigger=refreshTrigger;
+    if(trigger&&trigger!==lastRefreshTrigger&&mounted&&open){
+      lastRefreshTrigger=trigger;
+      untrack(()=>{void act(refresh)});
+    }
+  });
   // Multi-GB Takeout ZIPs warm their SHA-256 checksums asynchronously on the
   // server so the list renders immediately. Quietly re-check once checksums warm.
   $effect(()=>{

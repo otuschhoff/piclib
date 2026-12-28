@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -197,5 +198,51 @@ func TestCollectionMultipleContainedTakeoutsLocalizedAndDirectRoot(t *testing.T)
 	scope, err := directRoot.InspectCollection(context.Background(), "")
 	if err != nil || scope == nil || scope.Type != "google_photos_takeout" {
 		t.Fatalf("direct Google Photos root not detected recursively: scope=%+v err=%v", scope, err)
+	}
+}
+
+func TestOrdinaryRootWithLargeSubfolderNotMarkedAmbiguous(t *testing.T) {
+	base := t.TempDir()
+	// An ordinary root containing a subfolder with >256 child dirs alongside a
+	// nested Takeout/Google Photos directory must stay ordinary (nil) so
+	// WalkCollections descends and discovers the nested Takeout.
+	large := filepath.Join(base, "Handy Backup")
+	if err := os.MkdirAll(large, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxTakeoutProbeChildren+5; i++ {
+		if err := os.Mkdir(filepath.Join(large, fmt.Sprintf("dir-%04d", i)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	takeoutDir := filepath.Join(base, "Pictures.data", "google-photos", "Takeout", "Google Photos", "Album")
+	if err := os.MkdirAll(takeoutDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(takeoutDir, "p.jpg"), []byte("pic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(takeoutDir, "p.jpg.supplemental-metadata.json"), []byte(`{"title":"p.jpg","photoTakenTime":{"timestamp":"1710000000"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := Authorize(base, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, err := root.InspectCollection(context.Background(), "")
+	if err != nil || top != nil {
+		t.Fatalf("ordinary root with large subfolder was misclassified: top=%+v err=%v", top, err)
+	}
+	foundTakeout := false
+	if err := root.WalkCollections(context.Background(), func(e Entry) error {
+		if e.Collection != nil && e.Path == "Pictures.data/google-photos/Takeout/Google Photos" && e.Collection.Type == "google_photos_takeout" {
+			foundTakeout = true
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !foundTakeout {
+		t.Fatal("nested Google Photos Takeout was not discovered")
 	}
 }

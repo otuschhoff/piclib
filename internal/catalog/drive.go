@@ -86,8 +86,17 @@ func (s *Store) DriveRecords(ctx context.Context, kind string) (out []DriveRecor
 }
 
 func (s *Store) SaveDriveRecord(ctx context.Context, r DriveRecord) (next int64, err error) {
-	if (r.Kind != "account" && r.Kind != "selection" && r.Kind != "plan") || !text(r.ID, 128) || r.ID == "" || len(r.Data) > 64<<20 || !json.Valid(r.Data) {
-		return 0, ErrInvariant
+	if r.Kind != "account" && r.Kind != "selection" && r.Kind != "plan" {
+		return 0, fmt.Errorf("%w: invalid drive record kind %q", ErrInvariant, r.Kind)
+	}
+	if !text(r.ID, 128) || r.ID == "" {
+		return 0, fmt.Errorf("%w: invalid drive %s record ID", ErrInvariant, r.Kind)
+	}
+	if len(r.Data) > 64<<20 {
+		return 0, fmt.Errorf("%w: drive %s record exceeds 64 MiB (%d bytes)", ErrInvariant, r.Kind, len(r.Data))
+	}
+	if !json.Valid(r.Data) {
+		return 0, fmt.Errorf("%w: drive %s record is not valid JSON", ErrInvariant, r.Kind)
 	}
 	err = s.writeTimeout(ctx, 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		if err := driveOwner(ctx, tx); err != nil {

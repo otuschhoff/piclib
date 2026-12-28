@@ -44,7 +44,7 @@ func openThumbnailDirectory(library string) (*os.Root, error) {
 
 func thumbnailPath(key, kind string) (string, error) {
 	if !canonicalHash(key) || (kind != ThumbnailDerivative && kind != PreviewDerivative) {
-		return "", ErrInvariant
+		return "", fmt.Errorf("%w: invalid thumbnail cache key or kind %q", ErrInvariant, kind)
 	}
 	dir := "thumbnails"
 	if kind == PreviewDerivative {
