@@ -12,6 +12,25 @@ import (
 	"github.com/otuschhoff/piclib/internal/driveprovider"
 )
 
+// listedUploadMatches checks whether a freshly listed Drive v3 object already
+// satisfies all identity, parent, operation-intent and server-computed SHA-256
+// proofs required by verifyOwnUpload without an extra per-file files.get call.
+func listedUploadMatches(current driveprovider.File, id, intent, folder, remoteName string, expectedBytes int64, expectedWireHash string) bool {
+	if current.SHA256Checksum == "" || expectedWireHash == "" {
+		return false
+	}
+	return current.ID == id &&
+		current.Name == path.Base(remoteName) &&
+		current.Size == expectedBytes &&
+		!current.Trashed &&
+		current.DriveID == "" &&
+		current.OwnedByMe &&
+		len(current.Parents) == 1 && current.Parents[0] == folder &&
+		current.AppProperties[driveprovider.OperationKey] == intent &&
+		(current.MIMEType == "" || current.MIMEType == uploadMIME(remoteName)) &&
+		strings.EqualFold(current.SHA256Checksum, expectedWireHash)
+}
+
 // Newly allocated, unpublished intent IDs have no reviewed remote baseline.
 // Establish their first immutable snapshot only after server-side revision
 // settlement, while proving the exact intended bytes and object identity.

@@ -62,6 +62,11 @@
     if (active.state === 'quota') return 'Drive · waiting on quota…';
     const transfer = Number(active.transferBytes) || Number(active.bytes) || 0;
     const done = Number(active.processedBytes) || 0;
+    if (active.livePhase === 'verifying') {
+      return active.liveFilesTotal > 0 ? `Drive · verifying ${active.liveFilesDone}/${active.liveFilesTotal}` : 'Drive · verifying…';
+    }
+    if (active.livePhase === 'publishing') return 'Drive · saving manifest…';
+    if (active.livePhase === 'backup') return 'Drive · backing up DB…';
     if (active.liveFilesTotal > 0) {
       const pct = transfer > 0 ? Math.min(100, Math.round((done / transfer) * 100)) : 0;
       return `Drive · ${active.liveFilesDone}/${active.liveFilesTotal} (${pct}%)`;
@@ -70,7 +75,7 @@
       const pct = Math.min(100, Math.round((done / transfer) * 100));
       return `Drive · ${pct}%`;
     }
-    return active.livePhase === 'verifying' ? 'Drive · verifying…' : active.livePhase === 'publishing' ? 'Drive · saving…' : 'Drive · syncing…';
+    return 'Drive · syncing…';
   }
 
   function failure(cause: unknown,loadingFailure=false): void {

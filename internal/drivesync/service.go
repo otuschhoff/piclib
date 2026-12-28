@@ -376,14 +376,57 @@ func decodePlanRecord(r catalog.DriveRecord) (Plan, error) {
 		return Plan{}, err
 	}
 	p := d.Plan
-	p.Items = []Item{}
+	p.Items = make([]Item, 0, len(d.Entries))
+	outByKey := make(map[string]*Metadata, len(d.Entries))
 	for _, i := range d.Entries {
+		outgoing := i.Outgoing
+		incoming := i.Incoming
+		if i.IncomingSameOut && incoming == nil && outgoing != nil {
+			copyMeta := *outgoing
+			incoming = &copyMeta
+		}
+		common := i.Common
+		if common != nil && common.Metadata == nil {
+			if i.CommonSameOut && outgoing != nil {
+				copyMeta := *outgoing
+				common.Metadata = &copyMeta
+			} else if i.CommonSameIn && incoming != nil {
+				copyMeta := *incoming
+				common.Metadata = &copyMeta
+			}
+		}
 		i.Item.Local = i.LocalFile
 		i.Item.Remote = i.RemoteFile
-		i.Item.Metadata = i.Incoming
-		i.Item.LocalMetadata = i.Outgoing
-		i.Item.Baseline = i.Common
+		i.Item.Metadata = incoming
+		i.Item.LocalMetadata = outgoing
+		if i.Item.IncomingMetadata == nil {
+			i.Item.IncomingMetadata = incoming
+		}
+		if i.Item.OutgoingMetadata == nil {
+			i.Item.OutgoingMetadata = outgoing
+		}
+		i.Item.Baseline = common
+		if outgoing != nil {
+			outByKey[i.Item.Key] = outgoing
+		}
 		p.Items = append(p.Items, i.Item)
+	}
+	if len(d.Checkpoints) > 0 {
+		for key, cp := range d.Checkpoints {
+			if cp.Result != nil && cp.ResultMetaSameOut && cp.Result.Metadata == nil {
+				if out := outByKey[key]; out != nil {
+					copyMeta := *out
+					cp.Result.Metadata = &copyMeta
+				}
+			}
+			if cp.MetaSameResult && cp.Metadata == nil && cp.Result != nil && cp.Result.Metadata != nil {
+				copyMeta := *cp.Result.Metadata
+				cp.Metadata = &copyMeta
+			}
+			cp.ResultMetaSameOut = false
+			cp.MetaSameResult = false
+			d.Checkpoints[key] = cp
+		}
 	}
 	p.Epoch = d.AccountEpoch
 	p.SelectionRevision = d.SelectionRev
@@ -393,6 +436,9 @@ func decodePlanRecord(r catalog.DriveRecord) (Plan, error) {
 	p.ManifestID = d.RemoteManifestID
 	p.ManifestHash = d.RemoteManifestHash
 	p.Approval = d.Approved
+	if d.Checkpoints == nil {
+		d.Checkpoints = map[string]Progress{}
+	}
 	p.Progress = d.Checkpoints
 	p.Actor = d.Principal
 	p.revision = r.Revision

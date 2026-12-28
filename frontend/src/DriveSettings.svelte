@@ -193,10 +193,21 @@
     if(plan.state==='quota')return formatRetryCountdown(plan.retryAt??'',now)||'Waiting for Google Drive quota…';
     if(plan.liveDetail)return plan.liveDetail;
     if(plan.livePhase==='listing')return 'Scanning Google Drive folder…';
-    if(plan.livePhase==='verifying')return 'Verifying Google Drive folder…';
-    if(plan.livePhase==='publishing')return 'Saving sync checkpoint…';
+    if(plan.livePhase==='verifying')return 'Verifying synced files on Google Drive…';
+    if(plan.livePhase==='publishing')return 'Uploading sync manifest & saving checkpoint…';
+    if(plan.livePhase==='backup')return 'Backing up catalog database to Google Drive…';
     if(processed<=0)return 'Checking Google Drive folder…';
     return 'Uploading photos to Google Drive…';
+  }
+  function planSteps(plan:{state:string;livePhase?:string},backupEnabled:boolean):{label:string;status:'done'|'active'|'pending'}[]{
+    const phase=plan.livePhase||'';
+    const order=['uploading','verifying','publishing',...(backupEnabled?['backup']:[])];
+    const activeIndex=plan.state==='queued'||phase==='listing'?0:Math.max(0,order.indexOf(phase));
+    const labels:Record<string,string>={uploading:'Transfer files',verifying:'Verify files',publishing:'Save manifest',backup:'DB backup'};
+    return order.map((key,idx)=>({
+      label:`${idx+1}. ${labels[key]}`,
+      status:idx<activeIndex?'done':idx===activeIndex?'active':'pending',
+    }));
   }
   function topFolderOf(filePath:string):string{
     const idx=filePath.indexOf('/');
@@ -397,6 +408,9 @@
           {@const eta=base?estimateBytesRemaining(processed,transferTotal,base.startedAt,nowMs,base.initialBytes):null}
           {@const speed=formatSpeed(processed,base,nowMs)}
           {@const stateInfo=friendlyPlanState(plan.state)}
+          {@const postTransfer=plan.livePhase==='verifying'||plan.livePhase==='publishing'||plan.livePhase==='backup'}
+          {@const verifyPct=plan.livePhase==='verifying'&&plan.liveFilesTotal>0?Math.min(100,Math.round((plan.liveFilesDone/plan.liveFilesTotal)*100)):null}
+          {@const steps=planSteps(plan,Boolean(sel?.backupCatalog))}
           <li class="settings-row">
             <div class="settings-row-main">
               <div class="settings-row-actions">
@@ -404,8 +418,32 @@
                 <strong>{sel?(rootNames.get(sel.rootId)??`Folder ${sel.rootId}`)+(sel.subpath?` / ${sel.subpath}`:''):'Google Drive sync'}</strong>
                 <span class="settings-badge" class:ok={stateInfo.tone==='ok'} class:warn={stateInfo.tone==='warn'}>{stateInfo.label}</span>
               </div>
-              <p class="settings-row-meta" style="margin-top:.3rem">{planStageLabel(plan,processed,nowMs)}</p>
-              {#if transferTotal>0}
+              <div class="settings-row-actions" data-drive-sync-steps style="margin-top:.35rem;gap:.35rem;flex-wrap:wrap">
+                {#each steps as step}
+                  <span class="settings-badge" class:ok={step.status==='done'} style={step.status==='active'?'font-weight:600;border-color:var(--accent,#477767)':step.status==='pending'?'opacity:.55':''}>
+                    {#if step.status==='done'}✓ {/if}{step.label}
+                  </span>
+                {/each}
+              </div>
+              <p class="settings-row-meta" style="margin-top:.35rem">{planStageLabel(plan,processed,nowMs)}</p>
+              {#if postTransfer}
+                {#if verifyPct!==null}
+                  <progress class="job-progress-bar" value={plan.liveFilesDone} max={plan.liveFilesTotal} style="margin-top:.35rem"></progress>
+                  <p class="settings-row-meta" role="status">
+                    <strong>{plan.liveFilesDone.toLocaleString()} / {plan.liveFilesTotal.toLocaleString()}</strong> files verified ({verifyPct}%){#if transferTotal>0} · Transfers done ({formatBytes(String(transferTotal))}){/if}
+                  </p>
+                {:else}
+                  <progress class="job-progress-bar" style="margin-top:.35rem"></progress>
+                  {#if transferTotal>0}
+                    <p class="settings-row-meta" role="status">Transfers complete ({formatBytes(String(transferTotal))}) · finalizing sync…</p>
+                  {/if}
+                {/if}
+                {#if alreadySynced>0||completeTotal>transferTotal}
+                  <p class="settings-row-meta">
+                    Already synced: {formatBytes(String(alreadySynced))} · Library total: {formatBytes(String(completeTotal))} ({overallPct}% overall)
+                  </p>
+                {/if}
+              {:else if transferTotal>0}
                 <progress class="job-progress-bar" value={Math.min(processed,transferTotal)} max={transferTotal} style="margin-top:.35rem"></progress>
                 <p class="settings-row-meta" role="status">
                   {#if plan.liveFilesTotal>0}<strong>{plan.liveFilesDone.toLocaleString()} / {plan.liveFilesTotal.toLocaleString()}</strong> files · {/if}{formatBytes(plan.processedBytes)} / {formatBytes(String(transferTotal))} ({pct}%){#if speed} · {speed}{/if}{#if eta} · <span data-drive-eta>{eta.label}</span>{/if}

@@ -160,11 +160,14 @@ type FieldChange struct {
 }
 type itemDisk struct {
 	Item
-	LocalFile  *catalog.PlanningFile `json:"localFile,omitempty"`
-	RemoteFile *driveprovider.File   `json:"remoteFile,omitempty"`
-	Incoming   *Metadata             `json:"incoming,omitempty"`
-	Outgoing   *Metadata             `json:"outgoing,omitempty"`
-	Common     *Baseline             `json:"common,omitempty"`
+	LocalFile       *catalog.PlanningFile `json:"localFile,omitempty"`
+	RemoteFile      *driveprovider.File   `json:"remoteFile,omitempty"`
+	Incoming        *Metadata             `json:"incoming,omitempty"`
+	Outgoing        *Metadata             `json:"outgoing,omitempty"`
+	Common          *Baseline             `json:"common,omitempty"`
+	IncomingSameOut bool                  `json:"incomingSameOut,omitempty"`
+	CommonSameOut   bool                  `json:"commonSameOut,omitempty"`
+	CommonSameIn    bool                  `json:"commonSameIn,omitempty"`
 }
 type Decision struct {
 	Key    string `json:"key"`
@@ -179,18 +182,20 @@ type ApplyRequest struct {
 	Decisions      []Decision `json:"decisions"`
 }
 type Progress struct {
-	Intent        string
-	RemoteID      string
-	OperationID   string
-	UploadID      string
-	State         string
-	Bytes         int64
-	Result        *Baseline
-	Extra         *Baseline
-	Metadata      *Metadata
-	ExtraMetadata *Metadata
-	ExpectedHash  string
-	WireHash      string
+	Intent            string    `json:",omitempty"`
+	RemoteID          string    `json:",omitempty"`
+	OperationID       string    `json:",omitempty"`
+	UploadID          string    `json:",omitempty"`
+	State             string    `json:",omitempty"`
+	Bytes             int64     `json:",omitempty"`
+	Result            *Baseline `json:",omitempty"`
+	Extra             *Baseline `json:",omitempty"`
+	Metadata          *Metadata `json:",omitempty"`
+	ExtraMetadata     *Metadata `json:",omitempty"`
+	ExpectedHash      string    `json:",omitempty"`
+	WireHash          string    `json:",omitempty"`
+	ResultMetaSameOut bool      `json:",omitempty"`
+	MetaSameResult    bool      `json:",omitempty"`
 }
 type Plan struct {
 	ID                string              `json:"id"`
@@ -228,7 +233,7 @@ type planDisk struct {
 	Plan
 	Entries                                []itemDisk
 	AccountEpoch, SelectionRev, CatalogRev int64
-	RemoteManifest                         *Manifest
+	RemoteManifest                         *Manifest `json:",omitempty"`
 	RemoteManifestETag, RemoteManifestID   string
 	RemoteManifestHash                     string
 	Approved                               *ApplyRequest

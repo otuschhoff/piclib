@@ -322,10 +322,18 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			return ErrReview
 		}
 		if log.tip.file.ID == p.ManifestID && log.tip.hash == p.ManifestHash {
+			if p.Manifest == nil {
+				p.Manifest = log.tip.manifest
+			}
 			return nil
 		}
 		own := p.Progress["@manifest"]
 		if own.RemoteID != "" && log.tip.file.ID == own.RemoteID && log.tip.hash == own.ExpectedHash && log.tip.manifest.ParentID == p.ManifestID && log.tip.manifest.ParentHash == p.ManifestHash && log.tip.file.AppProperties[driveprovider.OperationKey] == own.Intent {
+			if p.Manifest == nil && p.ManifestID != "" {
+				if parent := manifestCache[p.ManifestID]; parent != nil && parent.hash == p.ManifestHash {
+					p.Manifest = parent.manifest
+				}
+			}
 			return nil
 		}
 		return ErrReview
@@ -353,9 +361,13 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			transferFilesDone++
 		}
 	}
+	totalSteps := 3
+	if sel.BackupCatalog {
+		totalSteps = 4
+	}
 	s.setLiveActivity(id, LiveActivity{
 		Phase:      "uploading",
-		Detail:     fmt.Sprintf("Syncing %d file(s) with Google Drive…", transferFilesTotal),
+		Detail:     fmt.Sprintf("Step 1/%d: Syncing %d file(s) with Google Drive…", totalSteps, transferFilesTotal),
 		FilesDone:  transferFilesDone,
 		FilesTotal: transferFilesTotal,
 	})
@@ -753,10 +765,8 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	// Complete pagination and revalidate each object immediately before making
 	// the manifest generation visible. No complete baseline follows a partial run.
 	s.setLiveActivity(id, LiveActivity{
-		Phase:      "verifying",
-		Detail:     "Verifying Google Drive folder before saving sync checkpoint…",
-		FilesDone:  transferFilesTotal,
-		FilesTotal: transferFilesTotal,
+		Phase:  "verifying",
+		Detail: fmt.Sprintf("Step 2/%d: Listing Google Drive folder to verify synced files…", totalSteps),
 	})
 	if err := permit(); err != nil {
 		return err
@@ -765,12 +775,6 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if err != nil {
 		return err
 	}
-	s.setLiveActivity(id, LiveActivity{
-		Phase:      "publishing",
-		Detail:     fmt.Sprintf("Verified %d remote object(s); saving sync manifest…", len(files)),
-		FilesDone:  transferFilesTotal,
-		FilesTotal: transferFilesTotal,
-	})
 	folderTree = verifiedTree
 	byID := map[string]driveprovider.File{}
 	for _, f := range files {
@@ -788,9 +792,26 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if err != nil {
 		return err
 	}
+	verifyTotal := 0
+	for _, i := range manifestItems {
+		if !i.Tombstone {
+			verifyTotal++
+		}
+	}
+	verifyDone := 0
+	lastVerifyReport := time.Now()
+	s.setLiveActivity(id, LiveActivity{
+		Phase:      "verifying",
+		Detail:     fmt.Sprintf("Step 2/%d: Verifying 0 / %d synced files…", totalSteps, verifyTotal),
+		FilesDone:  0,
+		FilesTotal: verifyTotal,
+	})
 	for key, i := range manifestItems {
 		if i.Tombstone {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		f, ok := byID[i.RemoteID]
 		if !ok {
@@ -806,9 +827,15 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			if targetID, ok := folderTree.idFor(relativeSubdir(sel.Subpath, i.Path)); ok {
 				parentFolder = targetID
 			}
-			_, err := verifyOwnUpload(ctx, provider, f.ID, checkpoint.Intent, parentFolder, catalog.PlanningFile{Path: next[key].RemoteName, SHA256: i.SHA256}, expectedWireBytes, func() error { return s.permit(ctx, sel, p.Epoch) }, checkpoint.WireHash)
-			if err != nil {
-				return err
+			expectedWireHash := i.SHA256
+			if checkpoint.WireHash != "" {
+				expectedWireHash = checkpoint.WireHash
+			}
+			if !listedUploadMatches(f, f.ID, checkpoint.Intent, parentFolder, next[key].RemoteName, expectedWireBytes, expectedWireHash) {
+				_, err := verifyOwnUpload(ctx, provider, f.ID, checkpoint.Intent, parentFolder, catalog.PlanningFile{Path: next[key].RemoteName, SHA256: i.SHA256}, expectedWireBytes, func() error { return s.permit(ctx, sel, p.Epoch) }, checkpoint.WireHash)
+				if err != nil {
+					return err
+				}
 			}
 		} else if !isObfuscatedName(f.Name) && f.SHA256Checksum != "" && strings.EqualFold(f.SHA256Checksum, i.SHA256) && f.Size == expectedWireBytes && f.Name == next[key].RemoteName {
 			// Drive v3 List already returned the immutable SHA-256 and exact
@@ -855,6 +882,16 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 				}
 			}
 		}
+		verifyDone++
+		if verifyDone == verifyTotal || verifyDone%100 == 0 || time.Since(lastVerifyReport) >= 250*time.Millisecond {
+			lastVerifyReport = time.Now()
+			s.setLiveActivity(id, LiveActivity{
+				Phase:      "verifying",
+				Detail:     fmt.Sprintf("Step 2/%d: Verifying %d / %d synced files…", totalSteps, verifyDone, verifyTotal),
+				FilesDone:  verifyDone,
+				FilesTotal: verifyTotal,
+			})
+		}
 	}
 	info, err := s.cfg.Store.Info(ctx)
 	if err != nil {
@@ -876,6 +913,10 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if len(data) > 32<<20 {
 		return ErrUnsupported
 	}
+	s.setLiveActivity(id, LiveActivity{
+		Phase:  "publishing",
+		Detail: fmt.Sprintf("Step 3/%d: Uploading sync manifest (%d KiB) to Google Drive…", totalSteps, max(1, (len(data)+1023)/1024)),
+	})
 	manifestLocal := catalog.PlanningFile{Path: manifestName(m.Generation, p.ID), SHA256: hash(data), Signature: source.Signature{Size: int64(len(data))}}
 	f, err := s.uploadBytes(ctx, &p, sel, "@manifest", manifestLocal, data, "", "", provider, permit)
 	if err != nil {
@@ -884,6 +925,10 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if err := s.point("manifest_published"); err != nil {
 		return err
 	}
+	s.setLiveActivity(id, LiveActivity{
+		Phase:  "publishing",
+		Detail: fmt.Sprintf("Step 3/%d: Confirming manifest & saving local sync checkpoint…", totalSteps),
+	})
 	if err := permit(); err != nil {
 		return err
 	}
@@ -901,10 +946,8 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	}
 	if sel.BackupCatalog {
 		s.setLiveActivity(id, LiveActivity{
-			Phase:      "publishing",
-			Detail:     "Backing up catalog SQLite database to Google Drive…",
-			FilesDone:  transferFilesTotal,
-			FilesTotal: transferFilesTotal,
+			Phase:  "backup",
+			Detail: "Step 4/4: Backing up catalog SQLite database to Google Drive…",
 		})
 		if err := s.uploadCatalogBackup(ctx, &sel, provider); err != nil {
 			slog.Warn("drive catalog backup failed after verified photo sync", "selection", sel.ID, "error", err)
