@@ -349,3 +349,145 @@ func TestDeduplicateBatchAssets(t *testing.T) {
 		t.Fatalf("expected duplicate's album membership remapped to keeper asset-1, got %+v", m.Albums[1].Assets)
 	}
 }
+
+func TestTakeoutSplitPartCrossPartSidecarAndPartialResume(t *testing.T) {
+	h, s, c, engine, original, _ := productionMediaHost(t)
+	ctx := context.Background()
+	sampleJPEG, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create a second distinct valid JPEG by appending a harmless trailing comment byte
+	// or encoding a distinct JPEG; wait — reuse sampleJPEG with an extra JPEG COM segment
+	// before EOI so both decode cleanly and have different SHA-256 hashes.
+	secondJPEG := append([]byte{}, sampleJPEG[:len(sampleJPEG)-2]...)
+	secondJPEG = append(secondJPEG, 0xff, 0xfe, 0x00, 0x04, 'b', '2', 0xff, 0xd9)
+
+	takeoutRootDir := filepath.Join(t.TempDir(), "multi-takeout")
+	part2 := filepath.Join(takeoutRootDir, "Takeout 2", "Google Fotos", "Fotos von 2026")
+	part7 := filepath.Join(takeoutRootDir, "Takeout 7", "Google Fotos", "Fotos von 2026")
+	for _, d := range []string{part2, part7} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Takeout 2 has 2 JPEGs and 0 JSONs; a.jpg's sidecar is in sibling Takeout 7.
+	if err := os.WriteFile(filepath.Join(part2, "a.jpg"), sampleJPEG, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(part2, "b.jpg"), secondJPEG, 0600); err != nil {
+		t.Fatal(err)
+	}
+	siblingJSON := `{"title":"a.jpg","description":"Cross-part sibling caption","photoTakenTime":{"timestamp":"1795183203"}}`
+	if err := os.WriteFile(filepath.Join(part7, "a.jpg.supplemental-metadata.json"), []byte(siblingJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(part7, "other.jpg"), sampleJPEG, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(part7, "other.jpg.supplemental-metadata.json"), []byte(`{"title":"other.jpg","photoTakenTime":{"timestamp":"1795183210"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	srcRoot, err := engine.Authorize(ctx, takeoutRootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDiscovery(t, h, srcRoot.ID)
+
+	destDir := filepath.Join(t.TempDir(), "managed")
+	if err := os.Mkdir(destDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dest, err := engine.Authorize(ctx, destDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigureRoot(ctx, dest.ID, dest.Revision, "managed", true); err != nil {
+		t.Fatal(err)
+	}
+	dest, err = s.AuthorizedRoot(ctx, dest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWriteAuthority(ctx, dest.ID, dest.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+
+	findPart2 := func() CollectionDTO {
+		all := decodeResponse[CollectionsDTO](t, c.call("GET", "/api/v1/collections", "", 200))
+		for _, sc := range all.Collections {
+			if sc.RootID == string(srcRoot.ID) && sc.Path == "Takeout 2/Google Fotos" {
+				return sc
+			}
+		}
+		t.Fatalf("Takeout 2/Google Fotos not detected: %+v", all.Collections)
+		return CollectionDTO{}
+	}
+
+	part2Scope := findPart2()
+	if part2Scope.Type != "google_photos_takeout" {
+		t.Fatalf("expected split zero-JSON Takeout 2 to be google_photos_takeout, got %+v", part2Scope)
+	}
+	part2Scope = approveTakeout(t, c, part2Scope)
+
+	// Import only a.jpg (1 of 2) and verify sibling JSON from Takeout 7 is associated.
+	pathA := "Takeout 2/Google Fotos/Fotos von 2026/a.jpg"
+	pathB := "Takeout 2/Google Fotos/Fotos von 2026/b.jpg"
+	prevA := decodeResponse[TakeoutPreviewDTO](t, c.call("POST", "/api/v1/collections/preview", encoded(t, TakeoutPreviewCommand{
+		Mode:      "managed",
+		ID:        part2Scope.ID,
+		Selection: []string{pathA},
+	}), 200))
+	if !prevA.Ready || len(prevA.Associations) != 1 || prevA.Associations[0].Status != "associated" || prevA.Associations[0].Media != pathA {
+		t.Fatalf("cross-part sidecar from Takeout 7 not associated: %+v", prevA.Associations)
+	}
+	if !strings.Contains(prevA.Manifest, "Cross-part sibling caption") {
+		t.Fatalf("cross-part description missing from manifest: %s", prevA.Manifest)
+	}
+	prepA := decodeResponse[MigrationDTO](t, c.call("POST", "/api/v1/collections/prepare", encoded(t, TakeoutPrepareCommand{
+		ID:              part2Scope.ID,
+		Snapshot:        prevA.Snapshot,
+		RequestID:       uuid.NewString(),
+		DestinationRoot: string(dest.ID),
+		Confirmed:       true,
+	}), 200))
+	c.call("POST", "/api/v1/migrations/apply", encoded(t, ImportApplyCommand{ID: prepA.ID, Token: prepA.Token, Confirmed: true}), 200).Body.Close()
+	waitMigration(t, s, prepA.ID)
+
+	// After 1/2 imported: ImportedCount=1, TotalCount=2, ImportedAt="" (partial, NOT done).
+	midScope := findPart2()
+	if midScope.ImportedCount != 1 || midScope.TotalCount != 2 || midScope.ImportedAt != "" {
+		t.Fatalf("expected partial status (1/2, empty ImportedAt), got %+v", midScope)
+	}
+	// takeoutFiles must flag a.jpg as imported and b.jpg as not imported.
+	listed := decodeResponse[TakeoutFilesDTO](t, c.call("POST", "/api/v1/collections/files", encoded(t, TakeoutFilesCommand{ID: part2Scope.ID}), 200))
+	importedMap := map[string]bool{}
+	for _, f := range listed.Files {
+		importedMap[f.Path] = f.Imported
+	}
+	if !importedMap[pathA] || importedMap[pathB] {
+		t.Fatalf("expected a.jpg imported=true and b.jpg imported=false, got %+v", importedMap)
+	}
+
+	// Import remaining b.jpg (2/2) -> now ImportedAt must be populated.
+	prevB := decodeResponse[TakeoutPreviewDTO](t, c.call("POST", "/api/v1/collections/preview", encoded(t, TakeoutPreviewCommand{
+		Mode:      "managed",
+		ID:        part2Scope.ID,
+		Selection: []string{pathB},
+	}), 200))
+	prepB := decodeResponse[MigrationDTO](t, c.call("POST", "/api/v1/collections/prepare", encoded(t, TakeoutPrepareCommand{
+		ID:              part2Scope.ID,
+		Snapshot:        prevB.Snapshot,
+		RequestID:       uuid.NewString(),
+		DestinationRoot: string(dest.ID),
+		Confirmed:       true,
+	}), 200))
+	c.call("POST", "/api/v1/migrations/apply", encoded(t, ImportApplyCommand{ID: prepB.ID, Token: prepB.Token, Confirmed: true}), 200).Body.Close()
+	waitMigration(t, s, prepB.ID)
+
+	doneScope := findPart2()
+	if doneScope.ImportedCount != 2 || doneScope.TotalCount != 2 || doneScope.ImportedAt == "" {
+		t.Fatalf("expected completed status (2/2, non-empty ImportedAt), got %+v", doneScope)
+	}
+}

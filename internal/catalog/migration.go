@@ -103,6 +103,105 @@ func (s *Store) CompletedMigrationLibraries(ctx context.Context) (out map[string
 	})
 	return
 }
+
+// ImportedManagedMediaCounts returns the count of distinct media resources per
+// migration library namespace whose content currently exists as a live,
+// non-deleted file instance in a managed root (even if the original managed
+// file instance was later renamed, moved or deduplicated).
+func (s *Store) ImportedManagedMediaCounts(ctx context.Context) (out map[string]int, err error) {
+	out = map[string]int{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT mo.library, COUNT(DISTINCT mo.source_id)
+			FROM migration_objects mo
+			WHERE mo.kind = 'resource' AND mo.resource_kind = 'media'
+			  AND mo.state IN ('copied', 'reused')
+			  AND (
+			    EXISTS(
+			      SELECT 1 FROM file_instances f
+			      JOIN roots r ON r.id = f.root_id
+			      JOIN representations rep ON rep.id = f.representation_id
+			      JOIN photo_versions pv ON pv.id = rep.version_id
+			      JOIN photos p ON p.id = pv.photo_id
+			      WHERE f.id = mo.file_id AND f.status != 'retired' AND p.deleted = 0 AND r.kind = 'managed'
+			    )
+			    OR (
+			      mo.sha256 != '' AND EXISTS(
+			        SELECT 1 FROM file_observations fo
+			        JOIN file_instances f ON f.id = fo.file_id
+			        JOIN roots r ON r.id = f.root_id
+			        JOIN representations rep ON rep.id = f.representation_id
+			        JOIN photo_versions pv ON pv.id = rep.version_id
+			        JOIN photos p ON p.id = pv.photo_id
+			        WHERE fo.sha256 = mo.sha256 AND f.status != 'retired' AND p.deleted = 0 AND r.kind = 'managed'
+			      )
+			    )
+			  )
+			GROUP BY mo.library`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var lib string
+			var count int
+			if err := rows.Scan(&lib, &count); err != nil {
+				return err
+			}
+			if lib != "" && count > 0 {
+				out[lib] = count
+			}
+		}
+		return rows.Err()
+	})
+	return
+}
+
+// MigrationImportedManagedMedia returns the set of migration resource source IDs
+// for a single library namespace whose content currently exists as a live,
+// non-deleted file instance in a managed root.
+func (s *Store) MigrationImportedManagedMedia(ctx context.Context, library string) (out map[string]bool, err error) {
+	out = map[string]bool{}
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT DISTINCT mo.source_id
+			FROM migration_objects mo
+			WHERE mo.library = ? AND mo.kind = 'resource' AND mo.resource_kind = 'media'
+			  AND mo.state IN ('copied', 'reused')
+			  AND (
+			    EXISTS(
+			      SELECT 1 FROM file_instances f
+			      JOIN roots r ON r.id = f.root_id
+			      JOIN representations rep ON rep.id = f.representation_id
+			      JOIN photo_versions pv ON pv.id = rep.version_id
+			      JOIN photos p ON p.id = pv.photo_id
+			      WHERE f.id = mo.file_id AND f.status != 'retired' AND p.deleted = 0 AND r.kind = 'managed'
+			    )
+			    OR (
+			      mo.sha256 != '' AND EXISTS(
+			        SELECT 1 FROM file_observations fo
+			        JOIN file_instances f ON f.id = fo.file_id
+			        JOIN roots r ON r.id = f.root_id
+			        JOIN representations rep ON rep.id = f.representation_id
+			        JOIN photo_versions pv ON pv.id = rep.version_id
+			        JOIN photos p ON p.id = pv.photo_id
+			        WHERE fo.sha256 = mo.sha256 AND f.status != 'retired' AND p.deleted = 0 AND r.kind = 'managed'
+			      )
+			    )
+			  )`, library)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out[id] = true
+		}
+		return rows.Err()
+	})
+	return
+}
 func migrationObject(ctx context.Context, tx *sql.Tx, library, kind, id string) (out MigrationObject, err error) {
 	var p, v, r, f, a sql.NullInt64
 	err = tx.QueryRowContext(ctx, `SELECT kind,source_id,parent,sha256,state,resource_kind,resource_role,resource_format,photo_id,version_id,representation_id,file_id,album_id FROM migration_objects WHERE library=? AND kind=? AND source_id=?`, library, kind, id).Scan(&out.Kind, &out.Source, &out.Parent, &out.SHA256, &out.State, &out.ResourceKind, &out.Role, &out.Format, &p, &v, &r, &f, &a)

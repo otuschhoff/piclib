@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -48,9 +49,21 @@ func isGooglePhotosDir(name string) bool {
 	return false
 }
 
-func isTakeoutWrapperChild(name string) bool {
+func isTakeoutArchiveWrapper(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	return lower == "takeout" || strings.HasPrefix(lower, "takeout-") || strings.HasPrefix(lower, "takeout ") || isGooglePhotosDir(name)
+	return lower == "takeout" || strings.HasPrefix(lower, "takeout-") || strings.HasPrefix(lower, "takeout ")
+}
+
+func isTakeoutWrapperChild(name string) bool {
+	return isTakeoutArchiveWrapper(name) || isGooglePhotosDir(name)
+}
+
+func isSupportedTakeoutImageName(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".jpg", ".jpeg", ".orf", ".png", ".tif", ".tiff":
+		return true
+	}
+	return false
 }
 
 // IsTakeoutZipName reports whether name matches a Google Takeout ZIP archive
@@ -142,6 +155,15 @@ func collectionAt(ctx context.Context, dir *os.File, relative string) (out *Coll
 	evidence, limited, err := takeoutEvidence(ctx, dir, relative, 0, product)
 	if err != nil {
 		return nil, err
+	}
+	if len(evidence) == 0 && product && !limited && relative != "" {
+		parent := path.Dir(relative)
+		if parent != "." && isTakeoutArchiveWrapper(path.Base(parent)) {
+			evidence, limited, err = takeoutSplitMediaEvidence(ctx, dir, relative, 0)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	if len(evidence) == 0 && !product {
 		return nil, nil
@@ -346,6 +368,88 @@ func takeoutEvidence(ctx context.Context, dir *os.File, relative string, depth i
 			return nil, false, errors.Join(fail("inventory_changed", true), file.Close())
 		}
 		evidence, limit, probeErr := takeoutEvidence(ctx, file, path.Join(relative, name), depth+1, insideProduct || relative == "")
+		probeErr = errors.Join(probeErr, file.Close())
+		if probeErr != nil {
+			return nil, false, probeErr
+		}
+		if len(evidence) > 0 {
+			return evidence, limit, nil
+		}
+		limited = limited || limit
+	}
+	return out, limited, nil
+}
+
+// takeoutSplitMediaEvidence recognizes a split Google Takeout part such as
+// "Takeout 8/Google Fotos/Fotos von 2026/*.jpg" whose JSON sidecars were
+// placed in sibling Takeout parts by Google's archive splitter.
+func takeoutSplitMediaEvidence(ctx context.Context, dir *os.File, relative string, depth int) (out []string, limited bool, result error) {
+	fd, err := unix.Openat(int(dir.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	probe := os.NewFile(uintptr(fd), relative)
+	defer func() { result = errors.Join(result, probe.Close()) }()
+	entries, err := probe.ReadDir(4097)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	if len(entries) > 4096 {
+		entries, limited = entries[:4096], true
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	var parent unix.Stat_t
+	if err := unix.Fstat(fd, &parent); err != nil {
+		return nil, false, err
+	}
+	var children []string
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		var before unix.Stat_t
+		if err := unix.Fstatat(fd, entry.Name(), &before, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return nil, false, err
+		}
+		if before.Dev != parent.Dev || before.Flags&unix.SF_DATALESS != 0 {
+			continue
+		}
+		if before.Mode&unix.S_IFMT == unix.S_IFDIR {
+			if depth < maxTakeoutProbeDepth && namedApple(entry.Name()) == "" && entry.Name() != ".piclib" && !isTakeoutWrapperChild(entry.Name()) {
+				children = append(children, entry.Name())
+			}
+			continue
+		}
+		if before.Mode&unix.S_IFMT == unix.S_IFREG && before.Nlink == 1 && before.Size > 0 && isSupportedTakeoutImageName(entry.Name()) {
+			return []string{"split Takeout part media: " + path.Join(relative, entry.Name()) + " size=" + strconv.FormatInt(before.Size, 10)}, false, nil
+		}
+	}
+	if len(children) > maxTakeoutProbeChildren {
+		children, limited = children[:maxTakeoutProbeChildren], true
+	}
+	for _, name := range children {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		var before, opened unix.Stat_t
+		if err := unix.Fstatat(fd, name, &before, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return nil, false, err
+		}
+		if before.Dev != parent.Dev || before.Mode&unix.S_IFMT != unix.S_IFDIR || before.Flags&unix.SF_DATALESS != 0 {
+			return nil, false, fail("inventory_changed", true)
+		}
+		child, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return nil, false, err
+		}
+		file := os.NewFile(uintptr(child), name)
+		if err := unix.Fstat(child, &opened); err != nil {
+			return nil, false, errors.Join(err, file.Close())
+		}
+		if opened.Dev != before.Dev || opened.Ino != before.Ino || opened.Flags&unix.SF_DATALESS != 0 {
+			return nil, false, errors.Join(fail("inventory_changed", true), file.Close())
+		}
+		evidence, limit, probeErr := takeoutSplitMediaEvidence(ctx, file, path.Join(relative, name), depth+1)
 		probeErr = errors.Join(probeErr, file.Close())
 		if probeErr != nil {
 			return nil, false, probeErr

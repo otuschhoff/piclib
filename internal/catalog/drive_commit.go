@@ -18,8 +18,8 @@ func (s *Store) CommitDriveVerification(ctx context.Context, account string, epo
 		if r.ID == "" {
 			return fmt.Errorf("%w: drive verification %s record missing ID", ErrInvariant, r.Kind)
 		}
-		if len(r.Data) > 64<<20 {
-			return fmt.Errorf("%w: drive verification %s record exceeds 64 MiB (%d bytes)", ErrInvariant, r.Kind, len(r.Data))
+		if len(r.Data) > MaxDriveRecordBytes {
+			return fmt.Errorf("%w: drive verification %s record exceeds %d MiB (%d bytes)", ErrInvariant, r.Kind, MaxDriveRecordBytes>>20, len(r.Data))
 		}
 		if !json.Valid(r.Data) {
 			return fmt.Errorf("%w: drive verification %s record is not valid JSON", ErrInvariant, r.Kind)

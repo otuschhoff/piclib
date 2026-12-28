@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	MaxFiles                   = 20000
+	MaxFiles                   = catalog.MaxDriveFiles
 	MaxFileBytes         int64 = 128 << 20
 	MaxRunBytes          int64 = 512 << 30
 	JobKind                    = "drive-sync-v1"

@@ -910,7 +910,7 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if err != nil {
 		return err
 	}
-	if len(data) > 32<<20 {
+	if len(data) > MaxManifestBytes {
 		return ErrUnsupported
 	}
 	s.setLiveActivity(id, LiveActivity{

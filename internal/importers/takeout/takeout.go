@@ -109,6 +109,10 @@ func digest(data []byte) string {
 
 func sourceID(kind, name string) string { return kind + ":" + digest([]byte(name)) }
 
+// ResourceID returns the canonical migration_objects source_id for a Takeout
+// media path so callers can check which files were already imported.
+func ResourceID(filePath string) string { return sourceID("resource", filePath) }
+
 func validText(s string, limit int) bool {
 	return utf8.ValidString(s) && len(s) <= limit && !strings.ContainsRune(s, 0)
 }

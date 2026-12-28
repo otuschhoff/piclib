@@ -246,3 +246,50 @@ func TestOrdinaryRootWithLargeSubfolderNotMarkedAmbiguous(t *testing.T) {
 		t.Fatal("nested Google Photos Takeout was not discovered")
 	}
 }
+
+func TestCollectionSplitTakeoutPartWithoutJSONSidecars(t *testing.T) {
+	base := t.TempDir()
+	// Split part like "Takeout 8/Google Fotos/Fotos von 2026/*.jpg" has media
+	// files whose JSON sidecars landed in earlier parts.
+	splitDir := filepath.Join(base, "Takeout 8", "Google Fotos", "Fotos von 2026")
+	if err := os.MkdirAll(splitDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(splitDir, "20260102_142819.jpg"), []byte("jpeg"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Empty split part must remain ambiguous.
+	if err := os.MkdirAll(filepath.Join(base, "Takeout 9", "Google Fotos"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Non-Takeout "Google Photos" folder without JSON must also remain ambiguous.
+	if err := os.MkdirAll(filepath.Join(base, "Google Photos"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "Google Photos", "lone.jpg"), []byte("jpeg"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := Authorize(base, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	if err := root.WalkCollections(context.Background(), func(e Entry) error {
+		if e.Collection != nil {
+			found[e.Path] = e.Collection.Type
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if found["Takeout 8/Google Fotos"] != "google_photos_takeout" {
+		t.Fatalf("expected Takeout 8/Google Fotos to be google_photos_takeout, got %+v", found)
+	}
+	if found["Takeout 9/Google Fotos"] != "ambiguous" {
+		t.Fatalf("expected empty Takeout 9/Google Fotos to stay ambiguous, got %+v", found)
+	}
+	if found["Google Photos"] != "ambiguous" {
+		t.Fatalf("expected standalone Google Photos without JSON to stay ambiguous, got %+v", found)
+	}
+}

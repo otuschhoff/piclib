@@ -1734,6 +1734,8 @@ export interface CollectionDTO {
   rootRevision: string;
   scanJob: string;
   importedAt: string;
+  importedCount: number;
+  totalCount: number;
 }
 
 export function parseCollectionDTO(value: unknown): CollectionDTO {
@@ -1753,6 +1755,8 @@ export function parseCollectionDTO(value: unknown): CollectionDTO {
     rootRevision: stringValue(data.rootRevision),
     scanJob: stringValue(data.scanJob),
     importedAt: stringValue(data.importedAt),
+    importedCount: integerValue(data.importedCount),
+    totalCount: integerValue(data.totalCount),
   };
 }
 
@@ -1905,6 +1909,7 @@ export interface TakeoutFileDTO {
   kind: string;
   bytes: string;
   error: string;
+  imported: boolean;
 }
 
 export function parseTakeoutFileDTO(value: unknown): TakeoutFileDTO {
@@ -1914,6 +1919,7 @@ export function parseTakeoutFileDTO(value: unknown): TakeoutFileDTO {
     kind: stringValue(data.kind),
     bytes: stringValue(data.bytes),
     error: stringValue(data.error),
+    imported: booleanValue(data.imported),
   };
 }
 

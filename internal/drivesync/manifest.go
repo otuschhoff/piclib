@@ -10,7 +10,8 @@ import (
 )
 
 const MaxManifestGenerations = 200
-const MaxRemoteObjects = 50000
+const MaxRemoteObjects = 100000
+const MaxManifestBytes = 64 << 20
 
 type manifestNode struct {
 	file     driveprovider.File

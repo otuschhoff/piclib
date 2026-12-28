@@ -281,20 +281,26 @@
           current=await client.library.reviewCollection({id:current.id,revision:current.revision,fingerprint:current.fingerprint,confirmed:true});
           scopes=scopes.map(item=>item.id===current.id?current:item);
         }
-        // Paginate all supported image files in this Takeout collection.
+        // Paginate all supported image files in this Takeout collection,
+        // skipping files already recorded as live managed imports so resuming
+        // an interrupted folder jumps directly to unimported photos.
         const imagePaths:string[]=[];
         let cursor='';
         for(let pageIdx=0;pageIdx<2000;pageIdx++){
           if(!mounted||quickStop)break;
           const page=await client.library.takeoutFiles({id:current.id,after:cursor});
           for(const f of page.files){
-            if(f.kind==='image')imagePaths.push(f.path);
+            if(f.kind==='image'){
+              if(f.imported)reused++;
+              else imagePaths.push(f.path);
+            }
           }
           quickProgress={folder:current.path||'(root)',folderIndex:fi+1,folderTotal:targets.length,batch:0,batchTotal:1,imported,reused,totalPhotos:imagePaths.length,skippedBatches};
           if(!page.next)break;
           cursor=page.next;
         }
         if(!mounted||quickStop)break;
+        if(!imagePaths.length)continue;
         const batchTotal=Math.max(1,Math.ceil(imagePaths.length/batchSize));
         quickProgress={folder:current.path||'(root)',folderIndex:fi+1,folderTotal:targets.length,batch:0,batchTotal,imported,reused,totalPhotos:imagePaths.length,skippedBatches};
         for(let b=0;b<imagePaths.length;b+=batchSize){
@@ -453,8 +459,12 @@
                         {#if parentName&&!item.staged}<span style="opacity:.65">{parentName} / </span>{/if}{item.path||'(root)'}
                       </span>
                       {#if item.importedAt}
-                        <span class="settings-badge ok" title={item.type==='google_photos_takeout_zip'?`SHA-256 matched previously imported Takeout ZIP (${item.importedAt})`:`Previously imported Takeout folder (${item.importedAt})`}>
-                          Imported · {formatImportedWhen(item.importedAt)}
+                        <span class="settings-badge ok" title={item.type==='google_photos_takeout_zip'?`SHA-256 matched previously imported Takeout ZIP (${item.importedAt})`:`Previously imported Takeout folder (${item.importedAt})${item.totalCount>0?` — ${item.importedCount.toLocaleString()} / ${item.totalCount.toLocaleString()} photos`:''}`}>
+                          Imported · {formatImportedWhen(item.importedAt)}{#if item.totalCount>0} ({item.importedCount.toLocaleString()}/{item.totalCount.toLocaleString()}){/if}
+                        </span>
+                      {:else if item.importedCount>0}
+                        <span class="settings-badge warn" title={`Partially imported: ${item.importedCount.toLocaleString()} of ${item.totalCount.toLocaleString()} photos are in managed storage. Leave checked to resume remaining photos.`}>
+                          Partial · {item.importedCount.toLocaleString()}{#if item.totalCount>0} / {item.totalCount.toLocaleString()}{/if} imported
                         </span>
                       {/if}
                       <span class="settings-badge" class:ok={item.type==='google_photos_takeout'}>{item.type==='google_photos_takeout_zip'?'ZIP':item.staged?'staged ZIP':'folder'}</span>

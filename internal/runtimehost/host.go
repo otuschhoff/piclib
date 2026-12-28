@@ -66,6 +66,7 @@ type Host struct {
 	zipHashInFlight     map[string]bool
 	takeoutFilesMu      sync.Mutex
 	takeoutFilesCache   map[string]cachedTakeoutFiles
+	takeoutCountsCache  map[string]int
 	enrollmentRates     map[string]enrollmentRate
 	admissionMu         sync.Mutex
 	admissions          map[catalog.ID]admission

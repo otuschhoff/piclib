@@ -150,7 +150,7 @@ func (l *listener) driveProblem(w http.ResponseWriter, err error) {
 		problem(w, 409, "Files changed since the last preview. Run a fresh preview before syncing.")
 	case errors.Is(err, drivesync.ErrUnsupported):
 		slog.Warn("google drive unsupported request", requestLogAttrs(w, "error", err)...)
-		problem(w, 422, "Unsupported folder or transfer size (max 20,000 files, 128 MiB/file, 512 GiB/run).")
+		problem(w, 422, "Unsupported folder or transfer size (max 50,000 files, 128 MiB/file, 512 GiB/run).")
 	case errors.Is(err, catalog.ErrInvariant):
 		if detail, ok := strings.CutPrefix(err.Error(), catalog.ErrInvariant.Error()+": "); ok && detail != "" && !strings.ContainsRune(detail, '\n') {
 			slog.Warn("google drive invariant rejected", requestLogAttrs(w, "error", err)...)

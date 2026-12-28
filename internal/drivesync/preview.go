@@ -298,7 +298,7 @@ func choices(class string) []string {
 }
 
 func decodeManifest(data []byte, namespace, selection string) (*Manifest, error) {
-	if len(data) > 32<<20 {
+	if len(data) > MaxManifestBytes {
 		return nil, ErrUnsupported
 	}
 	d := json.NewDecoder(bytes.NewReader(data))

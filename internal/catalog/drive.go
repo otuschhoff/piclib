@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+const (
+	MaxDriveFiles       = 50000
+	MaxDriveRecordBytes = 128 << 20
+)
+
 // DriveRecord is bounded operational evidence, never provider credentials.
 type DriveRecord struct {
 	Kind, ID string
@@ -92,8 +97,8 @@ func (s *Store) SaveDriveRecord(ctx context.Context, r DriveRecord) (next int64,
 	if !text(r.ID, 128) || r.ID == "" {
 		return 0, fmt.Errorf("%w: invalid drive %s record ID", ErrInvariant, r.Kind)
 	}
-	if len(r.Data) > 64<<20 {
-		return 0, fmt.Errorf("%w: drive %s record exceeds 64 MiB (%d bytes)", ErrInvariant, r.Kind, len(r.Data))
+	if len(r.Data) > MaxDriveRecordBytes {
+		return 0, fmt.Errorf("%w: drive %s record exceeds %d MiB (%d bytes)", ErrInvariant, r.Kind, MaxDriveRecordBytes>>20, len(r.Data))
 	}
 	if !json.Valid(r.Data) {
 		return 0, fmt.Errorf("%w: drive %s record is not valid JSON", ErrInvariant, r.Kind)
@@ -177,8 +182,8 @@ func (s *Store) DriveFiles(ctx context.Context, root ID, prefix string) (out []P
 				return err
 			}
 			out = append(out, f)
-			if len(out) > 20000 {
-				return fmt.Errorf("%w: selected folder exceeds 20000 files for a single Drive selection; choose a narrower subfolder", ErrInvariant)
+			if len(out) > MaxDriveFiles {
+				return fmt.Errorf("%w: selected folder exceeds %d files for a single Drive selection; choose a narrower subfolder", ErrInvariant, MaxDriveFiles)
 			}
 		}
 		return rows.Err()

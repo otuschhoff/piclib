@@ -511,13 +511,13 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	out := Status{Configured: s.oauth != nil, Connected: a.Connected, Account: a.ID, UploadWorkers: effectiveUploadWorkers(a.UploadWorkers), MaxUploadWorkers: MaxUploadWorkers, Limits: Limits{MaxFiles, MaxFileBytes, MaxRunBytes}, Warnings: []string{
 		"Original bytes may disclose all embedded names, dates, locations and annotations, regardless of manifest choices.",
-		"Flat owned My Drive folders only; no shared drives, shortcuts or Google native documents. At most 20,000 files, 128 MiB/file and 512 GiB/run; one preview or transfer run at a time.",
+		"Flat owned My Drive folders only; no shared drives, shortcuts or Google native documents. At most 50,000 files, 128 MiB/file and 512 GiB/run; one preview or transfer run at a time.",
 		"Transfers use bounded in-memory byte APIs, not end-to-end streaming: upload plus verified readback can retain two payload buffers (up to 256 MiB), with additional bounded provider/HTTP/decoder allocation overhead.",
 		"At most 100 comments, albums and face regions per payload; XMP packets are at most 4 MiB. Incoming metadata is reviewed native catalog data, not a catalog restore.",
 		"Version grouping, edition order, titles and preferred editions/representations are portable. Metadata omission does not delete existing catalog annotations or album memberships.",
 		"Keep-remote payload changes import a new native version; prior local bytes remain intact but are excluded from this selection. Awaiting-import plans require retry after the native operation completes.",
 		"Sync is not independent backup. Missing files never authorize deletion.",
-		"Publication appends immutable hash-linked generations and rechecks the complete inventory before advancing a baseline; it is not a provider CAS. Concurrent forks stop sync rather than choosing a winner. History is bounded to 200 generations/50,000 remote objects, with no automatic garbage collection.",
+		"Publication appends immutable hash-linked generations and rechecks the complete inventory before advancing a baseline; it is not a provider CAS. Concurrent forks stop sync rather than choosing a winner. History is bounded to 200 generations/100,000 remote objects, with no automatic garbage collection.",
 		"Payload replacement retains old remote blobs. Approved trash affects the selected current object only; prior immutable generations and historical payloads remain recoverable.",
 	}}
 	out.Selections, err = s.selections(ctx)

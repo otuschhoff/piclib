@@ -26,20 +26,22 @@ import (
 )
 
 type CollectionDTO struct {
-	Staged       bool   `json:"staged"`
-	ID           string `json:"id"`
-	RootID       string `json:"rootId"`
-	Path         string `json:"path"`
-	Type         string `json:"type"`
-	State        string `json:"state"`
-	Namespace    string `json:"namespace"`
-	Classifier   string `json:"classifier"`
-	Evidence     string `json:"evidence"`
-	Fingerprint  string `json:"fingerprint"`
-	Revision     string `json:"revision"`
-	RootRevision string `json:"rootRevision"`
-	ScanJob      string `json:"scanJob"`
-	ImportedAt   string `json:"importedAt"`
+	Staged        bool   `json:"staged"`
+	ID            string `json:"id"`
+	RootID        string `json:"rootId"`
+	Path          string `json:"path"`
+	Type          string `json:"type"`
+	State         string `json:"state"`
+	Namespace     string `json:"namespace"`
+	Classifier    string `json:"classifier"`
+	Evidence      string `json:"evidence"`
+	Fingerprint   string `json:"fingerprint"`
+	Revision      string `json:"revision"`
+	RootRevision  string `json:"rootRevision"`
+	ScanJob       string `json:"scanJob"`
+	ImportedAt    string `json:"importedAt"`
+	ImportedCount int    `json:"importedCount"`
+	TotalCount    int    `json:"totalCount"`
 }
 type CollectionsDTO struct {
 	Collections []CollectionDTO `json:"collections"`
@@ -98,10 +100,11 @@ type TakeoutFilesCommand struct {
 	After string `json:"after"`
 }
 type TakeoutFileDTO struct {
-	Path  string `json:"path"`
-	Kind  string `json:"kind"`
-	Bytes string `json:"bytes"`
-	Error string `json:"error"`
+	Path     string `json:"path"`
+	Kind     string `json:"kind"`
+	Bytes    string `json:"bytes"`
+	Error    string `json:"error"`
+	Imported bool   `json:"imported"`
 }
 type TakeoutFilesDTO struct {
 	Files []TakeoutFileDTO `json:"files"`
@@ -110,7 +113,7 @@ type TakeoutFilesDTO struct {
 }
 
 func collectionDTO(scope catalog.CollectionScope) CollectionDTO {
-	return CollectionDTO{scope.Staged, scope.ID, string(scope.RootID), scope.Path, scope.Type, scope.State, scope.Namespace, scope.Classifier, scope.Evidence, scope.Fingerprint, strconv.FormatInt(scope.Revision, 10), strconv.FormatInt(scope.RootRevision, 10), string(scope.ScanJob), ""}
+	return CollectionDTO{scope.Staged, scope.ID, string(scope.RootID), scope.Path, scope.Type, scope.State, scope.Namespace, scope.Classifier, scope.Evidence, scope.Fingerprint, strconv.FormatInt(scope.Revision, 10), strconv.FormatInt(scope.RootRevision, 10), string(scope.ScanJob), "", 0, 0}
 }
 
 func (h *Host) zipHashCachePath() string {
@@ -240,14 +243,17 @@ func (l *listener) collectionsRequest(w http.ResponseWriter, r *http.Request, se
 		}
 		var importedBySize map[int64]map[string]string
 		var completedDirs map[string]string
+		var importedCounts map[string]int
 		for _, scope := range scopes {
 			if scope.Type == "google_photos_takeout_zip" && scope.State != "missing" && importedBySize == nil {
 				importedBySize, _ = l.host.store.ImportedArchiveParts(r.Context())
 			}
 			if scope.Type == "google_photos_takeout" && scope.State != "missing" && completedDirs == nil {
 				completedDirs, _ = l.host.store.CompletedMigrationLibraries(r.Context())
+				importedCounts, _ = l.host.store.ImportedManagedMediaCounts(r.Context())
 			}
 		}
+		rootGrants := map[catalog.ID]catalog.AuthorizedRoot{}
 		rootPaths := map[catalog.ID]string{}
 		out := CollectionsDTO{Collections: []CollectionDTO{}}
 		for _, scope := range scopes {
@@ -260,9 +266,24 @@ func (l *listener) collectionsRequest(w http.ResponseWriter, r *http.Request, se
 				}
 			}
 			dto := collectionDTO(scope)
-			if scope.Type == "google_photos_takeout" && scope.State != "missing" && len(completedDirs) > 0 {
+			if scope.Type == "google_photos_takeout" && scope.State != "missing" {
+				imported := importedCounts[scope.Namespace]
+				dto.ImportedCount = imported
 				if ts, matched := completedDirs[scope.Namespace]; matched {
-					dto.ImportedAt = ts
+					grant, seen := rootGrants[scope.RootID]
+					if !seen {
+						if g, gErr := l.host.store.AuthorizedRoot(r.Context(), scope.RootID); gErr == nil {
+							grant = g
+						}
+						rootGrants[scope.RootID] = grant
+					}
+					total := l.takeoutImageCount(r.Context(), scope, grant)
+					dto.TotalCount = total
+					// Only mark the folder as fully imported when every
+					// supported photo in the folder is accounted for.
+					if total == 0 || imported >= total {
+						dto.ImportedAt = ts
+					}
 				}
 			}
 			if scope.Type == "google_photos_takeout_zip" && scope.State != "missing" && len(importedBySize) > 0 {
@@ -432,6 +453,103 @@ func (l *listener) takeoutScope(ctx context.Context, id string, reviewed bool) (
 	return
 }
 
+func isTakeoutWrapperDir(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return lower == "takeout" || strings.HasPrefix(lower, "takeout-") || strings.HasPrefix(lower, "takeout ")
+}
+
+func splitTakeoutScopePath(scopePath string) (outerParent, product string, ok bool) {
+	if scopePath == "" {
+		return "", "", false
+	}
+	wrapperPath := path.Dir(scopePath)
+	if wrapperPath == "." || wrapperPath == "/" {
+		return "", "", false
+	}
+	if !isTakeoutWrapperDir(path.Base(wrapperPath)) {
+		return "", "", false
+	}
+	return path.Dir(wrapperPath), path.Base(scopePath), true
+}
+
+func (l *listener) siblingTakeoutPrefixes(ctx context.Context, scope catalog.CollectionScope) []string {
+	outerParent, product, ok := splitTakeoutScopePath(scope.Path)
+	if !ok {
+		return nil
+	}
+	scopes, err := l.host.store.Collections(ctx)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, other := range scopes {
+		if other.ID == scope.ID || other.RootID != scope.RootID || other.RootRevision != scope.RootRevision || other.State == "missing" {
+			continue
+		}
+		if other.Type != "google_photos_takeout" && other.Type != "ambiguous" {
+			continue
+		}
+		otherParent, otherProduct, ok := splitTakeoutScopePath(other.Path)
+		if !ok || otherParent != outerParent || !strings.EqualFold(otherProduct, product) {
+			continue
+		}
+		if !seen[other.Path] {
+			seen[other.Path] = true
+			out = append(out, other.Path)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (l *listener) takeoutImageCount(ctx context.Context, scope catalog.CollectionScope, grant catalog.AuthorizedRoot) int {
+	if !grant.Active || grant.Forgotten || grant.Revision != scope.RootRevision {
+		return 0
+	}
+	cacheKey := scope.ID + ":" + scope.Fingerprint
+	l.host.takeoutFilesMu.Lock()
+	if count, ok := l.host.takeoutCountsCache[cacheKey]; ok {
+		l.host.takeoutFilesMu.Unlock()
+		return count
+	}
+	if cached, ok := l.host.takeoutFilesCache[cacheKey]; ok && time.Now().Before(cached.expires) {
+		count := 0
+		for _, entry := range cached.entries {
+			if entry.Kind == "image" {
+				count++
+			}
+		}
+		if l.host.takeoutCountsCache == nil {
+			l.host.takeoutCountsCache = map[string]int{}
+		}
+		l.host.takeoutCountsCache[cacheKey] = count
+		l.host.takeoutFilesMu.Unlock()
+		return count
+	}
+	l.host.takeoutFilesMu.Unlock()
+
+	if err := grant.Source.Available(); err != nil {
+		return 0
+	}
+	count := 0
+	if err := grant.Source.WalkTakeout(ctx, scope.Path, func(entry source.Entry) error {
+		if entry.Kind == "image" {
+			count++
+		}
+		return nil
+	}); err != nil {
+		return 0
+	}
+	l.host.takeoutFilesMu.Lock()
+	if l.host.takeoutCountsCache == nil {
+		l.host.takeoutCountsCache = map[string]int{}
+	}
+	l.host.takeoutCountsCache[cacheKey] = count
+	l.host.takeoutFilesMu.Unlock()
+	return count
+}
+
 func (l *listener) takeoutInventory(ctx context.Context, scope catalog.CollectionScope, grant catalog.AuthorizedRoot, selection []string, choices []takeout.Choice) (files []takeout.File, checks []catalog.MigrationCheck, err error) {
 	if len(selection) > 100 || len(choices) > 100 {
 		return nil, nil, fmt.Errorf("%w: select at most 100 media and association choices per batch", catalog.ErrInvariant)
@@ -462,6 +580,8 @@ func (l *listener) takeoutInventory(ctx context.Context, scope catalog.Collectio
 	files, checks = []takeout.File{}, []catalog.MigrationCheck{}
 	var metadataBytes int64
 	found := map[string]bool{}
+	walkedImages := map[string]bool{}
+	walkedSidecars := map[string]bool{}
 	seenWalked := map[string]bool{}
 	walkPrefixes := []string{scope.Path}
 	if len(selection) > 0 {
@@ -571,6 +691,11 @@ func (l *listener) takeoutInventory(ctx context.Context, scope catalog.Collectio
 		}
 		files = append(files, value)
 		found[entry.Path] = true
+		if entry.Kind == "image" {
+			walkedImages[entry.Path] = true
+		} else if entry.Kind == "metadata" {
+			walkedSidecars[entry.Path] = true
+		}
 		checks = append(checks, catalog.MigrationCheck{Root: grant.ID, Revision: grant.Revision, Path: entry.Path, SHA256: result.SHA256, Signature: sig})
 		return nil
 	}
@@ -584,6 +709,114 @@ func (l *listener) takeoutInventory(ctx context.Context, scope catalog.Collectio
 			if !found[name] {
 				err = fmt.Errorf("%w: selected media missing from inventory: %s", catalog.ErrConflict, name)
 				break
+			}
+		}
+	}
+	// Multi-part Google Takeout exports frequently place a photo in one part
+	// (e.g. "Takeout 2/Google Fotos/Fotos von 2026/IMG.jpg") and its JSON
+	// sidecar in a sibling part ("Takeout 7/Google Fotos/Fotos von 2026/IMG.jpg.supplemental-metadata.json").
+	// Probe sibling Takeout parts under the same authorized root for any media
+	// file whose JSON sidecar was not present inside scope.Path.
+	if err == nil && scope.Path != "" && len(walkedImages) > 0 {
+		siblings := l.siblingTakeoutPrefixes(ctx, scope)
+		if len(siblings) > 0 {
+			prefixSlash := scope.Path + "/"
+			missingRel := map[string]bool{}
+			relDirSet := map[string]bool{}
+			for imgPath := range walkedImages {
+				if walkedSidecars[imgPath+".json"] || walkedSidecars[imgPath+".supplemental-metadata.json"] {
+					continue
+				}
+				single := map[string]bool{imgPath: true}
+				matched := false
+				for sc := range walkedSidecars {
+					if takeoutSidecarMatchesSelection(sc, single) {
+						matched = true
+						break
+					}
+				}
+				if matched {
+					continue
+				}
+				rel, ok := strings.CutPrefix(imgPath, prefixSlash)
+				if !ok || rel == "" {
+					continue
+				}
+				missingRel[rel] = true
+				relDirSet[path.Dir(rel)] = true
+			}
+			if len(missingRel) > 0 {
+				relDirs := make([]string, 0, len(relDirSet))
+				for d := range relDirSet {
+					relDirs = append(relDirs, d)
+				}
+				sort.Strings(relDirs)
+				for _, sibPrefix := range siblings {
+					sibSlash := sibPrefix + "/"
+					for _, relDir := range relDirs {
+						walkDir := sibPrefix
+						if relDir != "." && relDir != "" {
+							walkDir = path.Join(sibPrefix, relDir)
+						}
+						walkErr := grant.Source.WalkTakeout(ctx, walkDir, func(entry source.Entry) error {
+							if entry.Kind != "metadata" || entry.Error != "" {
+								return nil
+							}
+							relSidecar, ok := strings.CutPrefix(entry.Path, sibSlash)
+							if !ok || relSidecar == "" {
+								return nil
+							}
+							if !missingRel[strings.TrimSuffix(relSidecar, ".json")] &&
+								!missingRel[strings.TrimSuffix(relSidecar, ".supplemental-metadata.json")] &&
+								!takeoutSidecarMatchesSelection(relSidecar, missingRel) {
+								return nil
+							}
+							virtualPath := path.Join(scope.Path, relSidecar)
+							if found[virtualPath] {
+								return nil
+							}
+							sig := entry.Signature
+							if len(files) >= takeout.MaxFiles || sig.Size > takeout.MaxSidecarBytes || metadataBytes+sig.Size > takeout.MaxMetadataBytes {
+								return nil
+							}
+							result, vErr := verifier.Verify(ctx, grant.Source, entry.Path, sig, nil)
+							if vErr != nil {
+								return vErr
+							}
+							var data []byte
+							if rErr := verifier.WithFile(ctx, grant.Source, entry.Path, sig, func(file *os.File) error {
+								var ioErr error
+								data, ioErr = io.ReadAll(io.LimitReader(file, takeout.MaxSidecarBytes+1))
+								return ioErr
+							}); rErr != nil {
+								return rErr
+							}
+							metadataBytes += sig.Size
+							found[virtualPath] = true
+							files = append(files, takeout.File{
+								Path:     virtualPath,
+								SHA256:   result.SHA256,
+								Format:   "json",
+								Metadata: json.RawMessage(data),
+							})
+							checks = append(checks, catalog.MigrationCheck{
+								Root:      grant.ID,
+								Revision:  grant.Revision,
+								Path:      entry.Path,
+								SHA256:    result.SHA256,
+								Signature: sig,
+							})
+							return nil
+						})
+						if walkErr != nil && source.Classify(walkErr).Code != "file_missing" {
+							err = walkErr
+							break
+						}
+					}
+					if err != nil {
+						break
+					}
+				}
 			}
 		}
 	}
@@ -913,18 +1146,18 @@ func (l *listener) prepareTakeout(w http.ResponseWriter, r *http.Request, sessio
 			choices = append(choices, takeout.Choice{Sidecar: association.Sidecar, Media: association.Media})
 		}
 	}
-	files, _, err := l.takeoutInventory(ctx, scope, grant, preview.Selection, choices)
+	_, freshChecks, err := l.takeoutInventory(ctx, scope, grant, preview.Selection, choices)
 	if err != nil {
 		l.uploadFailure(w, err)
 		return
 	}
-	if len(files) != len(preview.Checks) {
+	if len(freshChecks) != len(preview.Checks) {
 		problem(w, 409, "Collection inventory changed; preview again")
 		return
 	}
 	byPath := map[string]string{}
-	for _, file := range files {
-		byPath[file.Path] = file.SHA256
+	for _, check := range freshChecks {
+		byPath[check.Path] = check.SHA256
 	}
 	for _, check := range preview.Checks {
 		if byPath[check.Path] != check.SHA256 {
@@ -1108,13 +1341,24 @@ func (l *listener) takeoutFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sort.Slice(all, func(i, j int) bool { return all[i].Path < all[j].Path })
+		imageCount := 0
+		for _, entry := range all {
+			if entry.Kind == "image" {
+				imageCount++
+			}
+		}
 		l.host.takeoutFilesMu.Lock()
 		if l.host.takeoutFilesCache == nil {
 			l.host.takeoutFilesCache = map[string]cachedTakeoutFiles{}
 		}
 		l.host.takeoutFilesCache[cacheKey] = cachedTakeoutFiles{entries: all, expires: time.Now().Add(10 * time.Minute)}
+		if l.host.takeoutCountsCache == nil {
+			l.host.takeoutCountsCache = map[string]int{}
+		}
+		l.host.takeoutCountsCache[cacheKey] = imageCount
 		l.host.takeoutFilesMu.Unlock()
 	}
+	importedIDs, _ := l.host.store.MigrationImportedManagedMedia(ctx, scope.Namespace)
 	start := 0
 	if input.After != "" {
 		start = sort.Search(len(all), func(i int) bool { return all[i].Path > input.After })
@@ -1134,7 +1378,13 @@ func (l *listener) takeoutFiles(w http.ResponseWriter, r *http.Request) {
 			}
 			entry.Signature = signature
 		}
-		out.Files = append(out.Files, TakeoutFileDTO{Path: entry.Path, Kind: entry.Kind, Bytes: strconv.FormatInt(entry.Signature.Size, 10), Error: entry.Error})
+		out.Files = append(out.Files, TakeoutFileDTO{
+			Path:     entry.Path,
+			Kind:     entry.Kind,
+			Bytes:    strconv.FormatInt(entry.Signature.Size, 10),
+			Error:    entry.Error,
+			Imported: entry.Kind == "image" && importedIDs[takeout.ResourceID(entry.Path)],
+		})
 	}
 	reply(w, 200, out)
 }
