@@ -37,7 +37,7 @@ describe('duplicate review safeguards',()=>{
     expect(preview.items).toHaveLength(1);
     expect(preview.items[0]?.consolidationSummary).toBe('+2 tags, +1 album');
     expect(preview.skipped[0]?.reason).toBe('unmanaged_root');
-    const simJob=parseSimilarityJobDTO({running:false,state:'completed',attempted:10,stored:10,clusters:2,failures:0,error:'',recipe:'v2'});
+    const simJob=parseSimilarityJobDTO({running:false,state:'completed',total:10,attempted:10,stored:10,clusters:2,failures:0,lastFailure:'',error:'',recipe:'v2'});
     expect(simJob.clusters).toBe(2);
     const simClusters=parseSimilarityClustersDTO({
       revision:'9',

@@ -176,3 +176,18 @@ func TestPlannerRejectsUnsafeBoundsAndUnresolvedDates(t *testing.T) {
 		t.Fatal("negative byte estimate accepted")
 	}
 }
+
+func TestCleanManagedNameStripsPriorManagedSuffixesWhatsAppAndCopyNumbers(t *testing.T) {
+	cases := map[string]string{
+		"2023-12-28 - 13-57-49 - IMG-20231228-WA0001.jpg - v1 (86m)": "(no name)",
+		"2024-05-05 - 14-41-42 - 20240505_164142(1).jpg - v1 (86n)":  "(no name)",
+		"2025-09-25 - 22-07-13 - (no name) - v1 (86t)":               "(no name)",
+		"2025-09-25 - 22-07-13 - Beach Sunset - v1 (86t)":            "Beach Sunset",
+		"Native conflict draft":                                      "Native conflict draft",
+	}
+	for input, want := range cases {
+		if got := CleanManagedName(input, true); got != want {
+			t.Fatalf("CleanManagedName(%q, true) = %q, want %q", input, got, want)
+		}
+	}
+}

@@ -277,11 +277,17 @@ func TestSimilarityProvenanceRejectsUnknownOrientation(t *testing.T) {
 
 	for _, p := range []string{
 		`{"recipe":"jpeg","format":"JPEG","orientation":1,"orientationBasis":"assumed identity (no EXIF orientation)"}`,
+		`{"recipe":"jpeg","format":"JPEG","orientation":1,"orientationBasis":"assumed (invalid EXIF orientation)"}`,
 		`{"recipe":"raw","format":"RAW","orientation":6,"orientationKnown":true}`,
+		`{"recipe":"raw-preview","format":"RAW","orientation":1,"orientationKnown":false,"inputWidth":3200,"inputHeight":2400,"differentAspect":false,"raw":{"sensorOrientation":1,"activeWidth":4608,"activeHeight":3456}}`,
 	} {
 		if err := similarityProvenance(p); err != nil {
 			t.Fatal(fmt.Errorf("valid provenance rejected: %w", err))
 		}
+	}
+	// Rotated sensor orientation without verified preview orientation must remain rejected.
+	if err := similarityProvenance(`{"recipe":"raw-preview","format":"RAW","orientation":1,"orientationKnown":false,"inputWidth":3200,"inputHeight":2400,"differentAspect":false,"raw":{"sensorOrientation":6,"activeWidth":4608,"activeHeight":3456}}`); err == nil {
+		t.Fatal("rotated RAW sensor orientation accepted without verified preview orientation")
 	}
 }
 

@@ -404,8 +404,14 @@
     </div>
     {#if jobState}
       <div class="sim-job-bar" data-similarity-job-status role="status">
-        <p style="margin:0">Scan: <strong>{jobState.state}</strong> · {jobState.attempted.toLocaleString()} attempted · {jobState.stored.toLocaleString()} stored · {jobState.clusters.toLocaleString()} clusters{#if jobState.failures} · {jobState.failures.toLocaleString()} failures{/if}{#if jobState.error} · {jobState.error}{/if}</p>
-        {#if jobState.running}<progress class="job-progress-bar" aria-label="Background similarity scan running"></progress>{/if}
+        <p style="margin:0">Scan: <strong>{jobState.state}</strong> · {jobState.attempted.toLocaleString()}{#if jobState.total>0} / {jobState.total.toLocaleString()} ({Math.min(100,Math.round((jobState.attempted/jobState.total)*100))}%){/if} analyzed · {jobState.stored.toLocaleString()} stored · {jobState.clusters.toLocaleString()} clusters{#if jobState.failures} · {jobState.failures.toLocaleString()} skipped{#if jobState.lastFailure} ({jobState.lastFailure}){/if}{/if}{#if jobState.error} · {jobState.error}{/if}</p>
+        {#if jobState.running}
+          {#if jobState.total>0}
+            <progress class="job-progress-bar" value={jobState.attempted} max={jobState.total} aria-label="Background similarity scan progress"></progress>
+          {:else}
+            <progress class="job-progress-bar" aria-label="Background similarity scan running"></progress>
+          {/if}
+        {/if}
       </div>
     {/if}
     <details class="sim-filter-disclosure">

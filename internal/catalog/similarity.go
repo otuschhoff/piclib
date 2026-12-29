@@ -173,6 +173,46 @@ func (s *Store) SimilaritySources(ctx context.Context, after ID, limit int) (pag
 	return
 }
 
+func putSimilarityDescriptorTx(ctx context.Context, tx *sql.Tx, d SimilarityDescriptor, pixels similarity.Descriptor, now int64) error {
+	if err := requireFileAccess(ctx, tx, d.FileID); err != nil {
+		return err
+	}
+	f, err := scanObserved(tx.QueryRowContext(ctx, "SELECT "+observedColumns+similarityJoins+` WHERE f.id=? AND `+similarityLive, d.FileID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if SimilaritySourceRevision(f) != d.SourceRevision {
+		return ErrConflict
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO similarity_descriptors(file_id,recipe,source_revision,file_revision,source_hash,source_signature,source_pipeline,descriptor,provenance,updated_ns)
+SELECT f.id,?,?,f.revision,o.sha256,o.signature,o.pipeline,?,?,? FROM file_instances f JOIN file_observations o ON o.file_id=f.id WHERE f.id=?
+ON CONFLICT(file_id) DO UPDATE SET recipe=excluded.recipe,source_revision=excluded.source_revision,file_revision=excluded.file_revision,source_hash=excluded.source_hash,source_signature=excluded.source_signature,source_pipeline=excluded.source_pipeline,descriptor=excluded.descriptor,provenance=excluded.provenance,updated_ns=excluded.updated_ns`,
+		d.Recipe, d.SourceRevision, d.Data, string(d.Provenance), now, d.FileID)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM similarity_bands WHERE file_id=?`, d.FileID); err != nil {
+		return err
+	}
+	for band, value := range pixels.Bands() {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO similarity_bands(recipe,band,value,file_id) VALUES(?,?,?,?)`, d.Recipe, band, int(value), d.FileID); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM similarity_bands_near WHERE file_id=?`, d.FileID); err != nil {
+		return err
+	}
+	for band, value := range pixels.BandsNear() {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO similarity_bands_near(recipe,band,value,file_id) VALUES(?,?,?,?)`, d.Recipe, band, int(value), d.FileID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) PutSimilarityDescriptor(ctx context.Context, d SimilarityDescriptor) error {
 	if d.Recipe != SimilarityRecipe || !canonicalHash(d.SourceRevision) || !json.Valid([]byte(d.Provenance)) || len(d.Provenance) > 64<<10 {
 		return ErrInvariant
@@ -182,44 +222,65 @@ func (s *Store) PutSimilarityDescriptor(ctx context.Context, d SimilarityDescrip
 		return fmt.Errorf("%w: %v", ErrInvariant, err)
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if err := requireFileAccess(ctx, tx, d.FileID); err != nil {
-			return err
+		return putSimilarityDescriptorTx(ctx, tx, d, pixels, time.Now().UnixNano())
+	})
+}
+
+// PutSimilarityDescriptors persists a batch of verified similarity descriptors
+// in one write transaction, recording per-item conflicts/validation errors
+// without discarding valid siblings in the same batch.
+func (s *Store) PutSimilarityDescriptors(ctx context.Context, items []SimilarityDescriptor) ([]error, error) {
+	errs := make([]error, len(items))
+	if len(items) == 0 {
+		return errs, nil
+	}
+	decoded := make([]similarity.Descriptor, len(items))
+	valid := make([]bool, len(items))
+	anyValid := false
+	for i, d := range items {
+		if d.Recipe != SimilarityRecipe || !canonicalHash(d.SourceRevision) || !json.Valid([]byte(d.Provenance)) || len(d.Provenance) > 64<<10 {
+			errs[i] = ErrInvariant
+			continue
 		}
-		f, err := scanObserved(tx.QueryRowContext(ctx, "SELECT "+observedColumns+similarityJoins+` WHERE f.id=? AND `+similarityLive, d.FileID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrConflict
-		}
+		pixels, err := similarity.Decode(d.Data)
 		if err != nil {
-			return err
+			errs[i] = fmt.Errorf("%w: %v", ErrInvariant, err)
+			continue
 		}
-		if SimilaritySourceRevision(f) != d.SourceRevision {
-			return ErrConflict
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO similarity_descriptors(file_id,recipe,source_revision,file_revision,source_hash,source_signature,source_pipeline,descriptor,provenance,updated_ns)
-SELECT f.id,?,?,f.revision,o.sha256,o.signature,o.pipeline,?,?,? FROM file_instances f JOIN file_observations o ON o.file_id=f.id WHERE f.id=?
-ON CONFLICT(file_id) DO UPDATE SET recipe=excluded.recipe,source_revision=excluded.source_revision,file_revision=excluded.file_revision,source_hash=excluded.source_hash,source_signature=excluded.source_signature,source_pipeline=excluded.source_pipeline,descriptor=excluded.descriptor,provenance=excluded.provenance,updated_ns=excluded.updated_ns`,
-			d.Recipe, d.SourceRevision, d.Data, string(d.Provenance), time.Now().UnixNano(), d.FileID)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM similarity_bands WHERE file_id=?`, d.FileID); err != nil {
-			return err
-		}
-		for band, value := range pixels.Bands() {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO similarity_bands(recipe,band,value,file_id) VALUES(?,?,?,?)`, d.Recipe, band, int(value), d.FileID); err != nil {
-				return err
+		decoded[i] = pixels
+		valid[i] = true
+		anyValid = true
+	}
+	if !anyValid {
+		return errs, nil
+	}
+	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		now := time.Now().UnixNano()
+		for i, d := range items {
+			if !valid[i] {
+				continue
 			}
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM similarity_bands_near WHERE file_id=?`, d.FileID); err != nil {
-			return err
-		}
-		for band, value := range pixels.BandsNear() {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO similarity_bands_near(recipe,band,value,file_id) VALUES(?,?,?,?)`, d.Recipe, band, int(value), d.FileID); err != nil {
-				return err
+			if perr := putSimilarityDescriptorTx(ctx, tx, d, decoded[i], now); perr != nil {
+				if errors.Is(perr, ErrConflict) || errors.Is(perr, ErrNotFound) || errors.Is(perr, ErrInvariant) {
+					errs[i] = perr
+					continue
+				}
+				return perr
 			}
 		}
 		return nil
 	})
+	return errs, err
+}
+
+// SimilarityPendingCount returns the number of live, authorized files that do
+// not yet have a fresh similarity descriptor for the active recipe.
+func (s *Store) SimilarityPendingCount(ctx context.Context) (int, error) {
+	var pending int
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		return db.QueryRowContext(ctx, "SELECT count(*)"+similarityJoins+` WHERE `+similarityLive+similarityVisibility(ctx)+` AND NOT EXISTS(SELECT 1 FROM similarity_descriptors d WHERE d.file_id=f.id AND `+similarityFresh+`)`, SimilarityRecipe).Scan(&pending)
+	})
+	return pending, err
 }
 
 type similarityRecord struct {

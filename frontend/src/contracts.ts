@@ -3141,10 +3141,12 @@ export function parseSimilarityJobCommand(value: unknown): SimilarityJobCommand 
 export interface SimilarityJobDTO {
   running: boolean;
   state: string;
+  total: number;
   attempted: number;
   stored: number;
   clusters: number;
   failures: number;
+  lastFailure: string;
   error: string;
   recipe: string;
 }
@@ -3154,10 +3156,12 @@ export function parseSimilarityJobDTO(value: unknown): SimilarityJobDTO {
   return {
     running: booleanValue(data.running),
     state: stringValue(data.state),
+    total: integerValue(data.total),
     attempted: integerValue(data.attempted),
     stored: integerValue(data.stored),
     clusters: integerValue(data.clusters),
     failures: integerValue(data.failures),
+    lastFailure: stringValue(data.lastFailure),
     error: stringValue(data.error),
     recipe: stringValue(data.recipe),
   };

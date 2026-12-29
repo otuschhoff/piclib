@@ -260,14 +260,16 @@ type SimilarityJobCommand struct {
 	Action string `json:"action"`
 }
 type SimilarityJobDTO struct {
-	Running   bool   `json:"running"`
-	State     string `json:"state"`
-	Attempted int    `json:"attempted"`
-	Stored    int    `json:"stored"`
-	Clusters  int    `json:"clusters"`
-	Failures  int    `json:"failures"`
-	Error     string `json:"error"`
-	Recipe    string `json:"recipe"`
+	Running     bool   `json:"running"`
+	State       string `json:"state"`
+	Total       int    `json:"total"`
+	Attempted   int    `json:"attempted"`
+	Stored      int    `json:"stored"`
+	Clusters    int    `json:"clusters"`
+	Failures    int    `json:"failures"`
+	LastFailure string `json:"lastFailure"`
+	Error       string `json:"error"`
+	Recipe      string `json:"recipe"`
 }
 type SimilarityClustersCommand struct {
 	Offset      int    `json:"offset"`
@@ -392,9 +394,10 @@ func (l *listener) similarityJob(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
+		totalPending, _ := l.host.store.SimilarityPendingCount(r.Context())
 		l.host.similarityCancel = cancel
 		l.host.similarityDone = done
-		l.host.similarityState = SimilarityJobDTO{Running: true, State: "running", Recipe: catalog.SimilarityRecipe}
+		l.host.similarityState = SimilarityJobDTO{Running: true, State: "running", Total: totalPending, Recipe: catalog.SimilarityRecipe}
 		state := l.host.similarityState
 		l.host.similarityJobMu.Unlock()
 
@@ -403,21 +406,39 @@ func (l *listener) similarityJob(w http.ResponseWriter, r *http.Request) {
 			defer cancel()
 			defer l.host.similarityMu.Unlock()
 			var after catalog.ID
-			var attempted, stored, failures int
+			var attempted, stored, failures, clusters, storedSinceRebuild int
+			var lastFailure string
 			var runErr error
 			for {
 				if err := ctx.Err(); err != nil {
 					runErr = err
 					break
 				}
-				page, err := l.host.scanner.AnalyzeSimilarity(ctx, scanning.SimilarityAnalysisRequest{After: after, Limit: 16, Timeout: 60 * time.Second})
+				page, err := l.host.scanner.AnalyzeSimilarity(ctx, scanning.SimilarityAnalysisRequest{After: after, Limit: scanning.SimilarityAnalysisMaxPage, Timeout: 60 * time.Second})
 				attempted += page.Attempted
 				stored += page.Stored
+				storedSinceRebuild += page.Stored
 				failures += len(page.Failures)
+				if len(page.Failures) > 0 {
+					lastFailure = page.Failures[len(page.Failures)-1].Error
+				}
+				// Periodically refresh clusters during large scans so users see
+				// real cluster counts and can start reviewing before completion.
+				if err == nil && storedSinceRebuild >= 1000 {
+					if c, cerr := l.host.store.RebuildSimilarityClusters(ctx); cerr == nil {
+						clusters = c
+						storedSinceRebuild = 0
+					}
+				}
 				l.host.similarityJobMu.Lock()
 				l.host.similarityState.Attempted = attempted
 				l.host.similarityState.Stored = stored
 				l.host.similarityState.Failures = failures
+				l.host.similarityState.LastFailure = lastFailure
+				l.host.similarityState.Clusters = clusters
+				if attempted > l.host.similarityState.Total {
+					l.host.similarityState.Total = attempted
+				}
 				l.host.similarityJobMu.Unlock()
 				l.host.Invalidate()
 				if err != nil {
@@ -429,7 +450,6 @@ func (l *listener) similarityJob(w http.ResponseWriter, r *http.Request) {
 				}
 				after = page.NextCursor
 			}
-			var clusters int
 			if runErr == nil {
 				clusters, runErr = l.host.store.RebuildSimilarityClusters(ctx)
 			}

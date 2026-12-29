@@ -59,27 +59,40 @@ func reservedName(value string) bool {
 
 var (
 	redundantExtPattern = regexp.MustCompile(`(?i)\.(?:jpe?g|png|heic|heif|webp|tiff?|orf|cr2|cr3|nef|arw|dng|rw2|gif|bmp)$`)
+	managedTailRe       = regexp.MustCompile(`(?i)(?:\s*-\s*v\d+)?\s*\([a-z0-9]{1,8}\)\s*$`)
 	embeddedDateTimeRe  = []*regexp.Regexp{
 		regexp.MustCompile(`(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01])[T_ .\-]+(?:[01]\d|2[0-3])[-_.:]?[0-5]\d(?:[-_.:]?[0-5]\d)?(?:\.\d+)?`),
 		regexp.MustCompile(`(?:19|20)\d{2}[-_.](?:0[1-9]|1[0-2])[-_.](?:0[1-9]|[12]\d|3[01])`),
 		regexp.MustCompile(`(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])`),
 	}
-	bareCameraNameRe = regexp.MustCompile(`(?i)^(?:img|pxl|dsc|dscn|dscf|vid|mov|photo|pic|image|screenshot|bildschirmfoto|whatsapp\s*image|signal|mvimg|burst|pano|hdr|raw)(?:\s*\(\d+\))?$`)
+	bareCameraNameRe = regexp.MustCompile(`(?i)^(?:img|pxl|dsc|dscn|dscf|vid|mov|photo|pic|image|screenshot|bildschirmfoto|whatsapp\s*image|signal|mvimg|burst|pano|hdr|raw)(?:[\s\-_.]*(?:wa\d+|hdr|mp|burst\d*|cover|\d+))*(?:\s*\(\d+\))?$`)
+	copyNumberOnlyRe = regexp.MustCompile(`^\(\d+\)$`)
 	sepCollapseRe    = regexp.MustCompile(`[\s\-_.,]+`)
 )
 
 // CleanManagedName strips redundant embedded date/time tokens (when a capture
-// date is already known) and redundant media extensions, returning "(no name)"
-// when only a date/time or bare camera prefix remains.
+// date is already known), prior managed version/ID suffixes, and redundant media
+// extensions, returning "(no name)" when only a date/time, copy number, or bare
+// camera prefix remains.
 func CleanManagedName(raw string, hasResolvedDate bool) string {
 	s := strings.TrimSpace(raw)
 	if !hasResolvedDate || s == "" {
 		return s
 	}
-	if strings.EqualFold(s, "(no name)") || strings.EqualFold(s, "no name") {
+	if strings.EqualFold(s, "(no name)") || strings.EqualFold(s, "no name") || strings.EqualFold(s, "(noname)") {
 		return "(no name)"
 	}
 	noExt := strings.TrimSpace(redundantExtPattern.ReplaceAllString(s, ""))
+	// Strip prior Piclib managed suffixes like " - v1 (86t)" and any nested ".jpg"
+	// left behind by an earlier migration filename.
+	for range 2 {
+		trimmed := strings.TrimSpace(managedTailRe.ReplaceAllString(noExt, ""))
+		trimmed = strings.TrimSpace(redundantExtPattern.ReplaceAllString(trimmed, ""))
+		if trimmed == noExt {
+			break
+		}
+		noExt = trimmed
+	}
 	candidate := noExt
 	stripped := false
 	for _, re := range embeddedDateTimeRe {
@@ -90,11 +103,14 @@ func CleanManagedName(raw string, hasResolvedDate bool) string {
 		}
 	}
 	if !stripped {
+		if strings.EqualFold(noExt, "(no name)") || strings.EqualFold(noExt, "no name") || strings.EqualFold(noExt, "(noname)") || bareCameraNameRe.MatchString(noExt) || copyNumberOnlyRe.MatchString(noExt) {
+			return "(no name)"
+		}
 		return noExt
 	}
 	candidate = strings.Trim(candidate, " \t-_.,")
 	candidate = strings.Join(strings.Fields(candidate), " ")
-	if candidate == "" || bareCameraNameRe.MatchString(candidate) || strings.Trim(sepCollapseRe.ReplaceAllString(candidate, ""), " ") == "" {
+	if candidate == "" || strings.EqualFold(candidate, "(no name)") || strings.EqualFold(candidate, "no name") || strings.EqualFold(candidate, "(noname)") || bareCameraNameRe.MatchString(candidate) || copyNumberOnlyRe.MatchString(candidate) || strings.Trim(sepCollapseRe.ReplaceAllString(candidate, ""), " ") == "" {
 		return "(no name)"
 	}
 	return candidate
