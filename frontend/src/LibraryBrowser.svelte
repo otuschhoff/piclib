@@ -829,7 +829,7 @@
     }
     await tick();toolsPanel?.querySelector('[data-import-recovery]')?.scrollIntoView({block:'center'});
   }
-  function closeTools():void{toolsOpen=false;if(toolsOpener?.isConnected&&toolsOpener.getClientRects().length)toolsOpener.focus();else searchInput?.focus()}
+  function closeTools():void{toolsOpen=false;if(dirty){dirty=false;reset(false,true)}if(toolsOpener?.isConnected&&toolsOpener.getClientRects().length)toolsOpener.focus();else searchInput?.focus()}
   function searchShortcut(event:KeyboardEvent):void{
     if(event.defaultPrevented)return;
     if(document.querySelector('.location-picker[open],.album-dialog[open],[data-photo-location][open]'))return;
@@ -963,7 +963,7 @@
     catch(cause){fail(cause)}
   }
   const catalogRefresh=createRefresh(async()=>{
-    if(mounted)await Promise.all([refreshRoots(),refreshThumbnailSettings(),loadIntent()]);
+    if(mounted)await Promise.all([refreshRoots(),thumbnailSettingsReady?Promise.resolve():refreshThumbnailSettings(),loadIntent()]);
   },fail,100);
   async function refreshRoots():Promise<void>{
     if(refreshingRoots)return;
@@ -981,7 +981,8 @@
         if(hadContext)message='A source folder was disconnected; the photo grid has been refreshed.';
       }
       activeRootIds=nextActive;grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';
-      if(!revoked&&refreshPages)dirty=true;
+      const deferHiddenGrid=!revoked&&!grantsChanged&&!client.session.smoke&&toolsOpen&&(toolSection==='organize'||toolSection==='duplicates');
+      if((!revoked&&refreshPages)||deferHiddenGrid)dirty=true;
       else reset(false,!revoked&&!grantsChanged);
     }catch(cause){fail(cause)}
     finally{refreshingRoots=false}
@@ -1258,7 +1259,7 @@
     {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
   <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision,label:photoFilename(photo)}))} revision={revision+historyRevision} bulk={true} active={toolsOpen&&toolSection==='tags'} blocked={changingHistory} ondirty={value=>bulkLabelsDirty=value} onchanged={historyApplied}/>{#if !selected.size}<p>Select photos in the grid to add or remove labels. Manage label names in Settings.</p>{/if}</section>
-  <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure} onrecovery={()=>void showRecovery()}/>
+  <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure} onrecovery={()=>void showRecovery()} oncompleted={()=>{dirty=false;reset(false,true)}}/>
     {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} selected={[...selected.values()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
   </section>
   <section data-tool-section="duplicates" hidden={toolSection!=='duplicates'} tabindex="-1"><DuplicateReview {client} active={toolsOpen&&toolSection==='duplicates'} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)} onrecovery={()=>void showRecovery()} onversions={()=>{if(client.canEdit)void showTools('organize');else{const photo=selected.values().next().value;if(photo)open(photo)}}}/></section>

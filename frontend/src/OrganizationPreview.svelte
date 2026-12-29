@@ -2,11 +2,23 @@
   import {onMount,untrack} from 'svelte';
   import {APIError,type Client} from './api';
   import {formatBytes} from './format';
-  import type {OrganizationCommand,OrganizationResult,RootDTO} from './contracts';
-  let {client,photos,onfailure,onrecovery}:{client:Client;photos:string[];onfailure:(cause:unknown)=>void;onrecovery?:()=>void}=$props();
+  import type {OperationDTO,OrganizationCommand,OrganizationResult,RootDTO} from './contracts';
+  let {client,photos,onfailure,onrecovery,oncompleted}:{client:Client;photos:string[];onfailure:(cause:unknown)=>void;onrecovery?:()=>void;oncompleted?:()=>void}=$props();
   let roots=$state<RootDTO[]>([]),root=$state(''),prefix=$state(''),labelOriginal=$state(false),busy=$state(false),error=$state(''),status=$state(''),plan=$state<OrganizationResult|null>(null),stale=$state(false);
   let saved:OrganizationCommand|null=null,mounted=false,selectionStamp='';
   let mode=$state<'move'|'copy'>('move'),approved=$state(false),requestID='',filterText=$state('');
+  let activeOp=$state<OperationDTO|null>(null),opStartedAt=$state(0),opMode=$state<'move'|'copy'>('move'),nowMs=$state(0);
+  const opRunning=$derived(!!activeOp&&(activeOp.state==='queued'||activeOp.state==='running'));
+  const opPercent=$derived(activeOp&&activeOp.total>0?Math.min(100,Math.round((activeOp.processed/activeOp.total)*100)):0);
+  const opEta=$derived.by(()=>{
+    if(!opRunning||!activeOp||activeOp.processed<=0||activeOp.total<=activeOp.processed||!opStartedAt)return '';
+    const elapsedSec=(Math.max(nowMs,Date.now())-opStartedAt)/1000;
+    if(elapsedSec<1.5)return '';
+    const remainingSec=Math.ceil((elapsedSec/activeOp.processed)*(activeOp.total-activeOp.processed));
+    if(remainingSec<60)return `~${remainingSec}s remaining`;
+    const mins=Math.floor(remainingSec/60),secs=remainingSec%60;
+    return secs>0?`~${mins}m ${secs}s remaining`:`~${mins}m remaining`;
+  });
   const filteredItems=$derived.by(()=>{
     const items=plan?.items??[];
     const q=filterText.trim().toLowerCase();
@@ -22,11 +34,22 @@
     return plan.items.some(it=>!it.alreadyInPlace&&!managedIds.has(it.rootId));
   });
   const canMove=$derived(client.isOwner&&!hasUnmanagedSource);
+  const statusLabel=$derived.by(()=>{
+    if(activeOp){
+      if(opRunning)return opMode==='move'?'Moving…':'Copying…';
+      if(activeOp.state==='completed')return 'Done ✓';
+      if(activeOp.state==='needs_review')return 'Needs review';
+    }
+    if(stale)return 'Stale';
+    if(blockingCount>0)return `${blockingCount} issues`;
+    if(toChangeCount===0)return 'All in place';
+    return 'Ready';
+  });
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
-  function changed():void{approved=false;requestID='';if(plan){stale=true;status='Inputs changed. Generate a new preview; the previous preview is not current.'}}
+  function changed():void{approved=false;requestID='';if(plan&&!activeOp){stale=true;status='Inputs changed. Generate a new preview; the previous preview is not current.'}}
   async function refreshRoots():Promise<void>{try{const result=await client.library.roots();if(mounted){roots=result.roots.filter(x=>x.active&&x.kind==='managed');if(!root)root=roots.find(x=>x.default)?.id??roots[0]?.id??''}}catch(cause){fail(cause)}}
   async function preview(recheck=false):Promise<void>{
-    if(busy)return;busy=true;error='';status='';approved=false;requestID='';
+    if(busy||opRunning)return;busy=true;error='';status='';approved=false;requestID='';activeOp=null;
     const input=recheck&&saved&&plan?{...saved,token:plan.token}:{photos:[...photos],files:[],rootId:root,prefix,labelOriginal,token:''};
     try{
       const result=await client.library.organization(input,recheck);
@@ -41,13 +64,38 @@
     finally{busy=false}
   }
   async function apply():Promise<void>{
-    if(!saved||!plan||!approved||stale)return;
+    if(!saved||!plan||!approved||stale||opRunning)return;
     const effectiveMode=canMove?mode:'copy';
     busy=true;error='';if(!requestID)requestID=crypto.randomUUID();
-    try{const op=await client.library.applyOrganization({preview:{...saved,token:plan.token},requestId:requestID,mode:effectiveMode,confirmed:true,retireUnmanaged:false});status=`Verified ${effectiveMode} queued: ${op.id}. Track or undo it under recovery.`;stale=true;approved=false}
-    catch(cause){fail(cause)}finally{busy=false}
+    try{
+      const op=await client.library.applyOrganization({preview:{...saved,token:plan.token},requestId:requestID,mode:effectiveMode,confirmed:true,retireUnmanaged:false});
+      activeOp=op;opMode=effectiveMode;opStartedAt=Date.now();nowMs=opStartedAt;
+      approved=false;stale=false;
+      status='';
+    }catch(cause){fail(cause)}finally{busy=false}
   }
-  $effect(()=>{const stamp=photos.join(',');untrack(()=>{if(stamp!==selectionStamp){selectionStamp=stamp;if(mounted)changed()}})});
+  // Calmly poll operation progress every 1.2s while a move/copy is active.
+  $effect(()=>{
+    const id=activeOp?.id;
+    if(!mounted||!id||!opRunning)return;
+    const timer=setInterval(()=>{
+      nowMs=Date.now();
+      void client.library.operations().then(list=>{
+        if(!mounted||activeOp?.id!==id)return;
+        const found=list.operations.find(o=>o.id===id);
+        if(!found)return;
+        activeOp=found;
+        if(found.state==='completed'){
+          status=`Verified ${opMode} completed (${found.processed} / ${found.total} files).`;
+          oncompleted?.();
+        }else if(found.state==='needs_review'){
+          error=found.error||`Verified ${opMode} paused and needs review in File recovery.`;
+        }
+      }).catch(()=>{});
+    },1200);
+    return()=>clearInterval(timer);
+  });
+  $effect(()=>{const stamp=photos.join(',');untrack(()=>{if(stamp!==selectionStamp){selectionStamp=stamp;if(mounted&&!opRunning)changed()}})});
   onMount(()=>{mounted=true;void refreshRoots();return()=>{mounted=false}});
 </script>
 <details open class="org-root">
@@ -86,10 +134,34 @@
         <div class="org-kpi"><span>To organize</span><strong>{toChangeCount}{#if inPlaceCount>0} <small class="settings-hint">({inPlaceCount} in place)</small>{/if}</strong></div>
         <div class="org-kpi"><span>Total size</span><strong>{formatBytes(plan.requiredBytes)}</strong></div>
         <div class="org-kpi"><span>Free space</span><strong>{formatBytes(plan.availableBytes)}</strong></div>
-        <div class="org-kpi" class:ok={blockingCount===0&&!stale&&toChangeCount>0} class:warn={blockingCount>0||stale}>
-          <span>Status</span><strong>{stale?'Stale':blockingCount>0?`${blockingCount} issues`:toChangeCount===0?'All in place':'Ready'}</strong>
+        <div class="org-kpi" class:ok={(activeOp?.state==='completed')||(!activeOp&&blockingCount===0&&!stale&&toChangeCount>0)} class:warn={(!activeOp&&(blockingCount>0||stale))||activeOp?.state==='needs_review'}>
+          <span>Status</span><strong>{statusLabel}</strong>
         </div>
       </div>
+      {#if activeOp}
+        <div class="org-progress-card" class:done={activeOp.state==='completed'} class:failed={activeOp.state==='needs_review'} role="status" data-org-progress>
+          <div class="org-progress-head">
+            {#if opRunning}
+              <span class="settings-spinner" aria-hidden="true"></span>
+              <strong>{opMode==='move'?'Moving files':'Copying files'}… {activeOp.processed} / {activeOp.total} ({opPercent}%){#if opEta} · {opEta}{/if}</strong>
+            {:else if activeOp.state==='completed'}
+              <strong>{opMode==='move'?'Move complete':'Copy complete'} — {activeOp.processed} / {activeOp.total} files verified</strong>
+            {:else}
+              <strong>{opMode==='move'?'Move needs review':'Copy needs review'} ({activeOp.processed} / {activeOp.total})</strong>
+            {/if}
+            {#if onrecovery}
+              <button type="button" class="quiet" style="margin-left:auto" onclick={onrecovery}>Open File recovery</button>
+            {/if}
+          </div>
+          {#if opRunning}
+            {#if activeOp.total>0}
+              <progress class="job-progress-bar" value={activeOp.processed} max={activeOp.total} aria-label="Organization operation progress"></progress>
+            {:else}
+              <progress class="job-progress-bar" aria-label="Organization operation running"></progress>
+            {/if}
+          {/if}
+        </div>
+      {/if}
       {#if plan.errors.length}
         <div class="org-alert">{#each plan.errors as issue}<p style="margin:.15rem 0">{issue}</p>{/each}</div>
       {/if}
@@ -99,7 +171,7 @@
           {#each plan.warnings as warning}<p class="settings-hint" style="margin:.2rem 0">{warning}</p>{/each}
         </details>
       {/if}
-      {#if client.canEdit}
+      {#if client.canEdit && !activeOp}
         <div class="org-execute">
           <div class="org-mode-row">
             <div class="org-mode-group" role="group" aria-label="Move or copy mode">
@@ -185,6 +257,10 @@
   .org-kpi strong{font-size:.98rem}
   .org-kpi.ok{border-color:#16a34a}
   .org-kpi.warn{border-color:#d97706}
+  .org-progress-card{display:flex;flex-direction:column;gap:.45rem;padding:.7rem .85rem;border:1.5px solid var(--accent);border-radius:10px;background:var(--surface)}
+  .org-progress-card.done{border-color:#16a34a;background:color-mix(in srgb,#16a34a 10%,var(--surface))}
+  .org-progress-card.failed{border-color:#dc2626;background:color-mix(in srgb,#dc2626 10%,var(--surface))}
+  .org-progress-head{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;font-size:.9rem}
   .org-execute{border-top:1px solid var(--line);padding-top:.65rem;display:flex;flex-direction:column;gap:.55rem}
   .org-mode-row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:space-between}
   .org-mode-group{display:flex;flex-wrap:wrap;gap:.5rem;flex:1 1 280px}

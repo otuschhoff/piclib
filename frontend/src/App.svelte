@@ -122,7 +122,7 @@
       const [state, caps] = await Promise.all([active.state(), active.library.capabilities()]);
       if (client !== active) return;
       active.setCapabilities(caps);
-      const info = await active.prototype();
+      const info = (prototype && !prototype.enabled && !session?.smoke) ? prototype : await active.prototype();
       if (client !== active) return;
       snapshot = state;
       capabilities = caps;
@@ -200,7 +200,7 @@
       if (client !== active) return;
       showFailure(cause);
       if (client === active) eventFailure = error;
-    }, 50);
+    }, session?.smoke ? 50 : 400);
     eventRefresh = refresh;
     source.addEventListener('state', (event: MessageEvent<string>) => {
       if (events !== source || client !== active) return;
