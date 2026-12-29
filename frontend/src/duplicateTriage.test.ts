@@ -1,0 +1,143 @@
+import {describe,it,expect} from 'vitest';
+import type {BatchCleanupItemDTO,SimilarityClusterDTO,SimilarityClusterMemberDTO} from './contracts';
+import {
+  actionableClusterOthers,
+  captureDeltaLabel,
+  defaultClusterKeeper,
+  formatMegapixels,
+  groupBatchItemsByFolderPair,
+  metadataBadges,
+  parentFolder,
+  removeStagedRetirement,
+  resolutionDeltaLabel,
+  stageSimilarRetirements,
+  totalStagedBytes,
+  type StagedSimilarRetirement,
+} from './duplicateTriage';
+
+function makeMember(overrides: Partial<SimilarityClusterMemberDTO> = {}): SimilarityClusterMemberDTO {
+  return {
+    fileId: '1',
+    photoId: '10',
+    versionId: '100',
+    version: 1,
+    format: 'jpeg',
+    role: 'original',
+    path: '2024/2024-06/photo.jpg',
+    rootId: '3',
+    rootName: 'Piclib',
+    rootKind: 'managed',
+    bytes: '4000000',
+    width: 4000,
+    height: 3000,
+    pixelArea: '12000000',
+    isHighestRes: true,
+    sourceRevision: 'rev-1',
+    candidateRevision: 'cand-1',
+    captureDate: '2024-06-01T12:00:00Z',
+    tagCount: 0,
+    albumCount: 0,
+    commentCount: 0,
+    hasLocation: false,
+    hasDescription: false,
+    ...overrides,
+  };
+}
+
+describe('duplicateTriage pure helpers', () => {
+  it('groups exact-copy batch items by folder pair sorted by total reclaimable bytes', () => {
+    const items: BatchCleanupItemDTO[] = [
+      {sha256: 'a', bytes: '1000', keeper: '1', keeperPath: '2024/a.jpg', keeperRootName: 'Piclib', keeperRevision: 'rk1', remove: '2', removePath: 'Inbox/a.jpg', removeRootName: 'Piclib', removeRevision: 'rr1', consolidationSummary: ''},
+      {sha256: 'b', bytes: '5000', keeper: '3', keeperPath: '2023/b.jpg', keeperRootName: 'Piclib', keeperRevision: 'rk2', remove: '4', removePath: 'Imports/sub/b.jpg', removeRootName: 'Piclib', removeRevision: 'rr2', consolidationSummary: ''},
+      {sha256: 'c', bytes: '2000', keeper: '5', keeperPath: '2024/c.jpg', keeperRootName: 'Piclib', keeperRevision: 'rk3', remove: '6', removePath: 'Inbox/c.jpg', removeRootName: 'Piclib', removeRevision: 'rr3', consolidationSummary: ''},
+      {sha256: 'd', bytes: '500', keeper: '7', keeperPath: 'root.jpg', keeperRootName: 'Piclib', keeperRevision: 'rk4', remove: '8', removePath: 'dup.jpg', removeRootName: 'Piclib', removeRevision: 'rr4', consolidationSummary: ''},
+    ];
+    const groups = groupBatchItemsByFolderPair(items);
+    expect(groups).toHaveLength(3);
+    expect(groups[0]?.removeFolder).toBe('Imports/sub');
+    expect(groups[0]?.keeperFolder).toBe('2023');
+    expect(groups[0]?.totalBytes).toBe(5000);
+    expect(groups[1]?.removeFolder).toBe('Inbox');
+    expect(groups[1]?.items).toHaveLength(2);
+    expect(groups[1]?.totalBytes).toBe(3000);
+    expect(groups[2]?.removeFolder).toBe('(root)');
+    expect(groups[2]?.keeperFolder).toBe('(root)');
+    expect(parentFolder('/a/b/c.jpg')).toBe('a/b');
+    expect(parentFolder('single.jpg')).toBe('(root)');
+  });
+
+  it('formats megapixels and resolution percentage deltas accurately', () => {
+    expect(formatMegapixels(4000, 3000)).toBe('12.0 MP');
+    expect(formatMegapixels(1600, 1200)).toBe('1.92 MP');
+    expect(formatMegapixels(0, 0)).toBe('Unknown MP');
+    expect(resolutionDeltaLabel({width: 4000, height: 3000}, {width: 1600, height: 1200})).toBe('-84% pixels');
+    expect(resolutionDeltaLabel({width: 4000, height: 3000}, {width: 4000, height: 3000})).toBe('Same resolution');
+    expect(resolutionDeltaLabel({width: 1600, height: 1200}, {width: 4000, height: 3000})).toBe('+525% pixels');
+    expect(resolutionDeltaLabel({width: 0, height: 0}, {width: 1600, height: 1200})).toBe('');
+  });
+
+  it('distinguishes same-second re-encodes, short bursts, and longer capture deltas', () => {
+    expect(captureDeltaLabel('2024-06-01T12:00:00Z', '2024-06-01T12:00:00Z')).toEqual({label: 'Same second', likelyBurst: false});
+    expect(captureDeltaLabel('2024-06-01T12:00:00Z', '2024-06-01T12:00:04Z')).toEqual({label: '±4s (possible burst)', likelyBurst: true});
+    expect(captureDeltaLabel('2024-06-01T12:00:00Z', '2024-06-01T12:00:45Z')).toEqual({label: '±45s', likelyBurst: false});
+    expect(captureDeltaLabel('2024-06-01T12:00:00Z', '2024-06-01T12:15:00Z')).toEqual({label: '±15m', likelyBurst: false});
+    expect(captureDeltaLabel('2024-06-01T12:00:00Z', '2024-06-03T12:00:00Z')).toEqual({label: '±2d', likelyBurst: false});
+    expect(captureDeltaLabel('', '2024-06-01T12:00:00Z')).toEqual({label: 'Date unknown', likelyBurst: false});
+  });
+
+  it('renders singular and plural metadata richness badges', () => {
+    expect(metadataBadges({hasLocation: true, hasDescription: true, tagCount: 1, albumCount: 2, commentCount: 1})).toEqual([
+      'GPS', 'Caption', '1 label', '2 albums', '1 comment',
+    ]);
+    expect(metadataBadges({hasLocation: false, hasDescription: false, tagCount: 0, albumCount: 0, commentCount: 0})).toEqual([]);
+  });
+
+  it('respects keeper overrides and filters out read-only unmanaged members from actionable retirements', () => {
+    const hi = makeMember({fileId: '1', isHighestRes: true, rootKind: 'managed'});
+    const loManaged = makeMember({fileId: '2', isHighestRes: false, rootKind: 'managed', width: 1600, height: 1200});
+    const loRef = makeMember({fileId: '3', isHighestRes: false, rootKind: 'reference', width: 1200, height: 900});
+    const cluster: SimilarityClusterDTO = {
+      clusterId: 'c1',
+      kind: 'resized_recompressed',
+      memberCount: 3,
+      maxPixels: '12000000',
+      reclaimableBytes: '2000000',
+      members: [hi, loManaged, loRef],
+    };
+    expect(defaultClusterKeeper(cluster)?.fileId).toBe('1');
+    expect(defaultClusterKeeper(cluster, '2')?.fileId).toBe('2');
+    expect(defaultClusterKeeper(cluster, 'missing')?.fileId).toBe('1');
+    expect(actionableClusterOthers(cluster, '1').map((m) => m.fileId)).toEqual(['2']);
+    expect(actionableClusterOthers(cluster, '2').map((m) => m.fileId)).toEqual(['1']);
+  });
+
+  it('enforces disjoint keeper/remove sets when staging near-duplicate retirements', () => {
+    const first: StagedSimilarRetirement = {
+      clusterId: 'c1', keeperId: '1', keeperPath: 'a.jpg', keeperRevision: 'rk1',
+      removeId: '2', removePath: 'b.jpg', removeRevision: 'rr2', removeRootName: 'Piclib', bytes: 2048,
+    };
+    const r1 = stageSimilarRetirements([], [first]);
+    expect(r1.error).toBe('');
+    expect(r1.staged).toHaveLength(1);
+    expect(totalStagedBytes(r1.staged)).toBe(2048);
+
+    // Reject retiring a file that is already staged as a keeper.
+    const conflict1 = stageSimilarRetirements(r1.staged, [{...first, keeperId: '3', keeperPath: 'c.jpg', removeId: '1', removePath: 'a.jpg'}]);
+    expect(conflict1.error).toContain('already staged as a keeper');
+    expect(conflict1.staged).toHaveLength(1);
+
+    // Reject keeping a file that is already staged for retirement.
+    const conflict2 = stageSimilarRetirements(r1.staged, [{...first, keeperId: '2', keeperPath: 'b.jpg', removeId: '3', removePath: 'c.jpg'}]);
+    expect(conflict2.error).toContain('already staged for retirement');
+    expect(conflict2.staged).toHaveLength(1);
+
+    // Reject self-retirement.
+    const self = stageSimilarRetirements([], [{...first, removeId: '1'}]);
+    expect(self.error).toContain('must be distinct');
+
+    // Unstaging removes cleanly.
+    const afterRemove = removeStagedRetirement(r1.staged, '2');
+    expect(afterRemove).toHaveLength(0);
+    expect(totalStagedBytes(afterRemove)).toBe(0);
+  });
+});

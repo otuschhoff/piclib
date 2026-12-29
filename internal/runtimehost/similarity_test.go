@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -310,5 +311,156 @@ func TestSimilarityBackgroundJobClustersAndLowResRetirement(t *testing.T) {
 	restored, err := os.ReadFile(filepath.Join(dir, "lowres.jpg"))
 	if err != nil || string(restored) != string(lowRes) {
 		t.Fatalf("undo did not restore lowres.jpg bytes: %v", err)
+	}
+
+	// Undo bumped lowres.jpg's file revision, staling its prior similarity descriptor;
+	// re-run analysis so the refreshed descriptor re-enters the cluster rebuild.
+	c.call("POST", "/api/v1/duplicates/analyze", body(SimilarityAnalysisCommand{Limit: 8}), 200).Body.Close()
+
+	// Rebuild clusters and exercise filtered cluster queries + staged batch near-duplicate
+	// cleanup with non-conflicting metadata consolidation, idempotency, conflict fencing, and undo.
+	filtered := decodeResponse[SimilarityClustersDTO](t, c.call("POST", "/api/v1/duplicates/clusters", body(SimilarityClustersCommand{
+		Limit:       10,
+		Rebuild:     true,
+		Kind:        "resized_recompressed",
+		ManagedOnly: true,
+		MinBytes:    "1",
+	}), 200))
+	if filtered.Summary.TotalClusters < 1 || filtered.Summary.ResizedClusters < 1 || filtered.Summary.ActionableManagedClusters < 1 || len(filtered.Clusters) < 1 {
+		t.Fatalf("expected filtered summary and clusters: %+v", filtered)
+	}
+	c.call("POST", "/api/v1/duplicates/clusters", body(SimilarityClustersCommand{Limit: 10, Kind: "invalid"}), 400).Body.Close()
+	c.call("POST", "/api/v1/duplicates/clusters", body(SimilarityClustersCommand{Limit: 10, MinBytes: "-5"}), 400).Body.Close()
+
+	// Add a tag to lowres.jpg so batch consolidation copies it to highres.jpg before retirement.
+	lowerObs, err := s.ObservedFile(ctx, catalog.ID(lower.FileID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeperObs, err := s.ObservedFile(ctx, catalog.ID(keeper.FileID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lowerPhoto, err := s.Photo(ctx, lowerObs.PhotoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := []string{"kept-via-similar-batch"}
+	if err := s.EditMetadata(ctx, lowerPhoto.ID, lowerPhoto.Revision, catalog.MetadataEdit{Tags: &tags}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Refresh clusters after metadata edit so revision and member TagCount reflect the edit.
+	filtered = decodeResponse[SimilarityClustersDTO](t, c.call("POST", "/api/v1/duplicates/clusters", body(SimilarityClustersCommand{
+		Limit:       10,
+		Kind:        "resized_recompressed",
+		ManagedOnly: true,
+	}), 200))
+	var batchKeeper, batchLower SimilarityClusterMemberDTO
+	for _, m := range filtered.Clusters[0].Members {
+		if m.Path == "highres.jpg" {
+			batchKeeper = m
+		}
+		if m.Path == "lowres.jpg" {
+			batchLower = m
+		}
+	}
+	if batchLower.TagCount != 1 {
+		t.Fatalf("expected lowres.jpg TagCount=1 in enriched cluster DTO, got %+v", batchLower)
+	}
+
+	// Reject unconfirmed or overlapping keeper/remove pairs.
+	c.call("POST", "/api/v1/duplicates/cleanup/similar/batch", body(BatchDuplicateCleanupCommand{
+		RequestID:        uuid.NewString(),
+		ExpectedRevision: filtered.Revision,
+		Confirmed:        false,
+		Items:            []BatchCleanupPairCommand{{Keeper: batchKeeper.FileID, Remove: batchLower.FileID, KeeperRevision: batchKeeper.SourceRevision, RemoveRevision: batchLower.SourceRevision}},
+	}), 400).Body.Close()
+	c.call("POST", "/api/v1/duplicates/cleanup/similar/batch", body(BatchDuplicateCleanupCommand{
+		RequestID:               uuid.NewString(),
+		ExpectedRevision:        filtered.Revision,
+		Confirmed:               true,
+		VersionRemovalConfirmed: true,
+		Items: []BatchCleanupPairCommand{
+			{Keeper: batchKeeper.FileID, Remove: batchLower.FileID, KeeperRevision: batchKeeper.SourceRevision, RemoveRevision: batchLower.SourceRevision},
+			{Keeper: batchLower.FileID, Remove: batchKeeper.FileID, KeeperRevision: batchLower.SourceRevision, RemoveRevision: batchKeeper.SourceRevision},
+		},
+	}), 400).Body.Close()
+
+	batchReqID := uuid.NewString()
+	batchCmd := BatchDuplicateCleanupCommand{
+		RequestID:                 batchReqID,
+		ExpectedRevision:          filtered.Revision,
+		Confirmed:                 true,
+		VersionRemovalConfirmed:   true,
+		ConsolidateNonConflicting: true,
+		Items: []BatchCleanupPairCommand{{
+			Keeper:         batchKeeper.FileID,
+			Remove:         batchLower.FileID,
+			KeeperRevision: batchKeeper.SourceRevision,
+			RemoveRevision: batchLower.SourceRevision,
+		}},
+	}
+	batchOp := decodeResponse[OperationDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/similar/batch", body(batchCmd), 200))
+	// Idempotent replay with identical payload returns the same operation.
+	replayOp := decodeResponse[OperationDTO](t, c.call("POST", "/api/v1/duplicates/cleanup/similar/batch", body(batchCmd), 200))
+	if replayOp.ID != batchOp.ID {
+		t.Fatalf("idempotent replay created different operation: %s vs %s", replayOp.ID, batchOp.ID)
+	}
+	// Reusing RequestID with a different payload must return 409 Conflict.
+	mutatedCmd := batchCmd
+	mutatedCmd.ConsolidateNonConflicting = false
+	c.call("POST", "/api/v1/duplicates/cleanup/similar/batch", body(mutatedCmd), 409).Body.Close()
+
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		current, err := s.Operation(ctx, batchOp.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.State == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("similar batch cleanup stalled: %+v", current)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lowres.jpg")); !os.IsNotExist(err) {
+		t.Fatalf("lowres.jpg not retired by batch cleanup: %v", err)
+	}
+	// Verify tag from lowres.jpg was consolidated onto keeper highres.jpg.
+	keeperMeta, err := s.PhotoMetadata(ctx, keeperObs.PhotoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundTag := false
+	for _, f := range keeperMeta.Fields {
+		if f.Name == "tags" && f.Selection.Value != nil && strings.Contains(string(f.Selection.Value.Value), "kept-via-similar-batch") {
+			foundTag = true
+		}
+	}
+	if !foundTag {
+		t.Fatalf("expected non-conflicting tag consolidated onto keeper: %+v", keeperMeta.Fields)
+	}
+
+	// Undo batch operation restores lowres.jpg.
+	c.call("POST", "/api/v1/operations/undo", body(OperationCommand{ID: batchOp.ID, Confirmed: true}), 200).Body.Close()
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		current, err := s.Operation(ctx, batchOp.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.State == "undone" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("similar batch undo stalled: %+v", current)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lowres.jpg")); err != nil {
+		t.Fatalf("lowres.jpg not restored by batch undo: %v", err)
 	}
 }

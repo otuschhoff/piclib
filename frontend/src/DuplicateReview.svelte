@@ -3,6 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import type {ExactGroupDTO,ExactSummaryDTO,ExactMemberDTO,DuplicateComparison,DuplicateCleanupCommand,BatchCleanupPreviewDTO,BatchDuplicateCleanupCommand,BrowseItem,RootDTO} from './contracts';
+  import {groupBatchItemsByFolderPair} from './duplicateTriage';
   import SimilarityReview from './SimilarityReview.svelte';
   let {client,active=false,onfailure,onchanged,onrecovery=()=>{},onversions=()=>{},selected=[]}:{client:Client;active?:boolean;onfailure:(cause:unknown)=>void;onchanged:()=>void;onrecovery?:()=>void;onversions?:()=>void;selected?:BrowseItem[]}=$props();
   let mode=$state('exact'),loaded=$state(false),previewErrors=$state<string[]>([]);
@@ -16,7 +17,7 @@
   let pending:DuplicateCleanupCommand|null=null;
   let batchStrategy=$state<'score'|'prefer_root'|'prefer_prefix'|'shortest_path'>('score'),batchPreferredRoot=$state(''),batchPreferredPrefix=$state(''),batchAllowVersions=$state(false),batchConsolidate=$state(true),batchMode=$state<'retire'|'clone'>('retire');
   let batchPreview=$state<BatchCleanupPreviewDTO|null>(null),batchApproved=$state(false),batchVersionApproved=$state(false),batchByteCompare=$state(true);
-  let batchExcluded=$state<string[]>([]),batchSearch=$state(''),batchVisible=$state(30);
+  let batchExcluded=$state<string[]>([]),batchSearch=$state(''),batchVisible=$state(30),batchView=$state<'folders'|'files'>('folders'),skippedReasonFilter=$state('');
   let batchPending:BatchDuplicateCleanupCommand|null=null;
   const hasActiveFilters=$derived(managedOnly||!!rootId||!!pathPrefix.trim()||minBytesValue()!=='');
   const activeGroupIndex=$derived(hash?groups.findIndex(g=>g.sha256===hash):-1);
@@ -29,9 +30,19 @@
     if(!q)return items;
     return items.filter(it=>it.removePath.toLowerCase().includes(q)||it.keeperPath.toLowerCase().includes(q)||it.removeRootName.toLowerCase().includes(q)||it.keeperRootName.toLowerCase().includes(q));
   });
+  const batchFolderGroups=$derived(groupBatchItemsByFolderPair(batchFilteredItems));
+  const batchFilteredSkipped=$derived.by(()=>{
+    const list=batchPreview?.skipped??[];
+    return skippedReasonFilter?list.filter(s=>s.reason===skippedReasonFilter):list;
+  });
   function toggleBatchItem(removeID:string,included:boolean):void{
     batchPending=null;
     batchExcluded=included?batchExcluded.filter(id=>id!==removeID):[...new Set([...batchExcluded,removeID])];
+  }
+  function toggleBatchFolderGroup(removeIDs:string[],included:boolean):void{
+    batchPending=null;
+    const set=new Set(removeIDs);
+    batchExcluded=included?batchExcluded.filter(id=>!set.has(id)):[...new Set([...batchExcluded,...removeIDs])];
   }
   const skippedSummary=$derived.by(()=>{
     if(!batchPreview?.skipped.length)return [] as [string,number][];
@@ -55,7 +66,7 @@
   });
   function fail(cause:unknown):void{if(cause instanceof APIError&&[403,409,410].includes(cause.status)){changed();clearBatch()}error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
   function changed():void{approved=false;versionApproved=false;comparison=null;values=[];mergeApproved=false;pending=null}
-  function clearBatch():void{batchPreview=null;batchApproved=false;batchVersionApproved=false;batchPending=null;batchExcluded=[];batchSearch='';batchVisible=30}
+  function clearBatch():void{batchPreview=null;batchApproved=false;batchVersionApproved=false;batchPending=null;batchExcluded=[];batchSearch='';batchVisible=30;skippedReasonFilter=''}
   function minBytesValue():string{return parseMinMiBToBytes(minMB)}
   async function loadRoots():Promise<void>{
     if(roots.length)return;
@@ -250,29 +261,47 @@
           {#if batchPreview.items.length}
             <div class="dup-batch-toolbar">
               <input type="search" bind:value={batchSearch} placeholder="Filter planned files by path or folder…" disabled={busy} oninput={()=>{batchVisible=30}}/>
-              <div class="settings-presets" style="margin:0">
+              <div class="settings-presets" role="group" aria-label="Batch preview layout" style="margin:0">
+                <button type="button" class="quiet" aria-pressed={batchView==='folders'} disabled={busy} onclick={()=>{batchView='folders'}}>By folder pair ({batchFolderGroups.length})</button>
+                <button type="button" class="quiet" aria-pressed={batchView==='files'} disabled={busy} onclick={()=>{batchView='files'}}>Flat list ({batchFilteredItems.length})</button>
                 <button type="button" class="quiet" disabled={busy||batchExcluded.length===0} onclick={()=>{batchPending=null;batchExcluded=[]}}>Select all ({batchPreview.items.length})</button>
                 <button type="button" class="quiet" disabled={busy||batchSelectedItems.length===0} onclick={()=>{batchPending=null;batchExcluded=batchPreview!.items.map(i=>i.remove)}}>Deselect all</button>
               </div>
             </div>
-            <ul class="settings-list batch-items">
-              {#each batchFilteredItems.slice(0,batchVisible) as item(item.remove)}
-                {@const included=!batchExcludedSet.has(item.remove)}
-                <li class="settings-row dup-batch-row" class:dup-excluded={!included}>
-                  <input type="checkbox" aria-label={`Include ${item.removePath}`} checked={included} disabled={busy} onchange={e=>toggleBatchItem(item.remove,e.currentTarget.checked)}/>
-                  <img class="dup-batch-thumb" loading="lazy" src={`/api/v1/media/files/${encodeURIComponent(item.keeper)}/thumbnail?revision=${encodeURIComponent(item.keeperRevision)}`} alt={item.keeperPath}/>
-                  <div class="settings-row-main">
-                    <div><span class="settings-badge warn">Retire</span> <strong>{item.removePath}</strong> <small class="settings-hint">({item.removeRootName})</small></div>
-                    <div style="margin-top:.2rem"><span class="settings-badge ok">Keep</span> <span>{item.keeperPath}</span> <small class="settings-hint">({item.keeperRootName}) · {formatBytes(item.bytes)}</small></div>
-                    {#if item.consolidationSummary}<p class="settings-row-meta">Consolidate: {item.consolidationSummary}</p>{/if}
-                  </div>
-                </li>
-              {/each}
-            </ul>
-            {#if batchFilteredItems.length>batchVisible}
-              <div class="settings-actions" style="margin-top:.45rem">
-                <button type="button" class="quiet" onclick={()=>{batchVisible+=50}}>Show {Math.min(50,batchFilteredItems.length-batchVisible)} more ({batchFilteredItems.length-batchVisible} remaining)</button>
-              </div>
+            {#if batchView==='folders'}
+              <ul class="settings-list batch-items" data-batch-folder-groups>
+                {#each batchFolderGroups as fg(fg.id)}
+                  {@const selectedInGroup=fg.items.filter(it=>!batchExcludedSet.has(it.remove)).length}
+                  {@const allSelected=selectedInGroup===fg.items.length}
+                  <li class="settings-row dup-batch-row" class:dup-excluded={selectedInGroup===0}>
+                    <input type="checkbox" aria-label={`Include folder pair ${fg.removeFolder} to ${fg.keeperFolder}`} checked={allSelected} indeterminate={selectedInGroup>0&&!allSelected} disabled={busy} onchange={e=>toggleBatchFolderGroup(fg.items.map(it=>it.remove),e.currentTarget.checked)}/>
+                    <div class="settings-row-main">
+                      <div><span class="settings-badge warn">Retire</span> <strong>{fg.removeFolder}</strong> <small class="settings-hint">({fg.removeRootName})</small> → <span class="settings-badge ok">Keep</span> <strong>{fg.keeperFolder}</strong> <small class="settings-hint">({fg.keeperRootName})</small></div>
+                      <p class="settings-row-meta">{selectedInGroup.toLocaleString()} / {fg.items.length.toLocaleString()} files selected · {formatBytes(String(fg.totalBytes))}</p>
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <ul class="settings-list batch-items">
+                {#each batchFilteredItems.slice(0,batchVisible) as item(item.remove)}
+                  {@const included=!batchExcludedSet.has(item.remove)}
+                  <li class="settings-row dup-batch-row" class:dup-excluded={!included}>
+                    <input type="checkbox" aria-label={`Include ${item.removePath}`} checked={included} disabled={busy} onchange={e=>toggleBatchItem(item.remove,e.currentTarget.checked)}/>
+                    <img class="dup-batch-thumb" loading="lazy" src={`/api/v1/media/files/${encodeURIComponent(item.keeper)}/thumbnail?revision=${encodeURIComponent(item.keeperRevision)}`} alt={item.keeperPath}/>
+                    <div class="settings-row-main">
+                      <div><span class="settings-badge warn">Retire</span> <strong>{item.removePath}</strong> <small class="settings-hint">({item.removeRootName})</small></div>
+                      <div style="margin-top:.2rem"><span class="settings-badge ok">Keep</span> <span>{item.keeperPath}</span> <small class="settings-hint">({item.keeperRootName}) · {formatBytes(item.bytes)}</small></div>
+                      {#if item.consolidationSummary}<p class="settings-row-meta">Consolidate: {item.consolidationSummary}</p>{/if}
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+              {#if batchFilteredItems.length>batchVisible}
+                <div class="settings-actions" style="margin-top:.45rem">
+                  <button type="button" class="quiet" onclick={()=>{batchVisible+=50}}>Show {Math.min(50,batchFilteredItems.length-batchVisible)} more ({batchFilteredItems.length-batchVisible} remaining)</button>
+                </div>
+              {/if}
             {/if}
             <div style="margin-top:.75rem">
               <span class="settings-hint" style="display:block;margin-bottom:.35rem">Action mode</span>
@@ -306,9 +335,22 @@
           {#if batchPreview.skipped.length}
             <details class="settings-disclosure" data-batch-cleanup-skipped>
               <summary>Skipped copies ({batchPreview.skipped.length}){#if skippedSummary.length} — {skippedSummary.map(([r,n])=>`${n} ${r.replaceAll('_',' ')}`).join(' · ')}{/if}</summary>
+              {#if skippedSummary.length > 1}
+                <div class="settings-presets" role="group" aria-label="Filter skipped copies by reason" style="margin:.45rem 0">
+                  <button type="button" class="quiet" aria-pressed={skippedReasonFilter===''} onclick={()=>{skippedReasonFilter=''}}>All ({batchPreview.skipped.length})</button>
+                  {#each skippedSummary as [reason,cnt]}
+                    <button type="button" class="quiet" aria-pressed={skippedReasonFilter===reason} onclick={()=>{skippedReasonFilter=reason}}>{reason.replaceAll('_',' ')} ({cnt})</button>
+                  {/each}
+                </div>
+              {/if}
               <ul class="settings-list">
-                {#each batchPreview.skipped as s(s.fileId+':'+s.reason)}
-                  <li class="settings-row"><div class="settings-row-main"><strong>{s.path}</strong> <span class="settings-hint">({s.rootName})</span> — <code>{s.reason}</code>: {s.detail}</div></li>
+                {#each batchFilteredSkipped as s(s.fileId+':'+s.reason)}
+                  <li class="settings-row">
+                    <div class="settings-row-main"><strong>{s.path}</strong> <span class="settings-hint">({s.rootName})</span> — <code>{s.reason}</code>: {s.detail}</div>
+                    {#if s.sha256}
+                      <button type="button" class="quiet" disabled={busy} onclick={()=>void inspect(s.sha256)}>Inspect group →</button>
+                    {/if}
+                  </li>
                 {/each}
               </ul>
             </details>
@@ -425,7 +467,7 @@
     </div>
   {/if}
   </div>
-  <div hidden={mode!=='similar'}><SimilarityReview {client} {selected} {onfailure}/></div>
+  <div hidden={mode!=='similar'}><SimilarityReview {client} {selected} {onfailure} {onchanged}/></div>
   {#if client.isOwner}<div class="settings-actions"><button class="quiet" data-duplicate-recovery onclick={onrecovery}>Open File recovery</button></div>{/if}
   {#if message}<p role="status">{message}</p>{/if}
   {#if error}<p role="alert">{error} Refresh the review after a catalog/source conflict; never force a stale plan.</p>{/if}

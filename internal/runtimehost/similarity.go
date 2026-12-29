@@ -270,9 +270,21 @@ type SimilarityJobDTO struct {
 	Recipe    string `json:"recipe"`
 }
 type SimilarityClustersCommand struct {
-	Offset  int  `json:"offset"`
-	Limit   int  `json:"limit"`
-	Rebuild bool `json:"rebuild"`
+	Offset      int    `json:"offset"`
+	Limit       int    `json:"limit"`
+	Rebuild     bool   `json:"rebuild"`
+	Kind        string `json:"kind"`
+	ManagedOnly bool   `json:"managedOnly"`
+	MinBytes    string `json:"minBytes"`
+	PathPrefix  string `json:"pathPrefix"`
+}
+type SimilarityClusterSummaryDTO struct {
+	TotalClusters             int    `json:"totalClusters"`
+	ResizedClusters           int    `json:"resizedClusters"`
+	NearIdenticalClusters     int    `json:"nearIdenticalClusters"`
+	TotalReclaimableBytes     string `json:"totalReclaimableBytes"`
+	ActionableManagedClusters int    `json:"actionableManagedClusters"`
+	ActionableManagedBytes    string `json:"actionableManagedBytes"`
 }
 type SimilarityClusterMemberDTO struct {
 	FileID            string `json:"fileId"`
@@ -292,6 +304,12 @@ type SimilarityClusterMemberDTO struct {
 	IsHighestRes      bool   `json:"isHighestRes"`
 	SourceRevision    string `json:"sourceRevision"`
 	CandidateRevision string `json:"candidateRevision"`
+	CaptureDate       string `json:"captureDate"`
+	TagCount          int    `json:"tagCount"`
+	AlbumCount        int    `json:"albumCount"`
+	CommentCount      int    `json:"commentCount"`
+	HasLocation       bool   `json:"hasLocation"`
+	HasDescription    bool   `json:"hasDescription"`
 }
 type SimilarityClusterDTO struct {
 	ClusterID        string                       `json:"clusterId"`
@@ -302,11 +320,12 @@ type SimilarityClusterDTO struct {
 	Members          []SimilarityClusterMemberDTO `json:"members"`
 }
 type SimilarityClustersDTO struct {
-	Revision string                 `json:"revision"`
-	Recipe   string                 `json:"recipe"`
-	Total    int                    `json:"total"`
-	More     bool                   `json:"more"`
-	Clusters []SimilarityClusterDTO `json:"clusters"`
+	Revision string                      `json:"revision"`
+	Recipe   string                      `json:"recipe"`
+	Total    int                         `json:"total"`
+	More     bool                        `json:"more"`
+	Summary  SimilarityClusterSummaryDTO `json:"summary"`
+	Clusters []SimilarityClusterDTO      `json:"clusters"`
 }
 type SimilarCleanupCommand struct {
 	RequestID               string `json:"requestId"`
@@ -449,6 +468,19 @@ func (l *listener) similarityClusters(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "Valid offset and limit 1–50 required")
 		return
 	}
+	if input.Kind != "" && input.Kind != "resized_recompressed" && input.Kind != "near_identical" {
+		problem(w, 400, "Kind must be empty, resized_recompressed, or near_identical")
+		return
+	}
+	var minBytes int64
+	if input.MinBytes != "" {
+		var parseErr error
+		minBytes, parseErr = strconv.ParseInt(input.MinBytes, 10, 64)
+		if parseErr != nil || minBytes < 0 {
+			problem(w, 400, "Nonnegative minimum reclaimable byte size required")
+			return
+		}
+	}
 	if input.Rebuild {
 		if _, err := l.host.store.RebuildSimilarityClusters(ctx); err != nil {
 			l.jobProblem(w, err)
@@ -460,8 +492,19 @@ func (l *listener) similarityClusters(w http.ResponseWriter, r *http.Request) {
 		l.jobProblem(w, err)
 		return
 	}
-	clusters, total, more, err := l.host.store.SimilarityClusters(ctx, input.Offset, limit)
+	clusters, summary, more, err := l.host.store.SimilarityClustersPage(ctx, catalog.SimilarityClusterQuery{
+		Offset:              input.Offset,
+		Limit:               limit,
+		Kind:                input.Kind,
+		ManagedOnly:         input.ManagedOnly,
+		MinReclaimableBytes: minBytes,
+		PathPrefix:          input.PathPrefix,
+	})
 	if err != nil {
+		if errors.Is(err, catalog.ErrInvariant) {
+			problem(w, 400, "Invalid similarity cluster filter")
+			return
+		}
 		l.jobProblem(w, err)
 		return
 	}
@@ -477,8 +520,16 @@ func (l *listener) similarityClusters(w http.ResponseWriter, r *http.Request) {
 	out := SimilarityClustersDTO{
 		Revision: strconv.FormatInt(rev, 10),
 		Recipe:   catalog.SimilarityRecipe,
-		Total:    total,
+		Total:    summary.TotalClusters,
 		More:     more,
+		Summary: SimilarityClusterSummaryDTO{
+			TotalClusters:             summary.TotalClusters,
+			ResizedClusters:           summary.ResizedClusters,
+			NearIdenticalClusters:     summary.NearIdenticalClusters,
+			TotalReclaimableBytes:     strconv.FormatInt(summary.TotalReclaimableBytes, 10),
+			ActionableManagedClusters: summary.ActionableManagedClusters,
+			ActionableManagedBytes:    strconv.FormatInt(summary.ActionableManagedBytes, 10),
+		},
 		Clusters: make([]SimilarityClusterDTO, 0, len(clusters)),
 	}
 	for _, c := range clusters {
@@ -512,6 +563,12 @@ func (l *listener) similarityClusters(w http.ResponseWriter, r *http.Request) {
 				IsHighestRes:      m.IsHighestRes,
 				SourceRevision:    scanning.SourceRevision(m.File),
 				CandidateRevision: m.Revision,
+				CaptureDate:       m.CaptureDate,
+				TagCount:          m.TagCount,
+				AlbumCount:        m.AlbumCount,
+				CommentCount:      m.CommentCount,
+				HasLocation:       m.HasLocation,
+				HasDescription:    m.HasDescription,
 			})
 		}
 		out.Clusters = append(out.Clusters, dto)

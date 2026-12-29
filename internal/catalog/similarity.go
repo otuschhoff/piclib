@@ -579,15 +579,21 @@ const (
 )
 
 type SimilarityClusterMember struct {
-	File         ObservedFile
-	Version      ID
-	Number       int
-	Format       string
-	Role         string
-	PixelArea    int64
-	IsHighestRes bool
-	RootKind     string
-	Revision     string
+	File           ObservedFile
+	Version        ID
+	Number         int
+	Format         string
+	Role           string
+	PixelArea      int64
+	IsHighestRes   bool
+	RootKind       string
+	Revision       string
+	CaptureDate    string
+	TagCount       int
+	AlbumCount     int
+	CommentCount   int
+	HasLocation    bool
+	HasDescription bool
 }
 
 type SimilarityCluster struct {
@@ -597,6 +603,24 @@ type SimilarityCluster struct {
 	MaxPixels        int64
 	ReclaimableBytes int64
 	Members          []SimilarityClusterMember
+}
+
+type SimilarityClusterQuery struct {
+	Offset              int
+	Limit               int
+	Kind                string
+	ManagedOnly         bool
+	MinReclaimableBytes int64
+	PathPrefix          string
+}
+
+type SimilarityClusterSummary struct {
+	TotalClusters             int
+	ResizedClusters           int
+	NearIdenticalClusters     int
+	TotalReclaimableBytes     int64
+	ActionableManagedClusters int
+	ActionableManagedBytes    int64
 }
 
 type similarityPairKey struct{ a, b ID }
@@ -828,7 +852,13 @@ func (s *Store) RebuildSimilarityClusters(ctx context.Context) (int, error) {
 	return count, err
 }
 
-const similarityClusterMembersQuery = `SELECT ` + observedColumns + `,v.id,v.number,r.format,r.role,m.pixel_area,m.is_highest_res,rt.kind,coalesce(d.source_revision,'')
+const similarityClusterMembersQuery = `SELECT ` + observedColumns + `,v.id,v.number,r.format,r.role,m.pixel_area,m.is_highest_res,rt.kind,coalesce(d.source_revision,''),
+	coalesce(pv.date_key,''),
+	(SELECT count(*) FROM photo_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.photo_id=p.id AND t.deleted=0),
+	(SELECT count(*) FROM album_photos ap JOIN albums al ON al.id=ap.album_id WHERE ap.photo_id=p.id AND al.deleted=0 AND al.kind='manual'),
+	(SELECT count(*) FROM comments cm WHERE cm.photo_id=p.id AND cm.deleted=0),
+	coalesce(pv.location_state='located',0),
+	trim(p.description)!=''
 FROM similarity_cluster_members m
 JOIN file_instances f ON f.id=m.file_id
 JOIN file_observations o ON o.file_id=f.id
@@ -837,6 +867,7 @@ JOIN authorized_roots a ON a.root_id=f.root_id
 JOIN representations r ON r.id=f.representation_id
 JOIN photo_versions v ON v.id=r.version_id
 JOIN photos p ON p.id=v.photo_id
+LEFT JOIN photo_views pv ON pv.photo_id=p.id
 LEFT JOIN similarity_descriptors d ON d.file_id=f.id AND d.recipe=?
 WHERE m.cluster_id=? AND ` + similarityLive + ` AND (p.private=0 OR ?)
 ORDER BY m.is_highest_res DESC, m.pixel_area DESC, f.size_bytes DESC, f.id ASC`
@@ -851,7 +882,7 @@ func loadClusterMembers(ctx context.Context, db *sql.DB, clusterID int64) ([]Sim
 		var mem SimilarityClusterMember
 		var sig, data string
 		f := &mem.File
-		if err := mrows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &mem.Version, &mem.Number, &mem.Format, &mem.Role, &mem.PixelArea, &mem.IsHighestRes, &mem.RootKind, &mem.Revision); err != nil {
+		if err := mrows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &mem.Version, &mem.Number, &mem.Format, &mem.Role, &mem.PixelArea, &mem.IsHighestRes, &mem.RootKind, &mem.Revision, &mem.CaptureDate, &mem.TagCount, &mem.AlbumCount, &mem.CommentCount, &mem.HasLocation, &mem.HasDescription); err != nil {
 			return nil, errors.Join(err, mrows.Close())
 		}
 		if err := json.Unmarshal([]byte(sig), &f.Signature); err != nil {
@@ -865,20 +896,100 @@ func loadClusterMembers(ctx context.Context, db *sql.DB, clusterID int64) ([]Sim
 	return members, errors.Join(mrows.Err(), mrows.Close())
 }
 
+const similarityVisibleMemberJoin = `JOIN file_instances f ON f.id=m.file_id
+	JOIN file_observations o ON o.file_id=f.id
+	JOIN roots rt ON rt.id=f.root_id
+	JOIN authorized_roots a ON a.root_id=f.root_id
+	JOIN representations r ON r.id=f.representation_id
+	JOIN photo_versions v ON v.id=r.version_id
+	JOIN photos p ON p.id=v.photo_id`
+
 func (s *Store) SimilarityClusters(ctx context.Context, offset, limit int) ([]SimilarityCluster, int, bool, error) {
-	if offset < 0 || offset > 10000000 || limit < 1 || limit > maxSimilarityClusterLimit {
-		return nil, 0, false, ErrInvariant
+	out, summary, more, err := s.SimilarityClustersPage(ctx, SimilarityClusterQuery{Offset: offset, Limit: limit})
+	return out, summary.TotalClusters, more, err
+}
+
+// SimilarityClustersPage returns ranked near-duplicate clusters filtered by
+// kind, managed-root actionability, minimum reclaimable bytes, and path prefix,
+// along with summary aggregates scoped to the caller's privacy visibility.
+func (s *Store) SimilarityClustersPage(ctx context.Context, q SimilarityClusterQuery) ([]SimilarityCluster, SimilarityClusterSummary, bool, error) {
+	if q.Offset < 0 || q.Offset > 10000000 || q.Limit < 1 || q.Limit > maxSimilarityClusterLimit || q.MinReclaimableBytes < 0 {
+		return nil, SimilarityClusterSummary{}, false, ErrInvariant
+	}
+	if q.Kind != "" && q.Kind != clusterKindResized && q.Kind != clusterKindNearIdentical {
+		return nil, SimilarityClusterSummary{}, false, ErrInvariant
+	}
+	prefix, err := normalizeExactPrefix(q.PathPrefix)
+	if err != nil {
+		return nil, SimilarityClusterSummary{}, false, err
 	}
 	out := []SimilarityCluster{}
-	total := 0
+	var summary SimilarityClusterSummary
 	more := false
-	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM similarity_clusters WHERE recipe=?", SimilarityRecipe).Scan(&total); err != nil {
+	priv := privateAccess(ctx)
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		// Visibility predicate ensures non-owners never observe private clusters
+		// or stale clusters whose members were already retired.
+		visibleCTE := `WITH visible_clusters AS (
+			SELECT c.cluster_id, c.kind, c.member_count, c.max_pixels, c.reclaimable_bytes,
+				EXISTS(
+					SELECT 1 FROM similarity_cluster_members m ` + similarityVisibleMemberJoin + `
+					WHERE m.cluster_id=c.cluster_id AND ` + similarityLive + ` AND (p.private=0 OR ?) AND rt.kind='managed'
+				) AS has_managed
+			FROM similarity_clusters c
+			WHERE c.recipe=?
+			  AND (SELECT count(*) FROM similarity_cluster_members m ` + similarityVisibleMemberJoin + `
+				   WHERE m.cluster_id=c.cluster_id AND ` + similarityLive + ` AND (p.private=0 OR ?)) >= 2
+		)`
+		baseArgs := []any{priv, SimilarityRecipe, priv}
+		where := []string{"1=1"}
+		filterArgs := []any{}
+		if q.Kind != "" {
+			where = append(where, "vc.kind=?")
+			filterArgs = append(filterArgs, q.Kind)
+		}
+		if q.ManagedOnly {
+			where = append(where, "vc.has_managed=1")
+		}
+		if q.MinReclaimableBytes > 0 {
+			where = append(where, "vc.reclaimable_bytes>=?")
+			filterArgs = append(filterArgs, q.MinReclaimableBytes)
+		}
+		if prefix != "" {
+			where = append(where, `EXISTS(
+				SELECT 1 FROM similarity_cluster_members m `+similarityVisibleMemberJoin+`
+				WHERE m.cluster_id=vc.cluster_id AND `+similarityLive+` AND (p.private=0 OR ?)
+				  AND (lower(f.relative_path)=lower(?) OR lower(f.relative_path) LIKE lower(?) ESCAPE '\')
+			)`)
+			filterArgs = append(filterArgs, priv, prefix, escapeLikePattern(prefix)+"/%")
+		}
+		whereSQL := strings.Join(where, " AND ")
+		allArgs := append(append([]any{}, baseArgs...), filterArgs...)
+
+		summarySQL := visibleCTE + ` SELECT
+			count(*),
+			coalesce(sum(CASE WHEN vc.kind='resized_recompressed' THEN 1 ELSE 0 END),0),
+			coalesce(sum(CASE WHEN vc.kind='near_identical' THEN 1 ELSE 0 END),0),
+			coalesce(sum(vc.reclaimable_bytes),0),
+			coalesce(sum(CASE WHEN vc.has_managed=1 THEN 1 ELSE 0 END),0),
+			coalesce(sum(CASE WHEN vc.has_managed=1 THEN vc.reclaimable_bytes ELSE 0 END),0)
+			FROM visible_clusters vc WHERE ` + whereSQL
+		if err := db.QueryRowContext(ctx, summarySQL, allArgs...).Scan(
+			&summary.TotalClusters,
+			&summary.ResizedClusters,
+			&summary.NearIdenticalClusters,
+			&summary.TotalReclaimableBytes,
+			&summary.ActionableManagedClusters,
+			&summary.ActionableManagedBytes,
+		); err != nil {
 			return err
 		}
-		rows, err := db.QueryContext(ctx,
-			"SELECT cluster_id,kind,member_count,max_pixels,reclaimable_bytes FROM similarity_clusters WHERE recipe=? ORDER BY reclaimable_bytes DESC, cluster_id ASC LIMIT ? OFFSET ?",
-			SimilarityRecipe, limit+1, offset)
+
+		pageArgs := append(append([]any{}, allArgs...), q.Limit+1, q.Offset)
+		rows, err := db.QueryContext(ctx, visibleCTE+
+			" SELECT vc.cluster_id,vc.kind,vc.member_count,vc.max_pixels,vc.reclaimable_bytes FROM visible_clusters vc WHERE "+whereSQL+
+			" ORDER BY vc.reclaimable_bytes DESC, vc.cluster_id ASC LIMIT ? OFFSET ?",
+			pageArgs...)
 		if err != nil {
 			return err
 		}
@@ -887,7 +998,7 @@ func (s *Store) SimilarityClusters(ctx context.Context, offset, limit int) ([]Si
 			if err := rows.Scan(&c.ClusterID, &c.Kind, &c.MemberCount, &c.MaxPixels, &c.ReclaimableBytes); err != nil {
 				return errors.Join(err, rows.Close())
 			}
-			if len(out) == limit {
+			if len(out) == q.Limit {
 				more = true
 				break
 			}
@@ -902,8 +1013,9 @@ func (s *Store) SimilarityClusters(ctx context.Context, offset, limit int) ([]Si
 				return err
 			}
 			out[i].Members = members
+			out[i].MemberCount = len(members)
 		}
 		return nil
 	})
-	return out, total, more, err
+	return out, summary, more, err
 }

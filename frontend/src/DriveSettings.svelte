@@ -215,7 +215,7 @@
   }
   const conflictGroups=$derived.by(()=>{
     const items=view.plan?.items??[];
-    const map=new Map<string,{id:string;folder:string;classification:string;keys:string[];bytes:number;commonChoices:string[];pending:number}>();
+    const map=new Map<string,{id:string;folder:string;classification:string;keys:string[];bytes:number;commonChoices:string[];pending:number;selectedChoice:string}>();
     for(const item of items){
       if(item.choices.length===0)continue;
       if(item.classification==='in_sync'||item.classification==='tombstone_verified')continue;
@@ -223,7 +223,7 @@
       const id=`${folder}::${item.classification}`;
       let g=map.get(id);
       if(!g){
-        g={id,folder,classification:item.classification,keys:[],bytes:0,commonChoices:[...item.choices],pending:0};
+        g={id,folder,classification:item.classification,keys:[],bytes:0,commonChoices:[...item.choices],pending:0,selectedChoice:''};
         map.set(id,g);
       }
       g.keys.push(item.key);
@@ -231,12 +231,22 @@
       g.commonChoices=g.commonChoices.filter(c=>item.choices.includes(c));
       if(!item.choices.includes(decisions[item.key]??''))g.pending++;
     }
+    for(const g of map.values()){
+      if(g.pending===0&&g.keys.length>0){
+        const first=decisions[g.keys[0]!]??'';
+        if(first&&g.keys.every(k=>decisions[k]===first))g.selectedChoice=first;
+      }
+    }
     return [...map.values()].filter(g=>g.pending>0||g.classification!=='local_added').sort((a,b)=>b.pending-a.pending||b.keys.length-a.keys.length);
   });
   function applyGroupDecision(keys:string[],choice:string):void{
     const next={...decisions};
     for(const k of keys)next[k]=choice;
     decisions=next;
+    const plan=view.plan;
+    if(plan&&planFilter==='pending'&&plan.items.every(item=>item.choices.length===0||item.choices.includes(next[item.key]??''))){
+      planFilter='changes';
+    }
   }
   const decisionsComplete=$derived(view.plan?.items.every(item=>item.choices.length===0||item.choices.includes(decisions[item.key]??''))??false);
   const pendingDecisionsCount=$derived(view.plan?.items.filter(item=>item.choices.length>0&&!item.choices.includes(decisions[item.key]??'')).length??0);
@@ -361,6 +371,9 @@
       next[item.key]=choice;
     }
     decisions=next;
+    if(planFilter==='pending'&&plan.items.every(item=>item.choices.length===0||item.choices.includes(next[item.key]??''))){
+      planFilter='changes';
+    }
   }
   function apply(){
     const plan=view.plan;
@@ -606,7 +619,15 @@
               {/if}
             </div>
             <div class="settings-row-actions">
-              <button class="primary" disabled={view.busy||!selection.enabled||isSyncing} onclick={()=>void syncNow(selection.id)}>{isSyncing?'Syncing…':'Sync now'}</button>
+              {#if view.plan&&view.plan.selectionId===selection.id&&isReviewableState(view.plan.state)&&!autoSyncing}
+                {#if decisionsComplete&&(!hasDeleteDecisions||deleteConsent)&&(!hasRenameDecisions||renameConsent)}
+                  <button class="primary" disabled={view.busy||!selection.enabled||isSyncing} onclick={apply}>Start sync</button>
+                {:else}
+                  <button class="quiet" disabled={view.busy||!selection.enabled||isSyncing} onclick={()=>void syncNow(selection.id)}>Re-check</button>
+                {/if}
+              {:else}
+                <button class="primary" disabled={view.busy||!selection.enabled||isSyncing} onclick={()=>void syncNow(selection.id)}>{isSyncing?'Syncing…':'Sync now'}</button>
+              {/if}
               {#if isDesktopAdmin}
                 <button type="button" class="quiet" disabled={view.busy||!selection.enabled||isSyncing} onclick={async()=>{syncStage='Backing up SQLite catalog database to Google Drive…';syncMessage='';try{await model.backupCatalog(selection.id);if(!model.error)syncMessage='Catalog SQLite database backed up to Google Drive (retaining latest 3 compressed snapshots).'}finally{syncStage=''}}}>Back up DB now</button>
                 <button class="quiet" disabled={view.busy} onclick={()=>{selectionId=selection.id;rootId=selection.rootId;subpath=selection.subpath;folderId=selection.folderId;originalConsent=false;comments=selection.comments;albums=selection.albums;relationships=selection.relationships;people=selection.people;tags=selection.tags;backupCatalog=selection.backupCatalog;showAddBinding=true;resetReview()}}>Edit</button>
@@ -708,19 +729,19 @@
             {/if}
             <button type="button" class="quiet" onclick={()=>{model.clearPlan();resetReview()}}>Dismiss</button>
           </div>
-          {#if conflictGroups.length>0 && pendingDecisionsCount>0}
+          {#if conflictGroups.length>0}
             <div style="margin-bottom:.75rem;padding:.65rem .75rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)">
-              <strong style="display:block;font-size:.88rem;margin-bottom:.35rem">Quick bulk actions by folder ({conflictGroups.length} group{conflictGroups.length===1?'':'s'})</strong>
+              <strong style="display:block;font-size:.88rem;margin-bottom:.35rem">Quick bulk actions by folder ({conflictGroups.length} group{conflictGroups.length===1?'':'s'}){#if pendingDecisionsCount===0} · <span class="settings-badge ok">All resolved — click Start sync above</span>{/if}</strong>
               <ul class="settings-list" style="margin:0">
                 {#each conflictGroups as group(group.id)}
                   <li class="settings-row" style="padding:.35rem .5rem">
                     <div class="settings-row-main">
                       <strong>{group.folder}</strong> · <span class="settings-badge warn">{formatClass(group.classification)}</span> · {group.keys.length.toLocaleString()} file{group.keys.length===1?'':'s'} ({formatBytes(String(group.bytes))})
-                      {#if group.pending>0}<span class="settings-hint"> · {group.pending.toLocaleString()} undecided</span>{:else}<span class="settings-badge ok">Decided</span>{/if}
+                      {#if group.pending>0}<span class="settings-hint"> · {group.pending.toLocaleString()} undecided</span>{:else}<span class="settings-badge ok">Decided{group.selectedChoice?`: ${formatChoice(group.selectedChoice)}`:''}</span>{/if}
                     </div>
                     <div class="settings-row-actions">
                       {#each group.commonChoices.filter(c=>c!=='verify') as choice}
-                        <button type="button" class="quiet" onclick={()=>applyGroupDecision(group.keys,choice)}>{formatChoice(choice)}</button>
+                        <button type="button" class={group.selectedChoice===choice?'primary':'quiet'} aria-pressed={group.selectedChoice===choice} onclick={()=>applyGroupDecision(group.keys,choice)}>{formatChoice(choice)}</button>
                       {/each}
                     </div>
                   </li>

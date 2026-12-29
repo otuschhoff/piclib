@@ -424,6 +424,17 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 			}
 		}
 	}
+	var metaOnlyItems []Item
+	for _, item := range p.Items {
+		if decisions[item.Key] == "keep-local" && item.Local != nil && item.Remote != nil && item.LocalHash == item.RemoteHash && item.Local.Private == isObfuscatedName(item.Remote.Name) && p.Progress[item.Key].State != "verified" {
+			metaOnlyItems = append(metaOnlyItems, item)
+		}
+	}
+	if len(metaOnlyItems) > 1 {
+		if err := s.runParallelMetadataUpdates(ctx, &p, sel, metaOnlyItems, max(1, min(workers, 6)), provider, folderTree, next, manifestItems, progress); err != nil {
+			return err
+		}
+	}
 	for _, item := range p.Items {
 		checkpoint := p.Progress[item.Key]
 		if checkpoint.State == "verified" {
@@ -1869,6 +1880,212 @@ func (s *Service) runParallelTrashes(
 					act.FilesDone++
 					act.CurrentFile = item.Path
 					act.Detail = fmt.Sprintf("Trashed %d / %d redundant Drive files", act.FilesDone, act.FilesTotal)
+					s.liveActivity[p.ID] = act
+				}
+				s.mu.Unlock()
+				if shouldSave {
+					if saveErr := s.savePlan(workCtx, p); saveErr != nil {
+						if errors.Is(saveErr, catalog.ErrBusy) || errors.Is(saveErr, context.DeadlineExceeded) {
+							lastSave = time.Now()
+						} else {
+							planMu.Unlock()
+							recordErr(saveErr)
+							return
+						}
+					} else {
+						lastSave = time.Now()
+						unsaved = 0
+					}
+				}
+				if shouldProgress {
+					lastProgress = time.Now()
+				}
+				planMu.Unlock()
+				if shouldProgress && progress != nil {
+					if err := progress(processedNow); err != nil && !errors.Is(err, catalog.ErrBusy) && !errors.Is(err, context.DeadlineExceeded) {
+						recordErr(err)
+						return
+					}
+				}
+			}
+		}()
+	}
+	for _, item := range items {
+		select {
+		case jobsCh <- item:
+		case <-workCtx.Done():
+		}
+		if workCtx.Err() != nil {
+			break
+		}
+	}
+	close(jobsCh)
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	if unsaved > 0 {
+		if err := s.savePlan(ctx, p); err != nil {
+			return err
+		}
+		if progress != nil {
+			if err := progress(p.ProcessedBytes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// runParallelMetadataUpdates verifies and checkpoints metadata-only keep-local
+// items (whose file bytes on Drive already match LocalHash) concurrently
+// without re-walking the entire Drive folder or persisting the full plan blob
+// on every single file. Full remote tree & manifest verification still runs
+// before manifest publication.
+func (s *Service) runParallelMetadataUpdates(
+	ctx context.Context,
+	p *Plan,
+	sel Selection,
+	items []Item,
+	workers int,
+	provider Provider,
+	folderTree *remoteFolderTree,
+	next map[string]Baseline,
+	manifestItems map[string]ManifestItem,
+	progress func(int64) error,
+) error {
+	root, err := s.cfg.Store.AuthorizedRoot(ctx, sel.RootID)
+	if err != nil {
+		return err
+	}
+	identities, err := s.cfg.Store.DriveMetadataIdentities(ctx, sel.ID)
+	if err != nil {
+		return err
+	}
+	workCtx, cancelWork := context.WithCancel(ctx)
+	defer cancelWork()
+
+	var planMu sync.Mutex
+	var firstErr error
+	var errOnce sync.Once
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancelWork()
+		})
+	}
+
+	fastPermit := func() error {
+		return s.permit(workCtx, sel, p.Epoch)
+	}
+
+	jobsCh := make(chan Item)
+	lastSave := time.Now()
+	lastProgress := time.Now()
+	unsaved := 0
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobsCh {
+				if workCtx.Err() != nil {
+					return
+				}
+				if err := fastPermit(); err != nil {
+					recordErr(err)
+					return
+				}
+				if !within(sel.Subpath, item.Local.Path) {
+					recordErr(ErrReview)
+					return
+				}
+				sig, err := root.Source.Inspect(item.Local.Path)
+				if err != nil {
+					recordErr(err)
+					return
+				}
+				if !source.Matches(sig, item.Local.Signature) {
+					recordErr(ErrReview)
+					return
+				}
+				localMeta, err := s.metadataWithIdentities(workCtx, sel, *item.Local, identities)
+				if err != nil {
+					recordErr(err)
+					return
+				}
+				if !strings.HasSuffix(item.Key, ":sidecar") && digest(localMeta) != item.LocalMetadataHash {
+					recordErr(ErrReview)
+					return
+				}
+
+				planMu.Lock()
+				checkpoint := p.Progress[item.Key]
+				if checkpoint.Intent == "" {
+					checkpoint.Intent = uuid.NewString()
+					p.Progress[item.Key] = checkpoint
+				}
+				planMu.Unlock()
+
+				var remoteErr error
+				for attempt := range 4 {
+					if attempt > 0 {
+						select {
+						case <-workCtx.Done():
+							return
+						case <-time.After(time.Duration(attempt) * time.Second):
+						}
+					}
+					f, gErr := provider.Get(workCtx, item.Remote.ID)
+					if gErr != nil {
+						remoteErr = gErr
+						var pe *driveprovider.Error
+						if errors.As(gErr, &pe) && (pe.Kind == driveprovider.Quota || pe.Kind == driveprovider.Transport || pe.Kind == driveprovider.Incomplete) {
+							continue
+						}
+						break
+					}
+					inTree := len(f.Parents) == 1 && (f.Parents[0] == sel.FolderID || (folderTree != nil && folderTree.hasID(f.Parents[0])))
+					if (!sameListedRemote(*item.Remote, f) || f.Trashed) && f.AppProperties[driveprovider.OperationKey] != checkpoint.Intent || !inTree {
+						remoteErr = ErrReview
+						break
+					}
+					remoteErr = nil
+					break
+				}
+				if remoteErr != nil {
+					recordErr(remoteErr)
+					return
+				}
+
+				baseline := baselineFor(item, *item.Local, item.Remote.ID, item.LocalHash, item.LocalMetadataHash, item.Remote.Name)
+				m := itemMetadata(item, "keep-local")
+				baseline.Metadata = &m
+				checkpoint.State = "verified"
+				checkpoint.Bytes = item.Bytes
+				checkpoint.Result = &baseline
+				checkpoint.Metadata = &m
+
+				planMu.Lock()
+				p.Progress[item.Key] = checkpoint
+				next[item.Key] = baseline
+				manifestItems[item.Key] = manifestEntry(baseline, m)
+				p.ProcessedBytes += item.Bytes
+				unsaved++
+				shouldSave := unsaved >= 250 || time.Since(lastSave) >= 30*time.Second
+				shouldProgress := shouldSave || time.Since(lastProgress) >= 2*time.Second
+				processedNow := p.ProcessedBytes
+				s.mu.Lock()
+				if s.liveBytes != nil {
+					s.liveBytes[p.ID] = processedNow
+				}
+				if s.liveActivity != nil {
+					act := s.liveActivity[p.ID]
+					act.Phase = "uploading"
+					act.FilesDone++
+					act.CurrentFile = item.Path
+					act.Detail = fmt.Sprintf("Updated metadata for %d / %d files", act.FilesDone, act.FilesTotal)
 					s.liveActivity[p.ID] = act
 				}
 				s.mu.Unlock()

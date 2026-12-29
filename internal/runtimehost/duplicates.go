@@ -210,6 +210,8 @@ func (l *listener) duplicatesRequest(w http.ResponseWriter, r *http.Request) {
 		l.similarityClusters(w, r)
 	case "/api/v1/duplicates/cleanup/similar":
 		l.cleanupSimilar(w, r)
+	case "/api/v1/duplicates/cleanup/similar/batch":
+		l.batchCleanupSimilar(w, r)
 	case "/api/v1/duplicates/candidates":
 		l.similarityCandidates(w, r)
 	case "/api/v1/duplicates/review":
@@ -582,7 +584,7 @@ func resolveCleanupPair(ctx context.Context, store *catalog.Store, keeperRaw, re
 	return k, f, 0, "", nil
 }
 
-func consolidateBatchPairs(ctx context.Context, store *catalog.Store, files []catalog.OperationFile, cleanupItems []catalog.CleanupItem, expected int64) (int64, error) {
+func consolidateBatchPairs(ctx context.Context, store *catalog.Store, files []catalog.OperationFile, cleanupItems []catalog.CleanupItem, expected int64, skipConflicts bool) (int64, error) {
 	currentRev, err := store.CatalogRevision(ctx)
 	if err != nil {
 		return 0, err
@@ -628,6 +630,12 @@ func consolidateBatchPairs(ctx context.Context, store *catalog.Store, files []ca
 			return 0, err
 		}
 		if analysis.Status == catalog.ConsolidationConflict {
+			if skipConflicts {
+				// For explicitly human-reviewed near-duplicate pairs, preserve
+				// the keeper's existing conflicting metadata untouched rather
+				// than blocking retirement of the reviewed lower-res copy.
+				continue
+			}
 			return 0, catalog.ErrConflict
 		}
 		if analysis.Status == catalog.ConsolidationAuto {
@@ -654,6 +662,14 @@ func consolidateBatchPairs(ctx context.Context, store *catalog.Store, files []ca
 }
 
 func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request) {
+	l.executeBatchCleanup(w, r, true)
+}
+
+func (l *listener) batchCleanupSimilar(w http.ResponseWriter, r *http.Request) {
+	l.executeBatchCleanup(w, r, false)
+}
+
+func (l *listener) executeBatchCleanup(w http.ResponseWriter, r *http.Request, requireSameHash bool) {
 	if l.host.operations == nil || l.host.jobs == nil {
 		problem(w, http.StatusServiceUnavailable, "Verified operations unavailable")
 		return
@@ -664,11 +680,15 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 	}
 	id, err := uuid.Parse(input.RequestID)
 	if err != nil || id.String() != input.RequestID || !input.Confirmed || !input.VersionRemovalConfirmed {
-		problem(w, http.StatusBadRequest, "Canonical request ID and separate exact-file/version removal approval required")
+		problem(w, http.StatusBadRequest, "Canonical request ID and separate file/version removal approval required")
 		return
 	}
-	if len(input.Items) < 1 || len(input.Items) > 1000 {
-		problem(w, http.StatusBadRequest, "Between 1 and 1000 exact duplicate pairs required")
+	maxPairs := 1000
+	if !requireSameHash {
+		maxPairs = 500
+	}
+	if len(input.Items) < 1 || len(input.Items) > maxPairs {
+		problem(w, http.StatusBadRequest, fmt.Sprintf("Between 1 and %d duplicate pairs required", maxPairs))
 		return
 	}
 	hash, err := digest(input)
@@ -708,8 +728,12 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 	}
 	retiredIDs := map[catalog.ID]bool{}
 	keeperIDs := map[catalog.ID]bool{}
+	recoveryBucket := "exact"
+	if !requireSameHash {
+		recoveryBucket = "similar"
+	}
 	for i, pair := range input.Items {
-		k, f, status, detail, err := resolveCleanupPair(r.Context(), l.host.store, pair.Keeper, pair.Remove, pair.KeeperRevision, pair.RemoveRevision, true)
+		k, f, status, detail, err := resolveCleanupPair(r.Context(), l.host.store, pair.Keeper, pair.Remove, pair.KeeperRevision, pair.RemoveRevision, requireSameHash)
 		if err != nil {
 			l.writePairProblem(w, status, detail, err)
 			return
@@ -743,7 +767,7 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 			SourceFileRevision: f.Revision,
 			Destination:        k.RelativePath,
 			Temporary:          catalog.OperationTemporary(k.RelativePath, input.RequestID, ordinal),
-			Recovery:           path.Join(".piclib-recovery", input.RequestID, "exact", fmt.Sprintf("%04d-%s", ordinal, path.Base(f.RelativePath))),
+			Recovery:           path.Join(".piclib-recovery", input.RequestID, recoveryBucket, fmt.Sprintf("%04d-%s", ordinal, path.Base(f.RelativePath))),
 			UndoRecovery:       path.Join(".piclib-recovery", input.RequestID, "unused"),
 		})
 		cleanupItems = append(cleanupItems, catalog.CleanupItem{File: k, Root: kRoot})
@@ -755,7 +779,7 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if input.ConsolidateNonConflicting {
-		expected, err = consolidateBatchPairs(r.Context(), l.host.store, files, cleanupItems, expected)
+		expected, err = consolidateBatchPairs(r.Context(), l.host.store, files, cleanupItems, expected, !requireSameHash)
 		if err != nil {
 			l.jobProblem(w, err)
 			return
@@ -768,7 +792,12 @@ func (l *listener) batchCleanupDuplicates(w http.ResponseWriter, r *http.Request
 		Plan: catalog.OperationPlan{
 			Destination: cleanupItems[0].Root,
 			Files:       files,
-			Cleanup:     &catalog.CleanupGuard{File: cleanupItems[0].File, Items: cleanupItems, ByteCompare: input.ByteCompare},
+			Cleanup: &catalog.CleanupGuard{
+				File:               cleanupItems[0].File,
+				Items:              cleanupItems,
+				ByteCompare:        requireSameHash && input.ByteCompare,
+				AllowDifferentHash: !requireSameHash,
+			},
 		},
 	}, expected)
 	if err != nil {

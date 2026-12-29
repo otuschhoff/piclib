@@ -39,8 +39,29 @@ describe('duplicate review safeguards',()=>{
     expect(preview.skipped[0]?.reason).toBe('unmanaged_root');
     const simJob=parseSimilarityJobDTO({running:false,state:'completed',attempted:10,stored:10,clusters:2,failures:0,error:'',recipe:'v2'});
     expect(simJob.clusters).toBe(2);
-    const simClusters=parseSimilarityClustersDTO({revision:'9',recipe:'v2',total:1,more:false,clusters:[{clusterId:'1',kind:'resized_recompressed',memberCount:2,maxPixels:'120000',reclaimableBytes:'2048',members:[]}]});
+    const simClusters=parseSimilarityClustersDTO({
+      revision:'9',
+      recipe:'v2',
+      total:1,
+      more:false,
+      summary:{totalClusters:1,resizedClusters:1,nearIdenticalClusters:0,totalReclaimableBytes:'2048',actionableManagedClusters:1,actionableManagedBytes:'2048'},
+      clusters:[{
+        clusterId:'1',
+        kind:'resized_recompressed',
+        memberCount:2,
+        maxPixels:'120000',
+        reclaimableBytes:'2048',
+        members:[{
+          fileId:'10',photoId:'1',versionId:'1',version:1,format:'jpeg',role:'original',path:'2024/high.jpg',
+          rootId:'3',rootName:'Piclib',rootKind:'managed',bytes:'4096',width:4000,height:3000,pixelArea:'12000000',
+          isHighestRes:true,sourceRevision:'rev-a',candidateRevision:'cand-a',captureDate:'2024-06-01T12:00:00Z',
+          tagCount:2,albumCount:1,commentCount:0,hasLocation:true,hasDescription:true
+        }]
+      }]
+    });
     expect(simClusters.clusters[0]?.kind).toBe('resized_recompressed');
+    expect(simClusters.summary.actionableManagedClusters).toBe(1);
+    expect(simClusters.clusters[0]?.members[0]?.tagCount).toBe(2);
     const cloneRes=parseCloneDedupeDTO({id:'11111111-1111-4111-8111-111111111111',clonedCount:2,failedCount:0,reclaimedBytes:'8192',items:[{keeperId:'1',targetId:'2',path:'Inbox/a.jpg',bytes:'4096',status:'cloned',error:''}]});
     expect(cloneRes.clonedCount).toBe(2);
     expect(parseMinMiBToBytes(null)).toBe('');
@@ -60,6 +81,8 @@ describe('duplicate review safeguards',()=>{
     expect(body).toContain('Preview batch retirement plan');
     expect(body).toContain('Run background similarity scan');
     expect(body).toContain('data-similarity-clusters');
+    expect(body).toContain('data-triage-mode="focus"');
+    expect(body).toContain('Resized / re-encoded');
     expect(body).toContain('Open File recovery');
     expect(body).not.toContain('No exact-copy groups on this catalog page');
   });

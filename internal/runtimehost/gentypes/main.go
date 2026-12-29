@@ -206,6 +206,7 @@ func main() {
 		runtimehost.SimilarityJobCommand{},
 		runtimehost.SimilarityJobDTO{},
 		runtimehost.SimilarityClustersCommand{},
+		runtimehost.SimilarityClusterSummaryDTO{},
 		runtimehost.SimilarityClusterMemberDTO{},
 		runtimehost.SimilarityClusterDTO{},
 		runtimehost.SimilarityClustersDTO{},
@@ -495,6 +496,7 @@ export class LibraryClient {
   async similarityJob(input:SimilarityJobCommand):Promise<SimilarityJobDTO>{return parseSimilarityJobDTO(await this.transport('duplicates/analyze/job','POST',input));}
   async similarityClusters(input:SimilarityClustersCommand):Promise<SimilarityClustersDTO>{return parseSimilarityClustersDTO(await this.transport('duplicates/clusters','POST',input));}
   async cleanupSimilar(input:SimilarCleanupCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('duplicates/cleanup/similar','POST',input));}
+  async batchCleanupSimilar(input:BatchDuplicateCleanupCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('duplicates/cleanup/similar/batch','POST',input));}
   async similarityCandidates(input:SimilarityCandidatesCommand):Promise<SimilarityCandidatesDTO>{return parseSimilarityCandidatesDTO(await this.transport('duplicates/candidates','POST',input));}
   async reviewSimilarity(input:SimilarityReviewCommand):Promise<SimilarityReviewDTO>{return parseSimilarityReviewDTO(await this.transport('duplicates/review','POST',input));}
   async exactCopies(input:ExactCommand):Promise<ExactPage>{return parseExactPage(await this.transport('duplicates/exact','POST',input));}

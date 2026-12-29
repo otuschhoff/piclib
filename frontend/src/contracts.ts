@@ -3167,6 +3167,10 @@ export interface SimilarityClustersCommand {
   offset: number;
   limit: number;
   rebuild: boolean;
+  kind: string;
+  managedOnly: boolean;
+  minBytes: string;
+  pathPrefix: string;
 }
 
 export function parseSimilarityClustersCommand(value: unknown): SimilarityClustersCommand {
@@ -3175,6 +3179,31 @@ export function parseSimilarityClustersCommand(value: unknown): SimilarityCluste
     offset: integerValue(data.offset),
     limit: integerValue(data.limit),
     rebuild: booleanValue(data.rebuild),
+    kind: stringValue(data.kind),
+    managedOnly: booleanValue(data.managedOnly),
+    minBytes: stringValue(data.minBytes),
+    pathPrefix: stringValue(data.pathPrefix),
+  };
+}
+
+export interface SimilarityClusterSummaryDTO {
+  totalClusters: number;
+  resizedClusters: number;
+  nearIdenticalClusters: number;
+  totalReclaimableBytes: string;
+  actionableManagedClusters: number;
+  actionableManagedBytes: string;
+}
+
+export function parseSimilarityClusterSummaryDTO(value: unknown): SimilarityClusterSummaryDTO {
+  const data = objectValue(value);
+  return {
+    totalClusters: integerValue(data.totalClusters),
+    resizedClusters: integerValue(data.resizedClusters),
+    nearIdenticalClusters: integerValue(data.nearIdenticalClusters),
+    totalReclaimableBytes: stringValue(data.totalReclaimableBytes),
+    actionableManagedClusters: integerValue(data.actionableManagedClusters),
+    actionableManagedBytes: stringValue(data.actionableManagedBytes),
   };
 }
 
@@ -3196,6 +3225,12 @@ export interface SimilarityClusterMemberDTO {
   isHighestRes: boolean;
   sourceRevision: string;
   candidateRevision: string;
+  captureDate: string;
+  tagCount: number;
+  albumCount: number;
+  commentCount: number;
+  hasLocation: boolean;
+  hasDescription: boolean;
 }
 
 export function parseSimilarityClusterMemberDTO(value: unknown): SimilarityClusterMemberDTO {
@@ -3218,6 +3253,12 @@ export function parseSimilarityClusterMemberDTO(value: unknown): SimilarityClust
     isHighestRes: booleanValue(data.isHighestRes),
     sourceRevision: stringValue(data.sourceRevision),
     candidateRevision: stringValue(data.candidateRevision),
+    captureDate: stringValue(data.captureDate),
+    tagCount: integerValue(data.tagCount),
+    albumCount: integerValue(data.albumCount),
+    commentCount: integerValue(data.commentCount),
+    hasLocation: booleanValue(data.hasLocation),
+    hasDescription: booleanValue(data.hasDescription),
   };
 }
 
@@ -3247,6 +3288,7 @@ export interface SimilarityClustersDTO {
   recipe: string;
   total: number;
   more: boolean;
+  summary: SimilarityClusterSummaryDTO;
   clusters: SimilarityClusterDTO[];
 }
 
@@ -3257,6 +3299,7 @@ export function parseSimilarityClustersDTO(value: unknown): SimilarityClustersDT
     recipe: stringValue(data.recipe),
     total: integerValue(data.total),
     more: booleanValue(data.more),
+    summary: parseSimilarityClusterSummaryDTO(data.summary),
     clusters: arrayValue(data.clusters).map((item) => parseSimilarityClusterDTO(item)),
   };
 }
@@ -5843,6 +5886,7 @@ export class LibraryClient {
   async similarityJob(input:SimilarityJobCommand):Promise<SimilarityJobDTO>{return parseSimilarityJobDTO(await this.transport('duplicates/analyze/job','POST',input));}
   async similarityClusters(input:SimilarityClustersCommand):Promise<SimilarityClustersDTO>{return parseSimilarityClustersDTO(await this.transport('duplicates/clusters','POST',input));}
   async cleanupSimilar(input:SimilarCleanupCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('duplicates/cleanup/similar','POST',input));}
+  async batchCleanupSimilar(input:BatchDuplicateCleanupCommand):Promise<OperationDTO>{return parseOperationDTO(await this.transport('duplicates/cleanup/similar/batch','POST',input));}
   async similarityCandidates(input:SimilarityCandidatesCommand):Promise<SimilarityCandidatesDTO>{return parseSimilarityCandidatesDTO(await this.transport('duplicates/candidates','POST',input));}
   async reviewSimilarity(input:SimilarityReviewCommand):Promise<SimilarityReviewDTO>{return parseSimilarityReviewDTO(await this.transport('duplicates/review','POST',input));}
   async exactCopies(input:ExactCommand):Promise<ExactPage>{return parseExactPage(await this.transport('duplicates/exact','POST',input));}

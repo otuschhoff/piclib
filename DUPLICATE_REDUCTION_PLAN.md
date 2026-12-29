@@ -370,6 +370,35 @@ Allow owners on APFS (macOS ARM64, the current primary build target) to reclaim 
 
 ---
 
+### Phase 6: High-Volume Triage UX & Staged Visual Batch Cleanup
+
+#### Objective
+Make triaging hundreds to thousands of exact and near-duplicate clusters fast and low-friction without compromising any safety invariant (explicit review, reversible recovery, unmanaged read-only boundaries, or privacy fencing).
+
+#### 6.1 Backend — Filtered Cluster Summaries, Rich Member Metadata & Batch Near-Duplicate Retirement
+- **Files**:
+  - [internal/catalog/similarity.go](./internal/catalog/similarity.go)
+  - [internal/runtimehost/similarity.go](./internal/runtimehost/similarity.go)
+  - [internal/runtimehost/duplicates.go](./internal/runtimehost/duplicates.go)
+  - [internal/runtimehost/gentypes/main.go](./internal/runtimehost/gentypes/main.go)
+- **Capabilities**:
+  1. `Store.SimilarityClustersPage(ctx, SimilarityClusterQuery)` filters clusters by `Kind` (`resized_recompressed` | `near_identical`), `ManagedOnly`, `MinReclaimableBytes`, and safe `PathPrefix`, computing privacy-scoped `SimilarityClusterSummary` aggregates (`TotalClusters`, `ResizedClusters`, `NearIdenticalClusters`, `TotalReclaimableBytes`, `ActionableManagedClusters`, `ActionableManagedBytes`).
+  2. Each `SimilarityClusterMember` now includes `CaptureDate`, `TagCount`, `AlbumCount`, `CommentCount`, `HasLocation`, and `HasDescription` so reviewers can spot bursts vs. re-encodes and metadata-rich keepers at a glance.
+  3. `POST /api/v1/duplicates/cleanup/similar/batch` (owner-only `AdminLibrary`) accepts up to 500 explicitly reviewed `(keeper, remove)` pairs per batch using the existing multi-file `CleanupGuard{AllowDifferentHash: true}` journaled recovery engine:
+     - Enforces canonical UUID `requestId` idempotency (`409` on payload mismatch), disjoint keeper/remove sets, hard-link rejection, and live signature/SHA-256 verification at retirement boundaries.
+     - Special case for `ConsolidateNonConflicting`: when `requireSameHash == false` (near-duplicates), non-conflicting metadata/tags/albums are consolidated onto the keeper, while conflicting fields leave the keeper's existing metadata intact rather than aborting an explicitly human-reviewed retirement.
+
+#### 6.2 Frontend — Keyboard Focus Triage, Blink Compare & Folder-Pair Grouping
+- **Files**:
+  - [frontend/src/duplicateTriage.ts](./frontend/src/duplicateTriage.ts)
+  - [frontend/src/SimilarityReview.svelte](./frontend/src/SimilarityReview.svelte)
+  - [frontend/src/DuplicateReview.svelte](./frontend/src/DuplicateReview.svelte)
+- **Capabilities**:
+  - **Focus triage mode (default)** in `SimilarityReview.svelte`: single-cluster full-width view with keyboard hotkeys (`K` stage lower-res to retire, `N` mark not a duplicate, `Space` blink-compare overlay, `←`/`→`/`S` navigate, `Z` undo), **Swap keeper**, capture-time delta badges (`Same second` vs. `±Ns (possible burst)`), megapixel/pixel-area diffs, metadata richness badges, auto-polling background scan status, and a **Staged Review Tray** requiring explicit two-step approval before queuing one reversible recovery batch.
+  - **Exact-copy batch scaling** in `DuplicateReview.svelte`: **By folder pair** grouping (`removeFolder → keeperFolder`) with group-level include/exclude checkboxes, plus clickable skip-reason filter pills and **Inspect group →** links on skipped exact copies.
+
+---
+
 ## 5. Execution Checklist for LLM Agents
 
 When executing any phase from this plan:

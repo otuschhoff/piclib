@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/otuschhoff/piclib/internal/similarity"
+	"github.com/otuschhoff/piclib/internal/source"
 )
 
 func similarityPixels(t *testing.T, shift byte) similarity.Descriptor {
@@ -563,5 +564,166 @@ func TestSimilarityAcceptedReviewSurvivesRestart(t *testing.T) {
 	page, err := reopened.SimilarityCandidates(ctx, a.ID, "", 10)
 	if err != nil || len(page.Candidates) != 1 || page.Candidates[0].Review.State != "accepted" {
 		t.Fatalf("candidate lost persisted acceptance: %+v %v", page, err)
+	}
+}
+
+func TestSimilarityClustersPageFiltersMetadataAndPrivacy(t *testing.T) {
+	ctx := context.Background()
+	store, _ := testStore(t)
+
+	// Managed root with a resized_recompressed cluster under "2024/Trip/".
+	managedRoot, err := store.AuthorizeRoot(ctx, source.Root{Path: "/synthetic-pairing-sim-managed", CaseSensitive: true, Identity: source.Identity{Device: 1, Inode: 21}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigureRoot(ctx, managedRoot.ID, managedRoot.Revision, "managed", true); err != nil {
+		t.Fatal(err)
+	}
+	managedRoot, err = store.AuthorizedRoot(ctx, managedRoot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedScanID, err := store.CreateScan(ctx, managedRoot, "pairing-scan-sim-managed", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BeginInventory(ctx, managedScanID); err != nil {
+		t.Fatal(err)
+	}
+	managedRun, err := store.Scan(ctx, managedScanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managedFixture := pairingFixture{store, managedRoot, managedRun}
+	hiExt := pairingExtraction("jpeg")
+	hiExt.Width, hiExt.Height = 4000, 3000
+	loExt := pairingExtraction("jpeg")
+	loExt.Width, loExt.Height = 1600, 1200
+
+	hi := managedFixture.observe(t, "2024/Trip/high.jpg", hiExt, nil)
+	lo := managedFixture.observe(t, "2024/Trip/low.jpg", loExt, nil)
+	// Make hi/lo have distinct sizes and SHA-256 hashes (non-exact near-duplicates).
+	if _, err := store.db.ExecContext(ctx, `UPDATE file_instances SET size_bytes=6000000 WHERE id=?`, hi.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE file_instances SET size_bytes=2000000 WHERE id=?`, lo.ID); err != nil {
+		t.Fatal(err)
+	}
+	hi, _ = store.ObservedFile(ctx, hi.ID)
+	lo, _ = store.ObservedFile(ctx, lo.ID)
+
+	// Attach rich metadata (caption, tag, manual album, comment, GPS location) to hi.
+	pHi, err := store.Photo(ctx, hi.PhotoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc := "Alpine summit"
+	tags := []string{"mountains", "hiking"}
+	lat, lon := 47.2692, 11.4041
+	if err := store.EditMetadata(ctx, hi.PhotoID, pHi.Revision, MetadataEdit{
+		Description: &desc,
+		Tags:        &tags,
+		Location:    &Location{Latitude: &lat, Longitude: &lon},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	album, err := store.SaveAlbum(ctx, Album{Kind: "manual", Name: "Alps 2024"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EditAlbumMembers(ctx, album.ID, album.Revision, []ID{hi.PhotoID}, "add"); err != nil {
+		t.Fatal(err)
+	}
+	pHi, _ = store.Photo(ctx, hi.PhotoID)
+	if _, err := store.CreateComment(ctx, hi.PhotoID, pHi.Revision, CommentInput{Source: "Best frame", Readable: "Best frame", Format: "plain", Author: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+
+	dManaged := similarityPixels(t, 0)
+	putSimilarity(t, store, hi, dManaged)
+	putSimilarity(t, store, lo, dManaged)
+
+	// Reference (unmanaged) root with a near_identical cluster under "Archive/".
+	refFixture := newPairingFixture(t, store, "sim-unmanaged")
+	refA := refFixture.observe(t, "Archive/a.jpg", pairingExtraction("jpeg"), nil)
+	refB := refFixture.observe(t, "Archive/b.jpg", pairingExtraction("jpeg"), nil)
+	if _, err := store.db.ExecContext(ctx, `UPDATE file_instances SET size_bytes=500000 WHERE id IN (?,?)`, refA.ID, refB.ID); err != nil {
+		t.Fatal(err)
+	}
+	refA, _ = store.ObservedFile(ctx, refA.ID)
+	refB, _ = store.ObservedFile(ctx, refB.ID)
+	dRef := similarityPixels(t, 200)
+	dRefNear := dRef
+	dRefNear.RGB[0]++
+	putSimilarity(t, store, refA, dRef)
+	putSimilarity(t, store, refB, dRefNear)
+
+	// Private cluster under managed root (must be hidden from non-owners).
+	privHi := managedFixture.observe(t, "Private/p_hi.jpg", hiExt, nil)
+	privLo := managedFixture.observe(t, "Private/p_lo.jpg", loExt, nil)
+	p1, _ := store.Photo(ctx, privHi.PhotoID)
+	p2, _ := store.Photo(ctx, privLo.PhotoID)
+	if _, _, err := store.SetPhotoPrivacy(ctx, []PhotoPrivacyRevision{{ID: p1.ID, Revision: p1.Revision}, {ID: p2.ID, Revision: p2.Revision}}, true); err != nil {
+		t.Fatal(err)
+	}
+	dPriv := similarityPixels(t, 100)
+	privHi, _ = store.ObservedFile(ctx, privHi.ID)
+	privLo, _ = store.ObservedFile(ctx, privLo.ID)
+	putSimilarity(t, store, privHi, dPriv)
+	putSimilarity(t, store, privLo, dPriv)
+
+	rebuilt, err := store.RebuildSimilarityClusters(ctx)
+	if err != nil || rebuilt != 3 {
+		t.Fatalf("expected 3 clusters rebuilt, got %d err=%v", rebuilt, err)
+	}
+
+	// Owner sees all 3 clusters + accurate summary.
+	all, summary, more, err := store.SimilarityClustersPage(ctx, SimilarityClusterQuery{Limit: 10})
+	if err != nil || more || len(all) != 3 || summary.TotalClusters != 3 || summary.ResizedClusters != 2 || summary.NearIdenticalClusters != 1 || summary.ActionableManagedClusters != 2 {
+		t.Fatalf("unexpected unfiltered owner cluster page: len=%d summary=%+v more=%v err=%v", len(all), summary, more, err)
+	}
+
+	// Kind filter: resized_recompressed only.
+	resized, rSum, _, err := store.SimilarityClustersPage(ctx, SimilarityClusterQuery{Limit: 10, Kind: clusterKindResized})
+	if err != nil || len(resized) != 2 || rSum.TotalClusters != 2 || rSum.NearIdenticalClusters != 0 {
+		t.Fatalf("resized filter failed: len=%d sum=%+v err=%v", len(resized), rSum, err)
+	}
+
+	// ManagedOnly filter excludes Archive/ unmanaged cluster.
+	managed, mSum, _, err := store.SimilarityClustersPage(ctx, SimilarityClusterQuery{Limit: 10, ManagedOnly: true})
+	if err != nil || len(managed) != 2 || mSum.TotalClusters != 2 || mSum.ActionableManagedClusters != 2 {
+		t.Fatalf("managedOnly filter failed: len=%d sum=%+v err=%v", len(managed), mSum, err)
+	}
+
+	// MinReclaimableBytes + PathPrefix filter isolates 2024/Trip cluster and verifies metadata enrichment.
+	filtered, fSum, _, err := store.SimilarityClustersPage(ctx, SimilarityClusterQuery{Limit: 10, MinReclaimableBytes: 1_000_000, PathPrefix: "2024/Trip"})
+	if err != nil || len(filtered) != 1 || fSum.TotalClusters != 1 || len(filtered[0].Members) != 2 {
+		t.Fatalf("prefix+minBytes filter failed: len=%d sum=%+v err=%v", len(filtered), fSum, err)
+	}
+	hiMember := filtered[0].Members[0]
+	if !hiMember.IsHighestRes || hiMember.TagCount != 2 || hiMember.AlbumCount != 1 || hiMember.CommentCount != 1 || !hiMember.HasLocation || !hiMember.HasDescription || hiMember.CaptureDate == "" {
+		t.Fatalf("cluster member metadata enrichment incomplete: %+v", hiMember)
+	}
+
+	// Non-owner (viewer) must not see the private cluster in count or results.
+	viewer := testPrincipal(t, store, "simviewer", "viewer")
+	viewerCtx := privacyContext(viewer, ReadLibrary)
+	viewerClusters, vSum, _, err := store.SimilarityClustersPage(viewerCtx, SimilarityClusterQuery{Limit: 10})
+	if err != nil || len(viewerClusters) != 2 || vSum.TotalClusters != 2 {
+		t.Fatalf("private cluster leaked to viewer: len=%d sum=%+v err=%v", len(viewerClusters), vSum, err)
+	}
+
+	// Invalid queries rejected with ErrInvariant.
+	for _, bad := range []SimilarityClusterQuery{
+		{Limit: 0},
+		{Limit: maxSimilarityClusterLimit + 1},
+		{Offset: -1, Limit: 10},
+		{Limit: 10, Kind: "unknown"},
+		{Limit: 10, MinReclaimableBytes: -1},
+		{Limit: 10, PathPrefix: "../escape"},
+	} {
+		if _, _, _, err := store.SimilarityClustersPage(ctx, bad); !errors.Is(err, ErrInvariant) {
+			t.Fatalf("invalid query %+v was not rejected with ErrInvariant: %v", bad, err)
+		}
 	}
 }
