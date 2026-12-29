@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"path/filepath"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -297,6 +300,7 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 			if err = e.Store.RetireOperationSource(ctx, op, i+1); err != nil {
 				return result, err
 			}
+			pruneEmptySourceDirs(src, f.Source)
 			if err = e.point("retired", i+1); err != nil {
 				return result, err
 			}
@@ -366,6 +370,27 @@ func (e *Engine) completeMigration(ctx context.Context, op catalog.Operation) er
 func operationResult() source.Result {
 	sum := sha256.Sum256(nil)
 	return source.Result{SHA256: hex.EncodeToString(sum[:]), Bytes: 0}
+}
+
+// pruneEmptySourceDirs removes now-empty parent directories inside src after a
+// verified move retires a file, stopping at the root boundary, any reserved
+// .piclib* namespace, or the first non-empty directory. Undo remains safe
+// because RecoverRename recreates missing parent directories on restore.
+func pruneEmptySourceDirs(src source.Root, relSource string) {
+	if src.Path == "" {
+		return
+	}
+	dir := path.Dir(relSource)
+	for dir != "." && dir != "" && dir != "/" {
+		base := path.Base(dir)
+		if strings.HasPrefix(strings.ToLower(base), ".piclib") {
+			return
+		}
+		if err := os.Remove(filepath.Join(src.Path, filepath.FromSlash(dir))); err != nil {
+			return
+		}
+		dir = path.Dir(dir)
+	}
 }
 
 func operationDetail(err error) string {

@@ -71,16 +71,13 @@ var (
 )
 
 // CleanManagedName strips redundant embedded date/time tokens (when a capture
-// date is already known), prior managed version/ID suffixes, and redundant media
-// extensions, returning "(no name)" when only a date/time, copy number, or bare
-// camera prefix remains.
+// date is already known), prior managed version/ID suffixes, "undated - "
+// prefixes, and redundant media extensions, returning "(no name)" when only a
+// date/time, copy number, or bare camera prefix remains.
 func CleanManagedName(raw string, hasResolvedDate bool) string {
 	s := strings.TrimSpace(raw)
-	if !hasResolvedDate || s == "" {
+	if s == "" {
 		return s
-	}
-	if strings.EqualFold(s, "(no name)") || strings.EqualFold(s, "no name") || strings.EqualFold(s, "(noname)") {
-		return "(no name)"
 	}
 	noExt := strings.TrimSpace(redundantExtPattern.ReplaceAllString(s, ""))
 	// Strip prior Piclib managed suffixes like " - v1 (86t)" and any nested ".jpg"
@@ -92,6 +89,16 @@ func CleanManagedName(raw string, hasResolvedDate bool) string {
 			break
 		}
 		noExt = trimmed
+	}
+	if !hasResolvedDate {
+		trimmed := strings.TrimSpace(strings.TrimPrefix(noExt, "undated - "))
+		if trimmed != "" {
+			return trimmed
+		}
+		return noExt
+	}
+	if strings.EqualFold(noExt, "(no name)") || strings.EqualFold(noExt, "no name") || strings.EqualFold(noExt, "(noname)") {
+		return "(no name)"
 	}
 	candidate := noExt
 	stripped := false

@@ -4,9 +4,9 @@
   import {formatBytes} from './format';
   import type {OrganizationCommand,OrganizationResult,RootDTO} from './contracts';
   let {client,photos,onfailure,onrecovery}:{client:Client;photos:string[];onfailure:(cause:unknown)=>void;onrecovery?:()=>void}=$props();
-  let roots=$state<RootDTO[]>([]),root=$state(''),prefix=$state('Organized'),labelOriginal=$state(false),busy=$state(false),error=$state(''),status=$state(''),plan=$state<OrganizationResult|null>(null),stale=$state(false);
+  let roots=$state<RootDTO[]>([]),root=$state(''),prefix=$state(''),labelOriginal=$state(false),busy=$state(false),error=$state(''),status=$state(''),plan=$state<OrganizationResult|null>(null),stale=$state(false);
   let saved:OrganizationCommand|null=null,mounted=false,selectionStamp='';
-  let mode=$state('copy'),approved=$state(false),moveApproved=$state(false),requestID='',filterText=$state('');
+  let mode=$state<'move'|'copy'>('move'),approved=$state(false),requestID='',filterText=$state('');
   const filteredItems=$derived.by(()=>{
     const items=plan?.items??[];
     const q=filterText.trim().toLowerCase();
@@ -14,22 +14,37 @@
     return items.filter(it=>it.source.toLowerCase().includes(q)||it.destination.toLowerCase().includes(q)||it.fileId.toLowerCase().includes(q));
   });
   const blockingCount=$derived((plan?.errors.length??0)+(plan?.items.reduce((n,it)=>n+it.errors.length,0)??0));
+  const inPlaceCount=$derived(plan?.items.filter(it=>it.alreadyInPlace).length??0);
+  const toChangeCount=$derived((plan?.items.length??0)-inPlaceCount);
+  const hasUnmanagedSource=$derived.by(()=>{
+    if(!plan)return false;
+    const managedIds=new Set(roots.map(r=>r.id));
+    return plan.items.some(it=>!it.alreadyInPlace&&!managedIds.has(it.rootId));
+  });
+  const canMove=$derived(client.isOwner&&!hasUnmanagedSource);
   function fail(cause:unknown):void{if(!mounted)return;error=cause instanceof Error?cause.message:String(cause);onfailure(cause)}
-  function changed():void{approved=false;moveApproved=false;requestID='';if(plan){stale=true;status='Inputs changed. Generate a new preview; the previous preview is not current.'}}
+  function changed():void{approved=false;requestID='';if(plan){stale=true;status='Inputs changed. Generate a new preview; the previous preview is not current.'}}
   async function refreshRoots():Promise<void>{try{const result=await client.library.roots();if(mounted){roots=result.roots.filter(x=>x.active&&x.kind==='managed');if(!root)root=roots.find(x=>x.default)?.id??roots[0]?.id??''}}catch(cause){fail(cause)}}
   async function preview(recheck=false):Promise<void>{
-    if(busy)return;busy=true;error='';status='';approved=false;moveApproved=false;requestID='';
+    if(busy)return;busy=true;error='';status='';approved=false;requestID='';
     const input=recheck&&saved&&plan?{...saved,token:plan.token}:{photos:[...photos],files:[],rootId:root,prefix,labelOriginal,token:''};
     try{
       const result=await client.library.organization(input,recheck);
-      if(mounted){plan=result;saved={...input,token:''};stale=photos.join(',')!==input.photos.join(',');status=stale?'Selection changed during inspection; generate a new preview.':recheck?'Preview rechecked: snapshot and observed constraints still match. No files were changed.':'Read-only preview generated. Recheck before relying on it; it expires in 10 minutes.'}
+      if(mounted){
+        plan=result;saved={...input,token:''};stale=photos.join(',')!==input.photos.join(',');
+        const managedIds=new Set(roots.map(r=>r.id));
+        const allManaged=result.items.every(it=>it.alreadyInPlace||managedIds.has(it.rootId));
+        mode=client.isOwner&&allManaged?'move':'copy';
+        status=stale?'Selection changed during inspection; generate a new preview.':recheck?'Preview rechecked: snapshot and observed constraints still match. No files were changed.':'Read-only preview generated. Recheck before relying on it; it expires in 10 minutes.';
+      }
     }catch(cause){fail(cause);if(cause instanceof APIError&&cause.status===409){stale=true;status='Preview is stale or no longer inspectable. Generate a new preview.'}}
     finally{busy=false}
   }
   async function apply():Promise<void>{
-    if(!saved||!plan||!approved||stale||mode==='move'&&!moveApproved)return;
+    if(!saved||!plan||!approved||stale)return;
+    const effectiveMode=canMove?mode:'copy';
     busy=true;error='';if(!requestID)requestID=crypto.randomUUID();
-    try{const op=await client.library.applyOrganization({preview:{...saved,token:plan.token},requestId:requestID,mode,confirmed:true,retireUnmanaged:false});status=`Verified ${mode} queued: ${op.id}. Track or undo it under recovery.`;stale=true;approved=false;moveApproved=false}
+    try{const op=await client.library.applyOrganization({preview:{...saved,token:plan.token},requestId:requestID,mode:effectiveMode,confirmed:true,retireUnmanaged:false});status=`Verified ${effectiveMode} queued: ${op.id}. Track or undo it under recovery.`;stale=true;approved=false}
     catch(cause){fail(cause)}finally{busy=false}
   }
   $effect(()=>{const stamp=photos.join(',');untrack(()=>{if(stamp!==selectionStamp){selectionStamp=stamp;if(mounted)changed()}})});
@@ -68,11 +83,11 @@
   {#if plan}
     <section class="org-card org-plan" aria-label="Organization preview results">
       <div class="org-kpi-row">
-        <div class="org-kpi"><span>Files</span><strong>{plan.items.length}</strong></div>
+        <div class="org-kpi"><span>To organize</span><strong>{toChangeCount}{#if inPlaceCount>0} <small class="settings-hint">({inPlaceCount} in place)</small>{/if}</strong></div>
         <div class="org-kpi"><span>Total size</span><strong>{formatBytes(plan.requiredBytes)}</strong></div>
         <div class="org-kpi"><span>Free space</span><strong>{formatBytes(plan.availableBytes)}</strong></div>
-        <div class="org-kpi" class:ok={blockingCount===0&&!stale} class:warn={blockingCount>0||stale}>
-          <span>Status</span><strong>{stale?'Stale':blockingCount===0?'Ready':`${blockingCount} issues`}</strong>
+        <div class="org-kpi" class:ok={blockingCount===0&&!stale&&toChangeCount>0} class:warn={blockingCount>0||stale}>
+          <span>Status</span><strong>{stale?'Stale':blockingCount>0?`${blockingCount} issues`:toChangeCount===0?'All in place':'Ready'}</strong>
         </div>
       </div>
       {#if plan.errors.length}
@@ -87,23 +102,33 @@
       {#if client.canEdit}
         <div class="org-execute">
           <div class="org-mode-row">
-            <label style="flex:1 1 240px">Operation
-              <select bind:value={mode} onchange={()=>{approved=false;moveApproved=false;requestID=''}}>
-                <option value="copy">Verified copy (keep source in place)</option>
-                {#if client.isOwner}<option value="move">Verified move (move to destination; old copy kept in recovery)</option>{/if}
-              </select>
-            </label>
+            <div class="org-mode-group" role="group" aria-label="Move or copy mode">
+              {#if canMove}
+                <button type="button" class="org-mode-btn" aria-pressed={mode==='move'} onclick={()=>{mode='move';approved=false;requestID=''}}>
+                  <strong>Move files</strong>
+                  <span>Removes old path &amp; empty folders (undoable)</span>
+                </button>
+              {/if}
+              <button type="button" class="org-mode-btn" aria-pressed={!canMove||mode==='copy'} onclick={()=>{mode='copy';approved=false;requestID=''}}>
+                <strong>Copy files</strong>
+                <span>Keeps old path in place</span>
+              </button>
+            </div>
             <button type="button" class="quiet" disabled={busy||stale} onclick={()=>void preview(true)}>Recheck preview without changing files</button>
           </div>
-          <label class="org-check"><input type="checkbox" bind:checked={approved}/> I approve the listed source, destination, and sidecar files.</label>
-          {#if mode==='move'}
-            <label class="org-check"><input type="checkbox" bind:checked={moveApproved}/> I approve retiring the old source paths into root-local recovery after verification (undoable).</label>
-          {/if}
+          <label class="org-check">
+            <input type="checkbox" bind:checked={approved}/>
+            {#if canMove && mode==='move'}
+              I approve moving {toChangeCount} {toChangeCount===1?'file':'files'} to the listed paths (old source paths removed; originals kept in File recovery for undo).
+            {:else}
+              I approve copying {toChangeCount} {toChangeCount===1?'file':'files'} to the listed paths.
+            {/if}
+          </label>
           {#if !plan.canApply}
-            <p class="settings-hint" style="margin:.2rem 0">Blocked until destination write consent is enabled in <strong>Sources → File recovery</strong> (then click Recheck).</p>
+            <p class="settings-hint" style="margin:.2rem 0">{toChangeCount===0?'All selected files are already at their exact destination paths.':'Blocked until destination write consent is enabled in File recovery (then click Recheck).'}</p>
           {/if}
           <div class="org-actions">
-            <button class="primary org-submit" disabled={busy||stale||!plan.canApply||!approved||mode==='move'&&!moveApproved} onclick={()=>void apply()}>Approve verified {mode}</button>
+            <button class="primary org-submit" disabled={busy||stale||!plan.canApply||!approved} onclick={()=>void apply()}>Approve verified {canMove?mode:'copy'}</button>
             {#if onrecovery}
               <button type="button" class="quiet" onclick={onrecovery}>Open File recovery</button>
             {/if}
@@ -118,14 +143,14 @@
       </div>
       <div class="org-list">
         {#each filteredItems as item(item.fileId)}
-          <details class="org-item" class:has-error={item.errors.length>0}>
+          <details class="org-item" class:has-error={item.errors.length>0} class:in-place={item.alreadyInPlace}>
             <summary>
               <div class="org-paths">
                 <span class="org-from" title={item.source}>{item.source}</span>
-                <span class="org-to" title={item.destination}>→ {item.destination||'No safe destination'}</span>
+                <span class="org-to" title={item.destination}>{item.alreadyInPlace?'Already at destination':`→ ${item.destination||'No safe destination'}`}</span>
               </div>
               <span class="settings-badge" class:ok={item.errors.length===0} class:warn={item.errors.length>0}>
-                {item.errors.length===0?formatBytes(item.bytes):`${item.errors.length} ${item.errors.length===1?'issue':'issues'}`}
+                {item.errors.length>0?`${item.errors.length} ${item.errors.length===1?'issue':'issues'}`:item.alreadyInPlace?'In place':formatBytes(item.bytes)}
               </span>
             </summary>
             <div class="org-item-detail">
@@ -160,9 +185,12 @@
   .org-kpi strong{font-size:.98rem}
   .org-kpi.ok{border-color:#16a34a}
   .org-kpi.warn{border-color:#d97706}
-  .org-execute{border-top:1px solid var(--line);padding-top:.65rem;display:flex;flex-direction:column;gap:.45rem}
-  .org-mode-row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end}
-  .org-mode-row label{display:flex;flex-direction:column;gap:.2rem;font-size:.86rem}
+  .org-execute{border-top:1px solid var(--line);padding-top:.65rem;display:flex;flex-direction:column;gap:.55rem}
+  .org-mode-row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:space-between}
+  .org-mode-group{display:flex;flex-wrap:wrap;gap:.5rem;flex:1 1 280px}
+  .org-mode-btn{margin:0;flex:1 1 150px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:.55rem .75rem;border:2px solid var(--line);border-radius:10px;background:var(--surface);text-align:left;cursor:pointer}
+  .org-mode-btn span{font-size:.78rem;color:var(--muted);font-weight:400}
+  .org-mode-btn[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
   .org-notes{font-size:.84rem;color:var(--muted)}
   .org-notes > summary{cursor:pointer;font-weight:600}
   .org-list-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;border-top:1px solid var(--line);padding-top:.65rem;font-size:.88rem}
@@ -170,6 +198,7 @@
   .org-list{max-height:22rem;overflow:auto;display:flex;flex-direction:column;gap:.35rem;padding-right:.2rem}
   .org-item{border:1px solid var(--line);border-radius:8px;padding:.45rem .65rem;background:var(--surface)}
   .org-item.has-error{border-color:#dc2626}
+  .org-item.in-place{opacity:.72}
   .org-item > summary{display:flex;align-items:center;justify-content:space-between;gap:.5rem;cursor:pointer;list-style:none}
   .org-item > summary::-webkit-details-marker{display:none}
   .org-paths{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto;font-size:.82rem}

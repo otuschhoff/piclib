@@ -570,6 +570,9 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 			problem(w, 409, "Preview contains blocking file issues")
 			return
 		}
+		if item.AlreadyInPlace {
+			continue
+		}
 		file, err := catalog.ParseID(item.FileID)
 		if err != nil {
 			l.jobProblem(w, err)
@@ -609,6 +612,10 @@ func (l *listener) applyOrganization(w http.ResponseWriter, r *http.Request, ses
 			operationPaths(&sidecar, op.ID, len(op.Plan.Files)+1)
 			op.Plan.Files = append(op.Plan.Files, sidecar)
 		}
+	}
+	if len(op.Plan.Files) == 0 {
+		problem(w, 409, "All selected files are already at their destination paths")
+		return
 	}
 	revision, err := strconv.ParseInt(out.Revision, 10, 64)
 	if err != nil {

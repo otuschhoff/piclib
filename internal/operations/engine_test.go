@@ -172,3 +172,39 @@ func TestPublicationJournalResumesEveryBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestPruneEmptySourceDirs(t *testing.T) {
+	rootDir := t.TempDir()
+	nested := filepath.Join(rootDir, "Migration", "batch-1", "2026", "2026-02")
+	if err := os.MkdirAll(nested, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	keepDir := filepath.Join(rootDir, "Migration", "batch-2")
+	if err := os.MkdirAll(keepDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keepDir, "sibling.jpg"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pruneEmptySourceDirs(source.Root{Path: rootDir}, "Migration/batch-1/2026/2026-02/photo.jpg")
+
+	if _, err := os.Stat(filepath.Join(rootDir, "Migration", "batch-1")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected empty Migration/batch-1 chain pruned, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(keepDir, "sibling.jpg")); err != nil {
+		t.Fatalf("non-empty sibling dir must remain untouched: %v", err)
+	}
+
+	// Removing the last sibling and pruning removes Migration/ itself while leaving rootDir intact.
+	if err := os.Remove(filepath.Join(keepDir, "sibling.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	pruneEmptySourceDirs(source.Root{Path: rootDir}, "Migration/batch-2/sibling.jpg")
+	if _, err := os.Stat(filepath.Join(rootDir, "Migration")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected empty Migration dir pruned, stat err=%v", err)
+	}
+	if _, err := os.Stat(rootDir); err != nil {
+		t.Fatalf("root directory must never be removed: %v", err)
+	}
+}

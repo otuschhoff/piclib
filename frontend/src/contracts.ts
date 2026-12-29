@@ -4916,6 +4916,7 @@ export interface OrganizationItem {
   warnings: string[];
   errors: string[];
   reuseFileId: string;
+  alreadyInPlace: boolean;
 }
 
 export function parseOrganizationItem(value: unknown): OrganizationItem {
@@ -4940,6 +4941,7 @@ export function parseOrganizationItem(value: unknown): OrganizationItem {
     warnings: arrayValue(data.warnings).map((item) => stringValue(item)),
     errors: arrayValue(data.errors).map((item) => stringValue(item)),
     reuseFileId: stringValue(data.reuseFileId),
+    alreadyInPlace: booleanValue(data.alreadyInPlace),
   };
 }
 

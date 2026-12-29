@@ -50,6 +50,7 @@ type OrganizationItem struct {
 	Warnings           []string `json:"warnings"`
 	Errors             []string `json:"errors"`
 	ReuseFileID        string   `json:"reuseFileId"`
+	AlreadyInPlace     bool     `json:"alreadyInPlace"`
 }
 type OrganizationResult struct {
 	Token           string             `json:"token"`
@@ -385,6 +386,7 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 		return out, "", fmt.Errorf("%w: %w", catalog.ErrPlanningInput, err)
 	}
 	paths := []string{}
+	alreadyInPlace := map[catalog.ID]bool{}
 	for i := range plan.Items {
 		item := &plan.Items[i]
 		if candidate, ok := reused[item.File.ID]; ok {
@@ -395,6 +397,15 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 			item.Destination = candidate.RelativePath
 			if item.File.Sidecar != nil {
 				item.SidecarDestination = candidate.RelativePath + ".xmp"
+			}
+			continue
+		}
+		sameSidecar := item.File.Sidecar == nil || item.SidecarDestination == item.File.Sidecar.Path
+		if item.File.Root == destination && item.Destination != "" && item.Destination == item.File.Path && sameSidecar && len(issues[item.File.ID]) == 0 && len(item.Errors) == 0 {
+			alreadyInPlace[item.File.ID] = true
+			plan.RequiredBytes -= item.File.Signature.Size
+			if item.File.Sidecar != nil {
+				plan.RequiredBytes -= item.File.Sidecar.Signature.Size
 			}
 			continue
 		}
@@ -435,6 +446,10 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 			dto.ReuseFileID = string(candidate.ID)
 			dto.Warnings = append(dto.Warnings, "Already managed: reuse verified content within the same representation. No photo, metadata or file is merged or overwritten.")
 		}
+		if alreadyInPlace[item.File.ID] {
+			dto.AlreadyInPlace = true
+			dto.Warnings = append(dto.Warnings, "Already at this exact destination path; skipped automatically.")
+		}
 		if item.File.Sidecar != nil {
 			dto.SidecarSource = item.File.Sidecar.Path
 			data, err := json.Marshal(item.File.Sidecar.Signature)
@@ -450,16 +465,18 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 			dto.SidecarBytes = strconv.FormatInt(item.File.Sidecar.Signature.Size, 10)
 		}
 		dto.Bytes = strconv.FormatInt(item.File.Signature.Size, 10)
-		for _, p := range []string{item.Destination, item.SidecarDestination} {
-			if p == "" {
-				continue
-			}
-			if slices.Contains(state.Collisions, p) {
-				dto.Errors = append(dto.Errors, "Existing case/Unicode-equivalent destination: "+p)
-			}
-			for _, issue := range state.Issues {
-				if issue.Path == p {
-					dto.Errors = append(dto.Errors, issue.Code)
+		if !alreadyInPlace[item.File.ID] {
+			for _, p := range []string{item.Destination, item.SidecarDestination} {
+				if p == "" {
+					continue
+				}
+				if slices.Contains(state.Collisions, p) {
+					dto.Errors = append(dto.Errors, "Existing case/Unicode-equivalent destination: "+p)
+				}
+				for _, issue := range state.Issues {
+					if issue.Path == p {
+						dto.Errors = append(dto.Errors, issue.Code)
+					}
 				}
 			}
 		}
@@ -523,10 +540,18 @@ func (l *listener) buildOrganization(ctx context.Context, ids []catalog.ID, dest
 	if a, ok := catalog.ContextAuthority(ctx); ok && !a.Principal.Allows(catalog.EditLibrary) {
 		out.CanApply = false
 	}
+	actionable := 0
 	for _, item := range out.Items {
 		if len(item.Errors) > 0 {
 			out.CanApply = false
 		}
+		if !item.AlreadyInPlace {
+			actionable++
+		}
+	}
+	if actionable == 0 && len(out.Items) > 0 {
+		out.CanApply = false
+		out.Warnings = append(out.Warnings, "All selected files are already at their exact destination paths; nothing to copy or move.")
 	}
 	stableState := state
 	stableState.AvailableBytes = 0

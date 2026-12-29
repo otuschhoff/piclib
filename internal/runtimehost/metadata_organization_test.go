@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/otuschhoff/piclib/internal/catalog"
 )
@@ -199,5 +202,38 @@ func TestMalformedStoredMetadataIsReviewableAndRepairable(t *testing.T) {
 	fixed := decodeResponse[MetadataResult](t, client.call("POST", url, encoded(t, command), 200))
 	if fixed.DateIssue != "" || fixed.Fields[2].Issue != "" {
 		t.Fatal("explicit overrides did not repair malformed source")
+	}
+}
+
+func TestOrganizationSkipsAlreadyInPlaceManagedFiles(t *testing.T) {
+	_, store, client, _, _, file := productionMediaHost(t)
+	ctx := context.Background()
+	grant := managedRootID(t, store, file.RootID)
+	client.call("POST", "/api/v1/operations/approval", encoded(t, WriteApprovalCommand{RootID: file.RootID, ExpectedRevision: strconv.FormatInt(grant.Revision, 10), Approved: true}), 200).Body.Close()
+
+	id, _ := catalog.ParseID(file.ID)
+	observed, err := store.ObservedFile(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First move into base dir (Prefix == "").
+	cmd := OrganizationCommand{Photos: []string{string(observed.PhotoID)}, RootID: file.RootID, Prefix: ""}
+	preview := decodeResponse[OrganizationResult](t, client.call("POST", "/api/v1/organization/preview", encoded(t, cmd), 200))
+	if !preview.CanApply || len(preview.Items) != 1 || preview.Items[0].AlreadyInPlace {
+		t.Fatalf("expected initial organize move ready, got %+v", preview)
+	}
+	cmd.Token = preview.Token
+	reqID := uuid.NewString()
+	client.call("POST", "/api/v1/organization/apply", encoded(t, OrganizationApplyCommand{Preview: cmd, RequestID: reqID, Mode: "move", Confirmed: true}), 200).Body.Close()
+	waitOperation(t, store, reqID, "completed")
+
+	// Re-previewing the same already-in-place photo must NOT fail with a collision error.
+	cmd.Token = ""
+	repeat := decodeResponse[OrganizationResult](t, client.call("POST", "/api/v1/organization/preview", encoded(t, cmd), 200))
+	if len(repeat.Items) != 1 || !repeat.Items[0].AlreadyInPlace || len(repeat.Items[0].Errors) != 0 {
+		t.Fatalf("expected already-in-place item with 0 collision errors, got %+v", repeat)
+	}
+	if repeat.RequiredBytes != "0" || repeat.CanApply {
+		t.Fatalf("expected 0 required bytes and CanApply=false when all items are already in place, got %+v", repeat)
 	}
 }
