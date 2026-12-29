@@ -1,4 +1,5 @@
-import type {BatchCleanupItemDTO,SimilarityClusterDTO,SimilarityClusterMemberDTO} from './contracts';
+import type {BatchCleanupItemDTO,ExactMemberDTO,SimilarityClusterDTO,SimilarityClusterMemberDTO} from './contracts';
+import {formatBytes} from './format';
 
 export interface StagedSimilarRetirement {
   clusterId: string;
@@ -145,4 +146,92 @@ export function removeStagedRetirement(existing: StagedSimilarRetirement[], remo
 
 export function totalStagedBytes(staged: StagedSimilarRetirement[]): number {
   return staged.reduce((sum, item) => sum + (Number.isFinite(item.bytes) ? item.bytes : 0), 0);
+}
+
+export interface DuplicateMatchReason {
+  badge: string;
+  details: string;
+  tone: 'ok' | 'warn';
+}
+
+function shortDate(iso: string): string {
+  const s = iso?.trim() ?? '';
+  if (!s) return '';
+  return s.length >= 16 ? s.slice(0, 16).replace('T', ' ') : s;
+}
+
+export function exactMatchReason(
+  sha256: string,
+  bytes: string,
+  members: Pick<ExactMemberDTO, 'captureDate'>[],
+): DuplicateMatchReason {
+  const parts: string[] = [];
+  if (sha256) parts.push(`checksum ${sha256.slice(0, 8)}…`);
+  if (bytes) parts.push(`size ${formatBytes(bytes)}`);
+  const dates = [...new Set(members.map((m) => shortDate(m.captureDate)).filter(Boolean))];
+  let tone: 'ok' | 'warn' = 'ok';
+  if (dates.length === 1) {
+    parts.push(`same date (${dates[0]})`);
+  } else if (dates.length > 1) {
+    parts.push(`dates differ (${dates[0]} vs ${dates[1]})`);
+    tone = 'warn';
+  }
+  return {
+    badge: 'Identical · 100%',
+    details: parts.join(' · '),
+    tone,
+  };
+}
+
+export function similarMatchReason(
+  kind: string,
+  keeper: Pick<SimilarityClusterMemberDTO, 'captureDate' | 'matchPercent' | 'hashDistance' | 'pixelDistance'>,
+  others: Pick<SimilarityClusterMemberDTO, 'captureDate' | 'matchPercent' | 'hashDistance' | 'pixelDistance'>[],
+): DuplicateMatchReason {
+  const scored = others.filter((o) => o.matchPercent > 0);
+  const minPct = scored.length ? Math.min(...scored.map((o) => o.matchPercent)) : 0;
+  const maxPct = scored.length ? Math.max(...scored.map((o) => o.matchPercent)) : 0;
+  const pctLabel =
+    scored.length === 0
+      ? 'Visual match'
+      : minPct === maxPct
+        ? `${minPct}% confidence`
+        : `${minPct}–${maxPct}% confidence`;
+
+  const contentKind = kind === 'resized_recompressed' ? 'resized / re-encoded' : 'near-identical content';
+  const parts: string[] = [];
+  if (scored.length > 0) {
+    const worst = scored.reduce((a, b) => (b.matchPercent < a.matchPercent ? b : a));
+    const rgbPct = Math.max(0, Math.min(100, (1 - worst.pixelDistance) * 100));
+    parts.push(`content: ${contentKind} (RGB ${rgbPct.toFixed(1)}%, dHash Δ${worst.hashDistance})`);
+  } else {
+    parts.push(`content: ${contentKind}`);
+  }
+
+  let tone: 'ok' | 'warn' = 'ok';
+  if (others.length > 0) {
+    const deltas = others.map((o) => captureDeltaLabel(keeper.captureDate, o.captureDate));
+    const burst = deltas.find((d) => d.likelyBurst);
+    if (burst) {
+      parts.push(`date: ${burst.label}`);
+      tone = 'warn';
+    } else if (deltas.every((d) => d.label === 'Same second' || d.label === 'Same date')) {
+      const d = shortDate(keeper.captureDate);
+      parts.push(d ? `date: same (${d})` : 'date: same');
+    } else {
+      const firstKnown = deltas.find((d) => d.label !== 'Date unknown');
+      if (firstKnown) {
+        parts.push(`date: ${firstKnown.label}`);
+        tone = 'warn';
+      } else {
+        parts.push('date: unknown');
+      }
+    }
+  }
+
+  return {
+    badge: `Similar · ${pctLabel}`,
+    details: parts.join(' · '),
+    tone,
+  };
 }

@@ -224,7 +224,13 @@ func (s *Store) readTimeout(ctx context.Context, timeout time.Duration, fn func(
 	if err := checkAuthority(ctx, s.db); err != nil {
 		return catalogError(err)
 	}
-	return catalogError(fn(ctx, s.db))
+	if err := fn(ctx, s.db); err != nil {
+		if ctx.Err() != nil {
+			return catalogError(errors.Join(err, ctx.Err()))
+		}
+		return catalogError(err)
+	}
+	return nil
 }
 
 func (s *Store) write(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {

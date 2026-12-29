@@ -594,6 +594,10 @@ type SimilarityClusterMember struct {
 	CommentCount   int
 	HasLocation    bool
 	HasDescription bool
+	HashDistance   int
+	PixelDistance  float64
+	AspectDistance float64
+	MatchPercent   int
 }
 
 type SimilarityCluster struct {
@@ -858,7 +862,8 @@ const similarityClusterMembersQuery = `SELECT ` + observedColumns + `,v.id,v.num
 	(SELECT count(*) FROM album_photos ap JOIN albums al ON al.id=ap.album_id WHERE ap.photo_id=p.id AND al.deleted=0 AND al.kind='manual'),
 	(SELECT count(*) FROM comments cm WHERE cm.photo_id=p.id AND cm.deleted=0),
 	coalesce(pv.location_state='located',0),
-	trim(p.description)!=''
+	trim(p.description)!='',
+	coalesce(d.descriptor, X'')
 FROM similarity_cluster_members m
 JOIN file_instances f ON f.id=m.file_id
 JOIN file_observations o ON o.file_id=f.id
@@ -878,11 +883,14 @@ func loadClusterMembers(ctx context.Context, db *sql.DB, clusterID int64) ([]Sim
 		return nil, err
 	}
 	var members []SimilarityClusterMember
+	var descs []similarity.Descriptor
+	var hasDesc []bool
 	for mrows.Next() {
 		var mem SimilarityClusterMember
 		var sig, data string
+		var rawDesc []byte
 		f := &mem.File
-		if err := mrows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &mem.Version, &mem.Number, &mem.Format, &mem.Role, &mem.PixelArea, &mem.IsHighestRes, &mem.RootKind, &mem.Revision, &mem.CaptureDate, &mem.TagCount, &mem.AlbumCount, &mem.CommentCount, &mem.HasLocation, &mem.HasDescription); err != nil {
+		if err := mrows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &mem.Version, &mem.Number, &mem.Format, &mem.Role, &mem.PixelArea, &mem.IsHighestRes, &mem.RootKind, &mem.Revision, &mem.CaptureDate, &mem.TagCount, &mem.AlbumCount, &mem.CommentCount, &mem.HasLocation, &mem.HasDescription, &rawDesc); err != nil {
 			return nil, errors.Join(err, mrows.Close())
 		}
 		if err := json.Unmarshal([]byte(sig), &f.Signature); err != nil {
@@ -891,9 +899,35 @@ func loadClusterMembers(ctx context.Context, db *sql.DB, clusterID int64) ([]Sim
 		if err := json.Unmarshal([]byte(data), &f.Extraction); err != nil {
 			return nil, errors.Join(err, mrows.Close())
 		}
+		var desc similarity.Descriptor
+		ok := false
+		if len(rawDesc) == similarity.EncodedSize {
+			if decoded, derr := similarity.Decode(rawDesc); derr == nil {
+				desc = decoded
+				ok = true
+			}
+		}
+		descs = append(descs, desc)
+		hasDesc = append(hasDesc, ok)
 		members = append(members, mem)
 	}
-	return members, errors.Join(mrows.Err(), mrows.Close())
+	if err := errors.Join(mrows.Err(), mrows.Close()); err != nil {
+		return nil, err
+	}
+	if len(members) > 0 && hasDesc[0] {
+		members[0].MatchPercent = 100
+		for i := 1; i < len(members); i++ {
+			if !hasDesc[i] {
+				continue
+			}
+			m := similarity.Compare(descs[0], descs[i])
+			members[i].HashDistance = m.HashDistance
+			members[i].PixelDistance = m.PixelDistance
+			members[i].AspectDistance = m.AspectDistance
+			members[i].MatchPercent = m.ConfidencePercent()
+		}
+	}
+	return members, nil
 }
 
 const similarityVisibleMemberJoin = `JOIN file_instances f ON f.id=m.file_id

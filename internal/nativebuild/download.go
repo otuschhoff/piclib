@@ -18,7 +18,40 @@ func verified(path, digest string) bool {
 	return err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == digest
 }
 
-var downloadClient = &http.Client{Timeout: 3 * time.Minute}
+var (
+	downloadClient      = &http.Client{Timeout: 60 * time.Second}
+	downloadMaxAttempts = 4
+	downloadRetryDelay  = 3 * time.Second
+)
+
+func downloadOnce(address, digest, path string) (retryable bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return false, err
+	}
+	response, err := downloadClient.Do(request)
+	if err != nil {
+		return true, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		canRetry := response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500
+		return canRetry, fmt.Errorf("download %s: %s", address, response.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, (128<<20)+1))
+	if err != nil || len(data) > 128<<20 {
+		return err != nil, fmt.Errorf("download failed or exceeded 128 MiB: %s: %w", address, err)
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
+		return false, fmt.Errorf("download checksum mismatch: %s", address)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return false, err
+	}
+	return false, os.WriteFile(path, data, 0o600)
+}
 
 func download(address, digest, path string) error {
 	if verified(path, digest) {
@@ -27,29 +60,20 @@ func download(address, digest, path string) error {
 	if decoded, err := hex.DecodeString(digest); err != nil || len(decoded) != 32 || !strings.HasPrefix(address, "https://") {
 		return fmt.Errorf("invalid HTTPS/checksum manifest entry: %s", path)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return err
+	attempts := max(1, downloadMaxAttempts)
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 && downloadRetryDelay > 0 {
+			time.Sleep(downloadRetryDelay * time.Duration(1<<(attempt-1)))
+		}
+		retryable, err := downloadOnce(address, digest, path)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !retryable {
+			return err
+		}
 	}
-	response, err := downloadClient.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: %s", address, response.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, (128<<20)+1))
-	if err != nil || len(data) > 128<<20 {
-		return fmt.Errorf("download failed or exceeded 128 MiB: %s: %w", address, err)
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
-		return fmt.Errorf("download checksum mismatch: %s", address)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o600)
+	return lastErr
 }

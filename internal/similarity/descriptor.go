@@ -254,3 +254,19 @@ func Compare(a, b Descriptor) Match {
 func (m Match) NearIdentical() bool {
 	return m.AspectDistance <= .015 && m.HashDistance <= 4 && m.PixelDistance <= .018
 }
+
+// ConfidencePercent returns a 0..100 visual similarity percentage derived
+// directly from normalized 24x24 RGB pixel distance (60% weight) and 64-bit
+// dHash Hamming distance (40% weight). It is review evidence, not identity proof.
+func (m Match) ConfidencePercent() int {
+	pixelScore := math.Max(0, 1-m.PixelDistance)
+	hashScore := math.Max(0, 1-float64(m.HashDistance)/64.0)
+	pct := int(math.Round((0.6*pixelScore + 0.4*hashScore) * 100))
+	if pct < 0 {
+		return 0
+	}
+	if pct > 100 {
+		return 100
+	}
+	return pct
+}

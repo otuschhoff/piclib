@@ -3,7 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import {parseSimilarityAnalysisDTO,type BrowseItem,type SimilarityAnalysisDTO,type SimilarityFailureDTO,type SimilarityCandidatesDTO,type SimilarityCandidateDTO,type SimilarityJobDTO,type SimilarityClustersDTO,type SimilarityClusterDTO,type SimilarityClusterMemberDTO} from './contracts';
-  import {actionableClusterOthers,captureDeltaLabel,defaultClusterKeeper,formatMegapixels,metadataBadges,removeStagedRetirement,resolutionDeltaLabel,stageSimilarRetirements,totalStagedBytes,type StagedSimilarRetirement} from './duplicateTriage';
+  import {actionableClusterOthers,captureDeltaLabel,defaultClusterKeeper,formatMegapixels,metadataBadges,removeStagedRetirement,resolutionDeltaLabel,similarMatchReason,stageSimilarRetirements,totalStagedBytes,type StagedSimilarRetirement} from './duplicateTriage';
   let {client,selected,onfailure,onchanged=()=>{}}:{client:Client;selected:BrowseItem[];onfailure:(cause:unknown)=>void;onchanged?:()=>void}=$props();
   let busy=$state(false),error=$state(''),message=$state(''),cursor=$state(''),more=$state(true),attempted=$state(0),stored=$state(0),recipe=$state('');
   let failures=$state<SimilarityFailureDTO[]>([]),page=$state<SimilarityCandidatesDTO|null>(null),previewErrors=$state<string[]>([]);
@@ -20,6 +20,8 @@
   let focusCandidateIndex=$state(0);
   let blinkMode=$state(false);
   let blinkShowingOther=$state(false);
+  let fsDialog=$state<HTMLDialogElement|null>(null);
+  let fsOpen=$state(false);
   let keeperOverrides=$state<Record<string,string>>({});
   let staged=$state<StagedSimilarRetirement[]>([]);
   let stageUndoStack=$state<StagedSimilarRetirement[][]>([]);
@@ -37,6 +39,7 @@
   const focusedKeeper=$derived<SimilarityClusterMemberDTO|undefined>(focusedCluster?defaultClusterKeeper(focusedCluster,keeperOverrides[focusedCluster.clusterId]):undefined);
   const focusedOthers=$derived<SimilarityClusterMemberDTO[]>(focusedCluster&&focusedKeeper?focusedCluster.members.filter(m=>m.fileId!==focusedKeeper.fileId):[]);
   const focusedOther=$derived<SimilarityClusterMemberDTO|undefined>(focusedOthers[Math.min(focusCandidateIndex,Math.max(0,focusedOthers.length-1))]);
+  const focusedReason=$derived(focusedCluster&&focusedKeeper?similarMatchReason(focusedCluster.kind,focusedKeeper,focusedOthers):null);
 
   onMount(()=>{mounted=true;return()=>{mounted=false}});
 
@@ -144,6 +147,70 @@
       void loadClusters(Math.max(0,clusterOffset-clusterLimit),false);
     }
   }
+  async function openFullscreen():Promise<void>{
+    if(!clusterPage)await loadClusters(0,false);
+    if(!clusterPage?.clusters.length)return;
+    triageMode='focus';
+    fsOpen=true;
+    if(fsDialog&&!fsDialog.open&&typeof fsDialog.showModal==='function'){
+      fsDialog.showModal();
+    }
+  }
+  function closeFullscreen():void{
+    fsOpen=false;
+    if(fsDialog?.open)fsDialog.close();
+  }
+  async function retireClusterNow(cluster:SimilarityClusterDTO,keeper:SimilarityClusterMemberDTO,targets:SimilarityClusterMemberDTO[]):Promise<void>{
+    if(!clusterPage||!targets.length)return;
+    busy=true;error='';
+    try{
+      const op=await client.library.batchCleanupSimilar({
+        requestId:crypto.randomUUID(),
+        expectedRevision:clusterPage.revision,
+        confirmed:true,
+        versionRemovalConfirmed:true,
+        byteCompare:false,
+        consolidateNonConflicting:stageConsolidate,
+        items:targets.map(item=>({
+          keeper:keeper.fileId,
+          remove:item.fileId,
+          keeperRevision:keeper.sourceRevision,
+          removeRevision:item.sourceRevision,
+        })),
+      });
+      for(const t of targets)staged=removeStagedRetirement(staged,t.fileId);
+      message=`Queued retirement of ${targets.length} ${targets.length===1?'duplicate':'duplicates'} to recovery (${op.id}). Undoable in File recovery.`;
+      onchanged();
+      const remaining=clusterPage.clusters.filter(c=>c.clusterId!==cluster.clusterId);
+      if(remaining.length>0){
+        clusterPage={...clusterPage,clusters:remaining,total:Math.max(0,clusterPage.total-1)};
+        focusIndex=Math.min(focusIndex,remaining.length-1);
+        focusCandidateIndex=0;
+        blinkShowingOther=false;
+      }else{
+        await loadClusters(clusterOffset,true);
+        if(!clusterPage?.clusters.length)closeFullscreen();
+      }
+    }catch(cause){fail(cause)}finally{busy=false}
+  }
+  async function rejectWholeCluster(keeper:SimilarityClusterMemberDTO,others:SimilarityClusterMemberDTO[]):Promise<void>{
+    const eligible=others.filter(o=>Boolean(keeper.candidateRevision&&o.candidateRevision));
+    if(!eligible.length)return;
+    busy=true;error='';
+    try{
+      for(const other of eligible){
+        await client.library.reviewSimilarity({fileA:keeper.fileId,fileB:other.fileId,revisionA:keeper.candidateRevision,revisionB:other.candidateRevision,decision:'rejected',expectedRevision:'0'});
+        staged=removeStagedRetirement(staged,other.fileId);
+      }
+      message='Marked as not a duplicate — keeping all copies.';
+      await loadClusters(clusterOffset,true);
+      if(clusterPage&&clusterPage.clusters.length>0){
+        focusIndex=Math.min(focusIndex,clusterPage.clusters.length-1);
+      }else{
+        closeFullscreen();
+      }
+    }catch(cause){fail(cause)}finally{busy=false}
+  }
   async function runStagedBatch():Promise<void>{
     if(!clusterPage||!staged.length||!stageApproved||!stageVersionApproved)return;
     busy=true;error='';
@@ -205,6 +272,12 @@
     }catch(cause){fail(cause)}finally{busy=false}
   }
   function onFocusKeydown(event:KeyboardEvent):void{
+    if(event.key==='Escape'&&fsOpen){
+      event.preventDefault();
+      event.stopPropagation();
+      closeFullscreen();
+      return;
+    }
     if(triageMode!=='focus'||!focusedCluster||!focusedKeeper||busy)return;
     const target=event.target as HTMLElement|null;
     if(target&&(target.tagName==='INPUT'||target.tagName==='TEXTAREA'||target.tagName==='SELECT'||target.isContentEditable))return;
@@ -218,9 +291,9 @@
       const targets=actionableClusterOthers(focusedCluster,focusedKeeper.fileId);
       if(targets.length)stageClusterOthers(focusedCluster,focusedKeeper,targets,true);
       else message='No managed copies to retire in this cluster (unmanaged copies are read-only).';
-    }else if(key==='n'&&client.canEdit&&focusedOther){
+    }else if(key==='n'&&client.canEdit&&focusedOthers.length){
       event.preventDefault();
-      void rejectClusterPair(focusedKeeper,focusedOther,true);
+      void rejectWholeCluster(focusedKeeper,focusedOthers);
     }else if(key==='z'&&stageUndoStack.length>0){
       event.preventDefault();
       undoLastStage();
@@ -265,57 +338,54 @@
     if(document.activeElement===document.body)panel.querySelector<HTMLElement>('h3')?.focus();
   }
 </script>
-<section aria-label="Perceptual similarity review" bind:this={panel}>
-  <h3 tabindex="-1">Similar photo comparison</h3>
-  <details data-similarity-analysis open={!page}><summary>Analyze files &amp; choose a comparison source</summary>
-  <p>Analysis is local, explicit and bounded. Scores are suggestions, not identity, capture proof or permission to remove anything. Bursts can resemble recompressed pictures; compare originals and metadata.</p>
-  {#if client.canEdit}<button disabled={busy} onclick={()=>void analyze(true)}>Start / recheck similarity analysis</button>
-  <button disabled={busy||!more} onclick={()=>void analyze()}>Analyze next bounded page</button>
-  <button disabled={busy||jobState?.running} onclick={()=>void controlJob('start')}>Run background similarity scan</button>
-  {#if jobState?.running}<button disabled={busy} onclick={()=>void controlJob('cancel')}>Cancel background scan</button>{/if}
-  <button disabled={busy} onclick={()=>void controlJob('status')}>Refresh scan status</button>
-  {/if}
-  {#if jobState}
-    <div class="sim-job-bar" data-similarity-job-status role="status">
-      <p style="margin:0">Background scan: <strong>{jobState.state}</strong> · {jobState.attempted.toLocaleString()} attempted · {jobState.stored.toLocaleString()} stored · {jobState.clusters.toLocaleString()} near-duplicate clusters · {jobState.failures.toLocaleString()} failures{#if jobState.error} · {jobState.error}{/if}</p>
-      {#if jobState.running}<progress class="job-progress-bar" aria-label="Background similarity scan running"></progress>{/if}
-    </div>
-  {/if}
-  <p>{attempted} attempted · {stored} descriptors stored. One page at a time; stop by not requesting another page.</p>
-  <details data-similarity-clusters open>
-    <summary>Near-duplicate &amp; lower-res review queue (ranked by space savings)</summary>
-    <p>Shows non-exact resized/recompressed and near-identical clusters ranked by reclaimable bytes. Always compare previews side-by-side; retirement moves only explicitly approved managed copies into root-local recovery.</p>
-    <div class="settings-actions" style="margin:.45rem 0">
-      <button class="primary" disabled={busy} onclick={()=>void loadClusters(0,false)}>Load near-duplicate queue</button>
-      {#if client.canEdit}<button class="quiet" disabled={busy} onclick={()=>void loadClusters(0,true)}>Rebuild &amp; load clusters</button>{/if}
-      <div class="settings-presets" role="group" aria-label="Review layout" style="margin:0 0 0 auto">
-        <button type="button" class="quiet" data-triage-mode="focus" aria-pressed={triageMode==='focus'} onclick={()=>{triageMode='focus'}}>Focus triage (keyboard)</button>
-        <button type="button" class="quiet" data-triage-mode="list" aria-pressed={triageMode==='list'} onclick={()=>{triageMode='list'}}>List view</button>
+<section aria-label="Perceptual similarity review" bind:this={panel} class="sim-root">
+  <h3 tabindex="-1" class="sr-only">Similar photo comparison</h3>
+  <details data-similarity-clusters open class="sim-clusters-section">
+    <summary class="sr-only">Near-duplicate &amp; lower-res review queue (ranked by space savings)</summary>
+    <div class="sim-toolbar">
+      <div class="sim-toolbar-left">
+        <button class="primary" disabled={busy} onclick={()=>void loadClusters(0,false)}>Load near-duplicate queue</button>
+        {#if client.canEdit}
+          <button class="quiet" disabled={busy||jobState?.running} onclick={()=>void controlJob('start')}>Run background similarity scan</button>
+          {#if jobState?.running}<button class="quiet" disabled={busy} onclick={()=>void controlJob('cancel')}>Cancel scan</button>{/if}
+        {/if}
+        <button class="quiet" data-similarity-open-fullscreen disabled={busy} onclick={()=>void openFullscreen()}>Fullscreen</button>
+        {#if clusterPage}
+          <span class="sim-summary-pill" data-similarity-summary><strong>{clusterPage.summary.totalClusters.toLocaleString()}</strong> clusters · <strong>{formatBytes(clusterPage.summary.actionableManagedBytes)}</strong> reclaimable{#if staged.length>0} · {staged.length} staged{/if}</span>
+        {/if}
+      </div>
+      <div class="sim-toolbar-right">
+        <div class="settings-presets" role="group" aria-label="Cluster bucket" style="margin:0">
+          <button type="button" class="quiet" aria-pressed={clusterKind===''} onclick={()=>{clusterKind='';void loadClusters(0,false)}}>All{#if clusterPage} ({clusterPage.summary.totalClusters.toLocaleString()}){/if}</button>
+          <button type="button" class="quiet" aria-pressed={clusterKind==='resized_recompressed'} onclick={()=>{clusterKind='resized_recompressed';void loadClusters(0,false)}}>Resized / re-encoded{#if clusterPage} ({clusterPage.summary.resizedClusters.toLocaleString()}){/if}</button>
+          <button type="button" class="quiet" aria-pressed={clusterKind==='near_identical'} onclick={()=>{clusterKind='near_identical';void loadClusters(0,false)}}>Near-identical{#if clusterPage} ({clusterPage.summary.nearIdenticalClusters.toLocaleString()}){/if}</button>
+        </div>
+        <div class="settings-presets" role="group" aria-label="Review layout" style="margin:0">
+          <button type="button" class="quiet" data-triage-mode="focus" aria-pressed={triageMode==='focus'} onclick={()=>{triageMode='focus'}}>Focus</button>
+          <button type="button" class="quiet" data-triage-mode="list" aria-pressed={triageMode==='list'} onclick={()=>{triageMode='list'}}>List</button>
+        </div>
       </div>
     </div>
-    <fieldset class="sim-filters" disabled={busy}>
-      <legend>Filter near-duplicate clusters</legend>
-      <div class="settings-presets" role="group" aria-label="Cluster bucket" style="margin:0">
-        <button type="button" class="quiet" aria-pressed={clusterKind===''} onclick={()=>{clusterKind='';void loadClusters(0,false)}}>All{#if clusterPage} ({clusterPage.summary.totalClusters.toLocaleString()}){/if}</button>
-        <button type="button" class="quiet" aria-pressed={clusterKind==='resized_recompressed'} onclick={()=>{clusterKind='resized_recompressed';void loadClusters(0,false)}}>Resized / re-encoded{#if clusterPage} ({clusterPage.summary.resizedClusters.toLocaleString()}){/if}</button>
-        <button type="button" class="quiet" aria-pressed={clusterKind==='near_identical'} onclick={()=>{clusterKind='near_identical';void loadClusters(0,false)}}>Near-identical{#if clusterPage} ({clusterPage.summary.nearIdenticalClusters.toLocaleString()}){/if}</button>
-      </div>
-      <label class="sim-check"><input type="checkbox" bind:checked={clusterManagedOnly} onchange={()=>void loadClusters(0,false)}/> Managed actionable only</label>
-      <label>Folder prefix <input type="text" bind:value={clusterPathPrefix} placeholder="e.g. 2024/2024-06" onkeydown={e=>{if(e.key==='Enter'){e.preventDefault();void loadClusters(0,false)}}}/></label>
-      <div class="settings-presets" role="group" aria-label="Minimum savings" style="margin:0">
-        {#each [{label:'Any size',val:''},{label:'≥1 MiB',val:1},{label:'≥5 MiB',val:5}] as preset}
-          <button type="button" class="quiet" aria-pressed={String(clusterMinMB??'')===String(preset.val)} onclick={()=>{clusterMinMB=preset.val;void loadClusters(0,false)}}>{preset.label}</button>
-        {/each}
-      </div>
-    </fieldset>
-    {#if clusterPage}
-      <div class="sim-kpi-grid" data-similarity-summary>
-        <div class="sim-kpi"><span>Matching clusters</span><strong>{clusterPage.summary.totalClusters.toLocaleString()}</strong></div>
-        <div class="sim-kpi"><span>Resized / re-encoded</span><strong>{clusterPage.summary.resizedClusters.toLocaleString()}</strong></div>
-        <div class="sim-kpi"><span>Actionable (managed)</span><strong>{clusterPage.summary.actionableManagedClusters.toLocaleString()} · {formatBytes(clusterPage.summary.actionableManagedBytes)}</strong></div>
-        <div class="sim-kpi accent"><span>Staged to retire</span><strong>{staged.length.toLocaleString()} · {formatBytes(String(stagedTotalBytes))}</strong></div>
+    {#if jobState}
+      <div class="sim-job-bar" data-similarity-job-status role="status">
+        <p style="margin:0">Scan: <strong>{jobState.state}</strong> · {jobState.attempted.toLocaleString()} attempted · {jobState.stored.toLocaleString()} stored · {jobState.clusters.toLocaleString()} clusters{#if jobState.failures} · {jobState.failures.toLocaleString()} failures{/if}{#if jobState.error} · {jobState.error}{/if}</p>
+        {#if jobState.running}<progress class="job-progress-bar" aria-label="Background similarity scan running"></progress>{/if}
       </div>
     {/if}
+    <details class="sim-filter-disclosure">
+      <summary>More filters &amp; rebuild</summary>
+      <fieldset class="sim-filters" disabled={busy}>
+        <legend class="sr-only">Filter near-duplicate clusters</legend>
+        <label class="sim-check"><input type="checkbox" bind:checked={clusterManagedOnly} onchange={()=>void loadClusters(0,false)}/> Managed actionable only</label>
+        <label>Folder prefix <input type="text" bind:value={clusterPathPrefix} placeholder="e.g. 2024/2024-06" onkeydown={e=>{if(e.key==='Enter'){e.preventDefault();void loadClusters(0,false)}}}/></label>
+        <div class="settings-presets" role="group" aria-label="Minimum savings" style="margin:0">
+          {#each [{label:'Any size',val:''},{label:'≥1 MiB',val:1},{label:'≥5 MiB',val:5}] as preset}
+            <button type="button" class="quiet" aria-pressed={String(clusterMinMB??'')===String(preset.val)} onclick={()=>{clusterMinMB=preset.val;void loadClusters(0,false)}}>{preset.label}</button>
+          {/each}
+        </div>
+        {#if client.canEdit}<button class="quiet" disabled={busy} onclick={()=>void loadClusters(0,true)}>Rebuild &amp; load clusters</button>{/if}
+      </fieldset>
+    </details>
     {#if client.isOwner && staged.length > 0}
       <section class="sim-staged-tray" data-similarity-staged-tray aria-label="Staged near-duplicate retirements">
         <div class="sim-staged-head">
@@ -345,7 +415,7 @@
         <label class="sim-check"><input type="checkbox" bind:checked={stageApproved} disabled={busy}/> I visually compared these {staged.length} near-duplicate pairs and approve moving the staged managed copies to root-local recovery</label>
         <label class="sim-check"><input type="checkbox" bind:checked={stageVersionApproved} disabled={busy}/> Separately approve retirement even for accepted version files</label>
         <div class="settings-actions" style="margin-top:.45rem">
-          <button type="button" class="primary" disabled={busy||!stageApproved||!stageVersionApproved} onclick={()=>void runStagedBatch()}>Queue batch retirement to recovery ({staged.length})</button>
+          <button type="button" class="dup-big-btn confirm-delete" disabled={busy||!stageApproved||!stageVersionApproved} onclick={()=>void runStagedBatch()}>Confirm, delete {staged.length} staged {staged.length===1?'duplicate':'duplicates'} (to recovery)</button>
         </div>
       </section>
     {/if}
@@ -353,83 +423,104 @@
       {#if !clusterPage.clusters.length}<p>No near-duplicate or lower-resolution clusters found for the current filters and analysis recipe.</p>{/if}
       {#if triageMode==='focus' && focusedCluster && focusedKeeper}
         {@const actionable=actionableClusterOthers(focusedCluster,focusedKeeper.fileId)}
-        {@const keeperBadges=metadataBadges(focusedKeeper)}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div class="sim-focus-stage" role="region" aria-label="Near-duplicate focus triage" data-similarity-focus-stage tabindex="0" onkeydown={onFocusKeydown}>
           <div class="sim-focus-bar">
             <strong>Cluster {(clusterOffset+focusIndex+1).toLocaleString()} / {clusterPage.total.toLocaleString()}</strong>
-            <span class="settings-badge">{focusedCluster.kind.replaceAll('_',' ')}</span>
-            <span class="settings-badge ok">{formatBytes(focusedCluster.reclaimableBytes)} potential savings</span>
+            <span class="settings-badge ok">{formatBytes(focusedCluster.reclaimableBytes)} reclaimable</span>
+            {#if focusedReason}
+              <div class="dup-match-reason" class:warn={focusedReason.tone==='warn'} data-similarity-match-reason>
+                <span class="dup-match-pill">{focusedReason.badge}</span>
+                <span class="dup-match-text">{focusedReason.details}</span>
+              </div>
+            {/if}
             <div class="settings-presets" style="margin:0 0 0 auto">
-              <button type="button" class="quiet" aria-pressed={blinkMode} onclick={()=>{blinkMode=!blinkMode;blinkShowingOther=false}}>{blinkMode?'Side-by-side':'Blink compare (Space)'}</button>
+              <button type="button" class="quiet" aria-pressed={blinkMode} onclick={()=>{blinkMode=!blinkMode;blinkShowingOther=false}}>{blinkMode?'Show all variants':'Blink compare (Space)'}</button>
+              <button type="button" class="primary" onclick={()=>void openFullscreen()}>Fullscreen compare</button>
               <button type="button" class="quiet" disabled={busy||(focusIndex===0&&clusterOffset===0)} onclick={()=>advanceFocus(-1)}>← Prev</button>
               <button type="button" class="quiet" disabled={busy||(focusIndex>=clusterPage.clusters.length-1&&!clusterPage.more)} onclick={()=>advanceFocus(1)}>Next (S) →</button>
             </div>
           </div>
-          <p class="settings-hint" style="margin:.25rem 0 .6rem">Hotkeys (focus this panel): <code>K</code> stage lower-res to retire · <code>N</code> not a duplicate · <code>Space</code> blink-compare · <code>←</code>/<code>→</code> navigate · <code>Z</code> undo.</p>
-          {#if focusedOthers.length > 1}
-            <div class="settings-presets" role="group" aria-label="Candidate in cluster" style="margin-bottom:.5rem">
-              {#each focusedOthers as cand, ci(cand.fileId)}
-                <button type="button" class="quiet" aria-pressed={ci===focusCandidateIndex} onclick={()=>{focusCandidateIndex=ci;blinkShowingOther=false}}>Copy {ci+1}: {formatMegapixels(cand.width,cand.height)} ({formatBytes(cand.bytes)})</button>
-              {/each}
-            </div>
-          {/if}
           {#if blinkMode && focusedOther}
             {@const shown=blinkShowingOther?focusedOther:focusedKeeper}
             {@const shownDelta=captureDeltaLabel(focusedKeeper.captureDate,focusedOther.captureDate)}
             <div class="sim-blink-box" data-similarity-blink>
               <div class="sim-blink-head">
-                <span class="settings-badge" class:ok={!blinkShowingOther} class:warn={blinkShowingOther}>{blinkShowingOther?'Candidate':'Keeper'}</span>
+                <span class="settings-badge" class:ok={!blinkShowingOther} class:warn={blinkShowingOther}>{blinkShowingOther?'Extra copy':'Keeping'}</span>
                 <strong>{shown.path}</strong> · {formatMegapixels(shown.width,shown.height)} ({shown.width}×{shown.height}) · {formatBytes(shown.bytes)}
                 <span class="settings-badge" class:warn={shownDelta.likelyBurst}>{shownDelta.label}</span>
+                {#if focusedOthers.length>1}
+                  <div class="settings-presets" style="margin:0">
+                    {#each focusedOthers as cand, ci(cand.fileId)}
+                      <button type="button" class="quiet" aria-pressed={ci===focusCandidateIndex} onclick={()=>{focusCandidateIndex=ci;blinkShowingOther=true}}>Copy {ci+1}</button>
+                    {/each}
+                  </div>
+                {/if}
                 <button type="button" class="primary" style="margin-left:auto" onclick={()=>{blinkShowingOther=!blinkShowingOther}}>Flip image (Space)</button>
               </div>
               <img class="sim-blink-img" src={media(shown.fileId,shown.sourceRevision)} alt={shown.path}/>
             </div>
           {:else}
-            <div class="similarity-comparison">
-              <figure class="sim-member-card keeper">
-                <figcaption>
-                  <span class="settings-badge ok">Keeper</span> <strong>{focusedKeeper.path}</strong> ({focusedKeeper.rootName} · {focusedKeeper.rootKind})
-                  <div class="sim-meta-row">
-                    <span>{focusedKeeper.format.toUpperCase()} · {formatMegapixels(focusedKeeper.width,focusedKeeper.height)} ({focusedKeeper.width}×{focusedKeeper.height}) · {formatBytes(focusedKeeper.bytes)}</span>
-                    {#if focusedKeeper.captureDate}<span>Captured: {focusedKeeper.captureDate.slice(0,19).replace('T',' ')}</span>{/if}
+            <div class="sim-all-variants">
+              {#each focusedCluster.members as member(member.fileId)}
+                {@const isKeeper=member.fileId===focusedKeeper.fileId}
+                {@const isStaged=stagedRemoveSet.has(member.fileId)}
+                {@const delta=isKeeper?null:captureDeltaLabel(focusedKeeper.captureDate,member.captureDate)}
+                {@const resDelta=isKeeper?'':resolutionDeltaLabel(focusedKeeper,member)}
+                {@const badges=metadataBadges(member)}
+                <figure class="sim-member-card" class:keeper={isKeeper} class:candidate={!isKeeper&&member.rootKind==='managed'}>
+                  <div class="sim-card-top">
+                    {#if isKeeper}
+                      <span class="dup-tag-keep">✓ KEEP</span>
+                    {:else if isStaged}
+                      <span class="dup-tag-delete">✕ STAGED</span>
+                      <button type="button" class="dup-pill-keep" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,member.fileId)}>Keep this instead</button>
+                    {:else if member.rootKind==='managed'}
+                      <span class="dup-tag-delete">✕ DELETE</span>
+                      <button type="button" class="dup-pill-keep" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,member.fileId)}>Keep this instead</button>
+                    {:else}
+                      <span class="settings-badge">Read-only ({member.rootKind})</span>
+                      <button type="button" class="dup-pill-keep" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,member.fileId)}>Keep this instead</button>
+                    {/if}
                   </div>
-                  {#if keeperBadges.length}<div class="sim-badge-row">{#each keeperBadges as b}<span class="settings-badge">{b}</span>{/each}</div>{/if}
-                </figcaption>
-                <img src={media(focusedKeeper.fileId,focusedKeeper.sourceRevision)} alt={`Keeper: ${focusedKeeper.path}`}/>
-              </figure>
-              {#if focusedOther}
-                {@const delta=captureDeltaLabel(focusedKeeper.captureDate,focusedOther.captureDate)}
-                {@const resDelta=resolutionDeltaLabel(focusedKeeper,focusedOther)}
-                {@const otherBadges=metadataBadges(focusedOther)}
-                {@const isStaged=stagedRemoveSet.has(focusedOther.fileId)}
-                <figure class="sim-member-card candidate">
+                  <img class="sim-variant-img" src={media(member.fileId,member.sourceRevision)} alt={`${isKeeper?'Keeper':'Variant'}: ${member.path}`}/>
                   <figcaption>
-                    <span class="settings-badge warn">{isStaged?'Staged to retire':'Candidate'}</span> <strong>{focusedOther.path}</strong> ({focusedOther.rootName} · {focusedOther.rootKind})
+                    <strong class="sim-path">{member.path}</strong>
                     <div class="sim-meta-row">
-                      <span>{focusedOther.format.toUpperCase()} · {formatMegapixels(focusedOther.width,focusedOther.height)} ({focusedOther.width}×{focusedOther.height}) · {formatBytes(focusedOther.bytes)}</span>
+                      <span>{member.rootName} · {member.format.toUpperCase()} · {formatMegapixels(member.width,member.height)} ({member.width}×{member.height}) · {formatBytes(member.bytes)}</span>
+                      {#if !isKeeper && member.matchPercent>0}<span class="settings-badge ok">{member.matchPercent}% match</span>{/if}
                       {#if resDelta}<span class="settings-badge">{resDelta}</span>{/if}
-                      <span class="settings-badge" class:warn={delta.likelyBurst}>{delta.label}</span>
+                      {#if delta}<span class="settings-badge" class:warn={delta.likelyBurst}>{delta.label}</span>{/if}
                     </div>
-                    {#if otherBadges.length}<div class="sim-badge-row">{#each otherBadges as b}<span class="settings-badge">{b}</span>{/each}</div>{:else}<div class="sim-badge-row"><span class="settings-hint">No catalog tags/albums/GPS</span></div>{/if}
+                    {#if badges.length}<div class="sim-badge-row">{#each badges as b}<span class="settings-badge">{b}</span>{/each}</div>{/if}
                   </figcaption>
-                  <img src={media(focusedOther.fileId,focusedOther.sourceRevision)} alt={`Near-duplicate: ${focusedOther.path}`}/>
                 </figure>
-              {/if}
+              {/each}
             </div>
           {/if}
-          <div class="settings-actions" style="margin-top:.65rem">
+          <div class="sim-action-bar">
             {#if client.isOwner && actionable.length>0}
-              <button type="button" class="primary" disabled={busy} onclick={()=>stageClusterOthers(focusedCluster,focusedKeeper,actionable,true)}>Stage {actionable.length===1?'lower-res copy':`${actionable.length} copies`} to retire (K)</button>
-            {:else if focusedOther && focusedOther.rootKind!=='managed'}
+              <button type="button" class="dup-big-btn confirm-delete" data-similarity-yes-delete disabled={busy} onclick={()=>void retireClusterNow(focusedCluster,focusedKeeper,actionable)}>
+                YES — Delete {actionable.length===1?'duplicate':`${actionable.length} duplicates`}
+              </button>
+            {:else if focusedOthers.some(o=>o.rootKind!=='managed')}
               <span class="settings-hint">Unmanaged copy (read-only; cannot be retired).</span>
             {/if}
-            {#if focusedOther}
-              <button type="button" class="quiet" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,focusedOther.fileId)}>Swap keeper</button>
-              {#if client.canEdit}<button type="button" class="quiet" disabled={busy} onclick={()=>void rejectClusterPair(focusedKeeper,focusedOther,true)}>Not a duplicate (N)</button>{/if}
+            {#if client.canEdit && focusedOthers.length}
+              <button type="button" class="dup-big-btn keep-btn" data-similarity-no-keep disabled={busy} onclick={()=>void rejectWholeCluster(focusedKeeper,focusedOthers)}>
+                NO — Keep all (N)
+              </button>
             {/if}
+            <button type="button" class="dup-big-btn skip-btn" disabled={busy||(focusIndex>=clusterPage.clusters.length-1&&!clusterPage.more)} onclick={()=>advanceFocus(1)}>
+              Skip (S) →
+            </button>
+            {#if client.isOwner && actionable.length>0}
+              <button type="button" class="quiet" disabled={busy} onclick={()=>stageClusterOthers(focusedCluster,focusedKeeper,actionable,true)}>
+                Stage for batch (K)
+              </button>
+            {/if}
+            <span class="settings-hint" style="margin-left:auto">Moves to File recovery (undoable) · <code>Space</code> blink</span>
           </div>
         </div>
       {:else}
@@ -496,12 +587,120 @@
       </div>
     {/if}
   </details>
+  <details data-similarity-analysis open={!page&&!clusterPage} class="sim-analysis-disclosure"><summary>Analyze files &amp; choose a comparison source</summary>
+  <p>Analysis is local, explicit and bounded. Scores are suggestions, not identity, capture proof or permission to remove anything. Bursts can resemble recompressed pictures; compare originals and metadata.</p>
+  {#if client.canEdit}<button disabled={busy} onclick={()=>void analyze(true)}>Start / recheck similarity analysis</button>
+  <button disabled={busy||!more} onclick={()=>void analyze()}>Analyze next bounded page</button>
+  <button disabled={busy} onclick={()=>void controlJob('status')}>Refresh scan status</button>
+  {/if}
+  <p>{attempted} attempted · {stored} descriptors stored. One page at a time; stop by not requesting another page.</p>
   <details><summary>Analysis method &amp; recipe</summary><p>Versioned orientation-normalized pixels, a perceptual hash and RGB/aspect evidence. {recipe}</p></details>
   {#if failures.length}<p role="alert">Analysis failures (latest 128; restart to retry):</p><ul data-analysis-failures>{#each failures as f,i(i)}<li>File {f.fileId}: {f.error}</li>{/each}</ul>{/if}
   <p>Select a picture in the library grid to inspect indexed candidates. Candidate pages use stable file-ID cursors, not global score order; empty pages can still have more.</p>
   {#if selected[0]}<p data-similarity-anchor-choice>Selected anchor: {selected[0].path} · file {selected[0].fileId}</p>{/if}
   <button disabled={busy||!selected[0]?.fileId} onclick={()=>void candidates()}>Inspect selected picture's candidates</button>
   </details>
+  <dialog class="dup-fullscreen-dialog" data-similarity-fullscreen-dialog aria-label="Fullscreen near-duplicate comparison" bind:this={fsDialog} oncancel={e=>{e.preventDefault();closeFullscreen()}} onkeydown={onFocusKeydown}>
+    {#if fsOpen && clusterPage && focusedCluster && focusedKeeper}
+      {@const actionable=actionableClusterOthers(focusedCluster,focusedKeeper.fileId)}
+      <header class="dup-fs-header">
+        <div class="dup-fs-title">
+          <h3>Cluster {(clusterOffset+focusIndex+1).toLocaleString()} of {clusterPage.total.toLocaleString()}</h3>
+          <span class="settings-badge ok">{formatBytes(focusedCluster.reclaimableBytes)} reclaimable</span>
+          {#if focusedReason}
+            <div class="dup-match-reason" class:warn={focusedReason.tone==='warn'}>
+              <span class="dup-match-pill">{focusedReason.badge}</span>
+              <span class="dup-match-text">{focusedReason.details}</span>
+            </div>
+          {/if}
+          {#if staged.length>0}<span class="settings-badge warn">{staged.length} staged</span>{/if}
+        </div>
+        <div class="dup-fs-actions">
+          <button type="button" class="quiet" aria-pressed={blinkMode} onclick={()=>{blinkMode=!blinkMode;blinkShowingOther=false}}>{blinkMode?'Show all variants':'Blink compare (Space)'}</button>
+          <button type="button" class="quiet" disabled={busy||(focusIndex===0&&clusterOffset===0)} onclick={()=>advanceFocus(-1)}>← Prev</button>
+          <button type="button" class="quiet" disabled={busy||(focusIndex>=clusterPage.clusters.length-1&&!clusterPage.more)} onclick={()=>advanceFocus(1)}>Next →</button>
+          <button type="button" class="quiet" onclick={closeFullscreen}>Close (Esc)</button>
+        </div>
+      </header>
+      <div class="dup-fs-body">
+        {#if blinkMode && focusedOther}
+          {@const shown=blinkShowingOther?focusedOther:focusedKeeper}
+          {@const shownDelta=captureDeltaLabel(focusedKeeper.captureDate,focusedOther.captureDate)}
+          <div class="sim-blink-box" data-similarity-blink>
+            <div class="sim-blink-head">
+              <span class="settings-badge" class:ok={!blinkShowingOther} class:warn={blinkShowingOther}>{blinkShowingOther?'Extra copy':'Keeping'}</span>
+              <strong>{shown.path}</strong> · {formatMegapixels(shown.width,shown.height)} ({shown.width}×{shown.height}) · {formatBytes(shown.bytes)}
+              <span class="settings-badge" class:warn={shownDelta.likelyBurst}>{shownDelta.label}</span>
+              <button type="button" class="primary" style="margin-left:auto" onclick={()=>{blinkShowingOther=!blinkShowingOther}}>Flip image (Space)</button>
+            </div>
+            <img class="sim-fs-blink-img" src={media(shown.fileId,shown.sourceRevision)} alt={shown.path}/>
+          </div>
+        {:else}
+          <div class="dup-fs-variants">
+            {#each focusedCluster.members as member(member.fileId)}
+              {@const isKeeper=member.fileId===focusedKeeper.fileId}
+              {@const isStaged=stagedRemoveSet.has(member.fileId)}
+              {@const delta=isKeeper?null:captureDeltaLabel(focusedKeeper.captureDate,member.captureDate)}
+              {@const resDelta=isKeeper?'':resolutionDeltaLabel(focusedKeeper,member)}
+              {@const badges=metadataBadges(member)}
+              <article class="dup-fs-card" class:is-keeper={isKeeper} class:is-delete={!isKeeper&&member.rootKind==='managed'}>
+                <div class="dup-fs-card-head">
+                  {#if isKeeper}
+                    <span class="dup-tag-keep">✓ KEEP</span>
+                  {:else if isStaged}
+                    <span class="dup-tag-delete">✕ STAGED</span>
+                    <button type="button" class="dup-pill-keep" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,member.fileId)}>Keep this instead</button>
+                  {:else if member.rootKind==='managed'}
+                    <span class="dup-tag-delete">✕ DELETE</span>
+                    <button type="button" class="dup-pill-keep" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,member.fileId)}>Keep this instead</button>
+                  {:else}
+                    <span class="settings-badge">Read-only ({member.rootKind})</span>
+                    <button type="button" class="dup-pill-keep" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,member.fileId)}>Keep this instead</button>
+                  {/if}
+                </div>
+                <div class="dup-fs-img-wrap">
+                  <img src={media(member.fileId,member.sourceRevision)} alt={`${isKeeper?'Keeper':'Variant'}: ${member.path}`}/>
+                </div>
+                <div class="dup-fs-meta">
+                  <div class="dup-fs-path">{member.path}</div>
+                  <div class="dup-fs-sub">
+                    <span>{member.rootName} · {member.format.toUpperCase()} · {formatMegapixels(member.width,member.height)} ({member.width}×{member.height}) · {formatBytes(member.bytes)}</span>
+                    {#if !isKeeper && member.matchPercent>0}<span class="settings-badge ok">{member.matchPercent}% match</span>{/if}
+                    {#if resDelta}<span class="settings-badge">{resDelta}</span>{/if}
+                    {#if delta}<span class="settings-badge" class:warn={delta.likelyBurst}>{delta.label}</span>{/if}
+                  </div>
+                  {#if badges.length}<div class="sim-badge-row">{#each badges as b}<span class="settings-badge">{b}</span>{/each}</div>{/if}
+                </div>
+              </article>
+            {/each}
+          </div>
+        {/if}
+      </div>
+      <footer class="dup-fs-footer">
+        <div class="dup-fs-actions">
+          {#if client.isOwner && actionable.length>0}
+            <button type="button" class="dup-big-btn confirm-delete" data-similarity-fs-confirm disabled={busy} onclick={()=>void retireClusterNow(focusedCluster,focusedKeeper,actionable)}>
+              YES — Delete {actionable.length===1?'duplicate':`${actionable.length} duplicates`}
+            </button>
+          {/if}
+          {#if client.canEdit && focusedOthers.length}
+            <button type="button" class="dup-big-btn keep-btn" disabled={busy} onclick={()=>void rejectWholeCluster(focusedKeeper,focusedOthers)}>
+              NO — Keep all (N)
+            </button>
+          {/if}
+          <button type="button" class="dup-big-btn skip-btn" disabled={busy||(focusIndex>=clusterPage.clusters.length-1&&!clusterPage.more)} onclick={()=>advanceFocus(1)}>
+            Skip (S) →
+          </button>
+          {#if client.isOwner && actionable.length>0}
+            <button type="button" class="quiet" disabled={busy} onclick={()=>stageClusterOthers(focusedCluster,focusedKeeper,actionable,true)}>
+              Stage for batch (K)
+            </button>
+          {/if}
+        </div>
+        <span class="settings-hint">Moves to File recovery (undoable)</span>
+      </footer>
+    {/if}
+  </dialog>
   {#if previewErrors.length}<p role="alert" data-similarity-preview-error>Unavailable or changed previews: {previewErrors.join(', ')}. Recheck source authorization and rescan/reanalyze; do not accept stale evidence. <button disabled={busy} onclick={()=>void retryPreviews()}>Retry comparison previews</button></p>{/if}
   {#if page}
     {@const anchor=page}
@@ -534,28 +733,38 @@
   {#if error}<p role="alert" data-similarity-request-error>{error} Progress is retained when the server reports an interrupted page; continue or restart explicitly.</p>{/if}
 </section>
 <style>
+  .sim-root{display:flex;flex-direction:column;gap:.55rem}
+  .sim-clusters-section{display:flex;flex-direction:column;gap:.5rem}
+  .sim-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem}
+  .sim-toolbar-left,.sim-toolbar-right{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}
+  .sim-summary-pill{font-size:.85rem;padding:.28rem .65rem;border-radius:999px;background:var(--accent-soft);color:var(--text)}
+  .sim-filter-disclosure,.sim-analysis-disclosure{border:1px solid var(--line);border-radius:8px;padding:.3rem .65rem;background:var(--background);font-size:.84rem}
+  .sim-filter-disclosure > summary,.sim-analysis-disclosure > summary{cursor:pointer;font-weight:600;color:var(--muted)}
   .similarity-comparison{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem}
-  figure{margin:0;align-self:start;position:sticky;top:0;overflow-wrap:anywhere}
-  img{display:block;width:100%;height:280px;object-fit:contain;background:var(--surface-alt,#222);border-radius:8px}
-  article{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:0 0 1rem;overflow-wrap:anywhere}
-  .sim-job-bar{display:grid;gap:.35rem;margin:.5rem 0}
-  .sim-filters{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center;border:1px solid var(--line);border-radius:10px;padding:.65rem .8rem;margin:.5rem 0}
-  .sim-check{display:flex;align-items:center;gap:.4rem;font-size:.88rem;margin:.25rem 0}
-  .sim-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.5rem;margin:.6rem 0}
-  .sim-kpi{border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;background:var(--surface);display:grid;gap:.15rem}
-  .sim-kpi span{font-size:.78rem;opacity:.8}
-  .sim-kpi strong{font-size:.98rem}
-  .sim-kpi.accent{border-color:var(--accent,#477767)}
-  .sim-staged-tray{border:1px solid var(--accent,#477767);border-radius:12px;padding:.75rem .9rem;margin:.65rem 0;background:var(--surface)}
+  .sim-all-variants{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:.85rem;margin-top:.55rem}
+  figure{margin:0;align-self:start;overflow-wrap:anywhere}
+  img{display:block;width:100%;height:clamp(260px,38vh,460px);object-fit:contain;background:#0f141a;border-radius:8px}
+  .sim-variant-img{height:clamp(290px,50vh,620px);margin:.4rem 0}
+  article{border:1px solid var(--line);border-radius:12px;padding:.85rem;margin:0 0 .85rem;overflow-wrap:anywhere}
+  .sim-job-bar{display:grid;gap:.3rem;padding:.5rem .75rem;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:.86rem}
+  .sim-filters{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center;border:0;padding:.5rem 0 0;margin:0}
+  .sim-check{display:flex;align-items:center;gap:.4rem;font-size:.86rem;margin:.2rem 0}
+  .sim-staged-tray{border:2px solid var(--accent,#477767);border-radius:10px;padding:.75rem .95rem;background:var(--surface)}
   .sim-staged-head{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:space-between}
-  .sim-focus-stage{border:1px solid var(--line);border-radius:12px;padding:.85rem;margin:.65rem 0;outline:none}
+  .sim-focus-stage{border:1px solid var(--line);border-radius:12px;padding:.75rem;background:var(--background);outline:none}
   .sim-focus-stage:focus-visible{border-color:var(--accent,#477767);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent,#477767) 25%,transparent)}
   .sim-focus-bar{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
-  .sim-member-card{border:1px solid var(--line);border-radius:10px;padding:.65rem;background:var(--surface)}
-  .sim-meta-row{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;font-size:.84rem;margin:.25rem 0}
-  .sim-badge-row{display:flex;flex-wrap:wrap;gap:.3rem;margin:.25rem 0 .45rem}
-  .sim-blink-box{border:1px solid var(--line);border-radius:10px;padding:.65rem;background:var(--surface)}
-  .sim-blink-head{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin-bottom:.5rem}
-  .sim-blink-img{height:380px}
-  @media(max-width:600px){.similarity-comparison{grid-template-columns:minmax(0,1fr)}figure{position:static}}
+  .sim-member-card{border:3px solid var(--line);border-radius:12px;padding:.65rem;background:var(--surface);display:flex;flex-direction:column}
+  .sim-member-card.keeper{border-color:#16a34a;box-shadow:0 0 0 2px color-mix(in srgb,#16a34a 20%,transparent)}
+  .sim-member-card.candidate{border-color:#dc2626;box-shadow:0 0 0 2px color-mix(in srgb,#dc2626 16%,transparent)}
+  .sim-card-top{display:flex;align-items:center;justify-content:space-between;gap:.45rem;flex-wrap:wrap}
+  .sim-path{display:block;font-size:.86rem;word-break:break-word;margin-bottom:.15rem}
+  .sim-meta-row{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;font-size:.8rem;color:var(--muted);margin:.15rem 0}
+  .sim-badge-row{display:flex;flex-wrap:wrap;gap:.3rem;margin:.25rem 0 0}
+  .sim-action-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;margin-top:.75rem;padding:.75rem .85rem;border-radius:10px;background:var(--surface);border:1px solid var(--line)}
+  .sim-blink-box{border:1px solid var(--line);border-radius:10px;padding:.65rem;background:var(--surface);margin-top:.55rem}
+  .sim-blink-head{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;margin-bottom:.5rem}
+  .sim-blink-img{height:clamp(320px,56vh,660px)}
+  .sim-fs-blink-img{height:clamp(380px,68vh,780px)}
+  @media(max-width:720px){.similarity-comparison{grid-template-columns:minmax(0,1fr)}}
 </style>

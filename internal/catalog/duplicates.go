@@ -234,6 +234,7 @@ type ExactMember struct {
 	Version       ID
 	Number        int
 	Role          string
+	CaptureDate   string
 	Preferred     bool
 	RawAvailable  bool
 	MetadataCount int64
@@ -247,7 +248,7 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 	}
 	out = []ExactMember{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, `SELECT `+observedColumns+`,v.id,v.number,r.role,
+		rows, err := db.QueryContext(ctx, `SELECT `+observedColumns+`,v.id,v.number,r.role,coalesce(pv.date_key,''),
 			coalesce((p.preferred_version_id=v.id AND v.preferred_representation_id=r.id),0),
 			EXISTS(SELECT 1 FROM representations rr JOIN photo_versions vv ON vv.id=rr.version_id JOIN file_instances rf ON rf.representation_id=rr.id WHERE vv.photo_id=p.id AND rr.role='raw' AND rf.status='present'),
 			(SELECT count(DISTINCT field) FROM metadata_values m WHERE m.photo_id=p.id AND m.accepted=1),
@@ -256,7 +257,7 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			 CASE WHEN p.preferred_version_id=v.id AND v.preferred_representation_id=r.id THEN 10000 ELSE 0 END+
 			 CASE WHEN EXISTS(SELECT 1 FROM representations rr JOIN photo_versions vv ON vv.id=rr.version_id JOIN file_instances rf ON rf.representation_id=rr.id WHERE vv.photo_id=p.id AND rr.role='raw' AND rf.status='present') THEN 1000 ELSE 0 END+
 			 min((SELECT count(DISTINCT field) FROM metadata_values m WHERE m.photo_id=p.id AND m.accepted=1),999)) AS score
-			`+observedJoin+` JOIN photos p ON p.id=v.photo_id
+			`+observedJoin+` JOIN photos p ON p.id=v.photo_id LEFT JOIN photo_views pv ON pv.photo_id=p.id
 			WHERE o.sha256=? AND p.deleted=0 AND f.status!='retired' AND (p.private=0 OR ?)
 			ORDER BY score DESC,f.id LIMIT ? OFFSET ?`, hash, privateAccess(ctx), limit, offset)
 		if err != nil {
@@ -267,7 +268,7 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			var m ExactMember
 			var sig, data string
 			f := &m.File
-			if err := rows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &m.Version, &m.Number, &m.Role, &m.Preferred, &m.RawAvailable, &m.MetadataCount, &m.Score); err != nil {
+			if err := rows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &m.Version, &m.Number, &m.Role, &m.CaptureDate, &m.Preferred, &m.RawAvailable, &m.MetadataCount, &m.Score); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(sig), &f.Signature); err != nil {

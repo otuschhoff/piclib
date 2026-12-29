@@ -43,3 +43,31 @@ func TestChecksumDownloadAndCache(t *testing.T) {
 		t.Fatal("non-HTTPS source accepted")
 	}
 }
+
+func TestDownloadRetriesTransientErrors(t *testing.T) {
+	payload := []byte("transient retry fixture")
+	var attempts atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) < 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Write(payload)
+	}))
+	defer server.Close()
+	origClient, origDelay := downloadClient, downloadRetryDelay
+	downloadClient = server.Client()
+	downloadRetryDelay = 0
+	t.Cleanup(func() {
+		downloadClient = origClient
+		downloadRetryDelay = origDelay
+	})
+	path := filepath.Join(t.TempDir(), "retry.orf")
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+	if err := download(server.URL, digest, path); err != nil {
+		t.Fatalf("expected transient 502 retry to succeed: %v", err)
+	}
+	if attempts.Load() != 3 {
+		t.Fatalf("attempts = %d, want 3", attempts.Load())
+	}
+}

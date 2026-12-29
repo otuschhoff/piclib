@@ -283,16 +283,19 @@ async function checkDuplicateCleanup(client:Client,panel:HTMLDetailsElement,keep
   document.querySelector<HTMLButtonElement>('[data-open-task="duplicates"]')!.click();
   await until(()=>document.querySelector<HTMLElement>('[data-tool-section="duplicates"]')?.hidden===false);
   const review=document.querySelector<HTMLDetailsElement>('[data-duplicate-review]');if(!review)throw Error('Duplicate panel absent');review.open=true;
+  await until(()=>![...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.trim()==='Refresh exact-copy groups')?.disabled);
   click('Refresh exact-copy groups');
-  await until(()=>[...review.querySelectorAll('button')].some(x=>x.textContent?.includes(keeper.sha256)));
-  const group=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.includes(keeper.sha256));if(!group)throw Error('Native exact group absent');group.click();
+  await wait(50);
+  let group:HTMLButtonElement|undefined;
+  await until(()=>{group=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.includes(keeper.sha256)&&!x.disabled);return !!group});
+  if(!group)throw Error('Native exact group absent');group.click();
   await until(()=>review.querySelectorAll('.duplicate-members article').length>=2);
   const keep=review.querySelector<HTMLInputElement>(`input[name="duplicate-keeper"][value="${keeperFile}"]`);
   const remove=review.querySelector<HTMLInputElement>(`input[name="duplicate-remove"][value="${copy.fileId}"]`);
   if(!keep||!remove)throw Error('Exact copy locations not exposed');keep.click();remove.click();
-  await until(()=>![...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Compare metadata before cleanup')?.disabled);
+  await until(()=>{const btn=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.trim()==='Compare metadata before cleanup');return !!btn&&!btn.disabled});
   click('Compare metadata before cleanup');await until(()=>review.textContent?.includes('Photo-preferred metadata comparison')===true);
-  const retire=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.innerText==='Retire approved exact copy to recovery');
+  const retire=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.trim()==='Retire approved exact copy to recovery');
   if(!retire?.disabled)throw Error('Unapproved duplicate removal enabled');
   for(const label of review.querySelectorAll('label')){
     if(label.textContent?.includes('Approve moving only')||label.textContent?.includes('Separately approve this file removal'))label.querySelector<HTMLInputElement>('input')!.click();

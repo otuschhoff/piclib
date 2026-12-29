@@ -104,6 +104,15 @@ func TestDescriptorJPEGTransformsAndBurst(t *testing.T) {
 	if err != nil || round != a {
 		t.Fatalf("codec changed descriptor: %v", err)
 	}
+	if got := (Match{HashDistance: 0, PixelDistance: 0}).ConfidencePercent(); got != 100 {
+		t.Fatalf("identical confidence = %d, want 100", got)
+	}
+	if got := m.ConfidencePercent(); got < 95 || got > 100 {
+		t.Fatalf("resized/recompressed confidence = %d, want 95..100", got)
+	}
+	if got := Compare(a, d).ConfidencePercent(); got >= 90 {
+		t.Fatalf("unrelated image confidence = %d, want < 90", got)
+	}
 }
 
 func TestDescriptorBoundsAndCancellation(t *testing.T) {

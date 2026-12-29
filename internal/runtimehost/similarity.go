@@ -287,29 +287,32 @@ type SimilarityClusterSummaryDTO struct {
 	ActionableManagedBytes    string `json:"actionableManagedBytes"`
 }
 type SimilarityClusterMemberDTO struct {
-	FileID            string `json:"fileId"`
-	PhotoID           string `json:"photoId"`
-	VersionID         string `json:"versionId"`
-	Version           int    `json:"version"`
-	Format            string `json:"format"`
-	Role              string `json:"role"`
-	Path              string `json:"path"`
-	RootID            string `json:"rootId"`
-	RootName          string `json:"rootName"`
-	RootKind          string `json:"rootKind"`
-	Bytes             string `json:"bytes"`
-	Width             int    `json:"width"`
-	Height            int    `json:"height"`
-	PixelArea         string `json:"pixelArea"`
-	IsHighestRes      bool   `json:"isHighestRes"`
-	SourceRevision    string `json:"sourceRevision"`
-	CandidateRevision string `json:"candidateRevision"`
-	CaptureDate       string `json:"captureDate"`
-	TagCount          int    `json:"tagCount"`
-	AlbumCount        int    `json:"albumCount"`
-	CommentCount      int    `json:"commentCount"`
-	HasLocation       bool   `json:"hasLocation"`
-	HasDescription    bool   `json:"hasDescription"`
+	FileID            string  `json:"fileId"`
+	PhotoID           string  `json:"photoId"`
+	VersionID         string  `json:"versionId"`
+	Version           int     `json:"version"`
+	Format            string  `json:"format"`
+	Role              string  `json:"role"`
+	Path              string  `json:"path"`
+	RootID            string  `json:"rootId"`
+	RootName          string  `json:"rootName"`
+	RootKind          string  `json:"rootKind"`
+	Bytes             string  `json:"bytes"`
+	Width             int     `json:"width"`
+	Height            int     `json:"height"`
+	PixelArea         string  `json:"pixelArea"`
+	IsHighestRes      bool    `json:"isHighestRes"`
+	SourceRevision    string  `json:"sourceRevision"`
+	CandidateRevision string  `json:"candidateRevision"`
+	CaptureDate       string  `json:"captureDate"`
+	TagCount          int     `json:"tagCount"`
+	AlbumCount        int     `json:"albumCount"`
+	CommentCount      int     `json:"commentCount"`
+	HasLocation       bool    `json:"hasLocation"`
+	HasDescription    bool    `json:"hasDescription"`
+	HashDistance      int     `json:"hashDistance"`
+	PixelDistance     float64 `json:"pixelDistance"`
+	MatchPercent      int     `json:"matchPercent"`
 }
 type SimilarityClusterDTO struct {
 	ClusterID        string                       `json:"clusterId"`
@@ -569,6 +572,9 @@ func (l *listener) similarityClusters(w http.ResponseWriter, r *http.Request) {
 				CommentCount:      m.CommentCount,
 				HasLocation:       m.HasLocation,
 				HasDescription:    m.HasDescription,
+				HashDistance:      m.HashDistance,
+				PixelDistance:     m.PixelDistance,
+				MatchPercent:      m.MatchPercent,
 			})
 		}
 		out.Clusters = append(out.Clusters, dto)

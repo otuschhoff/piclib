@@ -3231,6 +3231,9 @@ export interface SimilarityClusterMemberDTO {
   commentCount: number;
   hasLocation: boolean;
   hasDescription: boolean;
+  hashDistance: number;
+  pixelDistance: number;
+  matchPercent: number;
 }
 
 export function parseSimilarityClusterMemberDTO(value: unknown): SimilarityClusterMemberDTO {
@@ -3259,6 +3262,9 @@ export function parseSimilarityClusterMemberDTO(value: unknown): SimilarityClust
     commentCount: integerValue(data.commentCount),
     hasLocation: booleanValue(data.hasLocation),
     hasDescription: booleanValue(data.hasDescription),
+    hashDistance: integerValue(data.hashDistance),
+    pixelDistance: finiteValue(data.pixelDistance),
+    matchPercent: integerValue(data.matchPercent),
   };
 }
 
@@ -3506,6 +3512,8 @@ export interface ExactMemberDTO {
   format: string;
   width: number;
   height: number;
+  bytes: string;
+  captureDate: string;
   path: string;
   rootId: string;
   rootName: string;
@@ -3528,6 +3536,8 @@ export function parseExactMemberDTO(value: unknown): ExactMemberDTO {
     format: stringValue(data.format),
     width: integerValue(data.width),
     height: integerValue(data.height),
+    bytes: stringValue(data.bytes),
+    captureDate: stringValue(data.captureDate),
     path: stringValue(data.path),
     rootId: stringValue(data.rootId),
     rootName: stringValue(data.rootName),

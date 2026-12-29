@@ -55,13 +55,15 @@ describe('duplicate review safeguards',()=>{
           fileId:'10',photoId:'1',versionId:'1',version:1,format:'jpeg',role:'original',path:'2024/high.jpg',
           rootId:'3',rootName:'Piclib',rootKind:'managed',bytes:'4096',width:4000,height:3000,pixelArea:'12000000',
           isHighestRes:true,sourceRevision:'rev-a',candidateRevision:'cand-a',captureDate:'2024-06-01T12:00:00Z',
-          tagCount:2,albumCount:1,commentCount:0,hasLocation:true,hasDescription:true
+          tagCount:2,albumCount:1,commentCount:0,hasLocation:true,hasDescription:true,
+          hashDistance:1,pixelDistance:0.008,matchPercent:99
         }]
       }]
     });
     expect(simClusters.clusters[0]?.kind).toBe('resized_recompressed');
     expect(simClusters.summary.actionableManagedClusters).toBe(1);
     expect(simClusters.clusters[0]?.members[0]?.tagCount).toBe(2);
+    expect(simClusters.clusters[0]?.members[0]?.matchPercent).toBe(99);
     const cloneRes=parseCloneDedupeDTO({id:'11111111-1111-4111-8111-111111111111',clonedCount:2,failedCount:0,reclaimedBytes:'8192',items:[{keeperId:'1',targetId:'2',path:'Inbox/a.jpg',bytes:'4096',status:'cloned',error:''}]});
     expect(cloneRes.clonedCount).toBe(2);
     expect(parseMinMiBToBytes(null)).toBe('');
@@ -83,6 +85,9 @@ describe('duplicate review safeguards',()=>{
     expect(body).toContain('data-similarity-clusters');
     expect(body).toContain('data-triage-mode="focus"');
     expect(body).toContain('Resized / re-encoded');
+    expect(body).toContain('data-exact-fullscreen-dialog');
+    expect(body).toContain('data-similarity-fullscreen-dialog');
+    expect(body).toContain('data-similarity-open-fullscreen');
     expect(body).toContain('Open File recovery');
     expect(body).not.toContain('No exact-copy groups on this catalog page');
   });

@@ -44,6 +44,8 @@ type ExactMemberDTO struct {
 	Format         string   `json:"format"`
 	Width          int      `json:"width"`
 	Height         int      `json:"height"`
+	Bytes          string   `json:"bytes"`
+	CaptureDate    string   `json:"captureDate"`
 	Path           string   `json:"path"`
 	RootID         string   `json:"rootId"`
 	RootName       string   `json:"rootName"`
@@ -334,7 +336,7 @@ func (l *listener) exactDuplicates(w http.ResponseWriter, r *http.Request) {
 			if state == "" {
 				state = "not-authorized"
 			}
-			out.Members = append(out.Members, ExactMemberDTO{FileID: string(f.ID), PhotoID: string(f.PhotoID), VersionID: string(m.Version), Version: m.Number, Representation: string(f.RepresentationID), Role: m.Role, Format: f.Extraction.Format, Width: f.Extraction.Width, Height: f.Extraction.Height, Path: f.RelativePath, RootID: string(f.RootID), RootName: names[f.RootID], RootStatus: state, RootKind: kinds[f.RootID], Status: f.Status, SourceRevision: scanning.SourceRevision(f), Reasons: m.Reasons})
+			out.Members = append(out.Members, ExactMemberDTO{FileID: string(f.ID), PhotoID: string(f.PhotoID), VersionID: string(m.Version), Version: m.Number, Representation: string(f.RepresentationID), Role: m.Role, Format: f.Extraction.Format, Width: f.Extraction.Width, Height: f.Extraction.Height, Bytes: strconv.FormatInt(f.SizeBytes, 10), CaptureDate: m.CaptureDate, Path: f.RelativePath, RootID: string(f.RootID), RootName: names[f.RootID], RootStatus: state, RootKind: kinds[f.RootID], Status: f.Status, SourceRevision: scanning.SourceRevision(f), Reasons: m.Reasons})
 		}
 		out.More = len(members) == 100
 	}

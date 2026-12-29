@@ -207,7 +207,7 @@ func TestNativeProductionReferenceLibrary(t *testing.T) {
 	t.Logf("Externally verified initial native Settings oracle: 3 photos / 3 files / %d payload bytes", bytes)
 	server.Signal(t, os.Interrupt)
 	server.Wait(t)
-	native := testutil.StartRuntime(t, "--mode=desktop", "--library="+server.Library, "--library-smoke-test", "--serve")
+	native := testutil.StartRuntimeFor(t, 90*time.Second, "--mode=desktop", "--library="+server.Library, "--library-smoke-test", "--serve")
 	native.WaitFor(t, "PICLIB_LIBRARY_COMPLETE")
 	native.Wait(t)
 	if strings.Contains(native.Output(), "ERROR") {

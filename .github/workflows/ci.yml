@@ -33,6 +33,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: make setup
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .native-cache/fixtures
+          key: native-fixtures-${{ hashFiles('internal/fixturedata/manifest.json') }}
       - run: make setup-native setup-fixtures
       - run: make test-imaging
       - name: Real WebKit photo-grid decision gate (20k and 100k)
@@ -79,6 +83,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: make setup
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .native-cache/fixtures
+          key: native-fixtures-${{ hashFiles('internal/fixturedata/manifest.json') }}
       - run: make setup-native setup-fixtures
       - name: Render on macOS WindowServer
         run: make test-gui test-browsing

@@ -4,12 +4,14 @@ import {
   actionableClusterOthers,
   captureDeltaLabel,
   defaultClusterKeeper,
+  exactMatchReason,
   formatMegapixels,
   groupBatchItemsByFolderPair,
   metadataBadges,
   parentFolder,
   removeStagedRetirement,
   resolutionDeltaLabel,
+  similarMatchReason,
   stageSimilarRetirements,
   totalStagedBytes,
   type StagedSimilarRetirement,
@@ -40,6 +42,9 @@ function makeMember(overrides: Partial<SimilarityClusterMemberDTO> = {}): Simila
     commentCount: 0,
     hasLocation: false,
     hasDescription: false,
+    hashDistance: 0,
+    pixelDistance: 0,
+    matchPercent: 100,
     ...overrides,
   };
 }
@@ -139,5 +144,39 @@ describe('duplicateTriage pure helpers', () => {
     const afterRemove = removeStagedRetirement(r1.staged, '2');
     expect(afterRemove).toHaveLength(0);
     expect(totalStagedBytes(afterRemove)).toBe(0);
+  });
+
+  it('summarizes exact and similar match reasons with checksum, size, date, and visual confidence', () => {
+    const exactSame = exactMatchReason('d5c420c0be315043', '1289748', [
+      {captureDate: '2017-02-02T12:22:54Z'},
+      {captureDate: '2017-02-02T12:22:54Z'},
+    ]);
+    expect(exactSame.badge).toBe('Identical · 100%');
+    expect(exactSame.tone).toBe('ok');
+    expect(exactSame.details).toContain('checksum d5c420c0…');
+    expect(exactSame.details).toContain('same date (2017-02-02 12:22)');
+
+    const exactDiffDate = exactMatchReason('d5c420c0be315043', '1289748', [
+      {captureDate: '2017-02-02T12:22:54Z'},
+      {captureDate: '2019-05-01T08:00:00Z'},
+    ]);
+    expect(exactDiffDate.tone).toBe('warn');
+    expect(exactDiffDate.details).toContain('dates differ');
+
+    const keeper = makeMember({captureDate: '2024-06-01T12:00:00Z'});
+    const resized = makeMember({fileId: '2', captureDate: '2024-06-01T12:00:00Z', hashDistance: 1, pixelDistance: 0.008, matchPercent: 99});
+    const simOk = similarMatchReason('resized_recompressed', keeper, [resized]);
+    expect(simOk.badge).toBe('Similar · 99% confidence');
+    expect(simOk.tone).toBe('ok');
+    expect(simOk.details).toContain('resized / re-encoded');
+    expect(simOk.details).toContain('RGB 99.2%');
+    expect(simOk.details).toContain('dHash Δ1');
+    expect(simOk.details).toContain('date: same (2024-06-01 12:00)');
+
+    const burst = makeMember({fileId: '3', captureDate: '2024-06-01T12:00:03Z', hashDistance: 3, pixelDistance: 0.015, matchPercent: 97});
+    const simBurst = similarMatchReason('near_identical', keeper, [resized, burst]);
+    expect(simBurst.badge).toBe('Similar · 97–99% confidence');
+    expect(simBurst.tone).toBe('warn');
+    expect(simBurst.details).toContain('possible burst');
   });
 });
