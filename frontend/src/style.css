@@ -352,7 +352,7 @@ pre { max-width:100%;overflow:auto }
   padding-block:var(--grid-header-height) var(--grid-actions-height);
   scroll-padding-block:var(--grid-header-height) var(--grid-actions-height);
 }
-.library-grid-stage :is(.library-grid-header,.selection-actions) { position:relative;z-index:1;background:var(--background) }
+.library-grid-stage :is(.library-grid-header,.selection-actions) { position:relative;z-index:7;background:var(--background) }
 .library-grid-header { display:flex;flex-direction:column;flex:none }
 .library-grid-stage .selection-actions { margin-top:auto }
 .library-grid-stage.photos-above .library-grid-header,

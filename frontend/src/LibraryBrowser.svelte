@@ -49,6 +49,8 @@
   import {saveLabelEdits,type LabelEdit} from './labelEdits';
   import type {TagTarget} from './tagSelection';
   import {defaultSidebarAppearance,type SidebarAppearance} from './sidebarAppearance';
+  import TimeScrubber from './TimeScrubber.svelte';
+  import DateRangeScrubber from './DateRangeScrubber.svelte';
 
   let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null,settingsOpen=false,sidebarAppearance=defaultSidebarAppearance}:{
     client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
@@ -60,6 +62,7 @@
   let query=$state(''),search=$state(''),sort=$state('date'),direction=$state('desc'),format=$state(''),status=$state(''),storageFilter=$state<''|'managed'|'unmanaged'>(''),root=$state(''),dirFilter=$state('');
   let dirChoices=$state<ViewGroupDTO[]>([]),dirChoicesBusy=$state(false);
   let dirRequest=0;
+  let timelineGroups=$state<ViewGroupDTO[]>([]),timelineRequest=0,pendingJumpIndex=$state<number|null>(null);
   let size=$state(180),fit=$state(false);
   function showLabel(tag:TagChoice){tagFilters=chooseTagFilter({any:[],all:[],exclude:[]},'all',tag);reset(true)}
   function toggleSidebarLabel(tag:TagChoice){
@@ -131,6 +134,64 @@
     }).finally(()=>{
       if(mounted&&client===active&&request===dirRequest)dirChoicesBusy=false;
     });
+  });
+  function timelineParams():URLSearchParams{
+    const p=new URLSearchParams({groups:'timeline',level:'month',q:search,format,status,root});
+    if(storageFilter)p.set('storage',storageFilter);
+    if(album)p.set('album',album);
+    appendPhotoFilters(p,{name:nameFilter,dir:activeDir,dateFrom:'',dateTo:'',near,people:peopleFilters,peopleMode,albums:albumFilters,albumMode});
+    for(const [k,v] of Object.entries(places))if(v)p.set(k,v);
+    if(faceState)p.set('faceState',faceState);
+    for(const [kind,tags] of Object.entries(tagFilters))if(tags.length)p.set('tag'+kind[0]!.toUpperCase()+kind.slice(1),tags.map(tag=>tag.id).join(','));
+    return p;
+  }
+  async function loadTimeline(p:URLSearchParams):Promise<void>{
+    const active=client,req=++timelineRequest;
+    const collected:ViewGroupDTO[]=[];
+    let after='';
+    for(let page=0;page<4;page++){
+      const q=new URLSearchParams(p);
+      if(after)q.set('after',after);
+      const res=await active.library.viewGroups(q);
+      if(!mounted||client!==active||req!==timelineRequest)return;
+      collected.push(...res.groups);
+      if(!res.more||!res.groups.length)break;
+      after=res.groups.at(-1)?.key??'';
+      if(!after)break;
+    }
+    if(mounted&&client===active&&req===timelineRequest)timelineGroups=collected;
+  }
+  $effect(()=>{
+    void revision;void historyRevision;
+    const p=timelineParams();
+    if(mounted)void loadTimeline(p).catch(()=>{});
+  });
+  function applyScrubDateRange(from:string,to:string):void{
+    dateFrom=from;dateTo=to;draftDateFrom=from;draftDateTo=to;dateError='';
+    changeFilters();
+  }
+  function jumpToTimelineIndex(index:number,ensureDateSort:boolean):void{
+    if(ensureDateSort&&sort!=='date'){
+      sort='date';
+      pendingJumpIndex=index;
+      changeFilters();
+      return;
+    }
+    if(!viewport||total<=0)return;
+    const clamped=Math.max(0,Math.min(total-1,index));
+    const row=Math.floor(clamped/Math.max(1,geometry.columns));
+    const maxScroll=Math.max(0,geometry.height-height);
+    const targetTop=Math.max(0,Math.min(maxScroll,row*geometry.rowHeight));
+    scrollDirection=Math.sign(targetTop-top);
+    top=targetTop;
+    viewport.scrollTop=targetTop;
+  }
+  $effect(()=>{
+    if(pendingJumpIndex!==null&&sort==='date'&&!awaiting&&total>0&&viewport){
+      const idx=pendingJumpIndex;
+      pendingJumpIndex=null;
+      jumpToTimelineIndex(idx,false);
+    }
   });
   const scopeName=$derived(album?albumName||'Album':albumFilters.length===1?albumFilters[0]!.label:albumFilters.length?`${albumFilters.length} albums`:root?roots.find(r=>r.id===root)?.name??'Folder':'All photos');
   const optionsAlbum=$derived(album||(albumFilters.length===1?albumFilters[0]!.id:''));
@@ -249,6 +310,7 @@
   let debounce:ReturnType<typeof setTimeout>;
   let layoutEpoch=0,layoutAnchor:{index:number;fraction:number}|null=null;
   const geometry=$derived(layout(total,width,height,size,top,false,true));
+  const currentTopIndex=$derived(total>0?Math.min(total-1,Math.max(0,Math.floor(top/Math.max(1,geometry.rowHeight))*geometry.columns)):0);
   const photosAbove=$derived(top>1);
   const photosBelow=$derived(geometry.height-height-top>1);
   const readAhead=$derived(thumbnailWindow(total,geometry,top,height,scrollDirection));
@@ -1033,7 +1095,7 @@
     mounted=true;
     const observer=new ResizeObserver(entries=>{const box=entries[0]?.contentRect;if(box)void resize(box.width,box.height)});
     observer.observe(viewport);
-    void catalogRefresh.request();reset(true);
+    void catalogRefresh.request();reset(true);void loadTimeline(timelineParams()).catch(()=>{});
     if(desktop&&client.session.smoke)void checkProductionLibrary(client).catch(cause=>{
       fail(cause);
       void client.command('desktop/library-check-failure',{error:String(cause).slice(0,600)}).catch(fail);
@@ -1184,6 +1246,7 @@
       <label>Order<select bind:value={direction} onchange={event=>{direction=event.currentTarget.value;changeFilters()}}><option value="asc">{sort==='name'?'A-Z first':'Oldest'}</option><option value="desc">{sort==='name'?'Z-A first':'Newest'}</option></select></label>
       <label class="thumbnail-size">Size<input aria-label="Thumbnail size" type="range" min="120" max="260" step="20" value={size} oninput={event=>void changeSize(Number(event.currentTarget.value))}/></label>
       <label class="checkbox-label"><input type="checkbox" bind:checked={fit}/> Fit photos</label>
+      <DateRangeScrubber groups={timelineGroups} {dateFrom} {dateTo} onchange={applyScrubDateRange}/>
       {#if selectionProgress}
         <button class="quiet" data-cancel-selection onclick={()=>{cancelSelection('Selection canceled.');viewport.focus()}}>Cancel selection</button>
       {:else}
@@ -1228,6 +1291,16 @@
         {/each}
       </div>
     </div>
+    <TimeScrubber
+      groups={timelineGroups}
+      {total}
+      currentIndex={currentTopIndex}
+      direction={direction==='asc'?'asc':'desc'}
+      {sort}
+      {dateFrom}
+      {dateTo}
+      onjump={jumpToTimelineIndex}
+    />
     <div class="selection-actions" hidden={!selected.size} data-selection-count={selected.size} bind:offsetHeight={gridActionsHeight}>
       <strong role="status">{selected.size.toLocaleString()} selected</strong>
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}><Icon name="image"/>Open selected</button>
