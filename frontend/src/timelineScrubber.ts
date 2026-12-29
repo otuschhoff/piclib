@@ -206,7 +206,7 @@ export function scrubberSegmentAtIndex(timeline: ScrubberTimeline, photoIndex: n
 
 // Builds a continuous chronological month scale (minYear-minMonth .. maxYear-maxMonth)
 // for the minimalist dual-thumb date range scrubber.
-export function buildRangeScale(groups: ViewGroupDTO[]): RangeScale {
+export function buildRangeScale(groups: ViewGroupDTO[], maxVisibleLabels = 6): RangeScale {
   const counts = new Map<string, number>();
   let minY = Infinity, minM = 12, maxY = -Infinity, maxM = 1;
   for (const g of groups) {
@@ -259,18 +259,19 @@ export function buildRangeScale(groups: ViewGroupDTO[]): RangeScale {
       allYears.push({year: slot.year, index: i, ratio: slot.ratio});
     }
   }
-  const maxVisibleLabels = 6;
-  const step = Math.max(1, Math.ceil(allYears.length / maxVisibleLabels));
+  const labelBudget = Math.max(2, maxVisibleLabels);
+  const step = Math.max(1, Math.ceil(allYears.length / labelBudget));
   const yearMarks: RangeYearMark[] = allYears.map((y, idx) => ({
     ...y,
     showLabel: idx === 0 || idx === allYears.length - 1 || idx % step === 0,
   }));
   // Avoid collision between the penultimate label and the last label.
+  const minEndGap = Math.min(0.18, 0.85 / labelBudget);
   if (yearMarks.length >= 2) {
     const last = yearMarks[yearMarks.length - 1]!;
     for (let i = yearMarks.length - 2; i >= 0; i--) {
       const m = yearMarks[i]!;
-      if (m.showLabel && last.ratio - m.ratio < 0.14) {
+      if (m.showLabel && last.ratio - m.ratio < minEndGap) {
         m.showLabel = false;
       }
       if (m.showLabel) break;

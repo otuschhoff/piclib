@@ -16,6 +16,7 @@
   } = $props();
 
   let trackEl = $state<HTMLDivElement | null>(null);
+  let trackWidth = $state(0);
   let pickerOpen = $state(false);
   let exactFrom = $state('');
   let exactTo = $state('');
@@ -24,7 +25,9 @@
   let dragStartIdx = $state(0);
   let dragEndIdx = $state(0);
 
-  const scale = $derived(buildRangeScale(groups));
+  const maxYearLabels = $derived(trackWidth > 0 ? Math.max(4, Math.floor(trackWidth / 44)) : 6);
+  const scale = $derived(buildRangeScale(groups, maxYearLabels));
+  const showMonthTicks = $derived(trackWidth > 0 ? scale.months.length <= Math.max(60, Math.floor(trackWidth / 3)) : scale.months.length <= 180);
   const maxIdx = $derived(Math.max(0, scale.months.length - 1));
   const propStartIdx = $derived(dateToRangeIndex(scale, dateFrom, 'start'));
   const propEndIdx = $derived(dateToRangeIndex(scale, dateTo, 'end'));
@@ -194,6 +197,7 @@
       role="group"
       aria-label="Date range timeline"
       bind:this={trackEl}
+      bind:clientWidth={trackWidth}
       onpointerdown={onTrackPointerDown}
       onpointermove={onTrackPointerMove}
       onpointerup={onTrackPointerUp}
@@ -204,7 +208,7 @@
       {#each scale.months as slot (slot.ym)}
         {#if slot.month === 1}
           <span class="date-tick year" style:left={`${slot.ratio * 100}%`} aria-hidden="true"></span>
-        {:else if scale.months.length <= 180}
+        {:else if showMonthTicks}
           <span
             class="date-tick month"
             class:has-photos={slot.count > 0}
@@ -278,9 +282,8 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    flex: 1 1 240px;
+    flex: 1 1 260px;
     min-width: 210px;
-    max-width: 390px;
     padding: 2px 6px;
   }
   .date-range-header {
