@@ -55,6 +55,7 @@ describe('duplicate review safeguards',()=>{
           fileId:'10',photoId:'1',versionId:'1',version:1,format:'jpeg',role:'original',path:'2024/high.jpg',
           rootId:'3',rootName:'Piclib',rootKind:'managed',bytes:'4096',width:4000,height:3000,pixelArea:'12000000',
           isHighestRes:true,sourceRevision:'rev-a',candidateRevision:'cand-a',captureDate:'2024-06-01T12:00:00Z',
+          description:'Beach Sunset',
           tagCount:2,albumCount:1,commentCount:0,hasLocation:true,hasDescription:true,
           hashDistance:1,pixelDistance:0.008,matchPercent:99
         }]

@@ -3,7 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import type {ExactGroupDTO,ExactSummaryDTO,ExactMemberDTO,DuplicateComparison,DuplicateCleanupCommand,BatchCleanupPreviewDTO,BatchDuplicateCleanupCommand,BrowseItem,RootDTO} from './contracts';
-  import {exactMatchReason,groupBatchItemsByFolderPair} from './duplicateTriage';
+  import {exactGroupStillMatches,exactMatchReason,extractMeaningfulPhotoName,groupBatchItemsByFolderPair,mergePreviewSummary} from './duplicateTriage';
   import SimilarityReview from './SimilarityReview.svelte';
   let {client,active=false,onfailure,onchanged,onrecovery=()=>{},onversions=()=>{},selected=[]}:{client:Client;active?:boolean;onfailure:(cause:unknown)=>void;onchanged:()=>void;onrecovery?:()=>void;onversions?:()=>void;selected?:BrowseItem[]}=$props();
   let mode=$state('exact'),loaded=$state(false),previewErrors=$state<string[]>([]);
@@ -25,6 +25,7 @@
   const activeGroup=$derived(activeGroupIndex>=0?groups[activeGroupIndex]:null);
   const matchReason=$derived(hash?exactMatchReason(hash,activeGroup?.bytes??members[0]?.bytes??'',members):null);
   const actionableExtras=$derived(members.filter(m=>m.fileId!==keeper&&m.status==='present'&&m.rootStatus==='available'&&m.rootKind==='managed'&&!previewErrors.includes(m.fileId)));
+  const mergePreview=$derived(mergePreviewSummary(kept,actionableExtras));
   const batchExcludedSet=$derived(new Set(batchExcluded));
   const batchSelectedItems=$derived((batchPreview?.items??[]).filter(item=>!batchExcludedSet.has(item.remove)));
   const batchSelectedBytes=$derived(batchSelectedItems.reduce((sum,item)=>sum+(Number(item.bytes)||0),0));
@@ -94,32 +95,52 @@
     const extras=actionableExtras;
     if(!k||!extras.length||previewErrors.includes(k.fileId))return;
     busy=true;error='';
+    const submit=async (expectedRev:string)=>{
+      const op=await client.library.batchCleanupDuplicates({
+        requestId:crypto.randomUUID(),
+        expectedRevision:expectedRev,
+        items:extras.map(item=>({keeper:k.fileId,keeperRevision:k.sourceRevision,remove:item.fileId,removeRevision:item.sourceRevision})),
+        consolidateNonConflicting:true,
+        smartMerge:true,
+        confirmed:true,
+        versionRemovalConfirmed:true,
+        byteCompare
+      });
+      const mergedNote=mergePreview?` Retained ${mergePreview} on keeper.`:'';
+      return `Queued retirement of ${extras.length} exact ${extras.length===1?'duplicate':'duplicates'} to recovery (${op.id}).${mergedNote}`;
+    };
+    const refreshAndVerify=async ():Promise<string|null>=>{
+      const fresh=await client.library.exactCopies({after:'',sha256:hash,offset:0,expectedRevision:'',sort:'',managedOnly:false,rootId:'',pathPrefix:'',minBytes:''});
+      revision=fresh.revision;
+      if(!exactGroupStillMatches(fresh.members,k,extras)){
+        members=fresh.members;
+        kept=fresh.members.find(m=>m.status==='present'&&m.rootStatus==='available')??null;
+        keeper=kept?.fileId??'';
+        remove='';
+        error='This duplicate group changed; review the updated files before deleting.';
+        return null;
+      }
+      return fresh.revision;
+    };
     try{
-      const target=extras[0];
-      if(extras.length===1&&target){
-        const op=await client.library.cleanupDuplicate({
-          requestId:crypto.randomUUID(),
-          keeper:k.fileId,
-          remove:target.fileId,
-          keeperRevision:k.sourceRevision,
-          removeRevision:target.sourceRevision,
-          expectedRevision:revision,
-          confirmed:true,
-          versionRemovalConfirmed:true,
-          byteCompare
-        });
-        message=`Queued retirement of 1 exact duplicate to recovery (${op.id}). Undoable in File recovery.`;
-      }else{
-        const op=await client.library.batchCleanupDuplicates({
-          requestId:crypto.randomUUID(),
-          expectedRevision:revision,
-          items:extras.map(item=>({keeper:k.fileId,keeperRevision:k.sourceRevision,remove:item.fileId,removeRevision:item.sourceRevision})),
-          consolidateNonConflicting:true,
-          confirmed:true,
-          versionRemovalConfirmed:true,
-          byteCompare
-        });
-        message=`Queued retirement of ${extras.length} exact duplicates to recovery (${op.id}). Undoable in File recovery.`;
+      // Refresh catalog revision first (previous background retirement jobs bump
+      // catalog_clock.revision) while strictly verifying every file's sourceRevision.
+      const rev1=await refreshAndVerify();
+      if(!rev1)return;
+      try{
+        message=await submit(rev1);
+      }catch(cause){
+        if(cause instanceof APIError&&cause.status===409){
+          const rev2=await refreshAndVerify();
+          if(!rev2)return;
+          if(rev2!==rev1){
+            message=await submit(rev2);
+          }else{
+            throw cause;
+          }
+        }else{
+          throw cause;
+        }
       }
       changed();onchanged();
       const nextHash=groups[activeGroupIndex+1]?.sha256??groups[activeGroupIndex-1]?.sha256??'';
@@ -160,7 +181,7 @@
   }
   async function inspect(selected:string,at=0):Promise<void>{
     busy=true;error='';changed();previewErrors=[];
-    try{const p=await client.library.exactCopies({after:'',sha256:selected,offset:at,expectedRevision:revision,sort:'',managedOnly:false,rootId:'',pathPrefix:'',minBytes:''});hash=selected;offset=at;members=p.members;revision=p.revision;more=p.more;remove='';if(at===0){kept=p.members.find(m=>m.status==='present'&&m.rootStatus==='available')??null;keeper=kept?.fileId??''}}
+    try{const p=await client.library.exactCopies({after:'',sha256:selected,offset:at,expectedRevision:at>0?revision:'',sort:'',managedOnly:false,rootId:'',pathPrefix:'',minBytes:''});hash=selected;offset=at;members=p.members;revision=p.revision;more=p.more;remove='';if(at===0){kept=p.members.find(m=>m.status==='present'&&m.rootStatus==='available')??null;keeper=kept?.fileId??''}}
     catch(cause){fail(cause)}finally{busy=false}
   }
   async function compare():Promise<void>{
@@ -216,6 +237,7 @@
         expectedRevision:batchPreview.revision,
         items:batchSelectedItems.map(item=>({keeper:item.keeper,keeperRevision:item.keeperRevision,remove:item.remove,removeRevision:item.removeRevision})),
         consolidateNonConflicting:batchMode==='retire'&&batchConsolidate,
+        smartMerge:false,
         confirmed:true,
         versionRemovalConfirmed:batchMode==='retire'?batchVersionApproved:true,
         byteCompare:batchByteCompare
@@ -498,6 +520,7 @@
         {#each members as m(m.fileId)}
           {@const isKeeper=keeper===m.fileId}
           {@const willDelete=!isKeeper&&m.status==='present'&&m.rootStatus==='available'&&m.rootKind==='managed'}
+          {@const title=extractMeaningfulPhotoName(m.description,m.path)}
           <article class:dup-keeper={isKeeper} class:dup-remove={willDelete||remove===m.fileId}>
             <div class="dup-card-bar">
               {#if isKeeper}
@@ -516,8 +539,9 @@
             {:else if previewErrors.includes(m.fileId)}<p role="alert">Preview unavailable or changed.</p>
             {:else}<img class="dup-member-img" loading="lazy" src={`/api/v1/media/files/${encodeURIComponent(m.fileId)}/preview?revision=${encodeURIComponent(m.sourceRevision)}`} alt={`Exact copy: ${m.path}`} onerror={()=>previewErrors=[...new Set([...previewErrors,m.fileId])]}/>{/if}
             <div class="dup-card-caption">
+              {#if title}<span class="dup-card-title">{title}</span>{/if}
               <strong title={m.path}>{m.path}</strong>
-              <span>{m.rootName} ({m.rootKind}) · {m.format.toUpperCase()} · {m.width}×{m.height} · v{m.version}</span>
+              <span>{m.rootName} ({m.rootKind}) · {m.format.toUpperCase()} · {m.width}×{m.height} · v{m.version}{#if m.tagCount>0} · {m.tagCount} {m.tagCount===1?'label':'labels'}{/if}{#if m.albumCount>0} · {m.albumCount} {m.albumCount===1?'album':'albums'}{/if}{#if m.hasLocation} · GPS{/if}{#if m.commentCount>0} · {m.commentCount} {m.commentCount===1?'comment':'comments'}{/if}</span>
             </div>
             <details class="dup-card-details">
               <summary>Details &amp; manual pick</summary>
@@ -541,7 +565,11 @@
         <button type="button" class="dup-big-btn skip-btn" disabled={busy||(activeGroupIndex<0||activeGroupIndex>=groups.length-1)} onclick={()=>inspectNeighbor(1)}>
           Skip →
         </button>
-        <span class="settings-hint" style="margin-left:auto">Deleted copies move safely to File recovery (undoable).</span>
+        {#if mergePreview}
+          <span class="dup-merge-pill" data-exact-merge-preview>Will merge into keeper: <strong>{mergePreview}</strong></span>
+        {:else}
+          <span class="settings-hint" style="margin-left:auto">Moves to File recovery (undoable) · retains unique metadata.</span>
+        {/if}
       </div>
       {#if offset>0||more}
         <div class="settings-actions" style="margin-top:.5rem">
@@ -663,7 +691,11 @@
           <button type="button" class="dup-big-btn keep-btn" disabled={busy} onclick={()=>{if(activeGroupIndex>=0&&activeGroupIndex<groups.length-1)inspectNeighbor(1);else closeFullscreen()}}>NO — Keep all</button>
           <button type="button" class="dup-big-btn skip-btn" disabled={busy||(activeGroupIndex<0||activeGroupIndex>=groups.length-1)} onclick={()=>inspectNeighbor(1)}>Skip →</button>
         </div>
-        <span class="settings-hint">Deleted copies move safely to File recovery (undoable).</span>
+        {#if mergePreview}
+          <span class="dup-merge-pill">Will merge into keeper: <strong>{mergePreview}</strong></span>
+        {:else}
+          <span class="settings-hint">Moves to File recovery (undoable) · retains unique metadata.</span>
+        {/if}
       </footer>
     {/if}
   </dialog>

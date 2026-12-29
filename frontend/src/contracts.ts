@@ -3226,6 +3226,7 @@ export interface SimilarityClusterMemberDTO {
   sourceRevision: string;
   candidateRevision: string;
   captureDate: string;
+  description: string;
   tagCount: number;
   albumCount: number;
   commentCount: number;
@@ -3257,6 +3258,7 @@ export function parseSimilarityClusterMemberDTO(value: unknown): SimilarityClust
     sourceRevision: stringValue(data.sourceRevision),
     candidateRevision: stringValue(data.candidateRevision),
     captureDate: stringValue(data.captureDate),
+    description: stringValue(data.description),
     tagCount: integerValue(data.tagCount),
     albumCount: integerValue(data.albumCount),
     commentCount: integerValue(data.commentCount),
@@ -3514,6 +3516,11 @@ export interface ExactMemberDTO {
   height: number;
   bytes: string;
   captureDate: string;
+  description: string;
+  tagCount: number;
+  albumCount: number;
+  commentCount: number;
+  hasLocation: boolean;
   path: string;
   rootId: string;
   rootName: string;
@@ -3538,6 +3545,11 @@ export function parseExactMemberDTO(value: unknown): ExactMemberDTO {
     height: integerValue(data.height),
     bytes: stringValue(data.bytes),
     captureDate: stringValue(data.captureDate),
+    description: stringValue(data.description),
+    tagCount: integerValue(data.tagCount),
+    albumCount: integerValue(data.albumCount),
+    commentCount: integerValue(data.commentCount),
+    hasLocation: booleanValue(data.hasLocation),
     path: stringValue(data.path),
     rootId: stringValue(data.rootId),
     rootName: stringValue(data.rootName),
@@ -3752,6 +3764,7 @@ export interface BatchDuplicateCleanupCommand {
   expectedRevision: string;
   items: BatchCleanupPairCommand[];
   consolidateNonConflicting: boolean;
+  smartMerge: boolean;
   confirmed: boolean;
   versionRemovalConfirmed: boolean;
   byteCompare: boolean;
@@ -3764,6 +3777,7 @@ export function parseBatchDuplicateCleanupCommand(value: unknown): BatchDuplicat
     expectedRevision: stringValue(data.expectedRevision),
     items: arrayValue(data.items).map((item) => parseBatchCleanupPairCommand(item)),
     consolidateNonConflicting: booleanValue(data.consolidateNonConflicting),
+    smartMerge: booleanValue(data.smartMerge),
     confirmed: booleanValue(data.confirmed),
     versionRemovalConfirmed: booleanValue(data.versionRemovalConfirmed),
     byteCompare: booleanValue(data.byteCompare),

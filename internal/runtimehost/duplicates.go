@@ -46,6 +46,11 @@ type ExactMemberDTO struct {
 	Height         int      `json:"height"`
 	Bytes          string   `json:"bytes"`
 	CaptureDate    string   `json:"captureDate"`
+	Description    string   `json:"description"`
+	TagCount       int      `json:"tagCount"`
+	AlbumCount     int      `json:"albumCount"`
+	CommentCount   int      `json:"commentCount"`
+	HasLocation    bool     `json:"hasLocation"`
 	Path           string   `json:"path"`
 	RootID         string   `json:"rootId"`
 	RootName       string   `json:"rootName"`
@@ -128,6 +133,7 @@ type BatchDuplicateCleanupCommand struct {
 	ExpectedRevision          string                    `json:"expectedRevision"`
 	Items                     []BatchCleanupPairCommand `json:"items"`
 	ConsolidateNonConflicting bool                      `json:"consolidateNonConflicting"`
+	SmartMerge                bool                      `json:"smartMerge"`
 	Confirmed                 bool                      `json:"confirmed"`
 	VersionRemovalConfirmed   bool                      `json:"versionRemovalConfirmed"`
 	ByteCompare               bool                      `json:"byteCompare"`
@@ -336,7 +342,7 @@ func (l *listener) exactDuplicates(w http.ResponseWriter, r *http.Request) {
 			if state == "" {
 				state = "not-authorized"
 			}
-			out.Members = append(out.Members, ExactMemberDTO{FileID: string(f.ID), PhotoID: string(f.PhotoID), VersionID: string(m.Version), Version: m.Number, Representation: string(f.RepresentationID), Role: m.Role, Format: f.Extraction.Format, Width: f.Extraction.Width, Height: f.Extraction.Height, Bytes: strconv.FormatInt(f.SizeBytes, 10), CaptureDate: m.CaptureDate, Path: f.RelativePath, RootID: string(f.RootID), RootName: names[f.RootID], RootStatus: state, RootKind: kinds[f.RootID], Status: f.Status, SourceRevision: scanning.SourceRevision(f), Reasons: m.Reasons})
+			out.Members = append(out.Members, ExactMemberDTO{FileID: string(f.ID), PhotoID: string(f.PhotoID), VersionID: string(m.Version), Version: m.Number, Representation: string(f.RepresentationID), Role: m.Role, Format: f.Extraction.Format, Width: f.Extraction.Width, Height: f.Extraction.Height, Bytes: strconv.FormatInt(f.SizeBytes, 10), CaptureDate: m.CaptureDate, Description: m.Description, TagCount: m.TagCount, AlbumCount: m.AlbumCount, CommentCount: m.CommentCount, HasLocation: m.HasLocation, Path: f.RelativePath, RootID: string(f.RootID), RootName: names[f.RootID], RootStatus: state, RootKind: kinds[f.RootID], Status: f.Status, SourceRevision: scanning.SourceRevision(f), Reasons: m.Reasons})
 		}
 		out.More = len(members) == 100
 	}
@@ -633,9 +639,11 @@ func consolidateBatchPairs(ctx context.Context, store *catalog.Store, files []ca
 		}
 		if analysis.Status == catalog.ConsolidationConflict {
 			if skipConflicts {
-				// For explicitly human-reviewed near-duplicate pairs, preserve
-				// the keeper's existing conflicting metadata untouched rather
-				// than blocking retirement of the reviewed lower-res copy.
+				// For explicitly human-reviewed duplicate pairs (exact or similar),
+				// still smart-merge every non-conflicting field (proper name over
+				// placeholder, tags, albums, comments, missing GPS/date/rating,
+				// privacy) while preserving the keeper's conflicting scalar values.
+				pairsToConsolidate = append(pairsToConsolidate, p)
 				continue
 			}
 			return 0, catalog.ErrConflict
@@ -653,8 +661,14 @@ func consolidateBatchPairs(ctx context.Context, store *catalog.Store, files []ca
 		if err != nil {
 			return 0, err
 		}
-		if _, err := store.ConsolidateDuplicatePhoto(ctx, p.from, p.to, fromPhoto.Revision, toPhoto.Revision); err != nil {
-			return 0, err
+		if skipConflicts {
+			if _, err := store.ConsolidateDuplicatePhotoSmart(ctx, p.from, p.to, fromPhoto.Revision, toPhoto.Revision); err != nil {
+				return 0, err
+			}
+		} else {
+			if _, err := store.ConsolidateDuplicatePhoto(ctx, p.from, p.to, fromPhoto.Revision, toPhoto.Revision); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if len(pairsToConsolidate) == 0 {
@@ -781,7 +795,7 @@ func (l *listener) executeBatchCleanup(w http.ResponseWriter, r *http.Request, r
 		}
 	}
 	if input.ConsolidateNonConflicting {
-		expected, err = consolidateBatchPairs(r.Context(), l.host.store, files, cleanupItems, expected, !requireSameHash)
+		expected, err = consolidateBatchPairs(r.Context(), l.host.store, files, cleanupItems, expected, input.SmartMerge || !requireSameHash)
 		if err != nil {
 			l.jobProblem(w, err)
 			return

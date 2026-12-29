@@ -3,7 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import {parseSimilarityAnalysisDTO,type BrowseItem,type SimilarityAnalysisDTO,type SimilarityFailureDTO,type SimilarityCandidatesDTO,type SimilarityCandidateDTO,type SimilarityJobDTO,type SimilarityClustersDTO,type SimilarityClusterDTO,type SimilarityClusterMemberDTO} from './contracts';
-  import {actionableClusterOthers,captureDeltaLabel,defaultClusterKeeper,formatMegapixels,metadataBadges,removeStagedRetirement,resolutionDeltaLabel,similarMatchReason,stageSimilarRetirements,totalStagedBytes,type StagedSimilarRetirement} from './duplicateTriage';
+  import {actionableClusterOthers,captureDeltaLabel,defaultClusterKeeper,extractMeaningfulPhotoName,formatMegapixels,mergePreviewSummary,metadataBadges,removeStagedRetirement,resolutionDeltaLabel,similarMatchReason,stageSimilarRetirements,totalStagedBytes,type StagedSimilarRetirement} from './duplicateTriage';
   let {client,selected,onfailure,onchanged=()=>{}}:{client:Client;selected:BrowseItem[];onfailure:(cause:unknown)=>void;onchanged?:()=>void}=$props();
   let busy=$state(false),error=$state(''),message=$state(''),cursor=$state(''),more=$state(true),attempted=$state(0),stored=$state(0),recipe=$state('');
   let failures=$state<SimilarityFailureDTO[]>([]),page=$state<SimilarityCandidatesDTO|null>(null),previewErrors=$state<string[]>([]);
@@ -40,6 +40,7 @@
   const focusedOthers=$derived<SimilarityClusterMemberDTO[]>(focusedCluster&&focusedKeeper?focusedCluster.members.filter(m=>m.fileId!==focusedKeeper.fileId):[]);
   const focusedOther=$derived<SimilarityClusterMemberDTO|undefined>(focusedOthers[Math.min(focusCandidateIndex,Math.max(0,focusedOthers.length-1))]);
   const focusedReason=$derived(focusedCluster&&focusedKeeper?similarMatchReason(focusedCluster.kind,focusedKeeper,focusedOthers):null);
+  const focusedMergePreview=$derived(focusedCluster&&focusedKeeper?mergePreviewSummary(focusedKeeper,actionableClusterOthers(focusedCluster,focusedKeeper.fileId)):'');
 
   onMount(()=>{mounted=true;return()=>{mounted=false}});
 
@@ -163,21 +164,54 @@
   async function retireClusterNow(cluster:SimilarityClusterDTO,keeper:SimilarityClusterMemberDTO,targets:SimilarityClusterMemberDTO[]):Promise<void>{
     if(!clusterPage||!targets.length)return;
     busy=true;error='';
-    try{
-      const op=await client.library.batchCleanupSimilar({
-        requestId:crypto.randomUUID(),
-        expectedRevision:clusterPage.revision,
-        confirmed:true,
-        versionRemovalConfirmed:true,
-        byteCompare:false,
-        consolidateNonConflicting:stageConsolidate,
-        items:targets.map(item=>({
-          keeper:keeper.fileId,
-          remove:item.fileId,
-          keeperRevision:keeper.sourceRevision,
-          removeRevision:item.sourceRevision,
-        })),
+    const fetchFreshRevision=async ():Promise<string>=>{
+      const fresh=await client.library.similarityClusters({
+        offset:clusterOffset,
+        limit:1,
+        rebuild:false,
+        kind:clusterKind,
+        managedOnly:clusterManagedOnly,
+        minBytes:minClusterBytes(),
+        pathPrefix:clusterPathPrefix.trim(),
       });
+      if(clusterPage)clusterPage={...clusterPage,revision:fresh.revision};
+      return fresh.revision;
+    };
+    const submit=(expectedRevision:string)=>client.library.batchCleanupSimilar({
+      requestId:crypto.randomUUID(),
+      expectedRevision,
+      confirmed:true,
+      versionRemovalConfirmed:true,
+      byteCompare:false,
+      consolidateNonConflicting:stageConsolidate,
+      smartMerge:true,
+      items:targets.map(item=>({
+        keeper:keeper.fileId,
+        remove:item.fileId,
+        keeperRevision:keeper.sourceRevision,
+        removeRevision:item.sourceRevision,
+      })),
+    });
+    try{
+      // Refresh catalog revision before submitting (and retry once if a prior
+      // background retirement job bumped catalog_clock.revision mid-request);
+      // per-file keeperRevision/removeRevision still guard against file changes.
+      const rev1=await fetchFreshRevision();
+      let op;
+      try{
+        op=await submit(rev1);
+      }catch(cause){
+        if(cause instanceof APIError&&cause.status===409){
+          const rev2=await fetchFreshRevision();
+          if(rev2!==rev1){
+            op=await submit(rev2);
+          }else{
+            throw cause;
+          }
+        }else{
+          throw cause;
+        }
+      }
       for(const t of targets)staged=removeStagedRetirement(staged,t.fileId);
       message=`Queued retirement of ${targets.length} ${targets.length===1?'duplicate':'duplicates'} to recovery (${op.id}). Undoable in File recovery.`;
       onchanged();
@@ -224,6 +258,7 @@
         versionRemovalConfirmed:true,
         byteCompare:false,
         consolidateNonConflicting:stageConsolidate,
+        smartMerge:true,
         items:staged.map(item=>({
           keeper:item.keeperId,
           remove:item.removeId,
@@ -469,6 +504,7 @@
                 {@const delta=isKeeper?null:captureDeltaLabel(focusedKeeper.captureDate,member.captureDate)}
                 {@const resDelta=isKeeper?'':resolutionDeltaLabel(focusedKeeper,member)}
                 {@const badges=metadataBadges(member)}
+                {@const title=extractMeaningfulPhotoName(member.description,member.path)}
                 <figure class="sim-member-card" class:keeper={isKeeper} class:candidate={!isKeeper&&member.rootKind==='managed'}>
                   <div class="sim-card-top">
                     {#if isKeeper}
@@ -486,6 +522,7 @@
                   </div>
                   <img class="sim-variant-img" src={media(member.fileId,member.sourceRevision)} alt={`${isKeeper?'Keeper':'Variant'}: ${member.path}`}/>
                   <figcaption>
+                    {#if title}<span class="dup-card-title">{title}</span>{/if}
                     <strong class="sim-path">{member.path}</strong>
                     <div class="sim-meta-row">
                       <span>{member.rootName} · {member.format.toUpperCase()} · {formatMegapixels(member.width,member.height)} ({member.width}×{member.height}) · {formatBytes(member.bytes)}</span>
@@ -520,7 +557,11 @@
                 Stage for batch (K)
               </button>
             {/if}
-            <span class="settings-hint" style="margin-left:auto">Moves to File recovery (undoable) · <code>Space</code> blink</span>
+            {#if focusedMergePreview}
+              <span class="dup-merge-pill" data-similarity-merge-preview>Will merge into keeper: <strong>{focusedMergePreview}</strong></span>
+            {:else}
+              <span class="settings-hint" style="margin-left:auto">Moves to File recovery (undoable) · <code>Space</code> blink</span>
+            {/if}
           </div>
         </div>
       {:else}
@@ -697,7 +738,11 @@
             </button>
           {/if}
         </div>
-        <span class="settings-hint">Moves to File recovery (undoable)</span>
+        {#if focusedMergePreview}
+          <span class="dup-merge-pill">Will merge into keeper: <strong>{focusedMergePreview}</strong></span>
+        {:else}
+          <span class="settings-hint">Moves to File recovery (undoable)</span>
+        {/if}
       </footer>
     {/if}
   </dialog>

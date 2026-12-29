@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -373,5 +374,120 @@ func TestConsolidateDuplicatePhotoTagsAlbumsMissingFieldsPrivacyAndConflicts(t *
 	commentPhoto, _ = s.Photo(ctx, commentPhoto.ID)
 	if _, err := s.ConsolidateDuplicatePhoto(ctx, commentPhoto.ID, keeper.ID, commentPhoto.Revision, keeper.Revision); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict on comment holdout, got %v", err)
+	}
+}
+
+func TestConsolidateDuplicatePhotoSmartRetainsProperNameOverPlaceholderAndComments(t *testing.T) {
+	// Unit checks for placeholder & filename extraction.
+	for _, placeholder := range []string{"", "(no name)", "(noname)", "No Name", "IMG_1234", "PXL_20240601_120000", "2021-08-01 - 10-52-40"} {
+		if !IsPlaceholderPhotoName(placeholder) {
+			t.Fatalf("expected %q to be treated as placeholder", placeholder)
+		}
+	}
+	for _, proper := range []string{"Beach Sunset", "Oma 80th Birthday", "Alpine Hike"} {
+		if IsPlaceholderPhotoName(proper) {
+			t.Fatalf("expected %q to be recognized as a proper name", proper)
+		}
+	}
+	if got := ExtractMeaningfulNameFromPath("2021/2021-08/2021-08-01 - 10-52-40 - Beach Sunset - v1 (abc).jpg"); got != "Beach Sunset" {
+		t.Fatalf("ExtractMeaningfulNameFromPath = %q, want %q", got, "Beach Sunset")
+	}
+	if got := ExtractMeaningfulNameFromPath("2021/2021-08/2021-08-01 - 10-52-40 - (no name) - v1 (def).jpg"); got != "" {
+		t.Fatalf("ExtractMeaningfulNameFromPath((no name)) = %q, want empty", got)
+	}
+
+	ctx := context.Background()
+	s, _ := testStore(t)
+
+	// Keeper has "(no name)" and rating=4; retired copy has proper name "Sunset at Santorini",
+	// tag "vacation", album "Greece", comment "Great trip!", and conflicting rating=2.
+	keeper, _, _, _, _ := testGraph(t, s)
+	retired, _, _, _, _ := testGraph(t, s)
+	if _, err := s.db.ExecContext(ctx, "UPDATE photos SET description=? WHERE id=?", "(no name)", keeper.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE photos SET description=? WHERE id=?", "Sunset at Santorini", retired.ID); err != nil {
+		t.Fatal(err)
+	}
+	keeper, _ = s.Photo(ctx, keeper.ID)
+	rating4 := 4
+	if err := s.EditMetadata(ctx, keeper.ID, keeper.Revision, MetadataEdit{Rating: &rating4}); err != nil {
+		t.Fatal(err)
+	}
+	retired, _ = s.Photo(ctx, retired.ID)
+	rating2 := 2
+	tags := []string{"vacation"}
+	if err := s.EditMetadata(ctx, retired.ID, retired.Revision, MetadataEdit{Rating: &rating2, Tags: &tags}); err != nil {
+		t.Fatal(err)
+	}
+	album, err := s.SaveAlbum(ctx, Album{Kind: "manual", Name: "Greece"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditAlbumMembers(ctx, album.ID, album.Revision, []ID{retired.ID}, "add"); err != nil {
+		t.Fatal(err)
+	}
+	retired, _ = s.Photo(ctx, retired.ID)
+	if _, err := s.CreateComment(ctx, retired.ID, retired.Revision, CommentInput{Source: "Great trip!", Format: "plain", Author: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Analysis must recognize "Sunset at Santorini" as replacing placeholder "(no name)", not as a description conflict.
+	analysis, err := s.AnalyzeDuplicateMetadata(ctx, retired.ID, keeper.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if analysis.ResolvedDescription != "Sunset at Santorini" {
+		t.Fatalf("expected ResolvedDescription 'Sunset at Santorini', got %+v", analysis)
+	}
+	if slices.Contains(analysis.Conflicts, "description") {
+		t.Fatalf("placeholder description must not be flagged as description conflict: %+v", analysis)
+	}
+
+	// Smart merge retains proper name, tags, album, and comment while keeping keeper's rating=4.
+	keeper, _ = s.Photo(ctx, keeper.ID)
+	retired, _ = s.Photo(ctx, retired.ID)
+	if _, err := s.ConsolidateDuplicatePhotoSmart(ctx, retired.ID, keeper.ID, retired.Revision, keeper.Revision); err != nil {
+		t.Fatalf("ConsolidateDuplicatePhotoSmart failed: %v", err)
+	}
+	gotKeeper, err := s.Photo(ctx, keeper.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotKeeper.Description != "Sunset at Santorini" {
+		t.Fatalf("keeper description = %q, want %q", gotKeeper.Description, "Sunset at Santorini")
+	}
+	gotRating, err := s.EffectiveMetadata(ctx, Subject{Photo: keeper.ID}, "rating")
+	if err != nil || string(gotRating.Value.Value) != "4" {
+		t.Fatalf("keeper rating should remain 4, got %+v %v", gotRating, err)
+	}
+	var comments int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM comments WHERE photo_id=? AND deleted=0 AND source='Great trip!'", keeper.ID).Scan(&comments); err != nil || comments != 1 {
+		t.Fatalf("expected retired comment copied onto keeper, got %d %v", comments, err)
+	}
+
+	// Filename-only proper name fallback when both photos have empty description.
+	k2, _, _, fK2, _ := testGraph(t, s)
+	r2, _, _, fR2, _ := testGraph(t, s)
+	if _, err := s.db.ExecContext(ctx, "UPDATE photos SET description='' WHERE id IN (?,?)", k2.ID, r2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE file_instances SET relative_path=? WHERE id=?", "2021/2021-08/2021-08-01 - 10-52-40 - (no name) - v1 (a1).jpg", fK2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE file_instances SET relative_path=? WHERE id=?", "2021/2021-08/2021-08-01 - 10-52-40 - Alpine Hike - v1 (b2).jpg", fR2.ID); err != nil {
+		t.Fatal(err)
+	}
+	k2, _ = s.Photo(ctx, k2.ID)
+	r2, _ = s.Photo(ctx, r2.ID)
+	if _, err := s.ConsolidateDuplicatePhoto(ctx, r2.ID, k2.ID, r2.Revision, k2.Revision); err != nil {
+		t.Fatalf("filename-title consolidation failed: %v", err)
+	}
+	k2After, err := s.Photo(ctx, k2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k2After.Description != "Alpine Hike" {
+		t.Fatalf("expected filename title 'Alpine Hike' retained on keeper, got %q", k2After.Description)
 	}
 }

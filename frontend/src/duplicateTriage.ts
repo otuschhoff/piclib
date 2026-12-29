@@ -235,3 +235,93 @@ export function similarMatchReason(
     tone,
   };
 }
+
+// Verifies that the chosen keeper and every extra copy scheduled for retirement
+// still exist with identical sourceRevision and present/available status in a
+// freshly fetched exact-group snapshot before retrying across a catalog-clock bump.
+export function exactGroupStillMatches(
+  freshMembers: Pick<ExactMemberDTO, 'fileId' | 'sourceRevision' | 'status' | 'rootStatus' | 'rootKind'>[],
+  keeper: Pick<ExactMemberDTO, 'fileId' | 'sourceRevision'>,
+  extras: Pick<ExactMemberDTO, 'fileId' | 'sourceRevision'>[],
+): boolean {
+  const byId = new Map(freshMembers.map((m) => [m.fileId, m]));
+  const freshKeeper = byId.get(keeper.fileId);
+  if (!freshKeeper || freshKeeper.sourceRevision !== keeper.sourceRevision || freshKeeper.status !== 'present' || freshKeeper.rootStatus !== 'available') {
+    return false;
+  }
+  return extras.every((extra) => {
+    const fresh = byId.get(extra.fileId);
+    return !!fresh && fresh.sourceRevision === extra.sourceRevision && fresh.status === 'present' && fresh.rootStatus === 'available' && fresh.rootKind === 'managed';
+  });
+}
+
+const placeholderNames = new Set([
+  '', '(no name)', '(noname)', 'no name', 'noname', 'unnamed', 'untitled',
+]);
+const cameraStemRe = /^(?:img|pxl|dsc|dscn|dscf|mvimg|vid|mov|cimg|sam|wa|p\d{6,}|screenshot|bildschirmfoto|whatsapp\s*image|signal|burst|pano|hdr|raw)(?:[\s\-_.]*\d[\d\s\-_.]*(?:wa\d+|hdr|mp|burst\d*|cover)?)+(?:\s*\(\d+\))?$/i;
+const dateOnlyRe = /^(?:19|20)\d{2}[\s\-_.:T]*(?:\d{2}[\s\-_.:T]*){1,6}(?:\(\d+\))?$/;
+const hexOnlyRe = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const trailingTokenRe = /(?:\s*-\s*v\d+)?\s*\([a-z0-9]{1,8}\)\s*$/i;
+const leadingDateRe = /^(?:(?:19|20)\d{2}[-_.]\d{2}[-_.]\d{2})(?:\s*[-_T ]\s*\d{2}[-_.:]\d{2}(?:[-_.:]\d{2})?)?\s*[-_ ]+\s*/;
+
+export function isPlaceholderPhotoName(value: string): boolean {
+  const s = (value ?? '').trim();
+  if (placeholderNames.has(s.toLowerCase())) return true;
+  return cameraStemRe.test(s) || dateOnlyRe.test(s) || hexOnlyRe.test(s);
+}
+
+export function extractMeaningfulPhotoName(description: string, relPath: string): string {
+  const desc = (description ?? '').trim();
+  if (!isPlaceholderPhotoName(desc)) return desc;
+  const normalized = (relPath ?? '').replaceAll('\\', '/').trim();
+  const base = normalized.slice(normalized.lastIndexOf('/') + 1);
+  const dot = base.lastIndexOf('.');
+  let candidate = (dot > 0 ? base.slice(0, dot) : base).trim();
+  for (let i = 0; i < 2; i++) {
+    const next = candidate.replace(trailingTokenRe, '').trim();
+    if (next === candidate) break;
+    candidate = next;
+  }
+  candidate = candidate.replace(leadingDateRe, '').replace(/^[\s\-_.,]+|[\s\-_.,]+$/g, '');
+  return isPlaceholderPhotoName(candidate) ? '' : candidate;
+}
+
+export interface MergeableMemberInfo {
+  photoId: string;
+  description: string;
+  path: string;
+  captureDate?: string;
+  tagCount: number;
+  albumCount: number;
+  commentCount: number;
+  hasLocation: boolean;
+}
+
+// Summarizes what non-conflicting name and metadata will be retained from the
+// retired duplicate copy(s) into the chosen keeper before executing cleanup.
+export function mergePreviewSummary(keeper: MergeableMemberInfo | null | undefined, extras: MergeableMemberInfo[]): string {
+  if (!keeper || !extras.length) return '';
+  const distinctExtras = extras.filter((e) => e.photoId !== keeper.photoId);
+  if (!distinctExtras.length) return '';
+  const parts: string[] = [];
+  const keeperExplicit = !isPlaceholderPhotoName(keeper.description) ? keeper.description.trim() : '';
+  const keeperPathName = !keeperExplicit ? extractMeaningfulPhotoName('', keeper.path) : '';
+  if (!keeperExplicit) {
+    const betterExplicit = distinctExtras.map((e) => (!isPlaceholderPhotoName(e.description) ? e.description.trim() : '')).find(Boolean);
+    if (betterExplicit) {
+      parts.push(`name "${betterExplicit}"`);
+    } else if (!keeperPathName) {
+      const betterPath = distinctExtras.map((e) => extractMeaningfulPhotoName('', e.path)).find(Boolean);
+      if (betterPath) parts.push(`name "${betterPath}"`);
+    }
+  }
+  if (!keeper.hasLocation && distinctExtras.some((e) => e.hasLocation)) parts.push('GPS');
+  if (!keeper.captureDate?.trim() && distinctExtras.some((e) => !!e.captureDate?.trim())) parts.push('capture date');
+  const extraTags = distinctExtras.reduce((n, e) => n + e.tagCount, 0);
+  if (extraTags > 0) parts.push(extraTags === 1 ? 'label' : 'labels');
+  const extraAlbums = distinctExtras.reduce((n, e) => n + e.albumCount, 0);
+  if (extraAlbums > 0) parts.push(extraAlbums === 1 ? 'album' : 'albums');
+  const extraComments = distinctExtras.reduce((n, e) => n + e.commentCount, 0);
+  if (extraComments > 0) parts.push(extraComments === 1 ? '1 comment' : `${extraComments} comments`);
+  return parts.join(', ');
+}

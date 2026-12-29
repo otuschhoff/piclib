@@ -589,6 +589,7 @@ type SimilarityClusterMember struct {
 	RootKind       string
 	Revision       string
 	CaptureDate    string
+	Description    string
 	TagCount       int
 	AlbumCount     int
 	CommentCount   int
@@ -858,6 +859,7 @@ func (s *Store) RebuildSimilarityClusters(ctx context.Context) (int, error) {
 
 const similarityClusterMembersQuery = `SELECT ` + observedColumns + `,v.id,v.number,r.format,r.role,m.pixel_area,m.is_highest_res,rt.kind,coalesce(d.source_revision,''),
 	coalesce(pv.date_key,''),
+	p.description,
 	(SELECT count(*) FROM photo_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.photo_id=p.id AND t.deleted=0),
 	(SELECT count(*) FROM album_photos ap JOIN albums al ON al.id=ap.album_id WHERE ap.photo_id=p.id AND al.deleted=0 AND al.kind='manual'),
 	(SELECT count(*) FROM comments cm WHERE cm.photo_id=p.id AND cm.deleted=0),
@@ -890,7 +892,7 @@ func loadClusterMembers(ctx context.Context, db *sql.DB, clusterID int64) ([]Sim
 		var sig, data string
 		var rawDesc []byte
 		f := &mem.File
-		if err := mrows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &mem.Version, &mem.Number, &mem.Format, &mem.Role, &mem.PixelArea, &mem.IsHighestRes, &mem.RootKind, &mem.Revision, &mem.CaptureDate, &mem.TagCount, &mem.AlbumCount, &mem.CommentCount, &mem.HasLocation, &mem.HasDescription, &rawDesc); err != nil {
+		if err := mrows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &mem.Version, &mem.Number, &mem.Format, &mem.Role, &mem.PixelArea, &mem.IsHighestRes, &mem.RootKind, &mem.Revision, &mem.CaptureDate, &mem.Description, &mem.TagCount, &mem.AlbumCount, &mem.CommentCount, &mem.HasLocation, &mem.HasDescription, &rawDesc); err != nil {
 			return nil, errors.Join(err, mrows.Close())
 		}
 		if err := json.Unmarshal([]byte(sig), &f.Signature); err != nil {

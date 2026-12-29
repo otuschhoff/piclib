@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/otuschhoff/piclib/internal/source"
 )
@@ -235,6 +238,11 @@ type ExactMember struct {
 	Number        int
 	Role          string
 	CaptureDate   string
+	Description   string
+	TagCount      int
+	AlbumCount    int
+	CommentCount  int
+	HasLocation   bool
 	Preferred     bool
 	RawAvailable  bool
 	MetadataCount int64
@@ -249,6 +257,11 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 	out = []ExactMember{}
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		rows, err := db.QueryContext(ctx, `SELECT `+observedColumns+`,v.id,v.number,r.role,coalesce(pv.date_key,''),
+			p.description,
+			(SELECT count(*) FROM photo_tags pt JOIN tags t ON t.id=pt.tag_id WHERE pt.photo_id=p.id AND t.deleted=0),
+			(SELECT count(*) FROM album_photos ap JOIN albums al ON al.id=ap.album_id WHERE ap.photo_id=p.id AND al.deleted=0 AND al.kind='manual'),
+			(SELECT count(*) FROM comments cm WHERE cm.photo_id=p.id AND cm.deleted=0),
+			coalesce(pv.location_state='located',0),
 			coalesce((p.preferred_version_id=v.id AND v.preferred_representation_id=r.id),0),
 			EXISTS(SELECT 1 FROM representations rr JOIN photo_versions vv ON vv.id=rr.version_id JOIN file_instances rf ON rf.representation_id=rr.id WHERE vv.photo_id=p.id AND rr.role='raw' AND rf.status='present'),
 			(SELECT count(DISTINCT field) FROM metadata_values m WHERE m.photo_id=p.id AND m.accepted=1),
@@ -256,6 +269,7 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			 CASE WHEN coalesce(json_array_length(json_extract(o.extraction,'$.warnings')),0)>0 THEN -100000 ELSE 0 END+
 			 CASE WHEN p.preferred_version_id=v.id AND v.preferred_representation_id=r.id THEN 10000 ELSE 0 END+
 			 CASE WHEN EXISTS(SELECT 1 FROM representations rr JOIN photo_versions vv ON vv.id=rr.version_id JOIN file_instances rf ON rf.representation_id=rr.id WHERE vv.photo_id=p.id AND rr.role='raw' AND rf.status='present') THEN 1000 ELSE 0 END+
+			 CASE WHEN trim(p.description)!='' AND lower(trim(p.description)) NOT IN ('(no name)','(noname)','no name','noname','unnamed','untitled','photo') THEN 500 ELSE 0 END+
 			 min((SELECT count(DISTINCT field) FROM metadata_values m WHERE m.photo_id=p.id AND m.accepted=1),999)) AS score
 			`+observedJoin+` JOIN photos p ON p.id=v.photo_id LEFT JOIN photo_views pv ON pv.photo_id=p.id
 			WHERE o.sha256=? AND p.deleted=0 AND f.status!='retired' AND (p.private=0 OR ?)
@@ -268,7 +282,7 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			var m ExactMember
 			var sig, data string
 			f := &m.File
-			if err := rows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &m.Version, &m.Number, &m.Role, &m.CaptureDate, &m.Preferred, &m.RawAvailable, &m.MetadataCount, &m.Score); err != nil {
+			if err := rows.Scan(&f.ID, &f.RepresentationID, &f.RootID, &f.RelativePath, &f.Status, &f.SizeBytes, &f.ModifiedNS, &f.Revision, &f.PhotoID, &sig, &f.SHA256, &f.Pipeline, &data, &f.Orientation, &m.Version, &m.Number, &m.Role, &m.CaptureDate, &m.Description, &m.TagCount, &m.AlbumCount, &m.CommentCount, &m.HasLocation, &m.Preferred, &m.RawAvailable, &m.MetadataCount, &m.Score); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(sig), &f.Signature); err != nil {
@@ -463,12 +477,64 @@ type BatchCleanupItem struct {
 }
 
 type DuplicateConsolidationAnalysis struct {
-	Status        string
-	MissingFields []string
-	AddedTags     []string
-	AddedAlbums   []ID
-	Conflicts     []string
-	Summary       string
+	Status              string
+	MissingFields       []string
+	ResolvedDescription string
+	AddedTags           []string
+	AddedAlbums         []ID
+	AddedComments       int
+	Conflicts           []string
+	Summary             string
+}
+
+var (
+	dupPlaceholderExact = map[string]bool{
+		"": true, "(no name)": true, "(noname)": true, "no name": true, "noname": true,
+		"unnamed": true, "untitled": true,
+	}
+	dupCameraStemRe    = regexp.MustCompile(`(?i)^(?:img|pxl|dsc|dscn|dscf|mvimg|vid|mov|cimg|sam|wa|p\d{6,}|screenshot|bildschirmfoto|whatsapp\s*image|signal|burst|pano|hdr|raw)(?:[\s\-_.]*\d[\d\s\-_.]*(?:wa\d+|hdr|mp|burst\d*|cover)?)+(?:\s*\(\d+\))?$`)
+	dupDateOnlyRe      = regexp.MustCompile(`^(?:19|20)\d{2}[\s\-_.:T]*(?:\d{2}[\s\-_.:T]*){1,6}(?:\(\d+\))?$`)
+	dupHexOnlyRe       = regexp.MustCompile(`(?i)^[0-9a-f]{16,}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	dupTrailingTokenRe = regexp.MustCompile(`(?i)(?:\s*-\s*v\d+)?\s*\([a-z0-9]{1,8}\)\s*$`)
+	dupLeadingDateRe   = regexp.MustCompile(`^(?:(?:19|20)\d{2}[-_.]\d{2}[-_.]\d{2})(?:\s*[-_T ]\s*\d{2}[-_.:]\d{2}(?:[-_.:]\d{2})?)?\s*[-_ ]+\s*`)
+)
+
+// IsPlaceholderPhotoName reports whether s is empty, "(no name)"/"(noname)",
+// a bare camera/device filename stem (IMG_1234, PXL_..., DSC...), a pure
+// date/timestamp, or a raw hex/UUID token rather than a human-chosen title.
+func IsPlaceholderPhotoName(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if dupPlaceholderExact[strings.ToLower(trimmed)] {
+		return true
+	}
+	return dupCameraStemRe.MatchString(trimmed) || dupDateOnlyRe.MatchString(trimmed) || dupHexOnlyRe.MatchString(trimmed)
+}
+
+// ExtractMeaningfulNameFromPath extracts a human-chosen title from a managed or
+// ordinary relative photo path (e.g. "2021-08-01 - 10-52-40 - Beach Sunset - v1 (abc).jpg"
+// -> "Beach Sunset"), returning "" if only dates, camera stems, or "(no name)" remain.
+func ExtractMeaningfulNameFromPath(relPath string) string {
+	base := path.Base(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"))
+	if base == "" || base == "." || base == "/" {
+		return ""
+	}
+	if ext := path.Ext(base); ext != "" {
+		base = strings.TrimSuffix(base, ext)
+	}
+	candidate := strings.TrimSpace(base)
+	for range 2 {
+		next := strings.TrimSpace(dupTrailingTokenRe.ReplaceAllString(candidate, ""))
+		if next == candidate {
+			break
+		}
+		candidate = next
+	}
+	candidate = strings.TrimSpace(dupLeadingDateRe.ReplaceAllString(candidate, ""))
+	candidate = strings.Trim(candidate, " \t-_.,")
+	if IsPlaceholderPhotoName(candidate) {
+		return ""
+	}
+	return candidate
 }
 
 type BatchCleanupSkip struct {
@@ -488,15 +554,17 @@ type BatchCleanupPreview struct {
 }
 
 type photoFingerprint struct {
-	description string
-	fields      map[string]string
-	fieldIDs    map[string]int64
-	fieldMeta   map[string][2]string // [source_ref, source_revision]
-	tags        map[ID]bool
-	tagNames    []string
-	tagKeys     map[string]bool
-	albums      map[ID]bool
-	comments    int
+	description  string
+	explicitName string
+	pathName     string
+	fields       map[string]string
+	fieldIDs     map[string]int64
+	fieldMeta    map[string][2]string // [source_ref, source_revision]
+	tags         map[ID]bool
+	tagNames     []string
+	tagKeys      map[string]bool
+	albums       map[ID]bool
+	comments     int
 }
 
 type fingerprintQueryer interface {
@@ -586,6 +654,31 @@ func readPhotoFingerprint(ctx context.Context, db fingerprintQueryer, id ID) (ph
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM comments WHERE photo_id=? AND deleted=0", id).Scan(&fp.comments); err != nil {
 		return fp, err
 	}
+	if !IsPlaceholderPhotoName(fp.description) {
+		fp.explicitName = strings.TrimSpace(fp.description)
+	} else {
+		prows, err := db.QueryContext(ctx, `SELECT f.relative_path FROM file_instances f
+			JOIN representations r ON r.id=f.representation_id
+			JOIN photo_versions v ON v.id=r.version_id
+			WHERE v.photo_id=? AND f.status!='retired'
+			ORDER BY (f.status='present') DESC, f.id ASC LIMIT 8`, id)
+		if err != nil {
+			return fp, err
+		}
+		for prows.Next() {
+			var rel string
+			if err := prows.Scan(&rel); err != nil {
+				return fp, errors.Join(err, prows.Close())
+			}
+			if name := ExtractMeaningfulNameFromPath(rel); name != "" {
+				fp.pathName = name
+				break
+			}
+		}
+		if err := errors.Join(prows.Err(), prows.Close()); err != nil {
+			return fp, err
+		}
+	}
 	return fp, nil
 }
 
@@ -593,19 +686,35 @@ func analyzePhotoConsolidation(src, dst photoFingerprint) DuplicateConsolidation
 	var out DuplicateConsolidationAnalysis
 	if src.comments > 0 {
 		out.Conflicts = append(out.Conflicts, "comments")
+		out.AddedComments = src.comments
 	}
-	srcDesc := strings.TrimSpace(src.description)
-	dstDesc := strings.TrimSpace(dst.description)
-	if srcDesc != "" {
-		if dstDesc == "" {
-			out.MissingFields = append(out.MissingFields, "description")
-		} else if srcDesc != dstDesc {
+	// Tier 1: explicit non-placeholder catalog descriptions always take precedence
+	// over unnamed/placeholder photos (even if the unnamed photo has an arbitrary filename).
+	// Tier 2: when neither photo has an explicit description, promote a meaningful
+	// filename title if the keeper's filename is a placeholder like "(no name)" or IMG_*.
+	switch {
+	case src.explicitName != "" && dst.explicitName == "":
+		out.MissingFields = append(out.MissingFields, "description")
+		out.ResolvedDescription = src.explicitName
+	case src.explicitName != "" && dst.explicitName != "":
+		if !strings.EqualFold(src.explicitName, dst.explicitName) {
 			out.Conflicts = append(out.Conflicts, "description")
 		}
+	case src.explicitName == "" && dst.explicitName == "" && src.pathName != "" && dst.pathName == "":
+		out.MissingFields = append(out.MissingFields, "description")
+		out.ResolvedDescription = src.pathName
 	}
 	for _, field := range []string{"rating", "capture_date", "location"} {
 		sv := src.fields[field]
 		dv := dst.fields[field]
+		if field == "rating" {
+			if sv == "0" {
+				sv = ""
+			}
+			if dv == "0" {
+				dv = ""
+			}
+		}
 		if sv == "" {
 			continue
 		}
@@ -629,6 +738,7 @@ func analyzePhotoConsolidation(src, dst photoFingerprint) DuplicateConsolidation
 
 	if len(out.Conflicts) > 0 {
 		out.Status = ConsolidationConflict
+		out.Summary = formatConsolidationSummary(out.AddedTags, out.AddedAlbums, out.MissingFields, out.ResolvedDescription, out.AddedComments)
 		return out
 	}
 	if len(out.MissingFields) == 0 && len(out.AddedTags) == 0 && len(out.AddedAlbums) == 0 {
@@ -636,12 +746,19 @@ func analyzePhotoConsolidation(src, dst photoFingerprint) DuplicateConsolidation
 		return out
 	}
 	out.Status = ConsolidationAuto
-	out.Summary = formatConsolidationSummary(out.AddedTags, out.AddedAlbums, out.MissingFields)
+	out.Summary = formatConsolidationSummary(out.AddedTags, out.AddedAlbums, out.MissingFields, out.ResolvedDescription, 0)
 	return out
 }
 
-func formatConsolidationSummary(tags []string, albums []ID, missing []string) string {
+func formatConsolidationSummary(tags []string, albums []ID, missing []string, resolvedName string, comments int) string {
 	var parts []string
+	for _, f := range missing {
+		if f == "description" && resolvedName != "" {
+			parts = append(parts, fmt.Sprintf("+name %q", resolvedName))
+		} else {
+			parts = append(parts, "+"+f)
+		}
+	}
 	if len(tags) == 1 {
 		parts = append(parts, "+1 tag")
 	} else if len(tags) > 1 {
@@ -652,8 +769,10 @@ func formatConsolidationSummary(tags []string, albums []ID, missing []string) st
 	} else if len(albums) > 1 {
 		parts = append(parts, fmt.Sprintf("+%d albums", len(albums)))
 	}
-	for _, f := range missing {
-		parts = append(parts, "+"+f)
+	if comments == 1 {
+		parts = append(parts, "+1 comment")
+	} else if comments > 1 {
+		parts = append(parts, fmt.Sprintf("+%d comments", comments))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -777,10 +896,78 @@ func applyAlbumUnion(ctx context.Context, tx *sql.Tx, to ID, albums []ID) error 
 	return nil
 }
 
+func applyCommentUnion(ctx context.Context, tx *sql.Tx, from, to ID) (int, error) {
+	existing := map[string]bool{}
+	erows, err := tx.QueryContext(ctx, "SELECT author,source FROM comments WHERE photo_id=? AND deleted=0", to)
+	if err != nil {
+		return 0, err
+	}
+	for erows.Next() {
+		var author, src string
+		if err := erows.Scan(&author, &src); err != nil {
+			return 0, errors.Join(err, erows.Close())
+		}
+		existing[author+"\x00"+strings.TrimSpace(src)] = true
+	}
+	if err := errors.Join(erows.Err(), erows.Close()); err != nil {
+		return 0, err
+	}
+	type commentRow struct {
+		originID ID
+		source   string
+		readable string
+		format   string
+		author   string
+		created  string
+	}
+	srows, err := tx.QueryContext(ctx, "SELECT origin_photo_id,source,readable,format,author,created_at FROM comments WHERE photo_id=? AND deleted=0 ORDER BY created_at ASC, id ASC", from)
+	if err != nil {
+		return 0, err
+	}
+	var toCopy []commentRow
+	for srows.Next() {
+		var row commentRow
+		if err := srows.Scan(&row.originID, &row.source, &row.readable, &row.format, &row.author, &row.created); err != nil {
+			return 0, errors.Join(err, srows.Close())
+		}
+		key := row.author + "\x00" + strings.TrimSpace(row.source)
+		if !existing[key] {
+			existing[key] = true
+			toCopy = append(toCopy, row)
+		}
+	}
+	if err := errors.Join(srows.Err(), srows.Close()); err != nil {
+		return 0, err
+	}
+	for _, c := range toCopy {
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO comments(id,photo_id,origin_photo_id,version_id,source,readable,format,author,revision,deleted,created_at,updated_at) VALUES(?,?,?,NULL,?,?,?,?,1,0,?,?)",
+			uuid.NewString(), to, c.originID, c.source, c.readable, c.format, c.author, c.created, c.created,
+		); err != nil {
+			return 0, err
+		}
+	}
+	return len(toCopy), nil
+}
+
 // ConsolidateDuplicatePhoto copies non-conflicting tags, album memberships, and
-// missing scalar metadata from `from` onto `to` in a single atomic transaction.
+// missing scalar metadata (including replacing placeholder names like "(no name)"
+// with a proper name) from `from` onto `to` in a single atomic transaction.
 // It returns ErrConflict if any scalar field conflicts or `from` has comments.
 func (s *Store) ConsolidateDuplicatePhoto(ctx context.Context, from, to ID, fromRevision, toRevision int64) (DuplicateConsolidationAnalysis, error) {
+	return s.consolidateDuplicatePhoto(ctx, from, to, fromRevision, toRevision, false)
+}
+
+// ConsolidateDuplicatePhotoSmart performs a best-effort non-destructive metadata
+// merge for explicitly human-reviewed duplicate retirements: it always retains
+// proper names over placeholders, unions tags, albums, and comments, copies any
+// missing scalar metadata (capture_date, location, rating), and propagates
+// privacy while preserving the keeper's values for any truly conflicting fields.
+func (s *Store) ConsolidateDuplicatePhotoSmart(ctx context.Context, from, to ID, fromRevision, toRevision int64) (DuplicateConsolidationAnalysis, error) {
+	return s.consolidateDuplicatePhoto(ctx, from, to, fromRevision, toRevision, true)
+}
+
+func (s *Store) consolidateDuplicatePhoto(ctx context.Context, from, to ID, fromRevision, toRevision int64, smart bool) (DuplicateConsolidationAnalysis, error) {
 	if from == to {
 		return DuplicateConsolidationAnalysis{Status: ConsolidationIdentical}, nil
 	}
@@ -815,14 +1002,15 @@ func (s *Store) ConsolidateDuplicatePhoto(ctx context.Context, from, to ID, from
 			return err
 		}
 		out = analyzePhotoConsolidation(src, dst)
-		if out.Status == ConsolidationConflict {
+		if !smart && out.Status == ConsolidationConflict {
 			return fmt.Errorf("%w: conflicting duplicate metadata (%s)", ErrConflict, strings.Join(out.Conflicts, ", "))
 		}
 		privacyChanged, err := propagatePhotoPrivacy(ctx, tx, fromPrivate, to)
 		if err != nil {
 			return err
 		}
-		if out.Status == ConsolidationIdentical && !privacyChanged {
+		hasWork := len(out.MissingFields) > 0 || len(out.AddedTags) > 0 || len(out.AddedAlbums) > 0 || (smart && out.AddedComments > 0)
+		if !hasWork && !privacyChanged {
 			return nil
 		}
 		var zone string
@@ -844,7 +1032,10 @@ func (s *Store) ConsolidateDuplicatePhoto(ctx context.Context, from, to ID, from
 		for _, field := range out.MissingFields {
 			raw := src.fields[field]
 			if field == "description" {
-				raw = src.description
+				raw = out.ResolvedDescription
+				if raw == "" {
+					raw = src.description
+				}
 			}
 			meta := src.fieldMeta[field]
 			auditRev := "duplicate-consolidate:" + string(from) + ":" + strconv.FormatInt(src.fieldIDs[field], 10)
@@ -860,8 +1051,18 @@ func (s *Store) ConsolidateDuplicatePhoto(ctx context.Context, from, to ID, from
 		if err := applyAlbumUnion(ctx, tx, to, out.AddedAlbums); err != nil {
 			return err
 		}
-		if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", to, toRevision)); err != nil {
-			return err
+		copiedComments := 0
+		if smart && out.AddedComments > 0 {
+			copiedComments, err = applyCommentUnion(ctx, tx, from, to)
+			if err != nil {
+				return err
+			}
+			out.AddedComments = copiedComments
+		}
+		if hasWork || copiedComments > 0 {
+			if err := changed(tx.ExecContext(ctx, "UPDATE photos SET revision=revision+1 WHERE id=? AND revision=? AND deleted=0", to, toRevision)); err != nil {
+				return err
+			}
 		}
 		if len(out.AddedTags) > 0 {
 			return recordMetadataTagHistory(ctx, tx, to, tagBefore, priorTags, "replace")

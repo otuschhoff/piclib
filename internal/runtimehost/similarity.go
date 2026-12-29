@@ -305,6 +305,7 @@ type SimilarityClusterMemberDTO struct {
 	SourceRevision    string  `json:"sourceRevision"`
 	CandidateRevision string  `json:"candidateRevision"`
 	CaptureDate       string  `json:"captureDate"`
+	Description       string  `json:"description"`
 	TagCount          int     `json:"tagCount"`
 	AlbumCount        int     `json:"albumCount"`
 	CommentCount      int     `json:"commentCount"`
@@ -567,6 +568,7 @@ func (l *listener) similarityClusters(w http.ResponseWriter, r *http.Request) {
 				SourceRevision:    scanning.SourceRevision(m.File),
 				CandidateRevision: m.Revision,
 				CaptureDate:       m.CaptureDate,
+				Description:       m.Description,
 				TagCount:          m.TagCount,
 				AlbumCount:        m.AlbumCount,
 				CommentCount:      m.CommentCount,

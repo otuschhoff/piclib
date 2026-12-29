@@ -4,9 +4,13 @@ import {
   actionableClusterOthers,
   captureDeltaLabel,
   defaultClusterKeeper,
+  exactGroupStillMatches,
   exactMatchReason,
+  extractMeaningfulPhotoName,
   formatMegapixels,
   groupBatchItemsByFolderPair,
+  isPlaceholderPhotoName,
+  mergePreviewSummary,
   metadataBadges,
   parentFolder,
   removeStagedRetirement,
@@ -37,6 +41,7 @@ function makeMember(overrides: Partial<SimilarityClusterMemberDTO> = {}): Simila
     sourceRevision: 'rev-1',
     candidateRevision: 'cand-1',
     captureDate: '2024-06-01T12:00:00Z',
+    description: '',
     tagCount: 0,
     albumCount: 0,
     commentCount: 0,
@@ -178,5 +183,30 @@ describe('duplicateTriage pure helpers', () => {
     expect(simBurst.badge).toBe('Similar · 97–99% confidence');
     expect(simBurst.tone).toBe('warn');
     expect(simBurst.details).toContain('possible burst');
+  });
+
+  it('allows catalog-clock retry only when keeper and extra file sourceRevisions are unchanged', () => {
+    const fresh = [
+      {fileId: 'k1', sourceRevision: 'rev-k', status: 'present', rootStatus: 'available', rootKind: 'managed'},
+      {fileId: 'r1', sourceRevision: 'rev-r', status: 'present', rootStatus: 'available', rootKind: 'managed'},
+    ];
+    expect(exactGroupStillMatches(fresh, {fileId: 'k1', sourceRevision: 'rev-k'}, [{fileId: 'r1', sourceRevision: 'rev-r'}])).toBe(true);
+    expect(exactGroupStillMatches(fresh, {fileId: 'k1', sourceRevision: 'rev-k'}, [{fileId: 'r1', sourceRevision: 'stale-rev'}])).toBe(false);
+    expect(exactGroupStillMatches([{...fresh[0]!, status: 'missing'}, fresh[1]!], {fileId: 'k1', sourceRevision: 'rev-k'}, [{fileId: 'r1', sourceRevision: 'rev-r'}])).toBe(false);
+    expect(exactGroupStillMatches([fresh[0]!, {...fresh[1]!, rootKind: 'reference'}], {fileId: 'k1', sourceRevision: 'rev-k'}, [{fileId: 'r1', sourceRevision: 'rev-r'}])).toBe(false);
+  });
+
+  it('detects placeholder names and previews retained name and metadata merges', () => {
+    expect(isPlaceholderPhotoName('(no name)')).toBe(true);
+    expect(isPlaceholderPhotoName('(noname)')).toBe(true);
+    expect(isPlaceholderPhotoName('IMG_20240601_120000')).toBe(true);
+    expect(isPlaceholderPhotoName('Beach Sunset')).toBe(false);
+    expect(extractMeaningfulPhotoName('(no name)', '2021/2021-08/2021-08-01 - 10-52-40 - Beach Sunset - v1 (abc).jpg')).toBe('Beach Sunset');
+    expect(extractMeaningfulPhotoName('(no name)', '2021/2021-08/2021-08-01 - 10-52-40 - (no name) - v1 (def).jpg')).toBe('');
+
+    const keeper = {photoId: '1', description: '(no name)', path: '2021/2021-08-01 - 10-52-40 - (no name) - v1 (a).jpg', captureDate: '2021-08-01T10:52:40Z', tagCount: 0, albumCount: 0, commentCount: 0, hasLocation: false};
+    const namedCopy = {photoId: '2', description: 'Sunset at Santorini', path: '2021/Sunset.jpg', captureDate: '2021-08-01T10:52:40Z', tagCount: 2, albumCount: 1, commentCount: 1, hasLocation: true};
+    expect(mergePreviewSummary(keeper, [namedCopy])).toBe('name "Sunset at Santorini", GPS, labels, album, 1 comment');
+    expect(mergePreviewSummary(namedCopy, [keeper])).toBe('');
   });
 });
