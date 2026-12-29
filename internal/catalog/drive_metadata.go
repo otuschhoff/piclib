@@ -68,6 +68,35 @@ func (s *Store) DriveMetadataIdentity(ctx context.Context, namespace, kind, loca
 	return remote, err
 }
 
+// DriveMetadataIdentities loads all portable identity mappings for a selection
+// namespace in one read so large Preview/Apply runs avoid tens of thousands of
+// per-entity SQLite queries.
+func (s *Store) DriveMetadataIdentities(ctx context.Context, namespace string) (map[string]string, error) {
+	if namespace == "" {
+		return nil, fmt.Errorf("%w: drive metadata identities require a non-empty namespace", ErrInvariant)
+	}
+	out := map[string]string{}
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := driveOwner(ctx, db); err != nil {
+			return err
+		}
+		rows, err := db.QueryContext(ctx, "SELECT kind,local_id,remote_id FROM drive_metadata_entities WHERE namespace=?", namespace)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var kind, local, remote string
+			if err := rows.Scan(&kind, &local, &remote); err != nil {
+				return err
+			}
+			out[kind+"\x00"+local] = remote
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // MergeDriveMetadata is a validated, bounded native catalog merge, not a
 // portable restore. Remote identifiers are namespaced; they convey no authority.
 // The caller obtains fresh review and supplies the current catalog clock.

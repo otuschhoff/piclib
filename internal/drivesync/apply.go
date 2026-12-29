@@ -792,6 +792,10 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 	if err != nil {
 		return err
 	}
+	identities, err := s.cfg.Store.DriveMetadataIdentities(ctx, sel.ID)
+	if err != nil {
+		return err
+	}
 	verifyTotal := 0
 	for _, i := range manifestItems {
 		if !i.Tombstone {
@@ -873,7 +877,7 @@ func (s *Service) Run(ctx context.Context, id string, progress func(int64) error
 				}
 			}
 			if !strings.HasSuffix(key, ":sidecar") {
-				m, err := s.metadata(ctx, sel, local)
+				m, err := s.metadataWithIdentities(ctx, sel, local, identities)
 				if err != nil {
 					return err
 				}

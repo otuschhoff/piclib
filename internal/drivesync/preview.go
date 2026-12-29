@@ -80,6 +80,19 @@ func (s *Service) permit(ctx context.Context, selection Selection, epoch int64) 
 }
 
 func (s *Service) metadata(ctx context.Context, selection Selection, f catalog.PlanningFile) (Metadata, error) {
+	return s.metadataWithIdentities(ctx, selection, f, nil)
+}
+
+func (s *Service) metadataWithIdentities(ctx context.Context, selection Selection, f catalog.PlanningFile, identities map[string]string) (Metadata, error) {
+	resolveID := func(kind, local string) (string, error) {
+		if identities != nil {
+			if remote, ok := identities[kind+"\x00"+local]; ok {
+				return remote, nil
+			}
+			return local, nil
+		}
+		return s.cfg.Store.DriveMetadataIdentity(ctx, selection.ID, kind, local)
+	}
 	out := Metadata{}
 	if selection.Tags {
 		tags := []SyncTag{}
@@ -90,7 +103,7 @@ func (s *Service) metadata(ctx context.Context, selection Selection, f catalog.P
 				return out, err
 			}
 			for _, tag := range page.Tags {
-				id, err := s.cfg.Store.DriveMetadataIdentity(ctx, selection.ID, "tag", string(tag.ID))
+				id, err := resolveID("tag", string(tag.ID))
 				if err != nil {
 					return out, err
 				}
@@ -169,27 +182,27 @@ func (s *Service) metadata(ctx context.Context, selection Selection, f catalog.P
 	// Re-export the portable IDs received from another catalog, not this
 	// catalog's numeric album IDs or locally allocated annotation UUIDs.
 	for j := range out.Comments {
-		id, err := s.cfg.Store.DriveMetadataIdentity(ctx, selection.ID, "comment", out.Comments[j].ID)
+		id, err := resolveID("comment", out.Comments[j].ID)
 		if err != nil {
 			return out, err
 		}
 		out.Comments[j].ID = id
 	}
 	for j := range out.Albums {
-		id, err := s.cfg.Store.DriveMetadataIdentity(ctx, selection.ID, "album", out.Albums[j].ID)
+		id, err := resolveID("album", out.Albums[j].ID)
 		if err != nil {
 			return out, err
 		}
 		out.Albums[j].ID = id
 	}
 	for j := range out.People {
-		id, err := s.cfg.Store.DriveMetadataIdentity(ctx, selection.ID, "face", out.People[j].ID)
+		id, err := resolveID("face", out.People[j].ID)
 		if err != nil {
 			return out, err
 		}
 		out.People[j].ID = id
 		if out.People[j].Person != "" {
-			person, err := s.cfg.Store.DriveMetadataIdentity(ctx, selection.ID, "person", out.People[j].Person)
+			person, err := resolveID("person", out.People[j].Person)
 			if err != nil {
 				return out, err
 			}
@@ -208,7 +221,7 @@ func (s *Service) metadata(ctx context.Context, selection Selection, f catalog.P
 			if *entity.id == "" {
 				continue
 			}
-			id, err := s.cfg.Store.DriveMetadataIdentity(ctx, selection.ID, entity.kind, *entity.id)
+			id, err := resolveID(entity.kind, *entity.id)
 			if err != nil {
 				return out, err
 			}
@@ -362,7 +375,7 @@ func (s *Service) Preview(ctx context.Context, id string) (Plan, error) {
 }
 
 func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	release, err := s.acquireWorkOrBusy(ctx, 2*time.Second)
 	if err != nil {
@@ -394,19 +407,69 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 	if err != nil {
 		return Plan{}, err
 	}
+	identities, err := s.cfg.Store.DriveMetadataIdentities(ctx, sel.ID)
+	if err != nil {
+		return Plan{}, err
+	}
+	supersededSet := make(map[catalog.ID]bool, len(sel.Superseded))
+	for _, sid := range sel.Superseded {
+		supersededSet[sid] = true
+	}
+	baselineByFile := make(map[catalog.ID]string, len(sel.Baseline))
+	baselineByRemoteID := make(map[string]string, len(sel.Baseline))
+	for k, b := range sel.Baseline {
+		if b.File != "" && !strings.HasSuffix(k, ":sidecar") {
+			baselineByFile[b.File] = k
+		}
+		if b.RemoteID != "" {
+			baselineByRemoteID[b.RemoteID] = k
+		}
+	}
+	// Cache whether each parent directory contains any .xmp/.aae/.thm sidecar
+	// so PlanSidecars does not re-scan every month directory once per photo.
+	dirHasSidecar := map[string]bool{}
+	var rootFS *os.Root
+	if opened, openErr := os.OpenRoot(root.Source.Path); openErr == nil {
+		rootFS = opened
+		defer rootFS.Close()
+	}
+	parentMayHaveSidecar := func(relFile string) bool {
+		parent := path.Dir(relFile)
+		if has, ok := dirHasSidecar[parent]; ok {
+			return has
+		}
+		if rootFS == nil {
+			dirHasSidecar[parent] = true
+			return true
+		}
+		d, openErr := rootFS.Open(parent)
+		if openErr != nil {
+			dirHasSidecar[parent] = true
+			return true
+		}
+		names, readErr := d.Readdirnames(-1)
+		_ = d.Close()
+		if readErr != nil {
+			dirHasSidecar[parent] = true
+			return true
+		}
+		has := false
+		for _, entry := range names {
+			ext := strings.ToLower(path.Ext(entry))
+			if ext == ".xmp" || ext == ".aae" || ext == ".thm" {
+				has = true
+				break
+			}
+		}
+		dirHasSidecar[parent] = has
+		return has
+	}
 	local := map[string]*catalog.PlanningFile{}
 	meta := map[string]Metadata{}
 	var total int64
 	for _, original := range files {
 		f := original
-		superseded := false
-		for _, id := range sel.Superseded {
-			if id == f.ID {
-				superseded = true
-				break
-			}
-		}
-		if superseded {
+		if supersededSet[f.ID] {
 			continue
 		}
 		if !payloadName(f.Path) || sourcePath(f.Path) != nil {
@@ -444,23 +507,25 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 		}
 		f.Signature = sig
 		key := "file:" + string(f.ID)
-		for k, b := range sel.Baseline {
-			if b.File == f.ID && !strings.HasSuffix(k, ":sidecar") {
-				key = k
-			}
+		if existingKey, ok := baselineByFile[f.ID]; ok {
+			key = existingKey
 		}
 		local[key] = &f
-		m, err := s.metadata(ctx, sel, f)
+		m, err := s.metadataWithIdentities(ctx, sel, f, identities)
 		if err != nil {
 			return Plan{}, err
 		}
 		meta[key] = m
-		sidecar, issues, err := root.Source.PlanSidecars(ctx, f.Path)
-		if err != nil {
-			return Plan{}, err
-		}
-		if len(issues) > 0 {
-			return Plan{}, ErrReview
+		var sidecar *source.PlannedSidecar
+		if parentMayHaveSidecar(f.Path) {
+			var issues []string
+			sidecar, issues, err = root.Source.PlanSidecars(ctx, f.Path)
+			if err != nil {
+				return Plan{}, err
+			}
+			if len(issues) > 0 {
+				return Plan{}, ErrReview
+			}
 		}
 		if sidecar != nil {
 			if sidecar.Signature.Size > MaxFileBytes {
@@ -558,6 +623,18 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 			}
 		}
 	}
+	localByNameHash := make(map[string][]string, len(local))
+	for lk, lf := range local {
+		expectedName := path.Base(lf.Path)
+		if lf.Private {
+			expectedName = obfuscatedPayloadName(lk)
+		}
+		nhKey := expectedName + "\x00" + lf.SHA256
+		localByNameHash[nhKey] = append(localByNameHash[nhKey], lk)
+	}
+	for nhKey := range localByNameHash {
+		sort.Strings(localByNameHash[nhKey])
+	}
 	var remoteBytes int64
 	for i := range inventory {
 		f := inventory[i]
@@ -581,15 +658,13 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 				return Plan{}, err
 			}
 		}
-		for k, b := range sel.Baseline {
-			if b.RemoteID == f.ID {
-				if known && key != k {
-					return Plan{}, ErrReview
-				}
-				key = k
-				if !known {
-					remotePath[key] = b.Path
-				}
+		if k, ok := baselineByRemoteID[f.ID]; ok {
+			if known && key != k {
+				return Plan{}, ErrReview
+			}
+			key = k
+			if !known {
+				remotePath[key] = sel.Baseline[k].Path
 			}
 		}
 		if _, exists := remote[key]; exists {
@@ -635,17 +710,10 @@ func (s *Service) preview(ctx context.Context, id string, persist bool) (Plan, e
 		// surfacing a spurious "New on Drive" conflict.
 		if !known && strings.HasPrefix(key, "remote:") {
 			redundantDup := false
-			for lk, lf := range local {
-				expectedName := path.Base(lf.Path)
-				if lf.Private {
-					expectedName = obfuscatedPayloadName(lk)
-				}
-				if f.Name != expectedName || lf.SHA256 != plainHash {
-					continue
-				}
+			for _, lk := range localByNameHash[f.Name+"\x00"+plainHash] {
 				if remote[lk] == nil {
 					key = lk
-					remotePath[key] = lf.Path
+					remotePath[key] = local[lk].Path
 					remoteMetadata[key] = meta[lk]
 					redundantDup = false
 					break

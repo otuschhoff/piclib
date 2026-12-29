@@ -48,7 +48,7 @@ func (s *Store) CheckDriveAuthority(ctx context.Context, root ID, revision int64
 }
 
 func (s *Store) DriveRecord(ctx context.Context, kind, id string) (out DriveRecord, err error) {
-	err = s.readTimeout(ctx, 30*time.Second, func(ctx context.Context, db *sql.DB) error {
+	err = s.readTimeout(ctx, 2*time.Minute, func(ctx context.Context, db *sql.DB) error {
 		if err := driveOwner(ctx, db); err != nil {
 			return err
 		}
@@ -64,7 +64,7 @@ func (s *Store) DriveRecord(ctx context.Context, kind, id string) (out DriveReco
 
 func (s *Store) DriveRecords(ctx context.Context, kind string) (out []DriveRecord, err error) {
 	out = []DriveRecord{}
-	err = s.readTimeout(ctx, 60*time.Second, func(ctx context.Context, db *sql.DB) error {
+	err = s.readTimeout(ctx, 2*time.Minute, func(ctx context.Context, db *sql.DB) error {
 		if err := driveOwner(ctx, db); err != nil {
 			return err
 		}
@@ -103,7 +103,7 @@ func (s *Store) SaveDriveRecord(ctx context.Context, r DriveRecord) (next int64,
 	if !json.Valid(r.Data) {
 		return 0, fmt.Errorf("%w: drive %s record is not valid JSON", ErrInvariant, r.Kind)
 	}
-	err = s.writeTimeout(ctx, 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+	err = s.writeTimeout(ctx, 2*time.Minute, func(ctx context.Context, tx *sql.Tx) error {
 		if err := driveOwner(ctx, tx); err != nil {
 			return err
 		}
@@ -153,7 +153,7 @@ func (s *Store) SaveDriveRecord(ctx context.Context, r DriveRecord) (next int64,
 // DriveFiles snapshots only cataloged, non-retired instances within this subtree.
 func (s *Store) DriveFiles(ctx context.Context, root ID, prefix string) (out []PlanningFile, err error) {
 	out = []PlanningFile{}
-	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+	err = s.readTimeout(ctx, 60*time.Second, func(ctx context.Context, db *sql.DB) error {
 		if err := driveOwner(ctx, db); err != nil {
 			return err
 		}
