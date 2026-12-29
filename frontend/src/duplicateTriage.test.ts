@@ -2,6 +2,7 @@ import {describe,it,expect} from 'vitest';
 import type {BatchCleanupItemDTO,SimilarityClusterDTO,SimilarityClusterMemberDTO} from './contracts';
 import {
   actionableClusterOthers,
+  analyzeGroupDates,
   captureDeltaLabel,
   defaultClusterKeeper,
   exactGroupStillMatches,
@@ -9,6 +10,7 @@ import {
   extractMeaningfulPhotoName,
   formatMegapixels,
   groupBatchItemsByFolderPair,
+  isPlausibleCaptureDate,
   isPlaceholderPhotoName,
   mergePreviewSummary,
   metadataBadges,
@@ -166,7 +168,8 @@ describe('duplicateTriage pure helpers', () => {
       {captureDate: '2019-05-01T08:00:00Z'},
     ]);
     expect(exactDiffDate.tone).toBe('warn');
-    expect(exactDiffDate.details).toContain('dates differ');
+    expect(exactDiffDate.details).toContain('Dates differ');
+    expect(exactDiffDate.details).toContain('2017-02-02 12:22');
 
     const keeper = makeMember({captureDate: '2024-06-01T12:00:00Z'});
     const resized = makeMember({fileId: '2', captureDate: '2024-06-01T12:00:00Z', hashDistance: 1, pixelDistance: 0.008, matchPercent: 99});
@@ -208,5 +211,32 @@ describe('duplicateTriage pure helpers', () => {
     const namedCopy = {photoId: '2', description: 'Sunset at Santorini', path: '2021/Sunset.jpg', captureDate: '2021-08-01T10:52:40Z', tagCount: 2, albumCount: 1, commentCount: 1, hasLocation: true};
     expect(mergePreviewSummary(keeper, [namedCopy])).toBe('name "Sunset at Santorini", GPS, labels, album, 1 comment');
     expect(mergePreviewSummary(namedCopy, [keeper])).toBe('');
+  });
+
+  it('highlights differing dates and prefers the earlier plausible date while ignoring 1970', () => {
+    const now = Date.parse('2026-12-29T15:00:00Z');
+    expect(isPlausibleCaptureDate('1970-01-01T00:00:00Z', now)).toBe(false);
+    expect(isPlausibleCaptureDate('1980-01-01T00:00:00Z', now)).toBe(false);
+    expect(isPlausibleCaptureDate('2027-02-01T00:00:00Z', now)).toBe(false);
+    expect(isPlausibleCaptureDate('2018-07-14T15:22:08Z', now)).toBe(true);
+
+    const analyzed = analyzeGroupDates([
+      {fileId: 'a', captureDate: '1970-01-01T00:00:00Z'},
+      {fileId: 'b', captureDate: '2024-11-03T09:10:00Z'},
+      {fileId: 'c', captureDate: '2018-07-14T15:22:08Z'},
+    ], now);
+    expect(analyzed.datesDiffer).toBe(true);
+    expect(analyzed.preferredFileId).toBe('c');
+    expect(analyzed.preferredDate).toBe('2018-07-14 15:22');
+    expect(analyzed.byFileId['a']?.tag).toBe('implausible');
+    expect(analyzed.byFileId['b']?.tag).toBe('later');
+    expect(analyzed.byFileId['c']?.tag).toBe('earlier');
+
+    const laterKeeper = {photoId: '1', description: 'Trip', path: 'a.jpg', captureDate: '2024-11-03T09:10:00Z', tagCount: 0, albumCount: 0, commentCount: 0, hasLocation: false};
+    const earlierCopy = {photoId: '2', description: 'Trip', path: 'b.jpg', captureDate: '2018-07-14T15:22:08Z', tagCount: 0, albumCount: 0, commentCount: 0, hasLocation: false};
+    expect(mergePreviewSummary(laterKeeper, [earlierCopy])).toBe('earlier date (2018-07-14 15:22)');
+
+    const epochKeeper = {...laterKeeper, captureDate: '1970-01-01T00:00:00Z'};
+    expect(mergePreviewSummary(epochKeeper, [earlierCopy])).toBe('plausible date (2018-07-14 15:22)');
   });
 });

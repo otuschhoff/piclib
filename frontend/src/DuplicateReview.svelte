@@ -3,7 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import type {ExactGroupDTO,ExactSummaryDTO,ExactMemberDTO,DuplicateComparison,DuplicateCleanupCommand,BatchCleanupPreviewDTO,BatchDuplicateCleanupCommand,BrowseItem,RootDTO} from './contracts';
-  import {exactGroupStillMatches,exactMatchReason,extractMeaningfulPhotoName,groupBatchItemsByFolderPair,mergePreviewSummary} from './duplicateTriage';
+  import {analyzeGroupDates,exactGroupStillMatches,exactMatchReason,extractMeaningfulPhotoName,groupBatchItemsByFolderPair,mergePreviewSummary} from './duplicateTriage';
   import SimilarityReview from './SimilarityReview.svelte';
   let {client,active=false,onfailure,onchanged,onrecovery=()=>{},onversions=()=>{},selected=[]}:{client:Client;active?:boolean;onfailure:(cause:unknown)=>void;onchanged:()=>void;onrecovery?:()=>void;onversions?:()=>void;selected?:BrowseItem[]}=$props();
   let mode=$state('exact'),loaded=$state(false),previewErrors=$state<string[]>([]);
@@ -24,6 +24,7 @@
   const activeGroupIndex=$derived(hash?groups.findIndex(g=>g.sha256===hash):-1);
   const activeGroup=$derived(activeGroupIndex>=0?groups[activeGroupIndex]:null);
   const matchReason=$derived(hash?exactMatchReason(hash,activeGroup?.bytes??members[0]?.bytes??'',members):null);
+  const groupDates=$derived(analyzeGroupDates(members));
   const actionableExtras=$derived(members.filter(m=>m.fileId!==keeper&&m.status==='present'&&m.rootStatus==='available'&&m.rootKind==='managed'&&!previewErrors.includes(m.fileId)));
   const mergePreview=$derived(mergePreviewSummary(kept,actionableExtras));
   const batchExcludedSet=$derived(new Set(batchExcluded));
@@ -521,6 +522,7 @@
           {@const isKeeper=keeper===m.fileId}
           {@const willDelete=!isKeeper&&m.status==='present'&&m.rootStatus==='available'&&m.rootKind==='managed'}
           {@const title=extractMeaningfulPhotoName(m.description,m.path)}
+          {@const dateInfo=groupDates.byFileId[m.fileId]}
           <article class:dup-keeper={isKeeper} class:dup-remove={willDelete||remove===m.fileId}>
             <div class="dup-card-bar">
               {#if isKeeper}
@@ -535,6 +537,11 @@
                 {/if}
               {/if}
             </div>
+            {#if groupDates.datesDiffer && dateInfo}
+              <div class="dup-date-banner" class:earlier={dateInfo.tag==='earlier'} class:implausible={dateInfo.tag==='implausible'} data-member-date-diff>
+                Date: {dateInfo.label}
+              </div>
+            {/if}
             {#if m.status!=='present'||m.rootStatus!=='available'}<p role="status">Preview unavailable ({m.status} · {m.rootStatus})</p>
             {:else if previewErrors.includes(m.fileId)}<p role="alert">Preview unavailable or changed.</p>
             {:else}<img class="dup-member-img" loading="lazy" src={`/api/v1/media/files/${encodeURIComponent(m.fileId)}/preview?revision=${encodeURIComponent(m.sourceRevision)}`} alt={`Exact copy: ${m.path}`} onerror={()=>previewErrors=[...new Set([...previewErrors,m.fileId])]}/>{/if}
@@ -648,6 +655,7 @@
           {#each members as m(m.fileId)}
             {@const isKeeper=keeper===m.fileId}
             {@const canRetire=!isKeeper&&m.status==='present'&&m.rootStatus==='available'&&m.rootKind==='managed'}
+            {@const fsDateInfo=groupDates.byFileId[m.fileId]}
             <article class="dup-fs-card" class:is-keeper={isKeeper} class:is-delete={canRetire}>
               <div class="dup-fs-card-head">
                 {#if isKeeper}
@@ -662,6 +670,11 @@
                   {/if}
                 {/if}
               </div>
+              {#if groupDates.datesDiffer && fsDateInfo}
+                <div class="dup-date-banner" class:earlier={fsDateInfo.tag==='earlier'} class:implausible={fsDateInfo.tag==='implausible'}>
+                  Date: {fsDateInfo.label}
+                </div>
+              {/if}
               <div class="dup-fs-img-wrap">
                 {#if m.status!=='present'||m.rootStatus!=='available'}
                   <p role="status" style="padding:1rem;color:#ddd">Preview unavailable: {m.status} · {m.rootStatus}</p>

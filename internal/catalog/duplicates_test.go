@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/piclib/internal/source"
 )
@@ -489,5 +490,77 @@ func TestConsolidateDuplicatePhotoSmartRetainsProperNameOverPlaceholderAndCommen
 	}
 	if k2After.Description != "Alpine Hike" {
 		t.Fatalf("expected filename title 'Alpine Hike' retained on keeper, got %q", k2After.Description)
+	}
+}
+
+func TestConsolidateDuplicatePhotoPrefersEarlierPlausibleDateAndIgnores1970(t *testing.T) {
+	now := time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
+	if IsPlausibleCaptureTime(time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC), now) {
+		t.Fatal("1970-01-01 must be implausible")
+	}
+	if IsPlausibleCaptureTime(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC), now) {
+		t.Fatal("FAT epoch 1980-01-01 00:00:00 must be implausible")
+	}
+	if IsPlausibleCaptureTime(now.Add(48*time.Hour), now) {
+		t.Fatal("future timestamp must be implausible")
+	}
+	if !IsPlausibleCaptureTime(time.Date(2018, 7, 14, 15, 22, 0, 0, time.UTC), now) {
+		t.Fatal("2018-07-14 must be plausible")
+	}
+
+	ctx := context.Background()
+	s, _ := testStore(t)
+	setDate := func(id ID, local string) {
+		p, err := s.Photo(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := DateInput{Original: local, Local: local, Precision: "second", Zone: "UTC"}
+		if err := s.EditMetadata(ctx, p.ID, p.Revision, MetadataEdit{Date: &d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Case 1: Keeper has later date (2024), retired has earlier plausible date (2018) -> smart merge keeps 2018.
+	keeper, _, _, _, _ := testGraph(t, s)
+	earlier, _, _, _, _ := testGraph(t, s)
+	setDate(keeper.ID, "2024-11-03T09:10:00")
+	setDate(earlier.ID, "2018-07-14T15:22:08")
+	kp, _ := s.Photo(ctx, keeper.ID)
+	ep, _ := s.Photo(ctx, earlier.ID)
+	if _, err := s.ConsolidateDuplicatePhotoSmart(ctx, ep.ID, kp.ID, ep.Revision, kp.Revision); err != nil {
+		t.Fatalf("smart merge earlier date failed: %v", err)
+	}
+	gotDate, err := s.EffectiveMetadata(ctx, Subject{Photo: keeper.ID}, "capture_date")
+	if err != nil || !strings.Contains(string(gotDate.Value.Value), "2018-07-14T15:22:08") {
+		t.Fatalf("expected keeper date updated to 2018-07-14, got %+v %v", gotDate, err)
+	}
+
+	// Case 2: Retired has implausible 1970-01-01 -> must NOT overwrite plausible 2018 date on keeper.
+	epoch, _, _, _, _ := testGraph(t, s)
+	setDate(epoch.ID, "1970-01-01T00:00:00")
+	kp, _ = s.Photo(ctx, keeper.ID)
+	zp, _ := s.Photo(ctx, epoch.ID)
+	if _, err := s.ConsolidateDuplicatePhotoSmart(ctx, zp.ID, kp.ID, zp.Revision, kp.Revision); err != nil {
+		t.Fatalf("smart merge with 1970 source failed: %v", err)
+	}
+	gotDate, err = s.EffectiveMetadata(ctx, Subject{Photo: keeper.ID}, "capture_date")
+	if err != nil || !strings.Contains(string(gotDate.Value.Value), "2018-07-14T15:22:08") {
+		t.Fatalf("1970-01-01 must not overwrite plausible keeper date, got %+v %v", gotDate, err)
+	}
+
+	// Case 3: Keeper has implausible 1970-01-01, retired has plausible 2021-05-10 -> keeper repaired to 2021-05-10.
+	badKeeper, _, _, _, _ := testGraph(t, s)
+	goodSrc, _, _, _, _ := testGraph(t, s)
+	setDate(badKeeper.ID, "1970-01-01T00:00:00")
+	setDate(goodSrc.ID, "2021-05-10T08:30:00")
+	bk, _ := s.Photo(ctx, badKeeper.ID)
+	gs, _ := s.Photo(ctx, goodSrc.ID)
+	if _, err := s.ConsolidateDuplicatePhoto(ctx, gs.ID, bk.ID, gs.Revision, bk.Revision); err != nil {
+		t.Fatalf("repairing 1970 keeper date failed: %v", err)
+	}
+	gotDate, err = s.EffectiveMetadata(ctx, Subject{Photo: badKeeper.ID}, "capture_date")
+	if err != nil || !strings.Contains(string(gotDate.Value.Value), "2021-05-10T08:30:00") {
+		t.Fatalf("expected 1970 keeper repaired to 2021-05-10, got %+v %v", gotDate, err)
 	}
 }

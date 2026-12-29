@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -477,14 +478,59 @@ type BatchCleanupItem struct {
 }
 
 type DuplicateConsolidationAnalysis struct {
-	Status              string
-	MissingFields       []string
-	ResolvedDescription string
-	AddedTags           []string
-	AddedAlbums         []ID
-	AddedComments       int
-	Conflicts           []string
-	Summary             string
+	Status                   string
+	MissingFields            []string
+	ResolvedDescription      string
+	PreferEarlierCaptureDate bool
+	AddedTags                []string
+	AddedAlbums              []ID
+	AddedComments            int
+	Conflicts                []string
+	Summary                  string
+}
+
+// IsPlausibleCaptureTime reports whether t is a plausible photo capture timestamp
+// rather than an epoch/corrupt placeholder (<= 1970, FAT/ZIP 1980-01-01 00:00:00,
+// or more than 24h in the future).
+func IsPlausibleCaptureTime(t, now time.Time) bool {
+	if t.IsZero() {
+		return false
+	}
+	u := t.UTC()
+	if u.Year() <= 1970 {
+		return false
+	}
+	if u.Year() == 1980 && u.Month() == time.January && u.Day() == 1 && u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 {
+		return false
+	}
+	if !now.IsZero() && u.After(now.UTC().Add(24*time.Hour)) {
+		return false
+	}
+	return true
+}
+
+func parseStoredCaptureTime(rawJSON string) (time.Time, bool) {
+	if strings.TrimSpace(rawJSON) == "" {
+		return time.Time{}, false
+	}
+	var dv DateValue
+	if err := json.Unmarshal([]byte(rawJSON), &dv); err != nil || dv.Precision == "unknown" {
+		return time.Time{}, false
+	}
+	if dv.UTC != nil && strings.TrimSpace(*dv.UTC) != "" {
+		if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*dv.UTC)); err == nil {
+			return t.UTC(), true
+		}
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(*dv.UTC)); err == nil {
+			return t.UTC(), true
+		}
+	}
+	if def, ok := dateLayouts[dv.Precision]; ok && strings.TrimSpace(dv.Local) != "" {
+		if t, err := time.Parse(def.layout, strings.TrimSpace(dv.Local)); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }
 
 var (
@@ -704,6 +750,7 @@ func analyzePhotoConsolidation(src, dst photoFingerprint) DuplicateConsolidation
 		out.MissingFields = append(out.MissingFields, "description")
 		out.ResolvedDescription = src.pathName
 	}
+	now := time.Now().UTC()
 	for _, field := range []string{"rating", "capture_date", "location"} {
 		sv := src.fields[field]
 		dv := dst.fields[field]
@@ -716,6 +763,35 @@ func analyzePhotoConsolidation(src, dst photoFingerprint) DuplicateConsolidation
 			}
 		}
 		if sv == "" {
+			continue
+		}
+		if field == "capture_date" {
+			st, sok := parseStoredCaptureTime(sv)
+			dt, dok := parseStoredCaptureTime(dv)
+			sPlausible := sok && IsPlausibleCaptureTime(st, now)
+			dPlausible := dok && IsPlausibleCaptureTime(dt, now)
+			if dv == "" {
+				if sPlausible || !sok {
+					out.MissingFields = append(out.MissingFields, field)
+				}
+				continue
+			}
+			if sv == dv {
+				continue
+			}
+			// Replace an implausible keeper date (e.g. 1970) with a plausible source date.
+			if sPlausible && !dPlausible {
+				out.MissingFields = append(out.MissingFields, field)
+				continue
+			}
+			// Never overwrite a plausible keeper date with an implausible source date (e.g. 1970).
+			if !sPlausible && dPlausible {
+				continue
+			}
+			out.Conflicts = append(out.Conflicts, field)
+			if sPlausible && dPlausible && st.Before(dt) {
+				out.PreferEarlierCaptureDate = true
+			}
 			continue
 		}
 		if dv == "" {
@@ -1009,7 +1085,7 @@ func (s *Store) consolidateDuplicatePhoto(ctx context.Context, from, to ID, from
 		if err != nil {
 			return err
 		}
-		hasWork := len(out.MissingFields) > 0 || len(out.AddedTags) > 0 || len(out.AddedAlbums) > 0 || (smart && out.AddedComments > 0)
+		hasWork := len(out.MissingFields) > 0 || (smart && out.PreferEarlierCaptureDate) || len(out.AddedTags) > 0 || len(out.AddedAlbums) > 0 || (smart && out.AddedComments > 0)
 		if !hasWork && !privacyChanged {
 			return nil
 		}
@@ -1029,7 +1105,11 @@ func (s *Store) consolidateDuplicatePhoto(ctx context.Context, from, to ID, from
 				return err
 			}
 		}
-		for _, field := range out.MissingFields {
+		fieldsToApply := append([]string{}, out.MissingFields...)
+		if smart && out.PreferEarlierCaptureDate && !slices.Contains(fieldsToApply, "capture_date") {
+			fieldsToApply = append(fieldsToApply, "capture_date")
+		}
+		for _, field := range fieldsToApply {
 			raw := src.fields[field]
 			if field == "description" {
 				raw = out.ResolvedDescription

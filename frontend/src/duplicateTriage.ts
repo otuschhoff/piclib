@@ -160,20 +160,121 @@ function shortDate(iso: string): string {
   return s.length >= 16 ? s.slice(0, 16).replace('T', ' ') : s;
 }
 
+export function parseCaptureDateMs(iso: string | undefined): number | null {
+  const s = (iso ?? '').trim();
+  if (!s) return null;
+  const ms = Date.parse(s);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+// Mirrors catalog.IsPlausibleCaptureTime: rejects epoch/corrupt dates (<= 1970,
+// FAT/ZIP 1980-01-01 00:00:00 UTC) and timestamps > 24h in the future.
+export function isPlausibleCaptureDate(iso: string | undefined, nowMs = Date.now()): boolean {
+  const ms = parseCaptureDateMs(iso);
+  if (ms === null) return false;
+  const d = new Date(ms);
+  const year = d.getUTCFullYear();
+  if (year <= 1970) return false;
+  if (year === 1980 && d.getUTCMonth() === 0 && d.getUTCDate() === 1 && d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
+    return false;
+  }
+  if (ms > nowMs + 24 * 3600 * 1000) return false;
+  return true;
+}
+
+export interface MemberDateStatus {
+  formatted: string;
+  ms: number | null;
+  plausible: boolean;
+  isPreferred: boolean;
+  tag: 'earlier' | 'later' | 'implausible' | 'unknown' | 'same';
+  label: string;
+}
+
+export interface GroupDateAnalysis {
+  datesDiffer: boolean;
+  preferredDate: string;
+  preferredFileId: string;
+  summary: string;
+  byFileId: Record<string, MemberDateStatus>;
+}
+
+export function analyzeGroupDates(
+  members: { fileId: string; captureDate?: string }[],
+  nowMs = Date.now(),
+): GroupDateAnalysis {
+  const formattedSet = new Set<string>();
+  let earliestMs: number | null = null;
+  let preferredDate = '';
+  let preferredFileId = '';
+  const parsed = members.map((m) => {
+    const raw = (m.captureDate ?? '').trim();
+    const formatted = shortDate(raw);
+    const ms = parseCaptureDateMs(raw);
+    const plausible = isPlausibleCaptureDate(raw, nowMs);
+    if (formatted) formattedSet.add(formatted);
+    if (plausible && ms !== null && (earliestMs === null || ms < earliestMs)) {
+      earliestMs = ms;
+      preferredDate = formatted;
+      preferredFileId = m.fileId;
+    }
+    return { fileId: m.fileId, formatted, ms, plausible };
+  });
+
+  const datesDiffer = formattedSet.size > 1 || (formattedSet.size === 1 && parsed.some((p) => !p.formatted));
+  const byFileId: Record<string, MemberDateStatus> = {};
+  for (const p of parsed) {
+    if (!p.formatted) {
+      byFileId[p.fileId] = { formatted: '', ms: null, plausible: false, isPreferred: false, tag: 'unknown', label: 'No date' };
+      continue;
+    }
+    if (!p.plausible) {
+      byFileId[p.fileId] = { formatted: p.formatted, ms: p.ms, plausible: false, isPreferred: false, tag: 'implausible', label: `${p.formatted} · implausible (ignored)` };
+      continue;
+    }
+    if (!datesDiffer) {
+      byFileId[p.fileId] = { formatted: p.formatted, ms: p.ms, plausible: true, isPreferred: true, tag: 'same', label: p.formatted };
+      continue;
+    }
+    const isEarliest = earliestMs !== null && p.ms === earliestMs;
+    byFileId[p.fileId] = {
+      formatted: p.formatted,
+      ms: p.ms,
+      plausible: true,
+      isPreferred: isEarliest,
+      tag: isEarliest ? 'earlier' : 'later',
+      label: isEarliest ? `${p.formatted} · earlier (kept)` : `${p.formatted} · later`,
+    };
+  }
+
+  let summary = '';
+  if (datesDiffer) {
+    const uniqueDates = [...formattedSet];
+    const shown = uniqueDates.slice(0, 3).join(' vs ');
+    summary = preferredDate ? `Dates differ (${shown}) · keeping earlier plausible date ${preferredDate}` : `Dates differ (${shown})`;
+  }
+  return { datesDiffer, preferredDate, preferredFileId, summary, byFileId };
+}
+
 export function exactMatchReason(
   sha256: string,
   bytes: string,
   members: Pick<ExactMemberDTO, 'captureDate'>[],
+  nowMs = Date.now(),
 ): DuplicateMatchReason {
   const parts: string[] = [];
   if (sha256) parts.push(`checksum ${sha256.slice(0, 8)}…`);
   if (bytes) parts.push(`size ${formatBytes(bytes)}`);
+  const analyzed = analyzeGroupDates(
+    members.map((m, i) => ({ fileId: String(i), captureDate: m.captureDate })),
+    nowMs,
+  );
   const dates = [...new Set(members.map((m) => shortDate(m.captureDate)).filter(Boolean))];
   let tone: 'ok' | 'warn' = 'ok';
-  if (dates.length === 1) {
+  if (!analyzed.datesDiffer && dates.length === 1) {
     parts.push(`same date (${dates[0]})`);
-  } else if (dates.length > 1) {
-    parts.push(`dates differ (${dates[0]} vs ${dates[1]})`);
+  } else if (analyzed.datesDiffer) {
+    parts.push(analyzed.summary);
     tone = 'warn';
   }
   return {
@@ -316,7 +417,22 @@ export function mergePreviewSummary(keeper: MergeableMemberInfo | null | undefin
     }
   }
   if (!keeper.hasLocation && distinctExtras.some((e) => e.hasLocation)) parts.push('GPS');
-  if (!keeper.captureDate?.trim() && distinctExtras.some((e) => !!e.captureDate?.trim())) parts.push('capture date');
+  const keeperMs = parseCaptureDateMs(keeper.captureDate);
+  const keeperPlausible = isPlausibleCaptureDate(keeper.captureDate);
+  let bestExtraMs: number | null = null;
+  let bestExtraDate = '';
+  for (const e of distinctExtras) {
+    const ms = parseCaptureDateMs(e.captureDate);
+    if (ms !== null && isPlausibleCaptureDate(e.captureDate) && (bestExtraMs === null || ms < bestExtraMs)) {
+      bestExtraMs = ms;
+      bestExtraDate = shortDate(e.captureDate ?? '');
+    }
+  }
+  if (bestExtraMs !== null && (!keeperPlausible || (keeperMs !== null && bestExtraMs < keeperMs))) {
+    parts.push(keeperPlausible ? `earlier date (${bestExtraDate})` : `plausible date (${bestExtraDate})`);
+  } else if (!keeper.captureDate?.trim() && distinctExtras.some((e) => !!e.captureDate?.trim())) {
+    parts.push('capture date');
+  }
   const extraTags = distinctExtras.reduce((n, e) => n + e.tagCount, 0);
   if (extraTags > 0) parts.push(extraTags === 1 ? 'label' : 'labels');
   const extraAlbums = distinctExtras.reduce((n, e) => n + e.albumCount, 0);
