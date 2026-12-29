@@ -137,7 +137,8 @@ func restoreFixtures(root, cache string) error {
 		if filepath.Base(name) != name || fixture.License != "CC0-1.0" {
 			return fmt.Errorf("fixture must have a safe name and explicit CC0 license: %s", name)
 		}
-		if err := download(fixture.URL, fixture.SHA256, filepath.Join(cache, "fixtures", name)); err != nil {
+		urls := append([]string{fixture.URL}, fixture.FallbackURLs...)
+		if err := downloadAny(urls, fixture.SHA256, filepath.Join(cache, "fixtures", name)); err != nil {
 			return err
 		}
 	}

@@ -71,3 +71,33 @@ func TestDownloadRetriesTransientErrors(t *testing.T) {
 		t.Fatalf("attempts = %d, want 3", attempts.Load())
 	}
 }
+
+func TestDownloadFallsBackToMirror(t *testing.T) {
+	payload := []byte("mirrored cc0 fixture")
+	primary := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer primary.Close()
+	mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(payload)
+	}))
+	defer mirror.Close()
+	// Both test servers use distinct self-signed certs; install a transport that trusts both.
+	origClient, origDelay := downloadClient, downloadRetryDelay
+	baseTransport := primary.Client().Transport.(*http.Transport).Clone()
+	baseTransport.TLSClientConfig.InsecureSkipVerify = true
+	downloadClient = &http.Client{Transport: baseTransport}
+	downloadRetryDelay = 0
+	t.Cleanup(func() {
+		downloadClient = origClient
+		downloadRetryDelay = origDelay
+	})
+	path := filepath.Join(t.TempDir(), "mirror.orf")
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+	if err := downloadAny([]string{primary.URL, mirror.URL}, digest, path); err != nil {
+		t.Fatalf("expected mirror fallback to succeed: %v", err)
+	}
+	if !verified(path, digest) {
+		t.Fatal("mirrored file checksum did not verify")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,9 +20,17 @@ func verified(path, digest string) bool {
 }
 
 var (
-	downloadClient      = &http.Client{Timeout: 60 * time.Second}
-	downloadMaxAttempts = 4
-	downloadRetryDelay  = 3 * time.Second
+	downloadClient = &http.Client{
+		Timeout: 60 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 20 * time.Second,
+		},
+	}
+	downloadMaxAttempts = 3
+	downloadRetryDelay  = 2 * time.Second
 )
 
 func downloadOnce(address, digest, path string) (retryable bool, err error) {
@@ -54,11 +63,20 @@ func downloadOnce(address, digest, path string) (retryable bool, err error) {
 }
 
 func download(address, digest, path string) error {
+	return downloadAny([]string{address}, digest, path)
+}
+
+func downloadAny(addresses []string, digest, path string) error {
 	if verified(path, digest) {
 		return nil
 	}
-	if decoded, err := hex.DecodeString(digest); err != nil || len(decoded) != 32 || !strings.HasPrefix(address, "https://") {
+	if decoded, err := hex.DecodeString(digest); err != nil || len(decoded) != 32 || len(addresses) == 0 {
 		return fmt.Errorf("invalid HTTPS/checksum manifest entry: %s", path)
+	}
+	for _, address := range addresses {
+		if !strings.HasPrefix(address, "https://") {
+			return fmt.Errorf("invalid HTTPS/checksum manifest entry: %s", path)
+		}
 	}
 	attempts := max(1, downloadMaxAttempts)
 	var lastErr error
@@ -66,13 +84,19 @@ func download(address, digest, path string) error {
 		if attempt > 0 && downloadRetryDelay > 0 {
 			time.Sleep(downloadRetryDelay * time.Duration(1<<(attempt-1)))
 		}
-		retryable, err := downloadOnce(address, digest, path)
-		if err == nil {
-			return nil
+		anyRetryable := false
+		for _, address := range addresses {
+			retryable, err := downloadOnce(address, digest, path)
+			if err == nil {
+				return nil
+			}
+			lastErr = err
+			if retryable {
+				anyRetryable = true
+			}
 		}
-		lastErr = err
-		if !retryable {
-			return err
+		if !anyRetryable {
+			return lastErr
 		}
 	}
 	return lastErr

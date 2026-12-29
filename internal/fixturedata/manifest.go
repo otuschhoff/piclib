@@ -11,8 +11,13 @@ import (
 var data []byte
 
 type Entry struct {
-	URL, SHA256, License, Origin, Model string
-	Render                              bool
+	URL          string   `json:"url"`
+	FallbackURLs []string `json:"fallback_urls,omitempty"`
+	SHA256       string   `json:"sha256"`
+	License      string   `json:"license"`
+	Origin       string   `json:"origin"`
+	Model        string   `json:"model"`
+	Render       bool     `json:"render"`
 }
 
 func Manifest() (map[string]Entry, error) {
