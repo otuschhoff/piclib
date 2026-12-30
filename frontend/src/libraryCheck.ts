@@ -292,7 +292,10 @@ async function checkDuplicateCleanup(client:Client,panel:HTMLDetailsElement,keep
   await until(()=>review.querySelectorAll('.duplicate-members article').length>=2);
   const keep=review.querySelector<HTMLInputElement>(`input[name="duplicate-keeper"][value="${keeperFile}"]`);
   const remove=review.querySelector<HTMLInputElement>(`input[name="duplicate-remove"][value="${copy.fileId}"]`);
-  if(!keep||!remove)throw Error('Exact copy locations not exposed');keep.click();remove.click();
+  if(!keep||!remove)throw Error('Exact copy locations not exposed');
+  keep.click();
+  await until(()=>!remove.disabled);
+  remove.click();
   await until(()=>{const btn=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.trim()==='Compare metadata before cleanup');return !!btn&&!btn.disabled});
   click('Compare metadata before cleanup');await until(()=>review.textContent?.includes('Photo-preferred metadata comparison')===true);
   const retire=[...review.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.trim()==='Retire approved exact copy to recovery');
