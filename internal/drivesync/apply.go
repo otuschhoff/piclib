@@ -1397,6 +1397,15 @@ func (s *Service) runParallelUploads(
 						}
 						break
 					}
+					if result.ID != id {
+						uploadErr = ErrReview
+						break
+					}
+					if listedUploadMatches(result, id, checkpoint.Intent, targetFolder, wireFile.Path, int64(len(wireData)), wireHash) {
+						verified = result
+						uploadErr = nil
+						break
+					}
 					v, verErr := verifyOwnUpload(workCtx, provider, id, checkpoint.Intent, targetFolder, wireFile, int64(len(wireData)), fastPermit, wireHash)
 					if verErr != nil {
 						uploadErr = verErr
@@ -1404,10 +1413,6 @@ func (s *Service) runParallelUploads(
 						if errors.As(verErr, &pe) && (pe.Kind == driveprovider.Conflict || pe.Kind == driveprovider.Quota || pe.Kind == driveprovider.Transport || pe.Kind == driveprovider.Incomplete) {
 							continue
 						}
-						break
-					}
-					if result.ID != id {
-						uploadErr = ErrReview
 						break
 					}
 					verified = v

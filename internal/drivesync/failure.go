@@ -13,7 +13,7 @@ func (s *Service) recordRunFailure(ctx context.Context, p *Plan, result error) {
 	if result == nil {
 		return
 	}
-	statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	current, lookup := s.plan(statusCtx, p.ID)
 	if lookup == nil {

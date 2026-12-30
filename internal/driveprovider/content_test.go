@@ -121,3 +121,89 @@ func TestTransferAdmissionWaitHonorsCancellation(t *testing.T) {
 	}
 	release()
 }
+
+func TestResumableUploadRecoversTransientChunkFailure(t *testing.T) {
+	t.Parallel()
+	total := 2 * UploadChunkBytes
+	content := bytes.Repeat([]byte{0xab}, total)
+	f := blob("resumable-recover-id", content)
+	f.Name = "photo.jpg"
+	f.AppProperties = map[string]string{OperationKey: "recover-intent"}
+	sha := sha256.Sum256(content)
+	f.SHA256Checksum = hex.EncodeToString(sha[:])
+
+	acknowledged := 0
+	failedOnce := false
+	statusProbes := 0
+	postCalls := 0
+	c := testClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/folder"):
+			folder := blob("folder", nil)
+			folder.MIMEType = FolderMIME
+			return metadataReply(folder), nil
+		case r.Method == http.MethodPost:
+			postCalls++
+			response := reply(200, "")
+			response.Header.Set("Location", uploadBase+"/files?upload_id=recover-cap")
+			return response, nil
+		case r.Method == http.MethodPut:
+			cr := r.Header.Get("Content-Range")
+			if cr == "bytes */"+strconv.Itoa(total) {
+				statusProbes++
+				response := reply(308, "")
+				response.Header.Set("Range", "bytes=0-"+strconv.Itoa(acknowledged-1))
+				return response, nil
+			}
+			if acknowledged == UploadChunkBytes && !failedOnce {
+				failedOnce = true
+				return reply(503, `{"error":{"code":503}}`), nil
+			}
+			n, err := io.Copy(io.Discard, r.Body)
+			if err != nil {
+				return nil, err
+			}
+			acknowledged += int(n)
+			if acknowledged < total {
+				response := reply(308, "")
+				response.Header.Set("Range", "bytes=0-"+strconv.Itoa(acknowledged-1))
+				return response, nil
+			}
+			return reply(200, `{}`), nil
+		default:
+			return metadataReply(f), nil
+		}
+	}))
+	uploaded, err := c.Upload(context.Background(), UploadRequest{
+		ID: f.ID, ParentID: "folder", Name: f.Name, MIMEType: f.MIMEType, Intent: "recover-intent", Content: content,
+	})
+	if err != nil {
+		t.Fatalf("expected transient chunk failure to recover, got: %v", err)
+	}
+	if uploaded.Size != int64(total) || postCalls != 1 || statusProbes != 1 {
+		t.Fatalf("unexpected recovery stats: size=%d postCalls=%d statusProbes=%d", uploaded.Size, postCalls, statusProbes)
+	}
+}
+
+func TestGenerateIDBatchesAndReusesPool(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	c := testClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != "/drive/v3/files/generateIds" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		return reply(200, `{"ids":["id-a","id-b","id-c"]}`), nil
+	}))
+	got := map[string]bool{}
+	for range 3 {
+		id, err := c.GenerateID(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[id] = true
+	}
+	if calls != 1 || len(got) != 3 {
+		t.Fatalf("expected 1 batched generateIds call for 3 unique IDs, got calls=%d unique=%d", calls, len(got))
+	}
+}

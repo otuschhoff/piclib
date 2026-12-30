@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -21,7 +22,7 @@ import (
 
 const (
 	MaxContentBytes  = 128 << 20
-	UploadChunkBytes = 1 << 20
+	UploadChunkBytes = 8 << 20
 	FolderMIME       = "application/vnd.google-apps.folder"
 	OperationKey     = "piclibOperation"
 	fileFields       = "id,name,mimeType,size,md5Checksum,sha256Checksum,version,headRevisionId,parents,trashed,ownedByMe,driveId,appProperties,capabilities(canDownload,canEdit,canTrash)"
@@ -71,6 +72,9 @@ type Client struct {
 	nativeV2         atomic.Bool
 	nativeV2CAS      atomic.Bool
 	transfers        chan struct{}
+	cacheMu          sync.Mutex
+	idPool           []string
+	ownedFolders     map[string]time.Time
 }
 
 func New(session *Session, dependency *http.Client) (*Client, error) {
@@ -273,15 +277,33 @@ func (c *Client) Identity(ctx context.Context) (Identity, error) {
 }
 
 func (c *Client) GenerateID(ctx context.Context) (string, error) {
+	c.cacheMu.Lock()
+	if n := len(c.idPool); n > 0 {
+		id := c.idPool[n-1]
+		c.idPool = c.idPool[:n-1]
+		c.cacheMu.Unlock()
+		return id, nil
+	}
+	c.cacheMu.Unlock()
 	var body struct {
 		IDs []string `json:"ids"`
 	}
-	_, err := c.json(ctx, http.MethodGet, apiBase+"/files/generateIds?count=1&space=drive&type=files", nil, "", &body)
+	_, err := c.json(ctx, http.MethodGet, apiBase+"/files/generateIds?count=100&space=drive&type=files", nil, "", &body)
 	if err != nil {
 		return "", err
 	}
-	if len(body.IDs) != 1 || !validID(body.IDs[0]) {
+	if len(body.IDs) == 0 || len(body.IDs) > 100 {
 		return "", &Error{Kind: Incomplete}
+	}
+	for _, id := range body.IDs {
+		if !validID(id) {
+			return "", &Error{Kind: Incomplete}
+		}
+	}
+	if len(body.IDs) > 1 {
+		c.cacheMu.Lock()
+		c.idPool = append(c.idPool, body.IDs[1:]...)
+		c.cacheMu.Unlock()
 	}
 	return body.IDs[0], nil
 }
@@ -440,6 +462,13 @@ func (c *Client) CreateFolder(ctx context.Context, id, name, parentID, intent st
 }
 
 func (c *Client) ownedFolder(ctx context.Context, id string) error {
+	now := time.Now()
+	c.cacheMu.Lock()
+	if exp, ok := c.ownedFolders[id]; ok && now.Before(exp) {
+		c.cacheMu.Unlock()
+		return nil
+	}
+	c.cacheMu.Unlock()
 	f, err := c.Get(ctx, id)
 	if err != nil {
 		return err
@@ -447,6 +476,12 @@ func (c *Client) ownedFolder(ctx context.Context, id string) error {
 	if f.MIMEType != FolderMIME || !f.OwnedByMe || f.Trashed || !f.Capabilities.CanEdit {
 		return &Error{Kind: Unsupported}
 	}
+	c.cacheMu.Lock()
+	if c.ownedFolders == nil {
+		c.ownedFolders = map[string]time.Time{}
+	}
+	c.ownedFolders[id] = now.Add(60 * time.Second)
+	c.cacheMu.Unlock()
 	return nil
 }
 
@@ -555,6 +590,9 @@ func (c *Client) VerifyConditionalMutations(ctx context.Context, id string) erro
 }
 
 func (c *Client) Trash(ctx context.Context, id, etag, intent string) (File, error) {
+	c.cacheMu.Lock()
+	delete(c.ownedFolders, id)
+	c.cacheMu.Unlock()
 	f, err := c.conditionalTarget(ctx, id, etag)
 	if err != nil {
 		return File{}, err
@@ -786,6 +824,7 @@ func (c *Client) Upload(ctx context.Context, u UploadRequest) (File, error) {
 	if u.ChunkBytes > 0 {
 		chunk = u.ChunkBytes
 	}
+	chunkRetries := 0
 	for {
 		end := min(len(u.Content), offset+chunk)
 		headers := http.Header{"Content-Type": {u.MIMEType}, "Content-Range": {"bytes " + strconv.Itoa(offset) + "-" + strconv.Itoa(end-1) + "/" + size}}
@@ -800,7 +839,15 @@ func (c *Client) Upload(ctx context.Context, u UploadRequest) (File, error) {
 		}
 		resp, cancel, err := c.do(ctx, http.MethodPut, location, bytes.NewReader(u.Content[offset:end]), headers)
 		if err != nil {
-			return File{}, operationError(err, "upload-chunk")
+			opErr := operationError(err, "upload-chunk")
+			if nextOffset, completed, retryErr := c.recoverResumableChunk(ctx, u, location, size, opErr, &chunkRetries); retryErr == nil {
+				if completed {
+					return c.verifyUpload(ctx, u)
+				}
+				offset = nextOffset
+				continue
+			}
+			return File{}, opErr
 		}
 		if resp.StatusCode == 308 {
 			acknowledged := resp.Header.Get("Range")
@@ -810,13 +857,22 @@ func (c *Client) Upload(ctx context.Context, u UploadRequest) (File, error) {
 				return File{}, &Error{Kind: Incomplete, Status: 308}
 			}
 			offset = end
+			chunkRetries = 0
 			continue
 		}
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 			err = responseError(resp)
 			resp.Body.Close()
 			cancel()
-			return File{}, operationError(err, "upload-chunk-response")
+			opErr := operationError(err, "upload-chunk-response")
+			if nextOffset, completed, retryErr := c.recoverResumableChunk(ctx, u, location, size, opErr, &chunkRetries); retryErr == nil {
+				if completed {
+					return c.verifyUpload(ctx, u)
+				}
+				offset = nextOffset
+				continue
+			}
+			return File{}, opErr
 		}
 		var result File
 		err = boundedJSON(resp.Body, &result)
@@ -827,6 +883,59 @@ func (c *Client) Upload(ctx context.Context, u UploadRequest) (File, error) {
 		}
 		return c.verifyUpload(ctx, u)
 	}
+}
+
+// recoverResumableChunk handles transient transport/5xx/429 failures mid-upload
+// by querying Google Drive's resumable status endpoint (Content-Range: bytes */size)
+// so already-committed chunks do not need to be re-uploaded from byte 0.
+func (c *Client) recoverResumableChunk(ctx context.Context, u UploadRequest, location, size string, err error, retries *int) (int, bool, error) {
+	if u.ChunkBytes > 0 || *retries >= 4 || ctx.Err() != nil {
+		return 0, false, err
+	}
+	var pe *Error
+	if !errors.As(err, &pe) {
+		return 0, false, err
+	}
+	transient := pe.Kind == Transport || pe.Kind == Quota || (pe.Status >= 500 && pe.Status <= 504)
+	if !transient {
+		return 0, false, err
+	}
+	delay := time.Duration(1<<*retries) * time.Second
+	if pe.RetryAfter > delay && pe.RetryAfter <= 15*time.Second {
+		delay = pe.RetryAfter
+	}
+	*retries++
+	timer := time.NewTimer(delay)
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		timer.Stop()
+		return 0, false, err
+	}
+	if authErr := u.checkAuthority(); authErr != nil {
+		return 0, false, authErr
+	}
+	resp, cancel, probeErr := c.do(ctx, http.MethodPut, location, nil, http.Header{"Content-Range": {"bytes */" + size}})
+	if probeErr != nil {
+		return 0, false, err
+	}
+	defer cancel()
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
+		return len(u.Content), true, nil
+	}
+	if resp.StatusCode != 308 {
+		return 0, false, err
+	}
+	received := resp.Header.Get("Range")
+	if received == "" {
+		return 0, false, nil
+	}
+	n, parseErr := strconv.Atoi(strings.TrimPrefix(received, "bytes=0-"))
+	if parseErr != nil || !strings.HasPrefix(received, "bytes=0-") || n < 0 || n >= len(u.Content)-1 {
+		return 0, false, err
+	}
+	return n + 1, false, nil
 }
 
 func (c *Client) verifyUpload(ctx context.Context, u UploadRequest) (File, error) {

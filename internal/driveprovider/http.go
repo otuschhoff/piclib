@@ -62,9 +62,17 @@ const (
 // secureClient accepts a dependency transport for tests, not alternate endpoints.
 // Redirects, cookie jars and caller-supplied redirect policies are never inherited.
 func secureClient(dependency *http.Client) *http.Client {
-	transport := http.DefaultTransport
+	var transport http.RoundTripper
 	if dependency != nil && dependency.Transport != nil {
 		transport = dependency.Transport
+	} else if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		cloned := base.Clone()
+		cloned.MaxIdleConns = 64
+		cloned.MaxIdleConnsPerHost = 32
+		cloned.IdleConnTimeout = 90 * time.Second
+		transport = cloned
+	} else {
+		transport = http.DefaultTransport
 	}
 	return &http.Client{
 		Transport: transport,
@@ -134,7 +142,8 @@ func responseError(resp *http.Response) error {
 
 func request(ctx context.Context, client *http.Client, method, endpoint string, body io.Reader, headers http.Header) (*http.Response, context.CancelFunc, error) {
 	timeout := requestTimeout
-	if method == http.MethodGet && strings.Contains(endpoint, "?alt=media") {
+	if (method == http.MethodGet && strings.Contains(endpoint, "?alt=media")) ||
+		(method == http.MethodPut && strings.HasPrefix(endpoint, uploadBase+"/")) {
 		timeout = mediaTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
