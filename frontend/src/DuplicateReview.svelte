@@ -3,7 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import type {ExactGroupDTO,ExactSummaryDTO,ExactMemberDTO,DuplicateComparison,DuplicateCleanupCommand,BatchCleanupPreviewDTO,BatchDuplicateCleanupCommand,BrowseItem,RootDTO} from './contracts';
-  import {analyzeGroupDates,exactGroupStillMatches,exactMatchReason,extractMeaningfulPhotoName,groupBatchItemsByFolderPair,mergePreviewSummary} from './duplicateTriage';
+  import {analyzeGroupDates,exactGroupStillMatches,exactMatchReason,extractMeaningfulPhotoName,groupBatchItemsByFolderPair,mergePreviewDetails} from './duplicateTriage';
   import SimilarityReview from './SimilarityReview.svelte';
   let {client,active=false,onfailure,onchanged,onrecovery=()=>{},onversions=()=>{},selected=[]}:{client:Client;active?:boolean;onfailure:(cause:unknown)=>void;onchanged:()=>void;onrecovery?:()=>void;onversions?:()=>void;selected?:BrowseItem[]}=$props();
   let mode=$state('exact'),loaded=$state(false),previewErrors=$state<string[]>([]);
@@ -26,7 +26,8 @@
   const matchReason=$derived(hash?exactMatchReason(hash,activeGroup?.bytes??members[0]?.bytes??'',members):null);
   const groupDates=$derived(analyzeGroupDates(members));
   const actionableExtras=$derived(members.filter(m=>m.fileId!==keeper&&m.status==='present'&&m.rootStatus==='available'&&m.rootKind==='managed'&&!previewErrors.includes(m.fileId)));
-  const mergePreview=$derived(mergePreviewSummary(kept,actionableExtras));
+  const mergeDetails=$derived(mergePreviewDetails(kept,actionableExtras));
+  const mergePreview=$derived(mergeDetails.summary);
   const batchExcludedSet=$derived(new Set(batchExcluded));
   const batchSelectedItems=$derived((batchPreview?.items??[]).filter(item=>!batchExcludedSet.has(item.remove)));
   const batchSelectedBytes=$derived(batchSelectedItems.reduce((sum,item)=>sum+(Number(item.bytes)||0),0));
@@ -537,6 +538,19 @@
                 {/if}
               {/if}
             </div>
+            {#if isKeeper && mergeDetails.incomingName}
+              <div class="dup-name-banner" data-keeper-incoming-name>
+                ✓ Name preserved: “{mergeDetails.incomingName}” (merged from deleted copy)
+              </div>
+            {:else if !isKeeper && willDelete && mergeDetails.incomingName && m.fileId===mergeDetails.incomingNameFromFileId}
+              <div class="dup-name-banner transfer" data-delete-transfer-name>
+                ↪ Name “{mergeDetails.incomingName}” will be copied to keeper before deleting
+              </div>
+            {:else if isKeeper && mergeDetails.keeperRetainedName && actionableExtras.some(e=>!extractMeaningfulPhotoName(e.description,e.path))}
+              <div class="dup-name-banner" data-keeper-retained-name>
+                ✓ Survivor keeps name: “{mergeDetails.keeperRetainedName}”
+              </div>
+            {/if}
             {#if groupDates.datesDiffer && dateInfo}
               <div class="dup-date-banner" class:earlier={dateInfo.tag==='earlier'} class:implausible={dateInfo.tag==='implausible'} data-member-date-diff>
                 Date: {dateInfo.label}
@@ -573,7 +587,7 @@
           Skip →
         </button>
         {#if mergePreview}
-          <span class="dup-merge-pill" data-exact-merge-preview>Will merge into keeper: <strong>{mergePreview}</strong></span>
+          <span class="dup-merge-pill" data-exact-merge-preview>✓ Survives on keeper (merged before deleting): <strong>{mergePreview}</strong></span>
         {:else}
           <span class="settings-hint" style="margin-left:auto">Moves to File recovery (undoable) · retains unique metadata.</span>
         {/if}
@@ -670,6 +684,13 @@
                   {/if}
                 {/if}
               </div>
+              {#if isKeeper && mergeDetails.incomingName}
+                <div class="dup-name-banner">✓ Name preserved: “{mergeDetails.incomingName}” (merged from deleted copy)</div>
+              {:else if !isKeeper && canRetire && mergeDetails.incomingName && m.fileId===mergeDetails.incomingNameFromFileId}
+                <div class="dup-name-banner transfer">↪ Name “{mergeDetails.incomingName}” will be copied to keeper before deleting</div>
+              {:else if isKeeper && mergeDetails.keeperRetainedName && actionableExtras.some(e=>!extractMeaningfulPhotoName(e.description,e.path))}
+                <div class="dup-name-banner">✓ Survivor keeps name: “{mergeDetails.keeperRetainedName}”</div>
+              {/if}
               {#if groupDates.datesDiffer && fsDateInfo}
                 <div class="dup-date-banner" class:earlier={fsDateInfo.tag==='earlier'} class:implausible={fsDateInfo.tag==='implausible'}>
                   Date: {fsDateInfo.label}
@@ -705,7 +726,7 @@
           <button type="button" class="dup-big-btn skip-btn" disabled={busy||(activeGroupIndex<0||activeGroupIndex>=groups.length-1)} onclick={()=>inspectNeighbor(1)}>Skip →</button>
         </div>
         {#if mergePreview}
-          <span class="dup-merge-pill">Will merge into keeper: <strong>{mergePreview}</strong></span>
+          <span class="dup-merge-pill">✓ Survives on keeper (merged before deleting): <strong>{mergePreview}</strong></span>
         {:else}
           <span class="settings-hint">Moves to File recovery (undoable) · retains unique metadata.</span>
         {/if}

@@ -536,13 +536,15 @@ func parseStoredCaptureTime(rawJSON string) (time.Time, bool) {
 var (
 	dupPlaceholderExact = map[string]bool{
 		"": true, "(no name)": true, "(noname)": true, "no name": true, "noname": true,
-		"unnamed": true, "untitled": true,
+		"unnamed": true, "untitled": true, "undated": true,
 	}
 	dupCameraStemRe    = regexp.MustCompile(`(?i)^(?:img|pxl|dsc|dscn|dscf|mvimg|vid|mov|cimg|sam|wa|p\d{6,}|screenshot|bildschirmfoto|whatsapp\s*image|signal|burst|pano|hdr|raw)(?:[\s\-_.]*\d[\d\s\-_.]*(?:wa\d+|hdr|mp|burst\d*|cover)?)+(?:\s*\(\d+\))?$`)
 	dupDateOnlyRe      = regexp.MustCompile(`^(?:19|20)\d{2}[\s\-_.:T]*(?:\d{2}[\s\-_.:T]*){1,6}(?:\(\d+\))?$`)
 	dupHexOnlyRe       = regexp.MustCompile(`(?i)^[0-9a-f]{16,}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	dupTrailingTokenRe = regexp.MustCompile(`(?i)(?:\s*-\s*v\d+)?\s*\([a-z0-9]{1,8}\)\s*$`)
+	dupTrailingExtRe   = regexp.MustCompile(`(?i)\.(?:jpe?g|png|tiff?|orf|heic|webp|gif)$`)
 	dupLeadingDateRe   = regexp.MustCompile(`^(?:(?:19|20)\d{2}[-_.]\d{2}[-_.]\d{2})(?:\s*[-_T ]\s*\d{2}[-_.:]\d{2}(?:[-_.:]\d{2})?)?\s*[-_ ]+\s*`)
+	dupLeadingUndated  = regexp.MustCompile(`(?i)^undated\s*[-_]+\s*`)
 )
 
 // IsPlaceholderPhotoName reports whether s is empty, "(no name)"/"(noname)",
@@ -550,6 +552,7 @@ var (
 // date/timestamp, or a raw hex/UUID token rather than a human-chosen title.
 func IsPlaceholderPhotoName(s string) bool {
 	trimmed := strings.TrimSpace(s)
+	trimmed = strings.TrimSpace(dupTrailingExtRe.ReplaceAllString(trimmed, ""))
 	if dupPlaceholderExact[strings.ToLower(trimmed)] {
 		return true
 	}
@@ -568,14 +571,16 @@ func ExtractMeaningfulNameFromPath(relPath string) string {
 		base = strings.TrimSuffix(base, ext)
 	}
 	candidate := strings.TrimSpace(base)
-	for range 2 {
+	for range 3 {
 		next := strings.TrimSpace(dupTrailingTokenRe.ReplaceAllString(candidate, ""))
+		next = strings.TrimSpace(dupTrailingExtRe.ReplaceAllString(next, ""))
 		if next == candidate {
 			break
 		}
 		candidate = next
 	}
 	candidate = strings.TrimSpace(dupLeadingDateRe.ReplaceAllString(candidate, ""))
+	candidate = strings.TrimSpace(dupLeadingUndated.ReplaceAllString(candidate, ""))
 	candidate = strings.Trim(candidate, " \t-_.,")
 	if IsPlaceholderPhotoName(candidate) {
 		return ""

@@ -396,6 +396,15 @@ func TestConsolidateDuplicatePhotoSmartRetainsProperNameOverPlaceholderAndCommen
 	if got := ExtractMeaningfulNameFromPath("2021/2021-08/2021-08-01 - 10-52-40 - (no name) - v1 (def).jpg"); got != "" {
 		t.Fatalf("ExtractMeaningfulNameFromPath((no name)) = %q, want empty", got)
 	}
+	if got := ExtractMeaningfulNameFromPath("UnknownDate/undated - (no name) (abc).jpg"); got != "" {
+		t.Fatalf("ExtractMeaningfulNameFromPath(undated - (no name)) = %q, want empty", got)
+	}
+	if got := ExtractMeaningfulNameFromPath("2023/2023-06/2023-06-17 - IMG-20230617-WA0003.jpg - v1 (8pa).jpg"); got != "" {
+		t.Fatalf("ExtractMeaningfulNameFromPath(nested ext WA) = %q, want empty", got)
+	}
+	if got := ExtractMeaningfulNameFromPath("UnknownDate/undated - Grandma Portrait (abc).jpg"); got != "Grandma Portrait" {
+		t.Fatalf("ExtractMeaningfulNameFromPath(undated named) = %q, want %q", got, "Grandma Portrait")
+	}
 
 	ctx := context.Background()
 	s, _ := testStore(t)

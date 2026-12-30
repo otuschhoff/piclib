@@ -357,16 +357,18 @@ export function exactGroupStillMatches(
 }
 
 const placeholderNames = new Set([
-  '', '(no name)', '(noname)', 'no name', 'noname', 'unnamed', 'untitled',
+  '', '(no name)', '(noname)', 'no name', 'noname', 'unnamed', 'untitled', 'undated',
 ]);
 const cameraStemRe = /^(?:img|pxl|dsc|dscn|dscf|mvimg|vid|mov|cimg|sam|wa|p\d{6,}|screenshot|bildschirmfoto|whatsapp\s*image|signal|burst|pano|hdr|raw)(?:[\s\-_.]*\d[\d\s\-_.]*(?:wa\d+|hdr|mp|burst\d*|cover)?)+(?:\s*\(\d+\))?$/i;
 const dateOnlyRe = /^(?:19|20)\d{2}[\s\-_.:T]*(?:\d{2}[\s\-_.:T]*){1,6}(?:\(\d+\))?$/;
 const hexOnlyRe = /^(?:[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const trailingTokenRe = /(?:\s*-\s*v\d+)?\s*\([a-z0-9]{1,8}\)\s*$/i;
+const trailingExtRe = /\.(?:jpe?g|png|tiff?|orf|heic|webp|gif)$/i;
 const leadingDateRe = /^(?:(?:19|20)\d{2}[-_.]\d{2}[-_.]\d{2})(?:\s*[-_T ]\s*\d{2}[-_.:]\d{2}(?:[-_.:]\d{2})?)?\s*[-_ ]+\s*/;
+const leadingUndatedRe = /^undated\s*[-_]+\s*/i;
 
 export function isPlaceholderPhotoName(value: string): boolean {
-  const s = (value ?? '').trim();
+  const s = (value ?? '').trim().replace(trailingExtRe, '').trim();
   if (placeholderNames.has(s.toLowerCase())) return true;
   return cameraStemRe.test(s) || dateOnlyRe.test(s) || hexOnlyRe.test(s);
 }
@@ -378,16 +380,17 @@ export function extractMeaningfulPhotoName(description: string, relPath: string)
   const base = normalized.slice(normalized.lastIndexOf('/') + 1);
   const dot = base.lastIndexOf('.');
   let candidate = (dot > 0 ? base.slice(0, dot) : base).trim();
-  for (let i = 0; i < 2; i++) {
-    const next = candidate.replace(trailingTokenRe, '').trim();
+  for (let i = 0; i < 3; i++) {
+    const next = candidate.replace(trailingTokenRe, '').trim().replace(trailingExtRe, '').trim();
     if (next === candidate) break;
     candidate = next;
   }
-  candidate = candidate.replace(leadingDateRe, '').replace(/^[\s\-_.,]+|[\s\-_.,]+$/g, '');
+  candidate = candidate.replace(leadingDateRe, '').replace(leadingUndatedRe, '').replace(/^[\s\-_.,]+|[\s\-_.,]+$/g, '');
   return isPlaceholderPhotoName(candidate) ? '' : candidate;
 }
 
 export interface MergeableMemberInfo {
+  fileId?: string;
   photoId: string;
   description: string;
   path: string;
@@ -398,25 +401,57 @@ export interface MergeableMemberInfo {
   hasLocation: boolean;
 }
 
-// Summarizes what non-conflicting name and metadata will be retained from the
-// retired duplicate copy(s) into the chosen keeper before executing cleanup.
-export function mergePreviewSummary(keeper: MergeableMemberInfo | null | undefined, extras: MergeableMemberInfo[]): string {
-  if (!keeper || !extras.length) return '';
-  const distinctExtras = extras.filter((e) => e.photoId !== keeper.photoId);
-  if (!distinctExtras.length) return '';
-  const parts: string[] = [];
+export interface MergePreviewDetails {
+  summary: string;
+  incomingName: string;
+  incomingNameFromFileId: string;
+  keeperRetainedName: string;
+  survivingName: string;
+  otherItems: string[];
+}
+
+// Computes structured name/metadata survival details so both the KEEP and DELETE
+// cards can clearly show that a named duplicate's title will survive on the keeper.
+export function mergePreviewDetails(keeper: MergeableMemberInfo | null | undefined, extras: MergeableMemberInfo[]): MergePreviewDetails {
+  const empty: MergePreviewDetails = {
+    summary: '',
+    incomingName: '',
+    incomingNameFromFileId: '',
+    keeperRetainedName: '',
+    survivingName: '',
+    otherItems: [],
+  };
+  if (!keeper || !extras.length) return empty;
   const keeperExplicit = !isPlaceholderPhotoName(keeper.description) ? keeper.description.trim() : '';
   const keeperPathName = !keeperExplicit ? extractMeaningfulPhotoName('', keeper.path) : '';
+  const keeperRetainedName = keeperExplicit || keeperPathName;
+  const distinctExtras = extras.filter((e) => e.photoId !== keeper.photoId);
+  if (!distinctExtras.length) {
+    return { ...empty, keeperRetainedName, survivingName: keeperRetainedName };
+  }
+  const parts: string[] = [];
+  const otherItems: string[] = [];
+  let incomingName = '';
+  let incomingNameFromFileId = '';
   if (!keeperExplicit) {
-    const betterExplicit = distinctExtras.map((e) => (!isPlaceholderPhotoName(e.description) ? e.description.trim() : '')).find(Boolean);
-    if (betterExplicit) {
-      parts.push(`name "${betterExplicit}"`);
+    const explicitSource = distinctExtras.find((e) => !isPlaceholderPhotoName(e.description));
+    if (explicitSource) {
+      incomingName = explicitSource.description.trim();
+      incomingNameFromFileId = explicitSource.fileId ?? '';
+      parts.push(`name "${incomingName}"`);
     } else if (!keeperPathName) {
-      const betterPath = distinctExtras.map((e) => extractMeaningfulPhotoName('', e.path)).find(Boolean);
-      if (betterPath) parts.push(`name "${betterPath}"`);
+      const pathSource = distinctExtras.find((e) => Boolean(extractMeaningfulPhotoName('', e.path)));
+      if (pathSource) {
+        incomingName = extractMeaningfulPhotoName('', pathSource.path);
+        incomingNameFromFileId = pathSource.fileId ?? '';
+        parts.push(`name "${incomingName}"`);
+      }
     }
   }
-  if (!keeper.hasLocation && distinctExtras.some((e) => e.hasLocation)) parts.push('GPS');
+  if (!keeper.hasLocation && distinctExtras.some((e) => e.hasLocation)) {
+    parts.push('GPS');
+    otherItems.push('GPS');
+  }
   const keeperMs = parseCaptureDateMs(keeper.captureDate);
   const keeperPlausible = isPlausibleCaptureDate(keeper.captureDate);
   let bestExtraMs: number | null = null;
@@ -429,15 +464,43 @@ export function mergePreviewSummary(keeper: MergeableMemberInfo | null | undefin
     }
   }
   if (bestExtraMs !== null && (!keeperPlausible || (keeperMs !== null && bestExtraMs < keeperMs))) {
-    parts.push(keeperPlausible ? `earlier date (${bestExtraDate})` : `plausible date (${bestExtraDate})`);
+    const item = keeperPlausible ? `earlier date (${bestExtraDate})` : `plausible date (${bestExtraDate})`;
+    parts.push(item);
+    otherItems.push(item);
   } else if (!keeper.captureDate?.trim() && distinctExtras.some((e) => !!e.captureDate?.trim())) {
     parts.push('capture date');
+    otherItems.push('capture date');
   }
   const extraTags = distinctExtras.reduce((n, e) => n + e.tagCount, 0);
-  if (extraTags > 0) parts.push(extraTags === 1 ? 'label' : 'labels');
+  if (extraTags > 0) {
+    const item = extraTags === 1 ? 'label' : 'labels';
+    parts.push(item);
+    otherItems.push(item);
+  }
   const extraAlbums = distinctExtras.reduce((n, e) => n + e.albumCount, 0);
-  if (extraAlbums > 0) parts.push(extraAlbums === 1 ? 'album' : 'albums');
+  if (extraAlbums > 0) {
+    const item = extraAlbums === 1 ? 'album' : 'albums';
+    parts.push(item);
+    otherItems.push(item);
+  }
   const extraComments = distinctExtras.reduce((n, e) => n + e.commentCount, 0);
-  if (extraComments > 0) parts.push(extraComments === 1 ? '1 comment' : `${extraComments} comments`);
-  return parts.join(', ');
+  if (extraComments > 0) {
+    const item = extraComments === 1 ? '1 comment' : `${extraComments} comments`;
+    parts.push(item);
+    otherItems.push(item);
+  }
+  return {
+    summary: parts.join(', '),
+    incomingName,
+    incomingNameFromFileId,
+    keeperRetainedName,
+    survivingName: incomingName || keeperRetainedName,
+    otherItems,
+  };
+}
+
+// Summarizes what non-conflicting name and metadata will be retained from the
+// retired duplicate copy(s) into the chosen keeper before executing cleanup.
+export function mergePreviewSummary(keeper: MergeableMemberInfo | null | undefined, extras: MergeableMemberInfo[]): string {
+  return mergePreviewDetails(keeper, extras).summary;
 }

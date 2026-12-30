@@ -3,7 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import {parseSimilarityAnalysisDTO,type BrowseItem,type SimilarityAnalysisDTO,type SimilarityFailureDTO,type SimilarityCandidatesDTO,type SimilarityCandidateDTO,type SimilarityJobDTO,type SimilarityClustersDTO,type SimilarityClusterDTO,type SimilarityClusterMemberDTO} from './contracts';
-  import {actionableClusterOthers,analyzeGroupDates,captureDeltaLabel,defaultClusterKeeper,extractMeaningfulPhotoName,formatMegapixels,mergePreviewSummary,metadataBadges,removeStagedRetirement,resolutionDeltaLabel,similarMatchReason,stageSimilarRetirements,totalStagedBytes,type StagedSimilarRetirement} from './duplicateTriage';
+  import {actionableClusterOthers,analyzeGroupDates,captureDeltaLabel,defaultClusterKeeper,extractMeaningfulPhotoName,formatMegapixels,mergePreviewDetails,metadataBadges,removeStagedRetirement,resolutionDeltaLabel,similarMatchReason,stageSimilarRetirements,totalStagedBytes,type StagedSimilarRetirement} from './duplicateTriage';
   let {client,selected,onfailure,onchanged=()=>{}}:{client:Client;selected:BrowseItem[];onfailure:(cause:unknown)=>void;onchanged?:()=>void}=$props();
   let busy=$state(false),error=$state(''),message=$state(''),cursor=$state(''),more=$state(true),attempted=$state(0),stored=$state(0),recipe=$state('');
   let failures=$state<SimilarityFailureDTO[]>([]),page=$state<SimilarityCandidatesDTO|null>(null),previewErrors=$state<string[]>([]);
@@ -41,7 +41,8 @@
   const focusedOther=$derived<SimilarityClusterMemberDTO|undefined>(focusedOthers[Math.min(focusCandidateIndex,Math.max(0,focusedOthers.length-1))]);
   const focusedReason=$derived(focusedCluster&&focusedKeeper?similarMatchReason(focusedCluster.kind,focusedKeeper,focusedOthers):null);
   const focusedDates=$derived(focusedCluster?analyzeGroupDates(focusedCluster.members):null);
-  const focusedMergePreview=$derived(focusedCluster&&focusedKeeper?mergePreviewSummary(focusedKeeper,actionableClusterOthers(focusedCluster,focusedKeeper.fileId)):'');
+  const focusedMergeDetails=$derived(focusedCluster&&focusedKeeper?mergePreviewDetails(focusedKeeper,actionableClusterOthers(focusedCluster,focusedKeeper.fileId)):mergePreviewDetails(null,[]));
+  const focusedMergePreview=$derived(focusedMergeDetails.summary);
 
   onMount(()=>{mounted=true;return()=>{mounted=false}});
 
@@ -528,6 +529,19 @@
                       <button type="button" class="dup-pill-keep" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,member.fileId)}>Keep this instead</button>
                     {/if}
                   </div>
+                  {#if isKeeper && focusedMergeDetails.incomingName}
+                    <div class="dup-name-banner" style="margin-top:.35rem" data-sim-keeper-incoming-name>
+                      ✓ Name preserved: “{focusedMergeDetails.incomingName}” (merged from deleted copy)
+                    </div>
+                  {:else if !isKeeper && member.rootKind==='managed' && focusedMergeDetails.incomingName && member.fileId===focusedMergeDetails.incomingNameFromFileId}
+                    <div class="dup-name-banner transfer" style="margin-top:.35rem" data-sim-delete-transfer-name>
+                      ↪ Name “{focusedMergeDetails.incomingName}” will be copied to keeper before deleting
+                    </div>
+                  {:else if isKeeper && focusedMergeDetails.keeperRetainedName && actionable.some(e=>!extractMeaningfulPhotoName(e.description,e.path))}
+                    <div class="dup-name-banner" style="margin-top:.35rem">
+                      ✓ Survivor keeps name: “{focusedMergeDetails.keeperRetainedName}”
+                    </div>
+                  {/if}
                   {#if focusedDates?.datesDiffer && dateInfo}
                     <div class="dup-date-banner" class:earlier={dateInfo.tag==='earlier'} class:implausible={dateInfo.tag==='implausible'} style="margin-top:.35rem">
                       Date: {dateInfo.label}
@@ -571,7 +585,7 @@
               </button>
             {/if}
             {#if focusedMergePreview}
-              <span class="dup-merge-pill" data-similarity-merge-preview>Will merge into keeper: <strong>{focusedMergePreview}</strong></span>
+              <span class="dup-merge-pill" data-similarity-merge-preview>✓ Survives on keeper (merged before deleting): <strong>{focusedMergePreview}</strong></span>
             {:else}
               <span class="settings-hint" style="margin-left:auto">Moves to File recovery (undoable) · <code>Space</code> blink</span>
             {/if}
@@ -713,6 +727,13 @@
                     <button type="button" class="dup-pill-keep" disabled={busy} onclick={()=>swapKeeper(focusedCluster.clusterId,member.fileId)}>Keep this instead</button>
                   {/if}
                 </div>
+                {#if isKeeper && focusedMergeDetails.incomingName}
+                  <div class="dup-name-banner">✓ Name preserved: “{focusedMergeDetails.incomingName}” (merged from deleted copy)</div>
+                {:else if !isKeeper && member.rootKind==='managed' && focusedMergeDetails.incomingName && member.fileId===focusedMergeDetails.incomingNameFromFileId}
+                  <div class="dup-name-banner transfer">↪ Name “{focusedMergeDetails.incomingName}” will be copied to keeper before deleting</div>
+                {:else if isKeeper && focusedMergeDetails.keeperRetainedName && actionable.some(e=>!extractMeaningfulPhotoName(e.description,e.path))}
+                  <div class="dup-name-banner">✓ Survivor keeps name: “{focusedMergeDetails.keeperRetainedName}”</div>
+                {/if}
                 {#if focusedDates?.datesDiffer && fsDateInfo}
                   <div class="dup-date-banner" class:earlier={fsDateInfo.tag==='earlier'} class:implausible={fsDateInfo.tag==='implausible'}>
                     Date: {fsDateInfo.label}
@@ -758,7 +779,7 @@
           {/if}
         </div>
         {#if focusedMergePreview}
-          <span class="dup-merge-pill">Will merge into keeper: <strong>{focusedMergePreview}</strong></span>
+          <span class="dup-merge-pill">✓ Survives on keeper (merged before deleting): <strong>{focusedMergePreview}</strong></span>
         {:else}
           <span class="settings-hint">Moves to File recovery (undoable)</span>
         {/if}

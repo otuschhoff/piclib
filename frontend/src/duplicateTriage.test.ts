@@ -12,6 +12,7 @@ import {
   groupBatchItemsByFolderPair,
   isPlausibleCaptureDate,
   isPlaceholderPhotoName,
+  mergePreviewDetails,
   mergePreviewSummary,
   metadataBadges,
   parentFolder,
@@ -206,11 +207,22 @@ describe('duplicateTriage pure helpers', () => {
     expect(isPlaceholderPhotoName('Beach Sunset')).toBe(false);
     expect(extractMeaningfulPhotoName('(no name)', '2021/2021-08/2021-08-01 - 10-52-40 - Beach Sunset - v1 (abc).jpg')).toBe('Beach Sunset');
     expect(extractMeaningfulPhotoName('(no name)', '2021/2021-08/2021-08-01 - 10-52-40 - (no name) - v1 (def).jpg')).toBe('');
+    expect(extractMeaningfulPhotoName('', 'UnknownDate/undated - (no name) (abc).jpg')).toBe('');
+    expect(extractMeaningfulPhotoName('', '2023/2023-06/2023-06-17 - IMG-20230617-WA0003.jpg - v1 (8pa).jpg')).toBe('');
+    expect(extractMeaningfulPhotoName('', 'UnknownDate/undated - Grandma Portrait (abc).jpg')).toBe('Grandma Portrait');
 
-    const keeper = {photoId: '1', description: '(no name)', path: '2021/2021-08-01 - 10-52-40 - (no name) - v1 (a).jpg', captureDate: '2021-08-01T10:52:40Z', tagCount: 0, albumCount: 0, commentCount: 0, hasLocation: false};
-    const namedCopy = {photoId: '2', description: 'Sunset at Santorini', path: '2021/Sunset.jpg', captureDate: '2021-08-01T10:52:40Z', tagCount: 2, albumCount: 1, commentCount: 1, hasLocation: true};
+    const keeper = {fileId: 'f1', photoId: '1', description: '(no name)', path: 'UnknownDate/undated - (no name) (a).jpg', captureDate: '2021-08-01T10:52:40Z', tagCount: 0, albumCount: 0, commentCount: 0, hasLocation: false};
+    const namedCopy = {fileId: 'f2', photoId: '2', description: 'Sunset at Santorini', path: '2021/Sunset.jpg', captureDate: '2021-08-01T10:52:40Z', tagCount: 2, albumCount: 1, commentCount: 1, hasLocation: true};
     expect(mergePreviewSummary(keeper, [namedCopy])).toBe('name "Sunset at Santorini", GPS, labels, album, 1 comment');
     expect(mergePreviewSummary(namedCopy, [keeper])).toBe('');
+    const details = mergePreviewDetails(keeper, [namedCopy]);
+    expect(details.incomingName).toBe('Sunset at Santorini');
+    expect(details.incomingNameFromFileId).toBe('f2');
+    expect(details.survivingName).toBe('Sunset at Santorini');
+    const keptNamed = mergePreviewDetails(namedCopy, [keeper]);
+    expect(keptNamed.incomingName).toBe('');
+    expect(keptNamed.keeperRetainedName).toBe('Sunset at Santorini');
+    expect(keptNamed.survivingName).toBe('Sunset at Santorini');
   });
 
   it('highlights differing dates and prefers the earlier plausible date while ignoring 1970', () => {

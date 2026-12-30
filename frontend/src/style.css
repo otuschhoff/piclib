@@ -441,6 +441,8 @@ dialog.dup-fullscreen-dialog[open] { display:grid;grid-template-rows:auto minmax
 .dup-date-banner { display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;font-size:.86rem;font-weight:700;border:1.5px solid #d97706;background:color-mix(in srgb,#d97706 14%,var(--surface));color:var(--text) }
 .dup-date-banner.earlier { border-color:#15803d;background:color-mix(in srgb,#15803d 16%,var(--surface)) }
 .dup-date-banner.implausible { border-color:#dc2626;background:color-mix(in srgb,#dc2626 14%,var(--surface)) }
+.dup-name-banner { display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;font-size:.86rem;font-weight:700;border:1.5px solid #15803d;background:color-mix(in srgb,#15803d 15%,var(--surface));color:var(--text) }
+.dup-name-banner.transfer { border-style:dashed;background:color-mix(in srgb,#15803d 10%,var(--surface)) }
 .dup-tag-keep { display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;font-size:.8rem;font-weight:700;letter-spacing:.02em;background:#15803d;color:#fff }
 .dup-tag-delete { display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;font-size:.8rem;font-weight:700;letter-spacing:.02em;background:#dc2626;color:#fff }
 button.dup-big-btn { margin:0;padding:12px 22px;font-size:.98rem;font-weight:700;border-radius:10px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;transition:background .15s,transform .08s }
