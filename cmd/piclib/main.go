@@ -248,7 +248,7 @@ func run() (result error) {
 		Store:            catalogStore,
 		DriveConfigured:  options.Prototype == "" && !options.SmokeTest && options.DriveOAuthConfig != "",
 		ObserveAuxiliary: statistics.LibraryAuxiliary(options.Library, catalogStore),
-		Changed:          host.Invalidate,
+		Changed:          host.InvalidateJobs,
 	})
 	if err != nil {
 		var schedulerErr error

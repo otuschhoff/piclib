@@ -444,7 +444,7 @@ func (s *Store) OperationEntries(ctx context.Context, id string) (out []Operatio
 
 func (s *Store) HasActiveMutationLock(ctx context.Context) (active bool, err error) {
 	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM mutation_locks)").Scan(&active)
+		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM mutation_locks) OR EXISTS(SELECT 1 FROM jobs WHERE state='running')").Scan(&active)
 	})
 	return
 }

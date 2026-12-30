@@ -21,27 +21,26 @@
   let exactFrom = $state('');
   let exactTo = $state('');
   let exactError = $state('');
-  let dragging = $state<'start' | 'end' | null>(null);
-  let dragStartIdx = $state(0);
-  let dragEndIdx = $state(0);
-  let dragPointerId = -1;
+  let activeThumb = $state<'start' | 'end' | null>(null);
+  let draftStart = $state(0);
+  let draftEnd = $state(0);
   let dragScale = $state.raw<RangeScale | null>(null);
 
   const maxYearLabels = $derived(trackWidth > 0 ? Math.max(4, Math.floor(trackWidth / 44)) : 6);
   const liveScale = $derived(buildRangeScale(groups, maxYearLabels));
-  const scale = $derived(dragging && dragScale ? dragScale : liveScale);
+  const scale = $derived(activeThumb && dragScale ? dragScale : liveScale);
   const showMonthTicks = $derived(trackWidth > 0 ? scale.months.length <= Math.max(60, Math.floor(trackWidth / 3)) : scale.months.length <= 180);
   const maxIdx = $derived(Math.max(0, scale.months.length - 1));
   const propStartIdx = $derived(dateToRangeIndex(scale, dateFrom, 'start'));
   const propEndIdx = $derived(dateToRangeIndex(scale, dateTo, 'end'));
-  const startIdx = $derived(dragging ? Math.max(0, Math.min(maxIdx, dragStartIdx)) : propStartIdx);
-  const endIdx = $derived(dragging ? Math.max(startIdx, Math.min(maxIdx, dragEndIdx)) : Math.max(propStartIdx, propEndIdx));
+  const startIdx = $derived(activeThumb ? Math.max(0, Math.min(maxIdx, draftStart)) : propStartIdx);
+  const endIdx = $derived(activeThumb ? Math.max(startIdx, Math.min(maxIdx, draftEnd)) : Math.max(propStartIdx, propEndIdx));
   const startPct = $derived(maxIdx > 0 ? (startIdx / maxIdx) * 100 : 0);
   const endPct = $derived(maxIdx > 0 ? (endIdx / maxIdx) * 100 : 100);
   const hasRange = $derived(Boolean(dateFrom || dateTo));
 
   const rangeLabel = $derived.by(() => {
-    if (dragging && scale.months.length) {
+    if (activeThumb && scale.months.length) {
       const a = scale.months[startIdx]?.label ?? '';
       const b = scale.months[endIdx]?.label ?? '';
       return a === b ? a : `${a} – ${b}`;
@@ -57,137 +56,67 @@
     return `${dateFrom || 'Start'} – ${dateTo || 'End'}`;
   });
 
-  function indexFromClientX(clientX: number): number {
-    if (!trackEl || maxIdx <= 0) return 0;
-    const rect = trackEl.getBoundingClientRect();
-    if (rect.width <= 0) return 0;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    return Math.round(ratio * maxIdx);
-  }
-
-  function commitIndices(s: number, e: number): void {
-    if (!scale.months.length) return;
-    const lo = Math.max(0, Math.min(s, e));
-    const hi = Math.min(maxIdx, Math.max(s, e));
-    if (lo === 0 && hi === maxIdx) {
-      onchange('', '');
-      return;
-    }
-    const from = lo === 0 ? '' : monthStartDate(scale.months[lo]!.ym);
-    const to = hi === maxIdx ? '' : monthEndDate(scale.months[hi]!.ym);
-    onchange(from, to);
-  }
-
-  function attachWindowDragListeners(): void {
-    window.addEventListener('pointermove', onWindowPointerMove);
-    window.addEventListener('pointerup', onWindowPointerUp);
-    window.addEventListener('pointercancel', onWindowPointerCancel);
-  }
-
-  function detachWindowDragListeners(): void {
-    window.removeEventListener('pointermove', onWindowPointerMove);
-    window.removeEventListener('pointerup', onWindowPointerUp);
-    window.removeEventListener('pointercancel', onWindowPointerCancel);
-  }
-
-  $effect(() => () => detachWindowDragListeners());
-
-  function beginDrag(which: 'start' | 'end', start: number, end: number, event: PointerEvent): void {
-    dragScale = liveScale;
-    dragStartIdx = start;
-    dragEndIdx = end;
-    dragPointerId = event.pointerId;
-    dragging = which;
-    try { trackEl?.setPointerCapture(event.pointerId); } catch {}
-    attachWindowDragListeners();
-  }
-
-  function finishDrag(commit: boolean): void {
-    if (!dragging) return;
-    const s = dragStartIdx;
-    const e = dragEndIdx;
-    const capturedScale = dragScale ?? liveScale;
-    const pid = dragPointerId;
-    dragging = null;
-    dragScale = null;
-    dragPointerId = -1;
-    detachWindowDragListeners();
-    if (pid >= 0 && trackEl?.hasPointerCapture(pid)) {
-      try { trackEl.releasePointerCapture(pid); } catch {}
-    }
-    if (!commit || !capturedScale.months.length) return;
-    const limit = Math.max(0, capturedScale.months.length - 1);
+  function commitRange(s: number, e: number, refScale: RangeScale = scale): void {
+    if (!refScale.months.length) return;
+    const limit = Math.max(0, refScale.months.length - 1);
     const lo = Math.max(0, Math.min(s, e));
     const hi = Math.min(limit, Math.max(s, e));
     if (lo === 0 && hi === limit) {
       onchange('', '');
       return;
     }
-    const from = lo === 0 ? '' : monthStartDate(capturedScale.months[lo]!.ym);
-    const to = hi === limit ? '' : monthEndDate(capturedScale.months[hi]!.ym);
+    const from = lo === 0 ? '' : monthStartDate(refScale.months[lo]!.ym);
+    const to = hi === limit ? '' : monthEndDate(refScale.months[hi]!.ym);
     onchange(from, to);
   }
 
-  function startDrag(which: 'start' | 'end', event: PointerEvent): void {
-    if (event.button !== 0 || !trackEl || maxIdx <= 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    beginDrag(which, propStartIdx, Math.max(propStartIdx, propEndIdx), event);
+  function onStartInput(event: Event): void {
+    const raw = Number((event.currentTarget as HTMLInputElement).value);
+    if (!activeThumb) {
+      dragScale = liveScale;
+      draftEnd = Math.max(propStartIdx, propEndIdx);
+    }
+    activeThumb = 'start';
+    const clamped = Math.max(0, Math.min(raw, draftEnd));
+    draftStart = clamped;
+    (event.currentTarget as HTMLInputElement).value = String(clamped);
   }
 
-  function onTrackPointerDown(event: PointerEvent): void {
-    if (event.button !== 0 || !trackEl || maxIdx <= 0) return;
-    event.preventDefault();
-    const clicked = indexFromClientX(event.clientX);
+  function onEndInput(event: Event): void {
+    const raw = Number((event.currentTarget as HTMLInputElement).value);
+    if (!activeThumb) {
+      dragScale = liveScale;
+      draftStart = propStartIdx;
+    }
+    activeThumb = 'end';
+    const clamped = Math.min(maxIdx, Math.max(raw, draftStart));
+    draftEnd = clamped;
+    (event.currentTarget as HTMLInputElement).value = String(clamped);
+  }
+
+  function onSliderCommit(): void {
+    if (!activeThumb) return;
+    const s = draftStart;
+    const e = draftEnd;
+    const captured = dragScale ?? liveScale;
+    activeThumb = null;
+    dragScale = null;
+    commitRange(s, e, captured);
+  }
+
+  function onTrackClick(event: MouseEvent): void {
+    if (event.target instanceof HTMLInputElement || !trackEl || maxIdx <= 0) return;
+    const rect = trackEl.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const clicked = Math.round(ratio * maxIdx);
     const s = propStartIdx;
     const e = Math.max(propStartIdx, propEndIdx);
-    const pick: 'start' | 'end' = Math.abs(clicked - s) <= Math.abs(clicked - e) ? 'start' : 'end';
-    beginDrag(pick, pick === 'start' ? Math.min(clicked, e) : s, pick === 'end' ? Math.max(clicked, s) : e, event);
-  }
-
-  function onWindowPointerMove(event: PointerEvent): void {
-    if (!dragging || (dragPointerId >= 0 && event.pointerId !== dragPointerId)) return;
-    event.preventDefault();
-    const idx = indexFromClientX(event.clientX);
-    if (dragging === 'start') {
-      dragStartIdx = Math.min(idx, dragEndIdx);
+    if (Math.abs(clicked - s) <= Math.abs(clicked - e)) {
+      commitRange(Math.min(clicked, e), e, liveScale);
     } else {
-      dragEndIdx = Math.max(idx, dragStartIdx);
+      commitRange(s, Math.max(clicked, s), liveScale);
     }
-  }
-
-  function onWindowPointerUp(event: PointerEvent): void {
-    if (!dragging || (dragPointerId >= 0 && event.pointerId !== dragPointerId)) return;
-    finishDrag(true);
-  }
-
-  function onWindowPointerCancel(event: PointerEvent): void {
-    if (!dragging || (dragPointerId >= 0 && event.pointerId !== dragPointerId)) return;
-    finishDrag(false);
-  }
-
-  function onThumbKeydown(which: 'start' | 'end', event: KeyboardEvent): void {
-    if (maxIdx <= 0) return;
-    const step = event.shiftKey ? 12 : 1;
-    let s = propStartIdx;
-    let e = Math.max(propStartIdx, propEndIdx);
-    if (event.key === 'ArrowLeft') {
-      if (which === 'start') s = Math.max(0, s - step);
-      else e = Math.max(s, e - step);
-    } else if (event.key === 'ArrowRight') {
-      if (which === 'start') s = Math.min(e, s + step);
-      else e = Math.min(maxIdx, e + step);
-    } else if (event.key === 'Home') {
-      if (which === 'start') s = 0;
-      else e = s;
-    } else if (event.key === 'End') {
-      if (which === 'start') s = e;
-      else e = maxIdx;
-    } else {
-      return;
-    }
-    event.preventDefault();
-    commitIndices(s, e);
   }
 
   function togglePicker(): void {
@@ -221,7 +150,7 @@
 
 <div class="date-range-control" data-date-range-scrubber>
   <div class="date-range-header">
-    <span class="date-range-label" class:filtered={hasRange || !!dragging}>{rangeLabel}</span>
+    <span class="date-range-label" class:filtered={hasRange || !!activeThumb}>{rangeLabel}</span>
     <div class="date-range-btns">
       {#if hasRange}
         <button type="button" class="quiet date-mini-btn" aria-label="Clear date range" title="Clear date range" onclick={() => onchange('', '')}>×</button>
@@ -238,13 +167,15 @@
     </div>
   </div>
   {#if scale.months.length >= 2}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       class="date-scrubber-track"
       role="group"
       aria-label="Date range timeline"
       bind:this={trackEl}
       bind:clientWidth={trackWidth}
-      onpointerdown={onTrackPointerDown}
+      onclick={onTrackClick}
     >
       <div class="date-rail"></div>
       <div class="date-fill" style:left={`${startPct}%`} style:width={`${Math.max(0, endPct - startPct)}%`}></div>
@@ -260,40 +191,43 @@
           ></span>
         {/if}
       {/each}
-      <button
-        type="button"
-        class="date-dot"
-        class:active={dragging === 'start'}
+      {#if activeThumb === 'start'}
+        <span class="dot-tip" style:left={`${startPct}%`}>{scale.months[startIdx]?.label}</span>
+      {:else if activeThumb === 'end'}
+        <span class="dot-tip" style:left={`${endPct}%`}>{scale.months[endIdx]?.label}</span>
+      {/if}
+      <input
+        type="range"
+        class="date-range-input"
+        class:top-layer={startIdx >= maxIdx - 1}
         data-date-thumb="start"
-        style:left={`${startPct}%`}
-        role="slider"
         aria-label="Start date"
-        aria-valuemin={0}
-        aria-valuemax={endIdx}
-        aria-valuenow={startIdx}
         aria-valuetext={scale.months[startIdx]?.label ?? ''}
-        onpointerdown={e => startDrag('start', e)}
-        onkeydown={e => onThumbKeydown('start', e)}
-      >
-        {#if dragging === 'start'}<span class="dot-tip">{scale.months[startIdx]?.label}</span>{/if}
-      </button>
-      <button
-        type="button"
-        class="date-dot"
-        class:active={dragging === 'end'}
+        min={0}
+        max={maxIdx}
+        step={1}
+        value={startIdx}
+        oninput={onStartInput}
+        onchange={onSliderCommit}
+        onpointerup={onSliderCommit}
+        onblur={onSliderCommit}
+      />
+      <input
+        type="range"
+        class="date-range-input"
+        class:top-layer={startIdx < maxIdx - 1}
         data-date-thumb="end"
-        style:left={`${endPct}%`}
-        role="slider"
         aria-label="End date"
-        aria-valuemin={startIdx}
-        aria-valuemax={maxIdx}
-        aria-valuenow={endIdx}
         aria-valuetext={scale.months[endIdx]?.label ?? ''}
-        onpointerdown={e => startDrag('end', e)}
-        onkeydown={e => onThumbKeydown('end', e)}
-      >
-        {#if dragging === 'end'}<span class="dot-tip">{scale.months[endIdx]?.label}</span>{/if}
-      </button>
+        min={0}
+        max={maxIdx}
+        step={1}
+        value={endIdx}
+        oninput={onEndInput}
+        onchange={onSliderCommit}
+        onpointerup={onSliderCommit}
+        onblur={onSliderCommit}
+      />
     </div>
     <div class="date-years" aria-hidden="true">
       {#each scale.yearMarks as mark (mark.year)}
@@ -370,7 +304,6 @@
     height: 18px;
     margin: 0 7px;
     cursor: pointer;
-    touch-action: none;
     user-select: none;
   }
   .date-rail {
@@ -382,6 +315,7 @@
     transform: translateY(-50%);
     border-radius: 999px;
     background: var(--line);
+    pointer-events: none;
   }
   .date-fill {
     position: absolute;
@@ -390,6 +324,7 @@
     transform: translateY(-50%);
     border-radius: 999px;
     background: var(--accent);
+    pointer-events: none;
   }
   .date-tick {
     position: absolute;
@@ -411,32 +346,67 @@
     height: 6px;
     background: color-mix(in srgb, var(--muted) 58%, transparent);
   }
-  button.date-dot {
+  input[type="range"].date-range-input {
     position: absolute;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: 14px;
-    height: 14px;
-    min-height: 14px;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    box-sizing: border-box;
     margin: 0;
     padding: 0;
+    border: 0;
+    background: transparent;
+    -webkit-appearance: none;
+    appearance: none;
+    pointer-events: none;
+    z-index: 2;
+  }
+  input[type="range"].date-range-input.top-layer {
+    z-index: 3;
+  }
+  input[type="range"].date-range-input::-webkit-slider-runnable-track {
+    height: 18px;
+    background: transparent;
+    border: 0;
+  }
+  input[type="range"].date-range-input::-moz-range-track {
+    height: 18px;
+    background: transparent;
+    border: 0;
+  }
+  input[type="range"].date-range-input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    pointer-events: auto;
+    width: 14px;
+    height: 14px;
+    margin-top: 2px;
     border-radius: 50%;
     border: 2px solid var(--surface);
     background: var(--accent);
     box-shadow: 0 1px 4px rgba(0, 0, 0, .3);
     cursor: grab;
-    z-index: 2;
   }
-  button.date-dot:hover,
-  button.date-dot.active {
-    transform: translate(-50%, -50%) scale(1.2);
+  input[type="range"].date-range-input::-webkit-slider-thumb:hover,
+  input[type="range"].date-range-input::-webkit-slider-thumb:active {
+    transform: scale(1.2);
     background: var(--accent-hover, var(--accent));
     cursor: grabbing;
   }
+  input[type="range"].date-range-input::-moz-range-thumb {
+    pointer-events: auto;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--surface);
+    background: var(--accent);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .3);
+    cursor: grab;
+  }
   .dot-tip {
     position: absolute;
-    bottom: 19px;
-    left: 50%;
+    bottom: 20px;
     transform: translateX(-50%);
     padding: 2px 7px;
     border-radius: 999px;
@@ -448,6 +418,7 @@
     border: 1px solid var(--accent);
     box-shadow: 0 3px 10px rgba(0, 0, 0, .2);
     pointer-events: none;
+    z-index: 4;
   }
   .date-years {
     position: relative;
