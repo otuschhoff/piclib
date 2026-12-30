@@ -101,12 +101,27 @@ export function metadataBadges(member: Pick<SimilarityClusterMemberDTO, 'hasLoca
   return badges;
 }
 
+export function compareCatalogId(a: string, b: string): number {
+  if (a.length !== b.length) return a.length - b.length;
+  return a.localeCompare(b);
+}
+
 export function defaultClusterKeeper(cluster: SimilarityClusterDTO, overrideKeeperId?: string): SimilarityClusterMemberDTO | undefined {
   if (overrideKeeperId) {
     const picked = cluster.members.find((m) => m.fileId === overrideKeeperId);
     if (picked) return picked;
   }
-  return cluster.members.find((m) => m.isHighestRes) ?? cluster.members[0];
+  if (!cluster.members.length) return undefined;
+  const highest = cluster.members.filter((m) => m.isHighestRes);
+  const pool = highest.length ? highest : cluster.members;
+  return [...pool].sort((a, b) => {
+    const ta = photoNameTier(a.description, a.path).tier;
+    const tb = photoNameTier(b.description, b.path).tier;
+    if (ta !== tb) return tb - ta;
+    const photoCmp = compareCatalogId(a.photoId, b.photoId);
+    if (photoCmp !== 0) return photoCmp;
+    return compareCatalogId(a.fileId, b.fileId);
+  })[0];
 }
 
 export function actionableClusterOthers(cluster: SimilarityClusterDTO, keeperId: string): SimilarityClusterMemberDTO[] {
@@ -367,15 +382,18 @@ const trailingExtRe = /\.(?:jpe?g|png|tiff?|orf|heic|webp|gif)$/i;
 const leadingDateRe = /^(?:(?:19|20)\d{2}[-_.]\d{2}[-_.]\d{2})(?:\s*[-_T ]\s*\d{2}[-_.:]\d{2}(?:[-_.:]\d{2})?)?\s*[-_ ]+\s*/;
 const leadingUndatedRe = /^undated\s*[-_]+\s*/i;
 
+export function isUnnamedPhotoName(value: string): boolean {
+  const s = (value ?? '').trim().replace(trailingExtRe, '').trim();
+  return placeholderNames.has(s.toLowerCase());
+}
+
 export function isPlaceholderPhotoName(value: string): boolean {
   const s = (value ?? '').trim().replace(trailingExtRe, '').trim();
   if (placeholderNames.has(s.toLowerCase())) return true;
   return cameraStemRe.test(s) || dateOnlyRe.test(s) || hexOnlyRe.test(s);
 }
 
-export function extractMeaningfulPhotoName(description: string, relPath: string): string {
-  const desc = (description ?? '').trim();
-  if (!isPlaceholderPhotoName(desc)) return desc;
+function cleanCandidateStemFromPath(relPath: string): string {
   const normalized = (relPath ?? '').replaceAll('\\', '/').trim();
   const base = normalized.slice(normalized.lastIndexOf('/') + 1);
   const dot = base.lastIndexOf('.');
@@ -385,8 +403,30 @@ export function extractMeaningfulPhotoName(description: string, relPath: string)
     if (next === candidate) break;
     candidate = next;
   }
-  candidate = candidate.replace(leadingDateRe, '').replace(leadingUndatedRe, '').replace(/^[\s\-_.,]+|[\s\-_.,]+$/g, '');
+  return candidate.replace(leadingDateRe, '').replace(leadingUndatedRe, '').replace(/^[\s\-_.,]+|[\s\-_.,]+$/g, '');
+}
+
+export function extractOriginalStemFromPath(relPath: string): string {
+  const candidate = cleanCandidateStemFromPath(relPath);
+  return isUnnamedPhotoName(candidate) ? '' : candidate;
+}
+
+export function extractMeaningfulPhotoName(description: string, relPath: string): string {
+  const desc = (description ?? '').trim();
+  if (!isPlaceholderPhotoName(desc)) return desc;
+  const candidate = cleanCandidateStemFromPath(relPath);
   return isPlaceholderPhotoName(candidate) ? '' : candidate;
+}
+
+export function photoNameTier(description: string, relPath: string): { tier: 0 | 1 | 2; name: string } {
+  const desc = (description ?? '').trim();
+  if (!isPlaceholderPhotoName(desc)) return { tier: 2, name: desc };
+  const humanPath = extractMeaningfulPhotoName('', relPath);
+  if (humanPath) return { tier: 2, name: humanPath };
+  if (!isUnnamedPhotoName(desc)) return { tier: 1, name: desc };
+  const stem = extractOriginalStemFromPath(relPath);
+  if (stem) return { tier: 1, name: stem };
+  return { tier: 0, name: '' };
 }
 
 export interface MergeableMemberInfo {
@@ -424,7 +464,10 @@ export function mergePreviewDetails(keeper: MergeableMemberInfo | null | undefin
   if (!keeper || !extras.length) return empty;
   const keeperExplicit = !isPlaceholderPhotoName(keeper.description) ? keeper.description.trim() : '';
   const keeperPathName = !keeperExplicit ? extractMeaningfulPhotoName('', keeper.path) : '';
-  const keeperRetainedName = keeperExplicit || keeperPathName;
+  const keeperOriginalStem = !keeperExplicit && !keeperPathName
+    ? (!isUnnamedPhotoName(keeper.description) ? keeper.description.trim() : extractOriginalStemFromPath(keeper.path))
+    : '';
+  const keeperRetainedName = keeperExplicit || keeperPathName || keeperOriginalStem;
   const distinctExtras = extras.filter((e) => e.photoId !== keeper.photoId);
   if (!distinctExtras.length) {
     return { ...empty, keeperRetainedName, survivingName: keeperRetainedName };
@@ -445,6 +488,13 @@ export function mergePreviewDetails(keeper: MergeableMemberInfo | null | undefin
         incomingName = extractMeaningfulPhotoName('', pathSource.path);
         incomingNameFromFileId = pathSource.fileId ?? '';
         parts.push(`name "${incomingName}"`);
+      } else if (!keeperOriginalStem) {
+        const stemSource = distinctExtras.find((e) => !isUnnamedPhotoName(e.description) || Boolean(extractOriginalStemFromPath(e.path)));
+        if (stemSource) {
+          incomingName = !isUnnamedPhotoName(stemSource.description) ? stemSource.description.trim() : extractOriginalStemFromPath(stemSource.path);
+          incomingNameFromFileId = stemSource.fileId ?? '';
+          parts.push(`name "${incomingName}"`);
+        }
       }
     }
   }

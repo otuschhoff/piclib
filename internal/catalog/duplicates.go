@@ -274,7 +274,7 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			 min((SELECT count(DISTINCT field) FROM metadata_values m WHERE m.photo_id=p.id AND m.accepted=1),999)) AS score
 			`+observedJoin+` JOIN photos p ON p.id=v.photo_id LEFT JOIN photo_views pv ON pv.photo_id=p.id
 			WHERE o.sha256=? AND p.deleted=0 AND f.status!='retired' AND (p.private=0 OR ?)
-			ORDER BY score DESC,f.id LIMIT ? OFFSET ?`, hash, privateAccess(ctx), limit, offset)
+			ORDER BY score DESC,p.id ASC,f.id ASC LIMIT ? OFFSET ?`, hash, privateAccess(ctx), limit, offset)
 		if err != nil {
 			return err
 		}
@@ -292,6 +292,17 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			if err := json.Unmarshal([]byte(data), &f.Extraction); err != nil {
 				return err
 			}
+			// Award name quality bonus from filename when explicit description is absent/placeholder:
+			// Tier 2 (human title) = +500, Tier 1 (original/camera stem like P9040387) = +250, Tier 0 (unnamed) = 0.
+			sqlHadDescBonus := strings.TrimSpace(m.Description) != "" && !dupPlaceholderExact[strings.ToLower(strings.TrimSpace(m.Description))] && strings.ToLower(strings.TrimSpace(m.Description)) != "photo"
+			nameTier, _ := PhotoNameTier(m.Description, f.RelativePath)
+			if !sqlHadDescBonus {
+				if nameTier == 2 {
+					m.Score += 500
+				} else if nameTier == 1 {
+					m.Score += 250
+				}
+			}
 			m.Reasons = []string{"Exact bytes have equal resolution; no visual score permits removal"}
 			if f.Status == "present" {
 				m.Reasons = append(m.Reasons, "Catalog reports file present; live bytes must still be verified")
@@ -304,13 +315,30 @@ func (s *Store) ExactMembers(ctx context.Context, hash string, offset, limit int
 			if m.RawAvailable {
 				m.Reasons = append(m.Reasons, "Photo also has a catalog-present RAW file (live availability still needs verification)")
 			}
+			if nameTier == 2 {
+				m.Reasons = append(m.Reasons, "Has meaningful title")
+			} else if nameTier == 1 {
+				m.Reasons = append(m.Reasons, "Has original filename (preferred over unnamed)")
+			}
 			m.Reasons = append(m.Reasons, fmt.Sprintf("%d preserved accepted metadata fields (not proof of conflict-free completeness)", m.MetadataCount))
 			if len(f.Extraction.Warnings) > 0 {
 				m.Reasons = append(m.Reasons, "Extraction warnings: inspect before choosing")
 			}
 			out = append(out, m)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		sort.SliceStable(out, func(i, j int) bool {
+			if out[i].Score != out[j].Score {
+				return out[i].Score > out[j].Score
+			}
+			if cmp := compareCatalogID(out[i].File.PhotoID, out[j].File.PhotoID); cmp != 0 {
+				return cmp < 0
+			}
+			return compareCatalogID(out[i].File.ID, out[j].File.ID) < 0
+		})
+		return nil
 	})
 	return
 }
@@ -547,6 +575,14 @@ var (
 	dupLeadingUndated  = regexp.MustCompile(`(?i)^undated\s*[-_]+\s*`)
 )
 
+// IsUnnamedPhotoName reports whether s is literally empty or an unnamed
+// placeholder like "(no name)", "(noname)", "untitled", or "undated".
+func IsUnnamedPhotoName(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	trimmed = strings.TrimSpace(dupTrailingExtRe.ReplaceAllString(trimmed, ""))
+	return dupPlaceholderExact[strings.ToLower(trimmed)]
+}
+
 // IsPlaceholderPhotoName reports whether s is empty, "(no name)"/"(noname)",
 // a bare camera/device filename stem (IMG_1234, PXL_..., DSC...), a pure
 // date/timestamp, or a raw hex/UUID token rather than a human-chosen title.
@@ -559,10 +595,7 @@ func IsPlaceholderPhotoName(s string) bool {
 	return dupCameraStemRe.MatchString(trimmed) || dupDateOnlyRe.MatchString(trimmed) || dupHexOnlyRe.MatchString(trimmed)
 }
 
-// ExtractMeaningfulNameFromPath extracts a human-chosen title from a managed or
-// ordinary relative photo path (e.g. "2021-08-01 - 10-52-40 - Beach Sunset - v1 (abc).jpg"
-// -> "Beach Sunset"), returning "" if only dates, camera stems, or "(no name)" remain.
-func ExtractMeaningfulNameFromPath(relPath string) string {
+func cleanCandidateStemFromPath(relPath string) string {
 	base := path.Base(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"))
 	if base == "" || base == "." || base == "/" {
 		return ""
@@ -581,11 +614,70 @@ func ExtractMeaningfulNameFromPath(relPath string) string {
 	}
 	candidate = strings.TrimSpace(dupLeadingDateRe.ReplaceAllString(candidate, ""))
 	candidate = strings.TrimSpace(dupLeadingUndated.ReplaceAllString(candidate, ""))
-	candidate = strings.Trim(candidate, " \t-_.,")
+	return strings.Trim(candidate, " \t-_.,")
+}
+
+// ExtractOriginalStemFromPath extracts any non-empty original stem from a path
+// (including camera stems like "P9040387" or "IMG_1234"), returning "" only
+// when the stem is literally unnamed (e.g. "(no name)" or empty).
+func ExtractOriginalStemFromPath(relPath string) string {
+	candidate := cleanCandidateStemFromPath(relPath)
+	if IsUnnamedPhotoName(candidate) {
+		return ""
+	}
+	return candidate
+}
+
+// ExtractMeaningfulNameFromPath extracts a human-chosen title from a managed or
+// ordinary relative photo path (e.g. "2021-08-01 - 10-52-40 - Beach Sunset - v1 (abc).jpg"
+// -> "Beach Sunset"), returning "" if only dates, camera stems, or "(no name)" remain.
+func ExtractMeaningfulNameFromPath(relPath string) string {
+	candidate := cleanCandidateStemFromPath(relPath)
 	if IsPlaceholderPhotoName(candidate) {
 		return ""
 	}
 	return candidate
+}
+
+// PhotoNameTier classifies a photo's best available name into 3 tiers:
+// 2 = human-chosen title, 1 = original/camera filename stem (e.g. P9040387),
+// 0 = literally unnamed ("(no name)" / empty).
+func PhotoNameTier(description, relPath string) (int, string) {
+	desc := strings.TrimSpace(description)
+	if !IsPlaceholderPhotoName(desc) {
+		return 2, desc
+	}
+	if title := ExtractMeaningfulNameFromPath(relPath); title != "" {
+		return 2, title
+	}
+	if !IsUnnamedPhotoName(desc) {
+		return 1, desc
+	}
+	if stem := ExtractOriginalStemFromPath(relPath); stem != "" {
+		return 1, stem
+	}
+	return 0, ""
+}
+
+func compareCatalogID(a, b ID) int {
+	ai, aErr := a.Int64()
+	bi, bErr := b.Int64()
+	if aErr == nil && bErr == nil {
+		if ai < bi {
+			return -1
+		}
+		if ai > bi {
+			return 1
+		}
+		return 0
+	}
+	if len(a) != len(b) {
+		if len(a) < len(b) {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(string(a), string(b))
 }
 
 type BatchCleanupSkip struct {
@@ -608,6 +700,7 @@ type photoFingerprint struct {
 	description  string
 	explicitName string
 	pathName     string
+	originalStem string
 	fields       map[string]string
 	fieldIDs     map[string]int64
 	fieldMeta    map[string][2]string // [source_ref, source_revision]
@@ -708,6 +801,9 @@ func readPhotoFingerprint(ctx context.Context, db fingerprintQueryer, id ID) (ph
 	if !IsPlaceholderPhotoName(fp.description) {
 		fp.explicitName = strings.TrimSpace(fp.description)
 	} else {
+		if !IsUnnamedPhotoName(fp.description) {
+			fp.originalStem = strings.TrimSpace(fp.description)
+		}
 		prows, err := db.QueryContext(ctx, `SELECT f.relative_path FROM file_instances f
 			JOIN representations r ON r.id=f.representation_id
 			JOIN photo_versions v ON v.id=r.version_id
@@ -721,8 +817,17 @@ func readPhotoFingerprint(ctx context.Context, db fingerprintQueryer, id ID) (ph
 			if err := prows.Scan(&rel); err != nil {
 				return fp, errors.Join(err, prows.Close())
 			}
-			if name := ExtractMeaningfulNameFromPath(rel); name != "" {
-				fp.pathName = name
+			if fp.pathName == "" {
+				if name := ExtractMeaningfulNameFromPath(rel); name != "" {
+					fp.pathName = name
+				}
+			}
+			if fp.originalStem == "" {
+				if stem := ExtractOriginalStemFromPath(rel); stem != "" {
+					fp.originalStem = stem
+				}
+			}
+			if fp.pathName != "" && fp.originalStem != "" {
 				break
 			}
 		}
@@ -739,10 +844,11 @@ func analyzePhotoConsolidation(src, dst photoFingerprint) DuplicateConsolidation
 		out.Conflicts = append(out.Conflicts, "comments")
 		out.AddedComments = src.comments
 	}
-	// Tier 1: explicit non-placeholder catalog descriptions always take precedence
-	// over unnamed/placeholder photos (even if the unnamed photo has an arbitrary filename).
-	// Tier 2: when neither photo has an explicit description, promote a meaningful
-	// filename title if the keeper's filename is a placeholder like "(no name)" or IMG_*.
+	// 3-tier name precedence:
+	// Tier 2 (explicit): non-placeholder catalog description.
+	// Tier 2 (path): meaningful human filename title when neither has an explicit title.
+	// Tier 1 (original stem): camera/original filename stem (e.g. P9040387, IMG_1234)
+	// over a literally unnamed "(no name)" keeper.
 	switch {
 	case src.explicitName != "" && dst.explicitName == "":
 		out.MissingFields = append(out.MissingFields, "description")
@@ -754,6 +860,9 @@ func analyzePhotoConsolidation(src, dst photoFingerprint) DuplicateConsolidation
 	case src.explicitName == "" && dst.explicitName == "" && src.pathName != "" && dst.pathName == "":
 		out.MissingFields = append(out.MissingFields, "description")
 		out.ResolvedDescription = src.pathName
+	case src.explicitName == "" && dst.explicitName == "" && src.pathName == "" && dst.pathName == "" && src.originalStem != "" && dst.originalStem == "":
+		out.MissingFields = append(out.MissingFields, "description")
+		out.ResolvedDescription = src.originalStem
 	}
 	now := time.Now().UTC()
 	for _, field := range []string{"rating", "capture_date", "location"} {
@@ -1265,7 +1374,10 @@ func selectBatchKeeper(members []ExactMember, rootByID map[ID]AuthorizedRoot, ru
 		if a.Score != b.Score {
 			return a.Score > b.Score
 		}
-		return a.File.ID < b.File.ID
+		if cmp := compareCatalogID(a.File.PhotoID, b.File.PhotoID); cmp != 0 {
+			return cmp < 0
+		}
+		return compareCatalogID(a.File.ID, b.File.ID) < 0
 	})
 	return eligible[0], true
 }

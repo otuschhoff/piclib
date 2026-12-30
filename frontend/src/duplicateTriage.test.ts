@@ -4,10 +4,12 @@ import {
   actionableClusterOthers,
   analyzeGroupDates,
   captureDeltaLabel,
+  compareCatalogId,
   defaultClusterKeeper,
   exactGroupStillMatches,
   exactMatchReason,
   extractMeaningfulPhotoName,
+  extractOriginalStemFromPath,
   formatMegapixels,
   groupBatchItemsByFolderPair,
   isPlausibleCaptureDate,
@@ -16,6 +18,7 @@ import {
   mergePreviewSummary,
   metadataBadges,
   parentFolder,
+  photoNameTier,
   removeStagedRetirement,
   resolutionDeltaLabel,
   similarMatchReason,
@@ -223,6 +226,20 @@ describe('duplicateTriage pure helpers', () => {
     expect(keptNamed.incomingName).toBe('');
     expect(keptNamed.keeperRetainedName).toBe('Sunset at Santorini');
     expect(keptNamed.survivingName).toBe('Sunset at Santorini');
+
+    // Tier 1 camera stem (e.g. P9040387) beats Tier 0 "(no name)" in merge & survival preview.
+    expect(extractOriginalStemFromPath('2013/2013-09/2013-09-04 - 13-25-28 - P9040387 (2x0).orf')).toBe('P9040387');
+    expect(photoNameTier('', '2013/2013-09/2013-09-04 - 13-25-28 - P9040387 (2x0).orf')).toEqual({tier: 1, name: 'P9040387'});
+    expect(photoNameTier('', '2013/2013-09/2013-09-04 - 13-25-28 - (no name) (0008ec9c).orf')).toEqual({tier: 0, name: ''});
+    const unnamedOrf = {fileId: 'f10', photoId: '101b', description: '', path: '2013/2013-09/2013-09-04 - 13-25-28 - (no name) (0008ec9c).orf', captureDate: '2013-09-04T13:25:28Z', tagCount: 0, albumCount: 0, commentCount: 0, hasLocation: false};
+    const cameraOrf = {fileId: 'f11', photoId: '2x0', description: '', path: '2013/2013-09/2013-09-04 - 13-25-28 - P9040387 (2x0).orf', captureDate: '2013-09-04T13:25:28Z', tagCount: 0, albumCount: 0, commentCount: 0, hasLocation: false};
+    const orfTransfer = mergePreviewDetails(unnamedOrf, [cameraOrf]);
+    expect(orfTransfer.incomingName).toBe('P9040387');
+    expect(orfTransfer.incomingNameFromFileId).toBe('f11');
+    const orfKept = mergePreviewDetails(cameraOrf, [unnamedOrf]);
+    expect(orfKept.incomingName).toBe('');
+    expect(orfKept.keeperRetainedName).toBe('P9040387');
+    expect(compareCatalogId('2x0', '101b')).toBeLessThan(0);
   });
 
   it('highlights differing dates and prefers the earlier plausible date while ignoring 1970', () => {

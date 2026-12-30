@@ -3,7 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import {parseSimilarityAnalysisDTO,type BrowseItem,type SimilarityAnalysisDTO,type SimilarityFailureDTO,type SimilarityCandidatesDTO,type SimilarityCandidateDTO,type SimilarityJobDTO,type SimilarityClustersDTO,type SimilarityClusterDTO,type SimilarityClusterMemberDTO} from './contracts';
-  import {actionableClusterOthers,analyzeGroupDates,captureDeltaLabel,defaultClusterKeeper,extractMeaningfulPhotoName,formatMegapixels,mergePreviewDetails,metadataBadges,removeStagedRetirement,resolutionDeltaLabel,similarMatchReason,stageSimilarRetirements,totalStagedBytes,type StagedSimilarRetirement} from './duplicateTriage';
+  import {actionableClusterOthers,analyzeGroupDates,captureDeltaLabel,defaultClusterKeeper,extractMeaningfulPhotoName,formatMegapixels,mergePreviewDetails,metadataBadges,photoNameTier,removeStagedRetirement,resolutionDeltaLabel,similarMatchReason,stageSimilarRetirements,totalStagedBytes,type StagedSimilarRetirement} from './duplicateTriage';
   let {client,selected,onfailure,onchanged=()=>{}}:{client:Client;selected:BrowseItem[];onfailure:(cause:unknown)=>void;onchanged?:()=>void}=$props();
   let busy=$state(false),error=$state(''),message=$state(''),cursor=$state(''),more=$state(true),attempted=$state(0),stored=$state(0),recipe=$state('');
   let failures=$state<SimilarityFailureDTO[]>([]),page=$state<SimilarityCandidatesDTO|null>(null),previewErrors=$state<string[]>([]);
@@ -537,7 +537,7 @@
                     <div class="dup-name-banner transfer" style="margin-top:.35rem" data-sim-delete-transfer-name>
                       ↪ Name “{focusedMergeDetails.incomingName}” will be copied to keeper before deleting
                     </div>
-                  {:else if isKeeper && focusedMergeDetails.keeperRetainedName && actionable.some(e=>!extractMeaningfulPhotoName(e.description,e.path))}
+                  {:else if isKeeper && focusedMergeDetails.keeperRetainedName && actionable.some(e=>photoNameTier(e.description,e.path).tier<photoNameTier(member.description,member.path).tier)}
                     <div class="dup-name-banner" style="margin-top:.35rem">
                       ✓ Survivor keeps name: “{focusedMergeDetails.keeperRetainedName}”
                     </div>
@@ -731,7 +731,7 @@
                   <div class="dup-name-banner">✓ Name preserved: “{focusedMergeDetails.incomingName}” (merged from deleted copy)</div>
                 {:else if !isKeeper && member.rootKind==='managed' && focusedMergeDetails.incomingName && member.fileId===focusedMergeDetails.incomingNameFromFileId}
                   <div class="dup-name-banner transfer">↪ Name “{focusedMergeDetails.incomingName}” will be copied to keeper before deleting</div>
-                {:else if isKeeper && focusedMergeDetails.keeperRetainedName && actionable.some(e=>!extractMeaningfulPhotoName(e.description,e.path))}
+                {:else if isKeeper && focusedMergeDetails.keeperRetainedName && actionable.some(e=>photoNameTier(e.description,e.path).tier<photoNameTier(member.description,member.path).tier)}
                   <div class="dup-name-banner">✓ Survivor keeps name: “{focusedMergeDetails.keeperRetainedName}”</div>
                 {/if}
                 {#if focusedDates?.datesDiffer && fsDateInfo}

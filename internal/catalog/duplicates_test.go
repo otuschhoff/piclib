@@ -405,6 +405,15 @@ func TestConsolidateDuplicatePhotoSmartRetainsProperNameOverPlaceholderAndCommen
 	if got := ExtractMeaningfulNameFromPath("UnknownDate/undated - Grandma Portrait (abc).jpg"); got != "Grandma Portrait" {
 		t.Fatalf("ExtractMeaningfulNameFromPath(undated named) = %q, want %q", got, "Grandma Portrait")
 	}
+	if tier, name := PhotoNameTier("", "2013/2013-09/2013-09-04 - 13-25-28 - P9040387 (2x0).orf"); tier != 1 || name != "P9040387" {
+		t.Fatalf("PhotoNameTier(camera stem) = (%d, %q), want (1, P9040387)", tier, name)
+	}
+	if tier, name := PhotoNameTier("", "2013/2013-09/2013-09-04 - 13-25-28 - (no name) (0008ec9c).orf"); tier != 0 || name != "" {
+		t.Fatalf("PhotoNameTier((no name)) = (%d, %q), want (0, \"\")", tier, name)
+	}
+	if compareCatalogID(ID("2x0"), ID("101b")) >= 0 {
+		t.Fatal("expected shorter/lower ID 2x0 to sort before 101b")
+	}
 
 	ctx := context.Background()
 	s, _ := testStore(t)

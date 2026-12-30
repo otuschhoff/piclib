@@ -3,7 +3,7 @@
   import {APIError,type Client} from './api';
   import {formatBytes,parseMinMiBToBytes} from './format';
   import type {ExactGroupDTO,ExactSummaryDTO,ExactMemberDTO,DuplicateComparison,DuplicateCleanupCommand,BatchCleanupPreviewDTO,BatchDuplicateCleanupCommand,BrowseItem,RootDTO} from './contracts';
-  import {analyzeGroupDates,exactGroupStillMatches,exactMatchReason,extractMeaningfulPhotoName,groupBatchItemsByFolderPair,mergePreviewDetails} from './duplicateTriage';
+  import {analyzeGroupDates,exactGroupStillMatches,exactMatchReason,extractMeaningfulPhotoName,groupBatchItemsByFolderPair,mergePreviewDetails,photoNameTier} from './duplicateTriage';
   import SimilarityReview from './SimilarityReview.svelte';
   let {client,active=false,onfailure,onchanged,onrecovery=()=>{},onversions=()=>{},selected=[]}:{client:Client;active?:boolean;onfailure:(cause:unknown)=>void;onchanged:()=>void;onrecovery?:()=>void;onversions?:()=>void;selected?:BrowseItem[]}=$props();
   let mode=$state('exact'),loaded=$state(false),previewErrors=$state<string[]>([]);
@@ -546,7 +546,7 @@
               <div class="dup-name-banner transfer" data-delete-transfer-name>
                 ↪ Name “{mergeDetails.incomingName}” will be copied to keeper before deleting
               </div>
-            {:else if isKeeper && mergeDetails.keeperRetainedName && actionableExtras.some(e=>!extractMeaningfulPhotoName(e.description,e.path))}
+            {:else if isKeeper && mergeDetails.keeperRetainedName && actionableExtras.some(e=>photoNameTier(e.description,e.path).tier<photoNameTier(m.description,m.path).tier)}
               <div class="dup-name-banner" data-keeper-retained-name>
                 ✓ Survivor keeps name: “{mergeDetails.keeperRetainedName}”
               </div>
@@ -688,7 +688,7 @@
                 <div class="dup-name-banner">✓ Name preserved: “{mergeDetails.incomingName}” (merged from deleted copy)</div>
               {:else if !isKeeper && canRetire && mergeDetails.incomingName && m.fileId===mergeDetails.incomingNameFromFileId}
                 <div class="dup-name-banner transfer">↪ Name “{mergeDetails.incomingName}” will be copied to keeper before deleting</div>
-              {:else if isKeeper && mergeDetails.keeperRetainedName && actionableExtras.some(e=>!extractMeaningfulPhotoName(e.description,e.path))}
+              {:else if isKeeper && mergeDetails.keeperRetainedName && actionableExtras.some(e=>photoNameTier(e.description,e.path).tier<photoNameTier(m.description,m.path).tier)}
                 <div class="dup-name-banner">✓ Survivor keeps name: “{mergeDetails.keeperRetainedName}”</div>
               {/if}
               {#if groupDates.datesDiffer && fsDateInfo}
