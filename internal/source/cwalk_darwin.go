@@ -50,6 +50,11 @@ func (root Root) walk(ctx context.Context, mode, prefix string, visit func(Entry
 	workCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	adapter := &inventoryFS{ctx: workCtx, cancel: cancel, root: root, mode: mode, prefix: prefix, visit: visit, directories: make(map[string]os.FileInfo)}
+	if prefix != "" {
+		if _, err := adapter.Lstat("."); err != nil {
+			return err
+		}
+	}
 	walker := cwalk.NewWalkerWithFS(".", workers, cwalk.Callbacks{}, adapter)
 	stop := context.AfterFunc(workCtx, walker.Stop)
 	defer stop()

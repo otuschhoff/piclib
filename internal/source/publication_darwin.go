@@ -268,12 +268,18 @@ func (root Root) Publish(ctx context.Context, src Root, name string, expected Si
 	if !Matches(original, expected) {
 		return result, fail("source_changed", false)
 	}
-	state, err := root.InspectDestination(ctx, []string{destination})
-	if err != nil {
-		return result, err
-	}
-	if state.ReadOnly || len(state.Collisions) > 0 || len(state.Issues) > 0 {
+	if root.CaseSensitive {
+		state, err := root.InspectDestination(ctx, []string{destination})
+		if err != nil {
+			return result, err
+		}
+		if state.ReadOnly || len(state.Collisions) > 0 || len(state.Issues) > 0 {
+			return result, fail("destination_changed", false)
+		}
+	} else if _, lookup := root.Inspect(destination); lookup == nil {
 		return result, fail("destination_changed", false)
+	} else if !errors.Is(lookup, os.ErrNotExist) {
+		return result, lookup
 	}
 	if err := permit(); err != nil {
 		return result, err
@@ -297,15 +303,28 @@ func (root Root) Publish(ctx context.Context, src Root, name string, expected Si
 // RecoverRename never unlinks data: source retirement and restore are exclusive,
 // verified renames within the same root, including the root-local recovery area.
 func (root Root) RecoverRename(ctx context.Context, from, to string, expected Signature, hash string, permit func() error) (result Signature, err error) {
+	return root.recoverRename(ctx, from, to, expected, hash, true, permit)
+}
+
+// RecoverRenameVerified performs the same exclusive inode-verified rename as
+// RecoverRename when the caller already verified the source bytes during the
+// current operation and confirmed its inode/size/mtime signature is unchanged.
+func (root Root) RecoverRenameVerified(ctx context.Context, from, to string, expected Signature, permit func() error) (result Signature, err error) {
+	return root.recoverRename(ctx, from, to, expected, "", false, permit)
+}
+
+func (root Root) recoverRename(ctx context.Context, from, to string, expected Signature, hash string, verifyBytes bool, permit func() error) (result Signature, err error) {
 	if err := permit(); err != nil {
 		return result, err
 	}
-	verified, err := (&Verifier{}).Verify(ctx, root, from, expected, nil)
-	if err != nil {
-		return result, err
-	}
-	if verified.SHA256 != hash {
-		return result, fail("recovery_content_changed", false)
+	if verifyBytes {
+		verified, err := (&Verifier{}).Verify(ctx, root, from, expected, nil)
+		if err != nil {
+			return result, err
+		}
+		if verified.SHA256 != hash {
+			return result, fail("recovery_content_changed", false)
+		}
 	}
 	old, err := root.writeParent(from, false)
 	if err != nil {

@@ -177,3 +177,14 @@ func TestCwalkQueuedDirectoryCannotBeReplacedBySymlink(t *testing.T) {
 		t.Fatal("queued directory followed substituted symlink")
 	}
 }
+
+func TestWalkTakeoutMissingPrefixReturnsNotExist(t *testing.T) {
+	root, _, _ := fixture(t)
+	err := root.WalkTakeout(t.Context(), "deleted/takeout", func(Entry) error {
+		t.Fatal("unexpected entry visited for missing prefix")
+		return nil
+	})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist for missing prefix, got: %v", err)
+	}
+}

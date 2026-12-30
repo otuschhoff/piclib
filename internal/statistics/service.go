@@ -127,6 +127,9 @@ func (s *Service) waitForWork(retry bool) bool {
 // Only an already-published cache is maintained automatically, and this path
 // never invokes the filesystem observer or grants source/provider authority.
 func (s *Service) maintain() bool {
+	if locked, err := s.cfg.Store.HasActiveMutationLock(s.ctx); err == nil && locked {
+		return true
+	}
 	out, err := s.cfg.Store.Statistics(s.ctx)
 	if err != nil || !out.Ready || out.Rebuilding {
 		return errors.Is(err, catalog.ErrBusy)

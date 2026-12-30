@@ -539,6 +539,14 @@ func (l *listener) takeoutImageCount(ctx context.Context, scope catalog.Collecti
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			l.host.takeoutFilesMu.Lock()
+			if l.host.takeoutCountsCache == nil {
+				l.host.takeoutCountsCache = map[string]int{}
+			}
+			l.host.takeoutCountsCache[cacheKey] = 0
+			l.host.takeoutFilesMu.Unlock()
+		}
 		return 0
 	}
 	l.host.takeoutFilesMu.Lock()

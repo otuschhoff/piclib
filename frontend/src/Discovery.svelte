@@ -230,8 +230,44 @@
     const current=job;
     await act(async()=>{await client.library.controlJob(current.id,retry?'retry':'cancel',current.revision);status='Job control requested. Completed file checkpoints remain; refresh progress before retrying.'});
   }
+  const operationRunning=$derived(!!operation&&!['completed','failed','cancelled','needs_review','undone'].includes(operation.state));
   $effect(()=>{if(active){open=true;void load()}});
-  $effect(()=>{revision;const stamp=photos.join(',');untrack(()=>{if(stamp!==selection){generation++;invalidate()}void load()})});
+  $effect(()=>{
+    revision;
+    const stamp=photos.join(',');
+    untrack(()=>{
+      if(stamp!==selection){generation++;invalidate();void load();return}
+      if(operationRunning)return;
+      void load();
+    });
+  });
+  $effect(()=>{
+    if(!mounted||!operationRunning||!operation)return;
+    const opId=operation.id,jobId=operation.jobId,activeClient=client;
+    let inFlight=false;
+    const poll=async()=>{
+      if(inFlight||!mounted||client!==activeClient)return;
+      inFlight=true;
+      try{
+        const [opRes,jobRes]=await Promise.all([
+          activeClient.isOwner?activeClient.library.operations().catch(()=>null):Promise.resolve(null),
+          jobId?activeClient.library.job(jobId).catch(()=>null):Promise.resolve(null),
+        ]);
+        if(!mounted||client!==activeClient)return;
+        if(jobRes&&jobId===operation?.jobId)job=jobRes.job;
+        const found=opRes?.operations.find(x=>x.id===opId);
+        if(found){
+          operation=found;
+          if(['completed','failed','cancelled','needs_review','undone'].includes(found.state)){
+            void load();
+            void onchanged();
+          }
+        }
+      }finally{inFlight=false}
+    };
+    const timer=setInterval(()=>{nowMs=Date.now();void poll()},1200);
+    return()=>clearInterval(timer);
+  });
   $effect(()=>{if(workspace==='sources')managerOpen=true});
   $effect(()=>{
     if(flow==='takeout'&&job&&job.kind==='scan-reference-v1'&&job.state==='completed'&&job.id!==lastTakeoutScanCompleted){
@@ -239,13 +275,6 @@
       takeoutRefresh++;
       void load();
     }
-  });
-  $effect(()=>{
-    const running=!!job&&['queued','running','cancel_requested'].includes(job.state)&&!!operation&&operation.total>0;
-    if(!running)return;
-    nowMs=Date.now();
-    const timer=setInterval(()=>{nowMs=Date.now()},1000);
-    return()=>clearInterval(timer);
   });
   onMount(()=>{mounted=true;void load();return()=>{mounted=false;generation++;refreshTask.dispose()}});
 </script>

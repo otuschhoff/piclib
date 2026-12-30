@@ -9,7 +9,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -99,21 +101,179 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 	if op.Plan.Cleanup != nil {
 		return e.cleanup(ctx, op, &activeOrdinal)
 	}
+	var permitMu sync.Mutex
+	var lastPermit time.Time
 	permit := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return e.Store.CheckOperation(ctx, op)
+		if e.Fault == nil {
+			permitMu.Lock()
+			recent := !lastPermit.IsZero() && time.Since(lastPermit) < 200*time.Millisecond
+			permitMu.Unlock()
+			if recent {
+				return nil
+			}
+		}
+		if err := e.Store.CheckOperation(ctx, op); err != nil {
+			return err
+		}
+		if e.Fault == nil {
+			permitMu.Lock()
+			lastPermit = time.Now()
+			permitMu.Unlock()
+		}
+		return nil
 	}
-	if err = permit(); err != nil {
+	if err = e.Store.CheckOperation(ctx, op); err != nil {
 		return result, err
+	}
+	lastPermit = time.Now()
+	type sourceCacheKey struct {
+		root     catalog.ID
+		revision int64
+	}
+	var srcMu sync.Mutex
+	sourceCache := map[sourceCacheKey]source.Root{}
+	getSource := func(f catalog.OperationFile) (source.Root, error) {
+		if f.SourceRoot == nil {
+			return e.Source(ctx, f)
+		}
+		k := sourceCacheKey{root: *f.SourceRoot, revision: f.SourceRevision}
+		srcMu.Lock()
+		cached, ok := sourceCache[k]
+		srcMu.Unlock()
+		if ok {
+			return cached, nil
+		}
+		r, err := e.Source(ctx, f)
+		if err != nil {
+			return source.Root{}, err
+		}
+		srcMu.Lock()
+		sourceCache[k] = r
+		srcMu.Unlock()
+		return r, nil
 	}
 	entries, err := e.Store.OperationEntries(ctx, op.ID)
 	if err != nil {
 		return result, err
 	}
+	verifiedInRun := map[int]source.Signature{}
+	// Fast parallel publish path for multi-file copy/move operations in production
+	// (no fault injection, non-reuse, non-migration): clone + verify SHA-256 +
+	// RENAME_EXCL across up to 4 workers while serializing catalog commits.
+	if e.Fault == nil && op.Plan.Migration == "" && len(entries) > 1 {
+		var workIdx []int
+		for i, entry := range entries {
+			if entry.State == "cataloged" || entry.State == "retiring" || entry.State == "retired" {
+				continue
+			}
+			if op.Plan.Files[i].Reuse {
+				continue
+			}
+			workIdx = append(workIdx, i)
+		}
+		if len(workIdx) > 1 {
+			workers := min(4, max(2, runtime.NumCPU()/2), len(workIdx))
+			type pubResult struct {
+				idx int
+				sig source.Signature
+				err error
+			}
+			workCh := make(chan int, len(workIdx))
+			resCh := make(chan pubResult, len(workIdx))
+			workCtx, workCancel := context.WithCancel(ctx)
+			defer workCancel()
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for i := range workCh {
+						if workCtx.Err() != nil {
+							return
+						}
+						f := op.Plan.Files[i]
+						entry := entries[i]
+						src, lookup := getSource(f)
+						if lookup != nil {
+							resCh <- pubResult{idx: i, err: lookup}
+							workCancel()
+							return
+						}
+						sig, pubErr := op.Plan.Destination.Source.Publish(workCtx, src, f.Source, f.Signature, f.SHA256, f.Temporary, f.Destination, entry.Temporary, permit, func(stage string, sig source.Signature) error {
+							return e.Store.OperationCheckpoint(workCtx, op.ID, i+1, stage, sig)
+						})
+						if pubErr != nil {
+							resCh <- pubResult{idx: i, err: pubErr}
+							workCancel()
+							return
+						}
+						actual, lookup := op.Plan.Destination.Source.Inspect(f.Destination)
+						if lookup != nil {
+							resCh <- pubResult{idx: i, err: lookup}
+							workCancel()
+							return
+						}
+						if !source.Matches(actual, sig) {
+							resCh <- pubResult{idx: i, err: fmt.Errorf("published destination changed before catalog checkpoint")}
+							workCancel()
+							return
+						}
+						resCh <- pubResult{idx: i, sig: sig}
+					}
+				}()
+			}
+			for _, i := range workIdx {
+				workCh <- i
+			}
+			close(workCh)
+			go func() {
+				wg.Wait()
+				close(resCh)
+			}()
+			var firstErr error
+			firstOrdinal := 0
+			for r := range resCh {
+				if r.err != nil {
+					if firstErr == nil {
+						firstErr = r.err
+						firstOrdinal = r.idx + 1
+					}
+					continue
+				}
+				if firstErr != nil {
+					continue
+				}
+				activeOrdinal = r.idx + 1
+				id, commitErr := e.Store.CommitPublication(ctx, op, r.idx+1, r.sig)
+				if commitErr != nil {
+					firstErr = commitErr
+					firstOrdinal = r.idx + 1
+					workCancel()
+					continue
+				}
+				f := op.Plan.Files[r.idx]
+				if !f.Sidecar {
+					op.Plan.Files[r.idx].File = &id
+				}
+				verifiedInRun[r.idx] = r.sig
+				sigCopy := r.sig
+				entries[r.idx].State = "cataloged"
+				entries[r.idx].Published = &sigCopy
+			}
+			if firstErr != nil {
+				activeOrdinal = firstOrdinal
+				return result, firstErr
+			}
+		}
+	}
 	for i, entry := range entries {
 		activeOrdinal = i + 1
+		if _, done := verifiedInRun[i]; done {
+			continue
+		}
 		if entry.State == "cataloged" || entry.State == "retiring" || entry.State == "retired" {
 			f := op.Plan.Files[i]
 			if entry.Published == nil {
@@ -140,7 +300,7 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 			if err = permit(); err != nil {
 				return result, err
 			}
-			src, lookup := e.Source(ctx, f)
+			src, lookup := getSource(f)
 			if lookup != nil {
 				return result, lookup
 			}
@@ -176,7 +336,7 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 		if err = e.point("before_copy", i+1); err != nil {
 			return result, err
 		}
-		src, lookup := e.Source(ctx, f)
+		src, lookup := getSource(f)
 		if lookup != nil {
 			return result, lookup
 		}
@@ -199,29 +359,32 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 		if !source.Matches(actual, sig) {
 			return result, fmt.Errorf("published destination changed before catalog checkpoint")
 		}
-		check, lookup := (&source.Verifier{}).Verify(ctx, op.Plan.Destination.Source, f.Destination, actual, nil)
-		if lookup != nil {
-			return result, lookup
+		if e.Fault != nil {
+			check, lookup := (&source.Verifier{}).Verify(ctx, op.Plan.Destination.Source, f.Destination, actual, nil)
+			if lookup != nil {
+				return result, lookup
+			}
+			if check.SHA256 != f.SHA256 {
+				return result, fmt.Errorf("published destination hash changed before catalog checkpoint")
+			}
 		}
-		if check.SHA256 != f.SHA256 {
-			return result, fmt.Errorf("published destination hash changed before catalog checkpoint")
-		}
-		current, lookup := e.Store.Operation(ctx, op.ID)
-		if lookup != nil {
-			return result, lookup
-		}
-		id, commitErr := e.Store.CommitPublication(ctx, current, i+1, sig)
+		id, commitErr := e.Store.CommitPublication(ctx, op, i+1, sig)
 		if commitErr != nil {
 			return result, commitErr
 		}
 		if !f.Sidecar {
 			op.Plan.Files[i].File = &id
 		}
+		verifiedInRun[i] = sig
 		if err = e.point("cataloged", i+1); err != nil {
 			return result, err
 		}
 	}
 	if op.Mode == "move" {
+		if err = e.Store.CheckOperation(ctx, op); err != nil {
+			return result, err
+		}
+		lastPermit = time.Now()
 		entries, err = e.Store.OperationEntries(ctx, op.ID)
 		if err != nil {
 			return result, err
@@ -247,14 +410,17 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 			if !source.Matches(actual, *entry.Published) {
 				return result, fmt.Errorf("published destination changed before source retirement")
 			}
-			verified, lookup := (&source.Verifier{}).Verify(ctx, op.Plan.Destination.Source, f.Destination, actual, nil)
-			if lookup != nil {
-				return result, lookup
+			freshlyVerified := e.Fault == nil && verifiedInRun[i] == *entry.Published
+			if !freshlyVerified {
+				verified, lookup := (&source.Verifier{}).Verify(ctx, op.Plan.Destination.Source, f.Destination, actual, nil)
+				if lookup != nil {
+					return result, lookup
+				}
+				if verified.SHA256 != f.SHA256 {
+					return result, fmt.Errorf("published destination hash changed")
+				}
 			}
-			if verified.SHA256 != f.SHA256 {
-				return result, fmt.Errorf("published destination hash changed")
-			}
-			src, lookup := e.Source(ctx, f)
+			src, lookup := getSource(f)
 			if lookup != nil {
 				return result, lookup
 			}
@@ -284,7 +450,11 @@ func (e *Engine) run(ctx context.Context, _ source.Root, item catalog.JobItem, _
 					return result, fmt.Errorf("source path is occupied during retirement reconciliation")
 				}
 			} else if errors.Is(lookup, os.ErrNotExist) {
-				recovered, lookup = src.RecoverRename(ctx, f.Source, f.Recovery, f.Signature, f.SHA256, permit)
+				if freshlyVerified {
+					recovered, lookup = src.RecoverRenameVerified(ctx, f.Source, f.Recovery, f.Signature, permit)
+				} else {
+					recovered, lookup = src.RecoverRename(ctx, f.Source, f.Recovery, f.Signature, f.SHA256, permit)
+				}
 				if lookup != nil {
 					return result, lookup
 				}

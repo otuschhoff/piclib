@@ -99,12 +99,37 @@ func (h *Host) SetCatalog(store *catalog.Store) {
 	h.catalogDone = done
 	go func() {
 		defer close(done)
+		const minInterval = 250 * time.Millisecond
+		var last time.Time
+		var timer *time.Timer
+		var pending <-chan time.Time
+		defer func() {
+			if timer != nil {
+				timer.Stop()
+			}
+		}()
 		for {
 			select {
 			case _, ok := <-changes:
 				if !ok {
 					return
 				}
+				if last.IsZero() || time.Since(last) >= minInterval {
+					if timer != nil {
+						timer.Stop()
+						timer = nil
+						pending = nil
+					}
+					last = time.Now()
+					h.Invalidate()
+				} else if pending == nil {
+					timer = time.NewTimer(minInterval - time.Since(last))
+					pending = timer.C
+				}
+			case <-pending:
+				timer = nil
+				pending = nil
+				last = time.Now()
 				h.Invalidate()
 			case <-stop:
 				return

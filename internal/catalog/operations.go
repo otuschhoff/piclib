@@ -442,6 +442,13 @@ func (s *Store) OperationEntries(ctx context.Context, id string) (out []Operatio
 	return
 }
 
+func (s *Store) HasActiveMutationLock(ctx context.Context) (active bool, err error) {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
+		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM mutation_locks)").Scan(&active)
+	})
+	return
+}
+
 func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 	return s.read(ctx, func(ctx context.Context, db *sql.DB) (result error) {
 		if err := requireOperationAccess(ctx, db, op); err != nil {
@@ -462,8 +469,18 @@ func (s *Store) CheckOperation(ctx context.Context, op Operation) error {
 		if err := operationDestinationAuthority(ctx, tx, op); err != nil {
 			return err
 		}
+		type rootCheckKey struct {
+			root     ID
+			revision int64
+		}
+		checkedSources := map[rootCheckKey]bool{}
 		for _, f := range op.Plan.Files {
 			if f.SourceRoot != nil {
+				k := rootCheckKey{root: *f.SourceRoot, revision: f.SourceRevision}
+				if checkedSources[k] {
+					continue
+				}
+				checkedSources[k] = true
 				var revision int64
 				if err := tx.QueryRowContext(ctx, "SELECT revision FROM authorized_roots WHERE root_id=? AND active=1", *f.SourceRoot).Scan(&revision); err != nil {
 					return err

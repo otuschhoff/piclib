@@ -1054,7 +1054,7 @@
         if(hadContext)message='A source folder was disconnected; the photo grid has been refreshed.';
       }
       activeRootIds=nextActive;grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';
-      const deferHiddenGrid=!revoked&&!grantsChanged&&!client.session.smoke&&toolsOpen&&(toolSection==='organize'||toolSection==='duplicates');
+      const deferHiddenGrid=!revoked&&!grantsChanged&&!client.session.smoke&&toolsOpen&&(toolSection==='organize'||toolSection==='duplicates'||toolSection==='sources');
       if((!revoked&&(refreshPages||awaiting))||deferHiddenGrid)dirty=true;
       else reset(false,!revoked&&!grantsChanged);
     }catch(cause){fail(cause)}
