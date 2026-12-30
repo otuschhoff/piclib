@@ -102,7 +102,10 @@ func (s *Store) PlanningSnapshot(ctx context.Context, photos []ID) (snapshot Pla
 				return err
 			}
 			if len(files) == 0 {
-				return fmt.Errorf("%w: photo %s has no non-retired reference instances", ErrPlanningInput, id)
+				if len(photos) == 1 {
+					return fmt.Errorf("%w: photo %s has no non-retired file instances", ErrPlanningInput, id)
+				}
+				continue
 			}
 			if len(snapshot.Files)+len(files) > 20000 {
 				return fmt.Errorf("%w: plan exceeds 20000 file instances; select fewer photos", ErrPlanningInput)
@@ -142,6 +145,9 @@ func (s *Store) PlanningSnapshot(ctx context.Context, photos []ID) (snapshot Pla
 				}
 				snapshot.Files = append(snapshot.Files, file)
 			}
+		}
+		if len(snapshot.Files) == 0 {
+			return fmt.Errorf("%w: selected photos have no non-retired file instances", ErrPlanningInput)
 		}
 		return tx.Commit()
 	})

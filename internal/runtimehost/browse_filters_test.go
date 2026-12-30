@@ -2,6 +2,7 @@ package runtimehost
 
 import (
 	"encoding/json"
+	"errors"
 	"image"
 	"image/jpeg"
 	"net/url"
@@ -237,5 +238,35 @@ func TestOrganizationRequestAcceptsLargeBatchPayloadOver32KB(t *testing.T) {
 	}
 	if problem.Error != "Invalid or duplicate photo ID" {
 		t.Fatalf("expected handler validation after body decode, got: %+v", problem)
+	}
+}
+
+func TestUnmanagedFilterAndPlanningSkipUnbackedPhotos(t *testing.T) {
+	_, store, c, _, _, _ := productionMediaHost(t)
+	unbacked, err := store.CreatePhoto(t.Context(), "retired-only ghost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmanaged := decodeResponse[BrowseResult](t, c.call("GET", "/api/v1/library/browse?storage=unmanaged", "", 200))
+	for _, item := range unmanaged.Items {
+		if item.ID == string(unbacked.ID) {
+			t.Fatalf("unbacked photo %s must not match storage=unmanaged", unbacked.ID)
+		}
+	}
+	if unmanaged.Total != 1 || unmanaged.Items[0].FileID == "" {
+		t.Fatalf("expected only the 1 backed unmanaged photo, got %+v", unmanaged)
+	}
+	backedID := catalog.ID(unmanaged.Items[0].ID)
+	// Multi-photo PlanningSnapshot skips unbacked photos rather than failing the batch.
+	snap, err := store.PlanningSnapshot(t.Context(), []catalog.ID{backedID, unbacked.ID})
+	if err != nil {
+		t.Fatalf("expected mixed PlanningSnapshot to succeed, got: %v", err)
+	}
+	if len(snap.Files) != 1 || snap.Files[0].Photo != backedID {
+		t.Fatalf("expected only backed photo %s in snapshot, got %+v", backedID, snap.Files)
+	}
+	// Selecting only an unbacked photo still returns ErrPlanningInput.
+	if _, err := store.PlanningSnapshot(t.Context(), []catalog.ID{unbacked.ID}); !errors.Is(err, catalog.ErrPlanningInput) {
+		t.Fatalf("expected ErrPlanningInput for unbacked-only selection, got: %v", err)
 	}
 }

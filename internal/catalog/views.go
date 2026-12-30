@@ -423,7 +423,7 @@ func browseWhere(ctx context.Context, tx *sql.Tx, q BrowseQuery) (string, []any,
 	case "managed":
 		where += " AND managed=1"
 	case "unmanaged":
-		where += " AND managed=0"
+		where += " AND managed=0 AND file_id IS NOT NULL"
 	}
 	if q.Album != "" {
 		album, err := scanAlbum(tx.QueryRowContext(ctx, "SELECT "+albumColumns+" FROM albums WHERE id=? AND deleted=0", q.Album))

@@ -112,6 +112,10 @@
   let pages=$state<Record<number,BrowseResult>>({}),failures=$state<Record<number,string>>({});
   let selected=$state(new Map<string,BrowseItem>()),focus=$state(-1);
   const selectedPhotoIds=$derived([...selected.keys()]);
+  const selectedBackedPhotoIds=$derived.by(()=>{
+    const backed=[...selected.values()].filter(p=>!!p.fileId).map(p=>p.id);
+    return backed.length?backed:selectedPhotoIds;
+  });
   let selectionRequest:AbortController|null=null;
   let selectionProgress=$state<{count:number;total:number}|null>(null);
   let roots=$state<RootDTO[]>([]),error=$state(''),message=$state(''),poolRevision=$state(0);
@@ -1313,7 +1317,7 @@
       <button class="quiet" onclick={()=>{const p=selected.values().next().value;if(p)open(p)}}><Icon name="image"/>Open selected</button>
       {#if client.isOwner}<button class="quiet privacy-action-private" data-selection-privacy="private" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],true)}><Icon name="lock"/>Make private</button><button class="quiet privacy-action-public" data-selection-privacy="public" disabled={privacyBusy||viewerDirty} onclick={()=>void changePrivacy([...selected.values()],false)}><Icon name="unlock"/>Make public</button>{/if}
       {#if client.canEdit}<button class="quiet" data-selection-tags onclick={()=>void showTools('tags')}><Icon name="tags"/>Edit labels</button>{/if}
-      {#if client.canEdit&&[...selected.values()].some(p=>!p.managed)}<button class="quiet" data-migrate-selected onclick={()=>void migrateSelected()}><Icon name="folder"/>Migrate to managed</button>{/if}
+      {#if client.canEdit&&[...selected.values()].some(p=>!p.managed&&!!p.fileId)}<button class="quiet" data-migrate-selected onclick={()=>void migrateSelected()}><Icon name="folder"/>Migrate to managed</button>{/if}
       <button class="quiet" onclick={()=>void showTools('organize')}><Icon name="organize"/>Organize</button>
       <button class="quiet" onclick={()=>void showTools('versions')}><Icon name="compare"/>Compare versions</button>
       <button class="quiet" data-clear-photo-selection onclick={()=>{if(leaveDraft()){cancelSelection();selected=new Map();anchor=-1}}}>Clear {selected.size.toLocaleString()} selected</button>
@@ -1334,12 +1338,12 @@
   <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Edit labels'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'people',label:'People'},{id:'maps',label:'Map services'},{id:'versions',label:'Compare versions'},{id:'advanced',label:'Advanced'}] as task}{#if task.id!=='tags'||client.canEdit}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/if}{/each}</nav></details>
   </div>
   <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1">
-    {#if client.canEdit}<Discovery {client} revision={revision+jobRevision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={selectedPhotoIds} {onfailure} onchanged={refreshRoots} onmigrateroot={migrateRoot}/>
+    {#if client.canEdit}<Discovery {client} revision={revision+jobRevision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={selectedBackedPhotoIds} {onfailure} onchanged={refreshRoots} onmigrateroot={migrateRoot}/>
     {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Desktop drop &amp; import intent</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
     {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>
   <section data-tool-section="tags" hidden={toolSection!=='tags'} tabindex="-1"><PhotoTags {client} photos={[...selected.values()].map(photo=>({id:photo.id,revision:photo.revision,label:photoFilename(photo)}))} revision={revision+historyRevision} bulk={true} active={toolsOpen&&toolSection==='tags'} blocked={changingHistory} ondirty={value=>bulkLabelsDirty=value} onchanged={historyApplied}/>{#if !selected.size}<p>Select photos in the grid to add or remove labels. Manage label names in Settings.</p>{/if}</section>
-  <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={[...selected.keys()]} {onfailure} onrecovery={()=>void showRecovery()} oncompleted={()=>{dirty=false;reset(false,true)}}/>
+  <section data-tool-section="organize" hidden={toolSection!=='organize'} tabindex="-1"><h3>Organize selected photos</h3><p>Version grouping is a catalog decision, not duplicate cleanup. It preserves files and requires a conflict preview and separate confirmation.</p><OrganizationPreview {client} photos={selectedBackedPhotoIds} {onfailure} onrecovery={()=>void showRecovery()} oncompleted={()=>{dirty=false;reset(false,true)}}/>
     {#if client.canEdit}{#if !commentDirty}<GroupVersions {client} photos={[...selected.keys()]} selected={[...selected.values()]} {onfailure} onchanged={grouped}/>{:else}<p>Save or discard the comment draft before grouping pictures.</p>{/if}{/if}
   </section>
   <section data-tool-section="duplicates" hidden={toolSection!=='duplicates'} tabindex="-1"><DuplicateReview {client} active={toolsOpen&&toolSection==='duplicates'} {onfailure} selected={[...selected.values()]} onchanged={()=>reset(false)} onrecovery={()=>void showRecovery()} onversions={()=>{if(client.canEdit)void showTools('organize');else{const photo=selected.values().next().value;if(photo)open(photo)}}}/></section>
