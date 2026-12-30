@@ -65,6 +65,11 @@ export function catalogEventRevision(value: unknown): number {
   return number(data.catalogRevision === undefined ? data.revision : data.catalogRevision);
 }
 
+export function jobEventRevision(value: unknown): number {
+  const data = record(value);
+  return data.jobRevision === undefined ? catalogEventRevision(value) : number(data.jobRevision);
+}
+
 export type ChangeKind = 'label' | 'album' | 'title';
 export type ChangeDirection = 'undo' | 'redo';
 export type ChangeFilters = { kind?: ChangeKind | ''; photo?: string; target?: string };
@@ -144,15 +149,31 @@ export class Client {
   private principal = '';
   private readonly reads = new Map<string, Promise<unknown>>();
   private readonly invalidations = new Set<() => void>();
+  private readonly jobInvalidations = new Set<() => void>();
   subscribeInvalidation(listener: () => void): () => void {
     this.invalidations.add(listener);
     return () => { this.invalidations.delete(listener); };
   }
+  subscribeJobInvalidation(listener: () => void): () => void {
+    this.jobInvalidations.add(listener);
+    return () => { this.jobInvalidations.delete(listener); };
+  }
   invalidateReads(): void { this.reads.clear(); }
+  invalidateJobReads(): void {
+    for (const key of this.reads.keys()) {
+      if (/^(jobs|scans|drive|operations|uploads|archives|preservation|library\/(roots|statistics))\b/.test(key)) {
+        this.reads.delete(key);
+      }
+    }
+  }
   invalidate(): void {
     // Reads started before an invalidation must not satisfy a fresh snapshot.
     this.invalidateReads();
     for (const listener of this.invalidations) listener();
+  }
+  invalidateJobs(): void {
+    this.invalidateJobReads();
+    for (const listener of this.jobInvalidations) listener();
   }
   private read(path: string): Promise<unknown> {
     const existing = this.reads.get(path);

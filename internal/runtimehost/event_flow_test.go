@@ -12,6 +12,7 @@ import (
 type eventFrame struct {
 	state     State
 	catalog   int64
+	jobs      int64
 	heartbeat bool
 	err       error
 }
@@ -43,9 +44,10 @@ func hostEventFrames(t *testing.T, client *testClient) <-chan eventFrame {
 					var snapshot struct {
 						State
 						CatalogRevision int64 `json:"catalogRevision"`
+						JobRevision     int64 `json:"jobRevision"`
 					}
 					frame.err = json.Unmarshal([]byte(data), &snapshot)
-					frame.state, frame.catalog = snapshot.State, snapshot.CatalogRevision
+					frame.state, frame.catalog, frame.jobs = snapshot.State, snapshot.CatalogRevision, snapshot.JobRevision
 				}
 			}
 			select {
@@ -92,6 +94,11 @@ func TestEventHeartbeatAndRuntimeStateDoNotInvalidateCatalog(t *testing.T) {
 	runtime := nextHostFrame(t, frames, func(frame eventFrame) bool { return frame.state.Checks == 1 })
 	if runtime.catalog != initial.catalog {
 		t.Fatal("runtime-only event invalidated the catalog")
+	}
+	h.InvalidateJobs()
+	jobOnly := nextHostFrame(t, frames, func(frame eventFrame) bool { return frame.jobs > initial.jobs })
+	if jobOnly.jobs != initial.jobs+1 || jobOnly.catalog != initial.catalog {
+		t.Fatalf("job-only invalidation should advance jobRevision without touching catalogRevision: got jobs=%d catalog=%d want jobs=%d catalog=%d", jobOnly.jobs, jobOnly.catalog, initial.jobs+1, initial.catalog)
 	}
 	h.Invalidate()
 	changed := nextHostFrame(t, frames, func(frame eventFrame) bool { return frame.catalog > initial.catalog })

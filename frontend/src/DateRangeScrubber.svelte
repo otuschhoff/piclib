@@ -1,7 +1,7 @@
 <script lang="ts">
   import type {ViewGroupDTO} from './contracts';
   import {validDateRange} from './browseFilters';
-  import {buildRangeScale,dateToRangeIndex,monthEndDate,monthStartDate} from './timelineScrubber';
+  import {buildRangeScale,dateToRangeIndex,monthEndDate,monthStartDate,type RangeScale} from './timelineScrubber';
 
   let {
     groups,
@@ -24,15 +24,18 @@
   let dragging = $state<'start' | 'end' | null>(null);
   let dragStartIdx = $state(0);
   let dragEndIdx = $state(0);
+  let dragPointerId = -1;
+  let dragScale = $state.raw<RangeScale | null>(null);
 
   const maxYearLabels = $derived(trackWidth > 0 ? Math.max(4, Math.floor(trackWidth / 44)) : 6);
-  const scale = $derived(buildRangeScale(groups, maxYearLabels));
+  const liveScale = $derived(buildRangeScale(groups, maxYearLabels));
+  const scale = $derived(dragging && dragScale ? dragScale : liveScale);
   const showMonthTicks = $derived(trackWidth > 0 ? scale.months.length <= Math.max(60, Math.floor(trackWidth / 3)) : scale.months.length <= 180);
   const maxIdx = $derived(Math.max(0, scale.months.length - 1));
   const propStartIdx = $derived(dateToRangeIndex(scale, dateFrom, 'start'));
   const propEndIdx = $derived(dateToRangeIndex(scale, dateTo, 'end'));
-  const startIdx = $derived(dragging ? dragStartIdx : propStartIdx);
-  const endIdx = $derived(dragging ? dragEndIdx : Math.max(propStartIdx, propEndIdx));
+  const startIdx = $derived(dragging ? Math.max(0, Math.min(maxIdx, dragStartIdx)) : propStartIdx);
+  const endIdx = $derived(dragging ? Math.max(startIdx, Math.min(maxIdx, dragEndIdx)) : Math.max(propStartIdx, propEndIdx));
   const startPct = $derived(maxIdx > 0 ? (startIdx / maxIdx) * 100 : 0);
   const endPct = $derived(maxIdx > 0 ? (endIdx / maxIdx) * 100 : 100);
   const hasRange = $derived(Boolean(dateFrom || dateTo));
@@ -75,14 +78,61 @@
     onchange(from, to);
   }
 
+  function attachWindowDragListeners(): void {
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerCancel);
+  }
+
+  function detachWindowDragListeners(): void {
+    window.removeEventListener('pointermove', onWindowPointerMove);
+    window.removeEventListener('pointerup', onWindowPointerUp);
+    window.removeEventListener('pointercancel', onWindowPointerCancel);
+  }
+
+  $effect(() => () => detachWindowDragListeners());
+
+  function beginDrag(which: 'start' | 'end', start: number, end: number, event: PointerEvent): void {
+    dragScale = liveScale;
+    dragStartIdx = start;
+    dragEndIdx = end;
+    dragPointerId = event.pointerId;
+    dragging = which;
+    try { trackEl?.setPointerCapture(event.pointerId); } catch {}
+    attachWindowDragListeners();
+  }
+
+  function finishDrag(commit: boolean): void {
+    if (!dragging) return;
+    const s = dragStartIdx;
+    const e = dragEndIdx;
+    const capturedScale = dragScale ?? liveScale;
+    const pid = dragPointerId;
+    dragging = null;
+    dragScale = null;
+    dragPointerId = -1;
+    detachWindowDragListeners();
+    if (pid >= 0 && trackEl?.hasPointerCapture(pid)) {
+      try { trackEl.releasePointerCapture(pid); } catch {}
+    }
+    if (!commit || !capturedScale.months.length) return;
+    const limit = Math.max(0, capturedScale.months.length - 1);
+    const lo = Math.max(0, Math.min(s, e));
+    const hi = Math.min(limit, Math.max(s, e));
+    if (lo === 0 && hi === limit) {
+      onchange('', '');
+      return;
+    }
+    const from = lo === 0 ? '' : monthStartDate(capturedScale.months[lo]!.ym);
+    const to = hi === limit ? '' : monthEndDate(capturedScale.months[hi]!.ym);
+    onchange(from, to);
+  }
+
   function startDrag(which: 'start' | 'end', event: PointerEvent): void {
     if (event.button !== 0 || !trackEl || maxIdx <= 0) return;
     event.preventDefault();
     event.stopPropagation();
-    dragStartIdx = propStartIdx;
-    dragEndIdx = Math.max(propStartIdx, propEndIdx);
-    dragging = which;
-    trackEl.setPointerCapture(event.pointerId);
+    beginDrag(which, propStartIdx, Math.max(propStartIdx, propEndIdx), event);
   }
 
   function onTrackPointerDown(event: PointerEvent): void {
@@ -92,14 +142,11 @@
     const s = propStartIdx;
     const e = Math.max(propStartIdx, propEndIdx);
     const pick: 'start' | 'end' = Math.abs(clicked - s) <= Math.abs(clicked - e) ? 'start' : 'end';
-    dragStartIdx = pick === 'start' ? Math.min(clicked, e) : s;
-    dragEndIdx = pick === 'end' ? Math.max(clicked, s) : e;
-    dragging = pick;
-    trackEl.setPointerCapture(event.pointerId);
+    beginDrag(pick, pick === 'start' ? Math.min(clicked, e) : s, pick === 'end' ? Math.max(clicked, s) : e, event);
   }
 
-  function onTrackPointerMove(event: PointerEvent): void {
-    if (!dragging) return;
+  function onWindowPointerMove(event: PointerEvent): void {
+    if (!dragging || (dragPointerId >= 0 && event.pointerId !== dragPointerId)) return;
     event.preventDefault();
     const idx = indexFromClientX(event.clientX);
     if (dragging === 'start') {
@@ -109,15 +156,14 @@
     }
   }
 
-  function onTrackPointerUp(event: PointerEvent): void {
-    if (!dragging) return;
-    const s = dragStartIdx;
-    const e = dragEndIdx;
-    dragging = null;
-    if (trackEl?.hasPointerCapture(event.pointerId)) {
-      trackEl.releasePointerCapture(event.pointerId);
-    }
-    commitIndices(s, e);
+  function onWindowPointerUp(event: PointerEvent): void {
+    if (!dragging || (dragPointerId >= 0 && event.pointerId !== dragPointerId)) return;
+    finishDrag(true);
+  }
+
+  function onWindowPointerCancel(event: PointerEvent): void {
+    if (!dragging || (dragPointerId >= 0 && event.pointerId !== dragPointerId)) return;
+    finishDrag(false);
   }
 
   function onThumbKeydown(which: 'start' | 'end', event: KeyboardEvent): void {
@@ -199,9 +245,6 @@
       bind:this={trackEl}
       bind:clientWidth={trackWidth}
       onpointerdown={onTrackPointerDown}
-      onpointermove={onTrackPointerMove}
-      onpointerup={onTrackPointerUp}
-      onpointercancel={onTrackPointerUp}
     >
       <div class="date-rail"></div>
       <div class="date-fill" style:left={`${startPct}%`} style:width={`${Math.max(0, endPct - startPct)}%`}></div>

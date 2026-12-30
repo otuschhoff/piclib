@@ -995,7 +995,8 @@ func (l *listener) events(w http.ResponseWriter, r *http.Request, session ownerS
 			snapshot := struct {
 				State
 				CatalogRevision int64 `json:"catalogRevision"`
-			}{h.stateLocked(l.desktop), h.catalogRevision}
+				JobRevision     int64 `json:"jobRevision"`
+			}{h.stateLocked(l.desktop), h.catalogRevision, h.jobRevision}
 			h.mu.Unlock()
 			state, err := json.Marshal(snapshot)
 			if err != nil {

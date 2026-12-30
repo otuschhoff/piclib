@@ -14,9 +14,9 @@
   const tabIcons:Record<SettingsTab,IconName>={overview:'overview',storage:'storage',appearance:'grid',drive:'cloud',users:'people',tags:'tags',performance:'performance',server:'globe'};
   const ownerOnlyTabs=new Set<SettingsTab>(['drive','users','performance','server']);
   import type {TagChoice} from './tagSelection';
-  let {client,open=$bindable(false),revision,canManageUsers,statistics,server,onfailure,onlabel,
+  let {client,open=$bindable(false),revision,jobRevision=0,canManageUsers,statistics,server,onfailure,onlabel,
     sidebarAppearance=defaultSidebarAppearance,sidebarStorageError='',savingSidebarAppearance=false,onsidebarappearance=()=>{}}:{
-    client:Client;open?:boolean;revision:number;canManageUsers:boolean;
+    client:Client;open?:boolean;revision:number;jobRevision?:number;canManageUsers:boolean;
     statistics:Snippet<[boolean,boolean]>;server:Snippet<[boolean]>;onfailure:(cause:unknown)=>void;onlabel?:(tag:TagChoice)=>void;
     sidebarAppearance?:SidebarAppearance;sidebarStorageError?:string;savingSidebarAppearance?:boolean;onsidebarappearance?:(value:SidebarAppearance)=>void;
   }=$props();
@@ -98,7 +98,7 @@
       {/if}
       {#if visited.includes('drive')}<div hidden={tab!=='drive'}>
         <h3>Google Drive</h3>
-        {#if client.isOwner}<DriveSettings {client} active={open&&tab==='drive'} libraryRevision={revision} {onfailure}/>
+        {#if client.isOwner}<DriveSettings {client} active={open&&tab==='drive'} libraryRevision={revision+jobRevision} {onfailure}/>
         {:else}<p class="settings-restricted">Only the owner can connect Drive or change selections. You can see public synchronization counts in Overview and Storage; account details and credentials stay private.</p>{/if}
       </div>{/if}
       {#if visited.includes('users')}<div hidden={tab!=='users'}>

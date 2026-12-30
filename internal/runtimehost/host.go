@@ -111,6 +111,7 @@ type Host struct {
 	browserErr          string
 	revision            int64
 	catalogRevision     int64
+	jobRevision         int64
 	checks              int64
 	closeAsked          bool
 	actions             Actions
@@ -395,6 +396,11 @@ func (h *Host) changedLocked() {
 
 func (h *Host) catalogChangedLocked() {
 	h.catalogRevision++
+	h.changedLocked()
+}
+
+func (h *Host) jobChangedLocked() {
+	h.jobRevision++
 	h.changedLocked()
 }
 

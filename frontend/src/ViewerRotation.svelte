@@ -78,8 +78,9 @@
   }
   onMount(()=>{
     mounted=true;void load();
-    const unsubscribe=client.subscribeInvalidation(()=>{if(operation)void checkOperation()});
-    return()=>{mounted=false;request++;unsubscribe();operationRefresh.dispose()};
+    const unsubCat=client.subscribeInvalidation(()=>{if(operation)void checkOperation()});
+    const unsubJob=client.subscribeJobInvalidation(()=>{if(operation)void checkOperation()});
+    return()=>{mounted=false;request++;unsubCat();unsubJob();operationRefresh.dispose()};
   });
 </script>
 

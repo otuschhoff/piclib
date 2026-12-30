@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { APIError, Client, request, sessionFrom, stateFrom, catalogEventRevision } from './api';
+  import { APIError, Client, request, sessionFrom, stateFrom, catalogEventRevision, jobEventRevision } from './api';
   import { createRefresh } from './refresh';
   import type { Session, State, Capabilities, LibraryInfo } from './contracts';
   import PhotoLibrary from './PhotoLibrary.svelte';
@@ -58,6 +58,7 @@
   let eventRefresh: ReturnType<typeof createRefresh> | null = null;
   let eventFailure = $state('');
   let catalogRevision = $state(0);
+  let jobRevision = $state(0);
   let runtimeSettingsOpen = $state(true);
   let runtimeTab=$state('activity');
   let activitySection=$state<'jobs'|'changes'>('jobs');
@@ -114,7 +115,7 @@
     await command('desktop/close');
   }
 
-  async function acceptState(value: unknown, active: Client, catalogChanged: boolean): Promise<void> {
+  async function acceptState(value: unknown, active: Client, catalogChanged: boolean, jobChanged: boolean): Promise<void> {
     if (client !== active) return;
     const incoming = stateFrom(value);
     if (catalogChanged) {
@@ -130,8 +131,16 @@
       if (client !== active) return;
       prototype = info;
       catalogRevision++;
+      jobRevision++;
       active.invalidate();
-    } else if (!snapshot || incoming.revision >= snapshot.revision) snapshot = incoming;
+      active.invalidateJobs();
+    } else {
+      if (!snapshot || incoming.revision >= snapshot.revision) snapshot = incoming;
+      if (jobChanged) {
+        jobRevision++;
+        active.invalidateJobs();
+      }
+    }
     if (session?.role === 'desktop' && !readySent) {
       readySent = true;
       await command('desktop/ready');
@@ -184,15 +193,19 @@
     events = source;
     let latest: unknown;
     let acceptedRevision = -1;
+    let acceptedJobRevision = -1;
     let opened = 0, acceptedOpen = -1, connectionFailure = '';
     source.onopen = () => { opened++; };
     const refresh = createRefresh(async () => {
       const value = latest;
       const revision = catalogEventRevision(value);
+      const jobsRev = jobEventRevision(value);
       const currentOpen = opened;
-      await acceptState(value, active, revision !== acceptedRevision || currentOpen !== acceptedOpen || !!prototype?.enabled || !!session?.smoke);
+      const catalogChanged = revision !== acceptedRevision || currentOpen !== acceptedOpen || !!prototype?.enabled || !!session?.smoke;
+      const jobChanged = jobsRev !== acceptedJobRevision;
+      await acceptState(value, active, catalogChanged, jobChanged);
       if (client === active) {
-        acceptedRevision = revision; acceptedOpen = currentOpen;
+        acceptedRevision = revision; acceptedJobRevision = jobsRev; acceptedOpen = currentOpen;
         if (eventFailure && error === eventFailure) error = '';
         eventFailure = '';
       }
@@ -356,7 +369,7 @@
 {/if}
 {#if !prototype?.enabled && client && capabilities?.canReadMedia && snapshot && session}
   {#key visibilityScope}
-  <LibraryBrowser {client} {sidebarAppearance} revision={catalogRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile} {requestedLabel} settingsOpen={settingsOpen||runtimeSettingsOpen}/>
+  <LibraryBrowser {client} {sidebarAppearance} revision={catalogRevision} {jobRevision} desktop={session.role==='desktop'} onfailure={showFailure} onsettings={()=>{settingsOpen=true}} onactivity={()=>void openActivity()} {requestedFile} {requestedLabel} settingsOpen={settingsOpen||runtimeSettingsOpen}/>
   {/key}
 {/if}
 
@@ -367,9 +380,9 @@
   {#if client&&snapshot&&capabilities?.catalogAvailable}
     {#key client}
     {#key visibilityScope}
-    <LibrarySettings {client} bind:open={settingsOpen} {sidebarAppearance} {sidebarStorageError} {savingSidebarAppearance} onsidebarappearance={changeSidebarAppearance} revision={catalogRevision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure} onlabel={tag=>{requestedLabel={tag,nonce:(requestedLabel?.nonce??0)+1};settingsOpen=false}}>
+    <LibrarySettings {client} bind:open={settingsOpen} {sidebarAppearance} {sidebarStorageError} {savingSidebarAppearance} onsidebarappearance={changeSidebarAppearance} revision={catalogRevision} {jobRevision} canManageUsers={capabilities.canManageUsers} onfailure={showFailure} onlabel={tag=>{requestedLabel={tag,nonce:(requestedLabel?.nonce??0)+1};settingsOpen=false}}>
       {#snippet statistics(storage:boolean,active:boolean)}
-        {#if client&&snapshot}<StatisticsOverview {client} revision={catalogRevision} {storage} {active} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
+        {#if client&&snapshot}<StatisticsOverview {client} revision={catalogRevision+jobRevision} {storage} {active} canOpenPhoto={capabilities?.canReadMedia??false} onopen={showStatisticRecord} onfailure={showFailure}/>{/if}
       {/snippet}
       {#snippet server(active:boolean)}
         {#if client?.isOwner&&snapshot&&session}
@@ -404,7 +417,7 @@
         <button type="button" aria-pressed={showingChanges} onclick={()=>activitySection='changes'}>My changes</button>
       </nav>
     {/if}
-    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&(runtimeTab!=='activity'||showingChanges)}>{#key client}<JobCenter {client} revision={catalogRevision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value} ondriveprogress={value=>driveProgressPill=value} onopendrive={()=>{runtimeSettingsOpen=false;settingsOpen=true}}/>{/key}</div>{/if}
+    {#if client && snapshot && session && capabilities?.jobsAvailable && client.canEdit}<div hidden={productionBrowsing&&(runtimeTab!=='activity'||showingChanges)}>{#key client}<JobCenter {client} revision={jobRevision} desktop={session.role === 'desktop'} onfailure={showFailure} onactivity={value=>activity=value} ondriveprogress={value=>driveProgressPill=value} onopendrive={()=>{runtimeSettingsOpen=false;settingsOpen=true}}/>{/key}</div>{/if}
     {#if client && myChangesAvailable}
       <div hidden={runtimeTab!=='activity'||!showingChanges}>
         {#key client}

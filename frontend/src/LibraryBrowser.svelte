@@ -52,8 +52,8 @@
   import TimeScrubber from './TimeScrubber.svelte';
   import DateRangeScrubber from './DateRangeScrubber.svelte';
 
-  let {client,revision,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null,settingsOpen=false,sidebarAppearance=defaultSidebarAppearance}:{
-    client:Client;revision:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
+  let {client,revision,jobRevision=0,desktop,onfailure,onsettings,onactivity=()=>{},requestedFile=null,requestedLabel=null,settingsOpen=false,sidebarAppearance=defaultSidebarAppearance}:{
+    client:Client;revision:number;jobRevision?:number;desktop:boolean;onfailure:(cause:unknown)=>void;onsettings:()=>void;onactivity?:()=>void;
     settingsOpen?:boolean;
     sidebarAppearance?:SidebarAppearance;
     requestedLabel?:{tag:TagChoice;nonce:number}|null;
@@ -145,6 +145,13 @@
     for(const [kind,tags] of Object.entries(tagFilters))if(tags.length)p.set('tag'+kind[0]!.toUpperCase()+kind.slice(1),tags.map(tag=>tag.id).join(','));
     return p;
   }
+  function sameTimelineGroups(a:ViewGroupDTO[],b:ViewGroupDTO[]):boolean{
+    if(a.length!==b.length)return false;
+    for(let i=0;i<a.length;i++){
+      if(a[i]!.key!==b[i]!.key||a[i]!.count!==b[i]!.count)return false;
+    }
+    return true;
+  }
   async function loadTimeline(p:URLSearchParams):Promise<void>{
     const active=client,req=++timelineRequest;
     const collected:ViewGroupDTO[]=[];
@@ -159,7 +166,7 @@
       after=res.groups.at(-1)?.key??'';
       if(!after)break;
     }
-    if(mounted&&client===active&&req===timelineRequest)timelineGroups=collected;
+    if(mounted&&client===active&&req===timelineRequest&&!sameTimelineGroups(timelineGroups,collected))timelineGroups=collected;
   }
   $effect(()=>{
     void revision;void historyRevision;
@@ -619,7 +626,7 @@
         })
         .finally(()=>{
           clearTimeout(timer);if(active.get(offset)===controller)active.delete(offset);updatePages();
-          if(mounted&&dirty&&!refreshPages){dirty=false;void catalogRefresh.request()}
+          if(mounted&&dirty&&!refreshPages&&!awaiting){dirty=false;void catalogRefresh.request()}
         });
     }
     pool.setPaused(active.size>0);
@@ -1044,7 +1051,7 @@
       }
       activeRootIds=nextActive;grantStamp=stamp;roots=data.roots.filter(r=>!r.forgotten);if(root&&!roots.some(r=>r.id===root))root='';
       const deferHiddenGrid=!revoked&&!grantsChanged&&!client.session.smoke&&toolsOpen&&(toolSection==='organize'||toolSection==='duplicates');
-      if((!revoked&&refreshPages)||deferHiddenGrid)dirty=true;
+      if((!revoked&&(refreshPages||awaiting))||deferHiddenGrid)dirty=true;
       else reset(false,!revoked&&!grantsChanged);
     }catch(cause){fail(cause)}
     finally{refreshingRoots=false}
@@ -1327,7 +1334,7 @@
   <details class="workflow-switcher"><summary>Other tasks</summary><nav aria-label="Library tools">{#each [{id:'sources',label:'Add photos'},{id:'tags',label:'Edit labels'},{id:'organize',label:'Organize'},{id:'duplicates',label:'Duplicates'},{id:'people',label:'People'},{id:'maps',label:'Map services'},{id:'versions',label:'Compare versions'},{id:'advanced',label:'Advanced'}] as task}{#if task.id!=='tags'||client.canEdit}<button data-open-task={task.id} aria-pressed={toolSection===task.id} onclick={()=>void showTools(task.id)}>{task.label}</button>{/if}{/each}</nav></details>
   </div>
   <section data-tool-section="sources" hidden={toolSection!=='sources'} tabindex="-1">
-    {#if client.canEdit}<Discovery {client} {revision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={selectedPhotoIds} {onfailure} onchanged={refreshRoots} onmigrateroot={migrateRoot}/>
+    {#if client.canEdit}<Discovery {client} revision={revision+jobRevision} {desktop} active={toolsOpen&&toolSection==='sources'} bind:flow={addFlow} bind:workspace={sourceWorkspace} photos={selectedPhotoIds} {onfailure} onchanged={refreshRoots} onmigrateroot={migrateRoot}/>
     {#if sourceWorkspace==='add'}<details class="workflow-import-help"><summary>Desktop drop &amp; import intent</summary>{#if desktop}<button onclick={()=>void client.library.chooseImportIntent().catch(fail)}>Choose files for import intent</button>{:else}<button onclick={()=>{browserIntent=true}}>About browser upload</button>{/if}</details>{/if}
     {:else}<p>Only owners and editors can add photos or run scans. Ask the owner to add a source.</p>{/if}
   </section>

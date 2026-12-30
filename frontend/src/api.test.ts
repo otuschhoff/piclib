@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Client, request, sessionFrom, stateFrom, catalogEventRevision } from './api';
+import { Client, request, sessionFrom, stateFrom, catalogEventRevision, jobEventRevision } from './api';
 import { parseLibraryInfo, parsePhotoPage } from './contracts';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -54,10 +54,36 @@ describe('typed API contract validation', () => {
     await expect(client.library.roots()).resolves.toEqual({roots:[]});
     expect(fetch).toHaveBeenCalledTimes(4);
   });
-  it('distinguishes catalog invalidations from runtime state and accepts older event envelopes',()=>{
-    expect(catalogEventRevision({revision:8,catalogRevision:3})).toBe(3);
+  it('distinguishes catalog invalidations from runtime state and job progress',()=>{
+    expect(catalogEventRevision({revision:8,catalogRevision:3,jobRevision:9})).toBe(3);
     expect(catalogEventRevision({revision:8})).toBe(8);
     expect(()=>catalogEventRevision({revision:8,catalogRevision:'3'})).toThrow();
+    expect(jobEventRevision({revision:8,catalogRevision:3,jobRevision:9})).toBe(9);
+    expect(jobEventRevision({revision:8,catalogRevision:3})).toBe(3);
+    expect(()=>jobEventRevision({revision:8,catalogRevision:3,jobRevision:'9'})).toThrow();
+  });
+  it('routes job-only invalidations separately without clearing unrelated catalog reads',async()=>{
+    const finishes:((response:Response)=>void)[]=[];
+    const fetch=vi.fn().mockImplementation(()=>new Promise<Response>(resolve=>{finishes.push(resolve)}));
+    vi.stubGlobal('fetch',fetch);
+    const client=new Client(session);
+    const catListener=vi.fn(),jobListener=vi.fn();
+    client.subscribeInvalidation(catListener);
+    const unsubJob=client.subscribeJobInvalidation(jobListener);
+    const pendingJobs=client.library.jobs();
+    const pendingTags=client.library.tags();
+    client.invalidateJobs();
+    expect(catListener).not.toHaveBeenCalled();
+    expect(jobListener).toHaveBeenCalledOnce();
+    const freshJobs=client.library.jobs();
+    const sameTags=client.library.tags();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    finishes[0]?.(new Response(JSON.stringify({jobs:[],nextBefore:''})));
+    finishes[1]?.(new Response(JSON.stringify({tags:[],revision:'1',nextCursor:''})));
+    finishes[2]?.(new Response(JSON.stringify({jobs:[],nextBefore:''})));
+    await Promise.all([pendingJobs,pendingTags,freshJobs,sameTags]);
+    unsubJob();client.invalidateJobs();
+    expect(jobListener).toHaveBeenCalledOnce();
   });
   it('keeps canonical catalog counters as strings, including beyond JavaScript precision', () => {
     const revision = '9223372036854775807';

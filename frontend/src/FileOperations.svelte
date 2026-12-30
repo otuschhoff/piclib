@@ -147,7 +147,7 @@
       await Promise.all([refresh(),loadRecoveryItems()]);
     }catch(cause){fail(cause)}finally{busy=false}
   }
-  onMount(()=>{mounted=true;uploadId=localStorage.getItem('piclib-upload-id')??'';const unsubscribe=client.subscribeInvalidation(()=>{if(opened)void refresh()});return()=>{mounted=false;unsubscribe();refreshTask.dispose()}});
+  onMount(()=>{mounted=true;uploadId=localStorage.getItem('piclib-upload-id')??'';const unsubCat=client.subscribeInvalidation(()=>{if(opened)void refresh()});const unsubJob=client.subscribeJobInvalidation(()=>{if(opened)void refresh()});return()=>{mounted=false;unsubCat();unsubJob();refreshTask.dispose()}});
 </script>
 <details data-file-operations ontoggle={event=>{opened=event.currentTarget.open;if(opened)void refresh()}}>
   <summary>Advanced: single-file upload &amp; recovery</summary>

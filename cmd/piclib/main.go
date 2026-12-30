@@ -221,7 +221,7 @@ func run() (result error) {
 			return errors.Join(err, host.Close(), catalogStore.Close())
 		}
 		localAI := &faceai.Service{Store: catalogStore, Scanner: scanner, Library: options.Library}
-		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.Invalidate, scanner.Handler(), fileOperations.Handler(), localAI.Handler(), host.Preservation().ExportHandler(), drive.Handler())
+		scheduler, err = jobs.New(ctx, catalogStore, options.Library, host.InvalidateJobs, scanner.Handler(), fileOperations.Handler(), localAI.Handler(), host.Preservation().ExportHandler(), drive.Handler())
 		if err != nil {
 			return errors.Join(err, host.Close(), catalogStore.Close())
 		}
