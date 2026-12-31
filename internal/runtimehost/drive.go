@@ -5,6 +5,7 @@ import (
 	"html"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/otuschhoff/piclib/internal/catalog"
@@ -50,6 +51,9 @@ type DriveConfigCommand struct {
 }
 type DriveWorkersCommand struct {
 	Workers int `json:"workers"`
+}
+type DriveRateLimitCommand struct {
+	BytesPerSec string `json:"bytesPerSec"`
 }
 type DriveConnectDTO struct {
 	URL string `json:"url"`
@@ -302,6 +306,25 @@ func (l *listener) driveRequest(w http.ResponseWriter, r *http.Request, session 
 			return
 		}
 		out, err := service.SetUploadWorkers(ctx, in.Workers)
+		if err != nil {
+			l.driveProblem(w, err)
+			return
+		}
+		reply(w, 200, driveStatusView(out))
+	case r.Method == "POST" && route == "rate-limit":
+		if !requireDesktopAdmin() {
+			return
+		}
+		var in DriveRateLimitCommand
+		if !decode(w, r, &in) {
+			return
+		}
+		bps, err := strconv.ParseInt(strings.TrimSpace(in.BytesPerSec), 10, 64)
+		if err != nil || bps < 0 {
+			problem(w, 400, "Upload rate limit must be a non-negative integer in bytes per second")
+			return
+		}
+		out, err := service.SetUploadRateLimit(ctx, bps)
 		if err != nil {
 			l.driveProblem(w, err)
 			return

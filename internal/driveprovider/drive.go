@@ -72,6 +72,7 @@ type Client struct {
 	nativeV2         atomic.Bool
 	nativeV2CAS      atomic.Bool
 	transfers        chan struct{}
+	limiter          *uploadLimiter
 	cacheMu          sync.Mutex
 	idPool           []string
 	ownedFolders     map[string]time.Time
@@ -81,7 +82,7 @@ func New(session *Session, dependency *http.Client) (*Client, error) {
 	if session == nil {
 		return nil, &Error{Kind: Auth}
 	}
-	return &Client{session: session, http: secureClient(dependency), transfers: make(chan struct{}, 1)}, nil
+	return &Client{session: session, http: secureClient(dependency), transfers: make(chan struct{}, 1), limiter: newUploadLimiter()}, nil
 }
 
 func (c *Client) SetTransferConcurrency(n int) {
@@ -92,6 +93,14 @@ func (c *Client) SetTransferConcurrency(n int) {
 		n = 16
 	}
 	c.transfers = make(chan struct{}, n)
+}
+
+// SetUploadRateLimit sets the aggregate upload throughput cap in bytes per
+// second shared across all concurrent uploads. Zero disables throttling.
+func (c *Client) SetUploadRateLimit(bytesPerSec int64) {
+	if c.limiter != nil {
+		c.limiter.SetRate(bytesPerSec)
+	}
 }
 
 func (c *Client) acquireTransfer(ctx context.Context) (func(), error) {
@@ -820,12 +829,15 @@ func (c *Client) Upload(ctx context.Context, u UploadRequest) (File, error) {
 			return File{}, operationError(err, "upload-status-response")
 		}
 	}
-	chunk := UploadChunkBytes
+	chunk := c.limiter.effectiveChunkSize(UploadChunkBytes)
 	if u.ChunkBytes > 0 {
 		chunk = u.ChunkBytes
 	}
 	chunkRetries := 0
 	for {
+		if u.ChunkBytes == 0 {
+			chunk = c.limiter.effectiveChunkSize(UploadChunkBytes)
+		}
 		end := min(len(u.Content), offset+chunk)
 		headers := http.Header{"Content-Type": {u.MIMEType}, "Content-Range": {"bytes " + strconv.Itoa(offset) + "-" + strconv.Itoa(end-1) + "/" + size}}
 		if len(u.Content) == 0 {
@@ -837,7 +849,11 @@ func (c *Client) Upload(ctx context.Context, u UploadRequest) (File, error) {
 		if err := u.checkAuthority(); err != nil {
 			return File{}, err
 		}
-		resp, cancel, err := c.do(ctx, http.MethodPut, location, bytes.NewReader(u.Content[offset:end]), headers)
+		var chunkBody io.Reader = bytes.NewReader(u.Content[offset:end])
+		if c.limiter != nil && c.limiter.Rate() > 0 {
+			chunkBody = newLimitedReadSeeker(ctx, u.Content[offset:end], c.limiter)
+		}
+		resp, cancel, err := c.do(ctx, http.MethodPut, location, chunkBody, headers)
 		if err != nil {
 			opErr := operationError(err, "upload-chunk")
 			if nextOffset, completed, retryErr := c.recoverResumableChunk(ctx, u, location, size, opErr, &chunkRetries); retryErr == nil {

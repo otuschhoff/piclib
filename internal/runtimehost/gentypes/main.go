@@ -92,6 +92,7 @@ func main() {
 		runtimehost.DriveConfirmCommand{},
 		runtimehost.DriveConfigCommand{},
 		runtimehost.DriveWorkersCommand{},
+		runtimehost.DriveRateLimitCommand{},
 		runtimehost.DrivePreviewCommand{},
 		runtimehost.DriveFolderCommand{},
 		runtimehost.DriveFolderDTO{},
@@ -408,6 +409,7 @@ export class LibraryClient {
   async driveConfig(input:DriveConfigCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/config','POST',input));}
   async driveClearConfig(input:DriveConfirmCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/config/clear','POST',input));}
   async driveWorkers(input:DriveWorkersCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/workers','POST',input));}
+  async driveRateLimit(input:DriveRateLimitCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/rate-limit','POST',input));}
   async driveConnect(input:DriveConfirmCommand):Promise<DriveConnectDTO>{return parseDriveConnectDTO(await this.transport('drive/connect','POST',input));}
   async driveConnectionReceipt():Promise<DriveConnectReceiptDTO>{return parseDriveConnectReceiptDTO(await this.transport('drive/connect'));}
   async driveFinish(input:DriveFinishCommand):Promise<OK>{return parseOK(await this.transport('drive/finish','POST',input));}

@@ -709,6 +709,7 @@ export interface DriveStatusDTO {
   account: string;
   uploadWorkers: number;
   maxUploadWorkers: number;
+  uploadBytesPerSec: string;
   selections: DriveSelectionDTO[];
   plans: DrivePlanDTO[];
   limits: DriveLimitsDTO;
@@ -723,6 +724,7 @@ export function parseDriveStatusDTO(value: unknown): DriveStatusDTO {
     account: stringValue(data.account),
     uploadWorkers: integerValue(data.uploadWorkers),
     maxUploadWorkers: integerValue(data.maxUploadWorkers),
+    uploadBytesPerSec: stringValue(data.uploadBytesPerSec),
     selections: arrayValue(data.selections).map((item) => parseDriveSelectionDTO(item)),
     plans: arrayValue(data.plans).map((item) => parseDrivePlanDTO(item)),
     limits: parseDriveLimitsDTO(data.limits),
@@ -1169,6 +1171,17 @@ export function parseDriveWorkersCommand(value: unknown): DriveWorkersCommand {
   const data = objectValue(value);
   return {
     workers: integerValue(data.workers),
+  };
+}
+
+export interface DriveRateLimitCommand {
+  bytesPerSec: string;
+}
+
+export function parseDriveRateLimitCommand(value: unknown): DriveRateLimitCommand {
+  const data = objectValue(value);
+  return {
+    bytesPerSec: stringValue(data.bytesPerSec),
   };
 }
 
@@ -5828,6 +5841,7 @@ export class LibraryClient {
   async driveConfig(input:DriveConfigCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/config','POST',input));}
   async driveClearConfig(input:DriveConfirmCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/config/clear','POST',input));}
   async driveWorkers(input:DriveWorkersCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/workers','POST',input));}
+  async driveRateLimit(input:DriveRateLimitCommand):Promise<DriveStatusDTO>{return parseDriveStatusDTO(await this.transport('drive/rate-limit','POST',input));}
   async driveConnect(input:DriveConfirmCommand):Promise<DriveConnectDTO>{return parseDriveConnectDTO(await this.transport('drive/connect','POST',input));}
   async driveConnectionReceipt():Promise<DriveConnectReceiptDTO>{return parseDriveConnectReceiptDTO(await this.transport('drive/connect'));}
   async driveFinish(input:DriveFinishCommand):Promise<OK>{return parseOK(await this.transport('drive/finish','POST',input));}

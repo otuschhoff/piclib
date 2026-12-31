@@ -8,7 +8,7 @@ function clientFor(role='owner',host:'desktop'|'browser'='desktop'){
   const client=new Client({role:host,smoke:false,csrf:'test',expiresAt:'1797163200'});
   client.accessRole=role;return client;
 }
-const offline:DriveStatusDTO={configured:false,connected:false,account:'',uploadWorkers:6,maxUploadWorkers:16,selections:[],plans:[],limits:{files:100,fileBytes:'134217728',runBytes:'1073741824'},warnings:[]};
+const offline:DriveStatusDTO={configured:false,connected:false,account:'',uploadWorkers:6,maxUploadWorkers:16,uploadBytesPerSec:'0',selections:[],plans:[],limits:{files:100,fileBytes:'134217728',runBytes:'1073741824'},warnings:[]};
 const emptyPlan:DrivePlanDTO={id:'plan',selectionId:'selection',snapshot:'snapshot',state:'preview',items:[],warnings:[],bytes:'0',syncedBytes:'0',transferBytes:'0',processedBytes:'0',verifiedAt:'',error:'',retryAt:'',jobId:'',livePhase:'',liveDetail:'',liveFilesDone:0,liveFilesTotal:0,liveCurrentFile:''};
 describe('Drive owner Settings',()=>{
   it('only links the official narrow-scope PKCE authorization endpoint',()=>{

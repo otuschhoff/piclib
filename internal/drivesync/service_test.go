@@ -562,3 +562,24 @@ func TestDTOsNeverContainCredentialsOrOperationalPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestSetUploadRateLimitValidationAndPersistence(t *testing.T) {
+	f := fixture(t, false)
+	for _, invalid := range []int64{-1, 1024, MaxUploadBytesPerSec + 1} {
+		if _, err := f.service.SetUploadRateLimit(f.ctx, invalid); !errors.Is(err, catalog.ErrInvariant) {
+			t.Fatalf("expected ErrInvariant for rate %d, got %v", invalid, err)
+		}
+	}
+	status, err := f.service.SetUploadRateLimit(f.ctx, 2<<20)
+	if err != nil || status.UploadBytesPerSec != 2<<20 {
+		t.Fatalf("SetUploadRateLimit(2 MiB/s) = (%+v, %v)", status, err)
+	}
+	reloaded, err := f.service.Status(f.ctx)
+	if err != nil || reloaded.UploadBytesPerSec != 2<<20 {
+		t.Fatalf("persisted rate limit lost: %+v %v", reloaded, err)
+	}
+	unlimited, err := f.service.SetUploadRateLimit(f.ctx, 0)
+	if err != nil || unlimited.UploadBytesPerSec != 0 {
+		t.Fatalf("SetUploadRateLimit(0) = (%+v, %v)", unlimited, err)
+	}
+}

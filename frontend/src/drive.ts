@@ -91,6 +91,14 @@ export class DriveSettings {
       if(this.allowed&&generation===this.generation){this.data=data;this.changed()}
     });
   }
+  async setUploadRateLimit(bytesPerSec:number){
+    if(!this.isDesktopAdmin)return;
+    await this.run(async()=>{
+      const generation=++this.generation;
+      const data=await this.client.library.driveRateLimit({bytesPerSec:String(Math.max(0,Math.round(bytesPerSec)))});
+      if(this.allowed&&generation===this.generation){this.data=data;this.changed()}
+    });
+  }
   async connect(){
     if(!this.isDesktopAdmin)return;
     await this.run(async()=>{

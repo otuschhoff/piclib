@@ -22,8 +22,10 @@ const (
 	MaxFileBytes         int64 = 128 << 20
 	MaxRunBytes          int64 = 512 << 30
 	JobKind                    = "drive-sync-v1"
-	DefaultUploadWorkers       = 6
-	MaxUploadWorkers           = 16
+	DefaultUploadWorkers             = 6
+	MaxUploadWorkers                 = 16
+	MinUploadBytesPerSec       int64 = 64 << 10
+	MaxUploadBytesPerSec       int64 = 100 << 20
 )
 
 var (
@@ -243,18 +245,20 @@ type planDisk struct {
 type account struct {
 	ID            string         `json:"id"`
 	Connected     bool           `json:"connected"`
-	Epoch         int64          `json:"epoch"`
-	Folders       []folderIntent `json:"folders,omitempty"`
-	MyDriveRoot   string         `json:"myDriveRoot,omitempty"`
-	UploadWorkers int            `json:"uploadWorkers,omitempty"`
+	Epoch             int64          `json:"epoch"`
+	Folders           []folderIntent `json:"folders,omitempty"`
+	MyDriveRoot       string         `json:"myDriveRoot,omitempty"`
+	UploadWorkers     int            `json:"uploadWorkers,omitempty"`
+	UploadBytesPerSec int64          `json:"uploadBytesPerSec,omitempty"`
 }
 type Status struct {
-	Configured       bool        `json:"configured"`
-	Connected        bool        `json:"connected"`
-	Account          string      `json:"account"`
-	UploadWorkers    int         `json:"uploadWorkers"`
-	MaxUploadWorkers int         `json:"maxUploadWorkers"`
-	Selections       []Selection `json:"selections"`
+	Configured        bool        `json:"configured"`
+	Connected         bool        `json:"connected"`
+	Account           string      `json:"account"`
+	UploadWorkers     int         `json:"uploadWorkers"`
+	MaxUploadWorkers  int         `json:"maxUploadWorkers"`
+	UploadBytesPerSec int64       `json:"uploadBytesPerSec"`
+	Selections        []Selection `json:"selections"`
 	Plans            []Plan      `json:"plans"`
 	Limits           Limits      `json:"limits"`
 	Warnings         []string    `json:"warnings"`

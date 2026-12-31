@@ -501,6 +501,42 @@ func (s *Service) SetUploadWorkers(ctx context.Context, workers int) (Status, er
 	return s.Status(ctx)
 }
 
+func effectiveUploadRateLimit(bps int64) int64 {
+	if bps <= 0 {
+		return 0
+	}
+	if bps < MinUploadBytesPerSec {
+		return MinUploadBytesPerSec
+	}
+	if bps > MaxUploadBytesPerSec {
+		return MaxUploadBytesPerSec
+	}
+	return bps
+}
+
+func (s *Service) SetUploadRateLimit(ctx context.Context, bytesPerSec int64) (Status, error) {
+	if err := s.owner(ctx); err != nil {
+		return Status{}, err
+	}
+	if bytesPerSec != 0 && (bytesPerSec < MinUploadBytesPerSec || bytesPerSec > MaxUploadBytesPerSec) {
+		return Status{}, fmt.Errorf("%w: Drive upload rate limit must be 0 (unlimited) or between %d and %d bytes/sec", catalog.ErrInvariant, MinUploadBytesPerSec, MaxUploadBytesPerSec)
+	}
+	a, rev, err := s.loadAccount(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	a.UploadBytesPerSec = bytesPerSec
+	if _, err := s.save(ctx, "account", "account", rev, a); err != nil {
+		return Status{}, err
+	}
+	s.mu.Lock()
+	if client, ok := s.provider.(*driveprovider.Client); ok {
+		client.SetUploadRateLimit(bytesPerSec)
+	}
+	s.mu.Unlock()
+	return s.Status(ctx)
+}
+
 func (s *Service) Status(ctx context.Context) (Status, error) {
 	if err := s.owner(ctx); err != nil {
 		return Status{}, err
@@ -509,7 +545,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	out := Status{Configured: s.oauth != nil, Connected: a.Connected, Account: a.ID, UploadWorkers: effectiveUploadWorkers(a.UploadWorkers), MaxUploadWorkers: MaxUploadWorkers, Limits: Limits{MaxFiles, MaxFileBytes, MaxRunBytes}, Warnings: []string{
+	out := Status{Configured: s.oauth != nil, Connected: a.Connected, Account: a.ID, UploadWorkers: effectiveUploadWorkers(a.UploadWorkers), MaxUploadWorkers: MaxUploadWorkers, UploadBytesPerSec: effectiveUploadRateLimit(a.UploadBytesPerSec), Limits: Limits{MaxFiles, MaxFileBytes, MaxRunBytes}, Warnings: []string{
 		"Original bytes may disclose all embedded names, dates, locations and annotations, regardless of manifest choices.",
 		"Flat owned My Drive folders only; no shared drives, shortcuts or Google native documents. At most 50,000 files, 128 MiB/file and 512 GiB/run; one preview or transfer run at a time.",
 		"Transfers use bounded in-memory byte APIs, not end-to-end streaming: upload plus verified readback can retain two payload buffers (up to 256 MiB), with additional bounded provider/HTTP/decoder allocation overhead.",
@@ -867,6 +903,7 @@ func (s *Service) client(ctx context.Context) (Provider, account, error) {
 		return nil, a, err
 	}
 	client.SetTransferConcurrency(effectiveUploadWorkers(a.UploadWorkers))
+	client.SetUploadRateLimit(effectiveUploadRateLimit(a.UploadBytesPerSec))
 	identity, err := client.Identity(ctx)
 	if err != nil {
 		session.Close()

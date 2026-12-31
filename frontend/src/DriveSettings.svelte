@@ -24,6 +24,42 @@
   let stateConsent=$state<Record<string,boolean>>({});
   let historyState=$state(''),historySelection=$state('');
   let showAddBinding=$state(false);
+  let customRateOpen=$state(false);
+  let customRateMiB=$state('');
+  const uploadRatePresets=[
+    {label:'Unlimited',bytes:0},
+    {label:'256 KiB/s',bytes:256*1024},
+    {label:'512 KiB/s',bytes:512*1024},
+    {label:'1 MiB/s',bytes:1024*1024},
+    {label:'2 MiB/s',bytes:2*1024*1024},
+    {label:'5 MiB/s',bytes:5*1024*1024},
+    {label:'10 MiB/s',bytes:10*1024*1024},
+    {label:'25 MiB/s',bytes:25*1024*1024},
+    {label:'50 MiB/s',bytes:50*1024*1024},
+  ] as const;
+  function currentRatePreset(raw:string|undefined):string{
+    const bps=Number(raw)||0;
+    if(bps<=0)return '0';
+    return uploadRatePresets.some(p=>p.bytes===bps)?String(bps):'custom';
+  }
+  function onRateSelectChange(value:string):void{
+    if(value==='custom'){
+      const cur=Number(view.data?.uploadBytesPerSec)||0;
+      customRateMiB=cur>0?String(Number((cur/(1024*1024)).toFixed(2))):'3';
+      customRateOpen=true;
+      return;
+    }
+    customRateOpen=false;
+    void model.setUploadRateLimit(Number(value)||0);
+  }
+  function applyCustomRate(event:SubmitEvent):void{
+    event.preventDefault();
+    const mib=Number(customRateMiB);
+    if(!Number.isFinite(mib)||mib<=0)return;
+    const bps=Math.max(64*1024,Math.min(100*1024*1024,Math.round(mib*1024*1024)));
+    customRateOpen=false;
+    void model.setUploadRateLimit(bps);
+  }
   let syncMessage=$state('');
   let syncStage=$state('');
   let autoSyncing=$state(false);
@@ -570,6 +606,21 @@
                   {#each [1,2,4,6,8,10,12,16].filter(n=>n<=(view.data?.maxUploadWorkers||16)) as n}<option value={String(n)}>{n}</option>{/each}
                 </select>
               </label>
+              <label style="display:inline-flex;align-items:center;gap:.4rem;min-width:0;max-width:none;font-size:.85rem">
+                <span>Max upload speed</span>
+                <select aria-label="Max Drive upload speed" data-drive-rate-limit disabled={view.busy} value={customRateOpen?'custom':currentRatePreset(view.data.uploadBytesPerSec)} onchange={event=>onRateSelectChange(event.currentTarget.value)} style="width:auto;padding:4px 8px">
+                  {#each uploadRatePresets as preset}<option value={String(preset.bytes)}>{preset.label}</option>{/each}
+                  <option value="custom">{!customRateOpen&&currentRatePreset(view.data.uploadBytesPerSec)==='custom'?`${formatBytes(view.data.uploadBytesPerSec)}/s (Custom)`:'Custom…'}</option>
+                </select>
+              </label>
+              {#if customRateOpen}
+                <form onsubmit={applyCustomRate} style="display:inline-flex;align-items:center;gap:.35rem">
+                  <input type="number" min="0.1" max="100" step="0.1" bind:value={customRateMiB} aria-label="Custom max upload speed in MiB/s" style="width:5.5rem;padding:4px 6px" required/>
+                  <span class="settings-hint" style="margin:0">MiB/s</span>
+                  <button type="submit" class="primary" disabled={view.busy} style="padding:4px 10px">Set</button>
+                  <button type="button" class="quiet" disabled={view.busy} onclick={()=>{customRateOpen=false}} style="padding:4px 8px">Cancel</button>
+                </form>
+              {/if}
               <button type="button" class="quiet" onclick={()=>{showAddBinding=!showAddBinding;if(!showAddBinding&&selectionId){selectionId='';rootId='';subpath='';folderId='';originalConsent=false}}}>{showAddBinding||selectionId?'Close':'+ Add folder'}</button>
             </div>
           {/if}
